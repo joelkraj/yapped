@@ -10,6 +10,9 @@ import path from 'node:path';
 import { projectsDir } from '../config.js';
 import { createGame, type Game, type Set } from '../game/game.js';
 import { judgeBid } from '../game/referee.js';
+import { getSession } from '../project.js';
+import { LiveRecording } from './recording.js';
+import type { Deck } from '@yapped/shared';
 import { openLiveCohost, type LiveCohost } from './grok-voice.js';
 
 const DEFAULT_SETUP = 'No game is running. This is open conversation: react to whatever the creator brings up.';
@@ -42,12 +45,40 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   const log = (entry: Record<string, unknown>) => logStream.write(JSON.stringify({ t: Math.round((Date.now() - startedAt) / 100) / 10, ...entry }) + '\n');
   let cohostSaid = '';
 
+  // If the session is being recorded, the same events (and the cohost's voice) also go into the project.
+  const recording = new LiveRecording();
+  let currentReply = 0;
+  let deckUsed: Deck | null = null;
+  /** Log something that belongs in the recording too. */
+  const keep = (entry: Record<string, unknown>) => {
+    log(entry);
+    recording.note(entry);
+  };
+
   const send = (event: LiveEvent) => {
-    if (event.type === 'cohost-text') cohostSaid += event.delta;
-    else if (event.type === 'cohost-done') {
+    if (event.type === 'cohost-text') {
+      cohostSaid += event.delta;
+      recording.replyText(currentReply, event.delta);
+    } else if (event.type === 'cohost-done') {
       log({ type: 'cohost-said', text: cohostSaid });
       cohostSaid = '';
-    } else if (event.type === 'game') log({ type: 'game', phase: event.state.phase, item: event.state.current?.name, highBid: event.state.highBid, budgets: [event.state.players.creator.budget, event.state.players.cohost.budget] });
+    } else if (event.type === 'cohost-start') {
+      currentReply = event.reply;
+      log(event);
+    } else if (event.type === 'game') {
+      const { state } = event;
+      const lineup = (who: 'creator' | 'cohost') => state.players[who].lineup.map((slot) => ({ item: slot.item.name, price: slot.price }));
+      keep({
+        type: 'game',
+        phase: state.phase,
+        itemNumber: state.itemNumber,
+        item: state.current?.name,
+        highBid: state.highBid,
+        budgets: { creator: state.players.creator.budget, cohost: state.players.cohost.budget },
+        lineups: { creator: lineup('creator'), cohost: lineup('cohost') },
+        lastResult: state.lastResult && { item: state.lastResult.item.name, winner: state.lastResult.winner, price: state.lastResult.price },
+      });
+    } else if (event.type === 'producer' || event.type === 'you-start' || event.type === 'you-stop' || event.type === 'you-text') keep(event);
     else log(event);
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event));
   };
@@ -64,6 +95,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     clearInterval(ticker);
     clearTimeout(timeLimit);
     cohost?.close();
+    // If the studio vanished without asking, still write what was recorded.
+    if (recording.attached) void recording.save().catch(() => undefined);
     logStream.end();
   };
   sessionsOpen += 1;
@@ -73,6 +106,19 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   }, MAX_SESSION_MINUTES * 60_000);
   let audioWindow = 0;
   let audioBytes = 0;
+
+  /** End the session cleanly: hang up on the voice service at once, then write the recording and say where it went. */
+  const finalize = async () => {
+    clearInterval(ticker);
+    cohost?.close();
+    try {
+      const saved = await recording.save();
+      if (saved) send({ type: 'saved', ...saved });
+    } catch (err) {
+      send({ type: 'error', message: `The recording could not be saved: ${err instanceof Error ? err.message : err}` });
+    }
+    ws.close();
+  };
   ws.on('close', end);
   ws.on('error', end);
 
@@ -93,12 +139,14 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       pace: () => pace,
       judgeBid: async (line, situation) => {
         const amount = await judgeBid(line, situation);
-        log({ type: 'referee', line, situation, amount });
+        keep({ type: 'referee', line, amount });
+        log({ type: 'referee-situation', situation });
         return amount;
       },
     };
     if (deckId) {
-      game = createGame(await getDeck(deckId), set, persona.name);
+      deckUsed = await getDeck(deckId);
+      game = createGame(deckUsed, set, persona.name);
       setup = game.rules;
     }
 
@@ -116,6 +164,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           }
         },
         onAudio: (pcm) => {
+          recording.replyAudio(currentReply, pcm);
           if (ws.readyState === ws.OPEN) ws.send(pcm);
         },
         onTrace: (what) => log({ type: 'trace', what }),
@@ -146,12 +195,28 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       return;
     }
     log({ from: 'creator', ...command });
+    if (command.type === 'text' || command.type === 'game') recording.note({ from: 'creator', ...command });
     if (command.type === 'text' && typeof command.text === 'string' && command.text.trim()) {
       const text = command.text.trim().slice(0, 2000);
       cohost?.sendText(text);
       game?.onCreatorSaid(text, Date.now());
     } else if (command.type === 'interrupted' && Number.isFinite(command.playedMs)) {
-      cohost?.interrupted(Math.max(0, command.playedMs));
+      const heardMs = Math.max(0, command.playedMs);
+      const reply = Number.isInteger(command.reply) ? command.reply! : currentReply;
+      recording.cut(reply, heardMs);
+      // Only the reply the cohost is on now needs correcting in its memory; an older one is already behind it.
+      if (reply === currentReply) cohost?.interrupted(heardMs);
+    } else if (command.type === 'played' && Number.isInteger(command.reply) && Number.isFinite(command.atEpochMs)) {
+      recording.played(command.reply, command.atEpochMs);
+    } else if (command.type === 'recording' && typeof command.sessionId === 'string') {
+      const project = getSession(command.sessionId);
+      // The start time comes from this machine's own clock a moment ago; anything else is nonsense.
+      if (project && Math.abs(Date.now() - command.startedAtEpochMs) < 10 * 60_000) {
+        recording.attach(project.dir, command.startedAtEpochMs);
+        if (deckUsed) void fs.promises.writeFile(path.join(project.dir, 'deck', `${deckUsed.id}.json`), JSON.stringify(deckUsed, null, 2)).catch(() => undefined);
+      }
+    } else if (command.type === 'finalize') {
+      void finalize();
     } else if (command.type === 'pace' && Number.isFinite(command.value)) {
       pace = paceMultiplier(command.value);
     } else if (command.type === 'game' && command.action && typeof command.action.kind === 'string') {

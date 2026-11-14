@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AuctionState, DeckSummary, GameAction, GameState, LabConfig, LiveEvent, Persona, Player } from '@yapped/shared';
+import type { AuctionState, CaptureReport, DeckSummary, GameAction, GameState, LabConfig, LiveEvent, Persona, Player } from '@yapped/shared';
 import { LIVE_VOICES } from '@yapped/shared';
 import { engineFetch } from './engine';
-import { DEFAULT_TALK_OVER_EASE, startLive, type LiveHandle } from './live-session';
+import { startCapture, type CaptureHandle } from './capture';
+import { DEFAULT_TALK_OVER_EASE, startLive, type LiveHandle, type SavedRecording } from './live-session';
 
 type Line = { who: 'you' | 'cohost' | 'producer'; text: string; open: boolean; latencyMs?: number | null };
-type Status = 'idle' | 'connecting' | 'live';
+type Status = 'idle' | 'connecting' | 'live' | 'saving';
 
 const DEFAULT_SETUP =
   'A Marvel blind ranking. Slots 1 to 8, where 1 is the most powerful. The creator reveals one character at a time and places it; you react and argue. Nothing is placed yet.';
@@ -57,6 +58,13 @@ export function Live() {
   const [savedEase, saveEase] = useSaved('talkOverEase', String(DEFAULT_TALK_OVER_EASE));
   const [savedPace, savePace] = useSaved('producerPace', '50');
   const [voice, setVoice] = useSaved('liveVoice', '');
+  const [record, setRecord] = useSaved('recordSession', 'on');
+  const [recordNote, setRecordNote] = useState('');
+  const [recording, setRecording] = useState(false);
+  const [result, setResult] = useState<{ report: CaptureReport | null; saved: SavedRecording | null } | null>(null);
+  const capture = useRef<CaptureHandle | null>(null);
+  const camera = useRef<MediaStream | null>(null);
+  const preview = useRef<HTMLVideoElement>(null);
   const ease = Number(savedEase) || DEFAULT_TALK_OVER_EASE;
   const pace = Number(savedPace) || 50;
   const changeEase = (value: number) => {
@@ -95,6 +103,7 @@ export function Live() {
       case 'game':
         return setGame(event.state);
       case 'you-stop':
+      case 'saved':
         return;
     }
     setLines((prev): Line[] => {
@@ -118,12 +127,51 @@ export function Live() {
     });
   };
 
-  const start = async () => {
+  /** End the session. If it was being recorded, stop the camera and wait for everything to be written. */
+  const end = async () => {
+    const live = handle.current;
+    const cap = capture.current;
+    if (!cap) return live?.stop();
+    capture.current = null;
+    setStatus('saving');
+    const [report, saved] = await Promise.all([cap.stop().catch(() => null), live ? live.finish() : Promise.resolve(null)]);
+    camera.current?.getTracks().forEach((t) => t.stop());
+    camera.current = null;
+    setRecording(false);
+    setResult({ report, saved });
+    setStatus('idle');
+  };
+
+  const start = async (deckOverride?: string) => {
+    const deck = deckOverride ?? deckId;
     setError('');
     setNote('');
+    setRecordNote('');
+    setResult(null);
     setLines([]);
     setGame(null);
     setStatus('connecting');
+
+    // Recording comes first so the session clock is already running when the cohost connects.
+    let recordingInfo: { sessionId: string; startedAtEpochMs: number } | null = null;
+    if (record === 'on') {
+      try {
+        // The recorded mic is the raw signal; the cohost gets its own echo-cancelled feed below.
+        camera.current = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        });
+        capture.current = await startCapture(camera.current);
+        recordingInfo = { sessionId: capture.current.sessionId, startedAtEpochMs: capture.current.startedAtEpochMs };
+        setRecording(true);
+      } catch (err) {
+        camera.current?.getTracks().forEach((t) => t.stop());
+        camera.current = null;
+        capture.current = null;
+        const why = err instanceof DOMException ? 'no camera and microphone available here' : err instanceof Error ? err.message : 'unknown problem';
+        setRecordNote(`Not recording this session: ${why}.`);
+      }
+    }
     let mic: MediaStream | null = null;
     try {
       // Echo cancellation is on here so the cohost does not hear itself through speakers.
@@ -132,18 +180,38 @@ export function Live() {
       setNote('No microphone available here, so this session is typed only. Open the page in Chrome and allow the mic to talk.');
     }
     try {
-      handle.current = await startLive(personaId, setup, deckId, { voice, pace }, mic, onEvent, () => {
+      handle.current = await startLive(personaId, setup, deck, { voice, pace, recording: recordingInfo }, mic, onEvent, () => {
         handle.current = null;
-        setStatus('idle');
+        // If the session dropped while recording, still stop the camera and keep what was recorded.
+        if (capture.current) void end();
+        else setStatus((s) => (s === 'saving' ? s : 'idle'));
       });
       handle.current.setTalkOverEase(ease);
       if (mic && !handle.current.micOn) setNote('This browser cannot read raw microphone audio, so this session is typed only. Use Chrome on desktop.');
     } catch (err) {
       mic?.getTracks().forEach((t) => t.stop());
       setError(err instanceof Error ? err.message : 'Could not start the session.');
-      setStatus('idle');
+      if (capture.current) void end();
+      else setStatus('idle');
     }
   };
+
+  useEffect(() => {
+    if (recording && preview.current) preview.current.srcObject = camera.current;
+  }, [recording]);
+
+  // ?livetest=SECONDS&deck=ID plays a recorded session with no clicks, for the automated test.
+  const autoRan = useRef(false);
+  const endRef = useRef(end);
+  endRef.current = end;
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const seconds = Number(params.get('livetest')) || 0;
+    if (!seconds || autoRan.current || !personaId) return;
+    autoRan.current = true;
+    void start(params.get('deck') ?? '').then(() => setTimeout(() => void endRef.current(), seconds * 1000));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [personaId]);
 
   const sendTyped = () => {
     const text = typed.trim();
@@ -206,16 +274,21 @@ export function Live() {
         )}
         <div className="row">
           {status === 'idle' ? (
-            <button onClick={start} disabled={!personaId}>
+            <button onClick={() => void start()} disabled={!personaId}>
               {deckId ? 'Start the game' : 'Start talking'}
             </button>
           ) : (
-            <button className="stop" onClick={() => handle.current?.stop()}>
-              End session
+            <button className="stop" onClick={() => void end()} disabled={status === 'saving'}>
+              {status === 'saving' ? 'Saving…' : 'End session'}
             </button>
           )}
+          <label className="check">
+            <input type="checkbox" checked={record === 'on'} onChange={(e) => setRecord(e.target.checked ? 'on' : 'off')} disabled={status !== 'idle'} />
+            Record this session
+          </label>
           <span className="muted">
             {status === 'connecting' && 'Connecting…'}
+            {status === 'saving' && 'Writing the recording. This takes a few seconds.'}
             {status === 'live' && `Live with ${cohostName}. Just talk; talk over it to cut it off.`}
             {status === 'idle' && 'Headphones are best. Each minute of session is billed by the voice service.'}
           </span>
@@ -244,8 +317,50 @@ export function Live() {
           </div>
           <span className="muted">How long the producer waits before the next item, an opening bid, or "Going once". You can move it mid-game.</span>
         </label>
+        {recordNote && <p className="muted">{recordNote}</p>}
         {note && <p className="muted">{note}</p>}
+        {recording && (
+          <div className="recording">
+            <video ref={preview} autoPlay muted playsInline />
+            <span className="badge">● Recording</span>
+          </div>
+        )}
       </section>
+
+      {result && (
+        <section className="panel">
+          <h2>{result.saved?.onTimeline ? 'Session recorded' : 'Recording incomplete'}</h2>
+          <ul className="saved">
+            <li>
+              <strong>Camera</strong>
+              <span>{result.report ? `${result.report.cam.width}×${result.report.cam.height}, ${result.report.cam.durationSec.toFixed(1)} s` : 'not saved'}</span>
+            </li>
+            <li>
+              <strong>Your mic</strong>
+              <span>{result.report ? `${result.report.mic.durationSec.toFixed(1)} s, separate track` : 'not saved'}</span>
+            </li>
+            <li>
+              <strong>Cohost voice</strong>
+              <span>{result.saved ? `${result.saved.cohostVoiceSec.toFixed(1)} s, placed as you heard it` : 'not saved'}</span>
+            </li>
+            <li>
+              <strong>What happened</strong>
+              <span>{result.saved ? `${result.saved.eventCount} timed events (lines, bids, sales)` : 'not saved'}</span>
+            </li>
+          </ul>
+          {result.report?.checks.filter((c) => !c.pass).map((c) => (
+            <p key={c.name} className="error">
+              {c.name}: {c.detail}
+            </p>
+          ))}
+          {result.saved?.preview && (
+            <p className="meta">
+              Watch it back (camera with both voices mixed): <code>{result.saved.preview}</code>
+            </p>
+          )}
+          <p className="meta">Project folder: {result.saved?.projectDir ?? result.report?.projectDir ?? 'nothing was written'}</p>
+        </section>
+      )}
 
       {game && <AuctionBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
 

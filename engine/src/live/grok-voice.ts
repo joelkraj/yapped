@@ -83,6 +83,7 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
   let responding = false; // the model is composing a reply
   let wantResponse = false; // a reply was asked for while one was already being composed
   let lastResponseDoneAt = Date.now();
+  let replyNumber = 0;
   let lastHeardAt = Date.now(); // when the voice service last sent anything about a reply
   // Whether anything has been added to the conversation since the service last started a reply.
   // The service silently ignores a request to reply when there is nothing new to reply to.
@@ -157,7 +158,7 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
             replyText = '';
             replyAudioBytes = 0;
             replyStartedAt = Date.now();
-            handlers.onEvent({ type: 'cohost-start', latencyMs: waitingSince === null ? null : Date.now() - waitingSince });
+            handlers.onEvent({ type: 'cohost-start', reply: ++replyNumber, latencyMs: waitingSince === null ? null : Date.now() - waitingSince });
             waitingSince = null;
           }
           if (typeof ev.delta !== 'string') break;

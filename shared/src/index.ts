@@ -24,6 +24,8 @@ export interface Timeline {
   createdAt: string;
   durationSec: number;
   tracks: TrackRef[];
+  /** Everything that happened in the session, one JSON object per line, each timed on the session clock. Path relative to the project folder. */
+  events?: string;
 }
 
 export interface Cut {
@@ -226,20 +228,29 @@ export type LiveEvent =
   | { type: 'you-start' }
   | { type: 'you-stop' }
   | { type: 'you-text'; text: string }
-  | { type: 'cohost-start'; latencyMs: number | null }
+  /** `reply` numbers the cohost's replies within the session, so the studio can report when each one was heard. */
+  | { type: 'cohost-start'; reply: number; latencyMs: number | null }
   | { type: 'cohost-text'; delta: string }
   | { type: 'cohost-done' }
   /** A line from the producer, shown on screen. */
   | { type: 'producer'; text: string }
   /** The game board changed. */
   | { type: 'game'; state: GameState }
+  /** The session's recording was written into its project folder. */
+  | { type: 'saved'; projectDir: string; cohostVoiceSec: number; eventCount: number; onTimeline: boolean; preview: string | null }
   | { type: 'error'; message: string };
 
 /** Live session: what the studio tells the engine. Mic audio travels separately as binary PCM in the same format. */
 export type LiveCommand =
   | { type: 'text'; text: string }
   /** The creator cut the cohost off after hearing this much of its reply. */
-  | { type: 'interrupted'; playedMs: number }
+  | { type: 'interrupted'; playedMs: number; reply?: number }
+  /** This session is being recorded into a project whose camera started at this instant (epoch ms). */
+  | { type: 'recording'; sessionId: string; startedAtEpochMs: number }
+  /** The studio began playing this reply at this instant (epoch ms). */
+  | { type: 'played'; reply: number; atEpochMs: number }
+  /** End the session and write its recording. */
+  | { type: 'finalize' }
   /** How fast the producer moves the game along: 1 slowest, 100 fastest. */
   | { type: 'pace'; value: number }
   /** The creator acting on the game by hand instead of by voice. */

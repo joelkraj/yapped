@@ -2,7 +2,7 @@
 
 An AI cohost and producer that makes content with you, then edits the session into Shorts. See [PLAN.md](PLAN.md) for the design and build plan.
 
-This repo has the foundations and risk tests from milestone 0, the personality lab from milestone 1 (built, persona not yet tuned), the live spoken conversation from milestone 2 (confirmed on a real microphone), and the first cut of milestone 3: a producer-run game, Blind Auction Lineup. The game has passed automated full-game tests with a scripted creator; it has not yet been played by voice.
+This repo has the foundations and risk tests from milestone 0, the personality lab from milestone 1 (built, persona still being tuned), live spoken conversation from milestone 2, a producer-run game from milestone 3 (Blind Auction Lineup), and the recording half of milestone 4: a live session is saved as camera, mic, cohost voice and timed events on one timeline. There is no avatar and no auto-editing yet.
 
 ## Layout
 
@@ -65,6 +65,30 @@ To test the live path without a microphone (needs `pnpm dev` running; makes real
 
 ```bash
 pnpm --filter @yapped/engine live-test
+```
+
+## Recording a session
+
+Leave **Record this session** ticked and the live session is recorded as you play. When you press **End session** the studio shows what was saved and where. You need a camera as well as a mic; without one the session still runs, unrecorded.
+
+What lands in the project folder (`projects/<session>/`):
+
+| File | What it is |
+|---|---|
+| `tracks/creator-cam.mp4` | Your camera. |
+| `tracks/creator-mic.wav` | Your mic, raw and uncompressed, separate from the camera. |
+| `tracks/cohost-voice.wav` | The cohost's voice exactly as you heard it: each reply placed at the moment it played, and trimmed where you cut it off. |
+| `events/session.jsonl` | Everything that happened, one line each, timed on the same clock: producer lines, bids, board changes, what you said, each cohost reply with its words and length. |
+| `deck/<id>.json` | The deck that was played. |
+| `timeline.json` | Lists the tracks and where each one starts on the session clock. |
+| `preview.mp4` | The camera with both voices mixed in, to watch back and check everything lines up. Not an edit. |
+
+The session clock starts when the camera starts recording. The engine places the cohost's voice from the studio's reports of when each reply began to play, because the voice service sends a reply faster than it is spoken.
+
+To run a short recorded game with a fake camera and mic, no clicks (makes real, billed calls):
+
+```bash
+pnpm test:record
 ```
 
 ## Games
@@ -148,5 +172,8 @@ projects/<session>/
   tracks/
     creator-cam.mp4      camera, with its own audio kept as a sync reference
     creator-mic.wav      mic, uncompressed, recorded separately
+    cohost-voice.wav     the cohost, as heard (live sessions only)
+  events/session.jsonl   what happened, timed (live sessions only)
+  preview.mp4            camera with both voices mixed (live sessions only)
   edits/<edit>/          rendered Shorts and their caption files
 ```

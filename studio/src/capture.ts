@@ -45,6 +45,8 @@ async function drainAndClose(ws: WebSocket): Promise<void> {
 export interface CaptureHandle {
   sessionId: string;
   camFormat: string;
+  /** The instant the session clock started (when the camera began recording), as epoch ms. */
+  startedAtEpochMs: number;
   stop(): Promise<CaptureReport>;
 }
 
@@ -131,6 +133,7 @@ export async function startCapture(stream: MediaStream): Promise<CaptureHandle> 
   };
 
   const startedAt = performance.now();
+  const startedAtEpochMs = Date.now();
   recorder.start(1000);
   writeFrame(first.value);
   const pump = (async () => {
@@ -156,6 +159,7 @@ export async function startCapture(stream: MediaStream): Promise<CaptureHandle> 
   return {
     sessionId,
     camFormat: format.mime,
+    startedAtEpochMs,
     async stop() {
       const recorderStopped = new Promise<void>((resolve) => {
         recorder.onstop = () => resolve();

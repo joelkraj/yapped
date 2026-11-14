@@ -16,7 +16,8 @@
     "realtime-probe": "tsx scripts/realtime-probe.ts",
     "game-test": "tsx scripts/game-test.ts",
     "referee-check": "tsx scripts/referee-check.ts",
-    "lock-check": "tsx scripts/lock-check.ts"
+    "lock-check": "tsx scripts/lock-check.ts",
+    "record-test": "tsx scripts/record-test.ts"
   },
   "dependencies": {
     "@fal-ai/client": "^1.10.1",

@@ -14,6 +14,8 @@ declare const MediaStreamTrackProcessor:
   | (new (init: { track: MediaStreamTrack }) => { readable: ReadableStream<AudioFrame> })
   | undefined;
 
+export type SavedRecording = Extract<LiveEvent, { type: 'saved' }>;
+
 const BLOCK = LIVE_SAMPLE_RATE / 10; // send the mic in 100 ms pieces
 const LEVEL_WINDOW = LIVE_SAMPLE_RATE / 50; // measure mic loudness every 20 ms
 
@@ -43,6 +45,8 @@ export interface LiveHandle {
   sendGame(action: GameAction): void;
   /** Change how easily talking cuts the cohost off (0 hardest, 100 easiest). Takes effect at once. */
   setTalkOverEase(ease: number): void;
+  /** End the session and wait for the engine to write its recording. Resolves to where it went, or null if nothing was saved. */
+  finish(): Promise<SavedRecording | null>;
   /** Change how fast the producer moves the game along (1 slowest, 100 fastest). Takes effect at once. */
   setPace(value: number): void;
   stop(): void;
@@ -64,7 +68,7 @@ export async function startLive(
   personaId: string,
   setup: string,
   deckId: string,
-  settings: { voice: string; pace: number },
+  settings: { voice: string; pace: number; recording: { sessionId: string; startedAtEpochMs: number } | null },
   mic: MediaStream | null,
   onEvent: (event: LiveEvent) => void,
   onClose: () => void,
@@ -76,6 +80,8 @@ export async function startLive(
   const playing = new Set<AudioBufferSourceNode>();
   let nextStart = 0;
   let replyStart: number | null = null; // when the current reply began playing, on the player's clock
+  let currentReply = 0; // the engine's number for the reply now arriving
+  let onSaved: ((saved: SavedRecording | null) => void) | null = null;
   const flushPlayback = () => {
     for (const node of playing) node.stop();
     playing.clear();
@@ -84,7 +90,7 @@ export async function startLive(
   /** Cut the cohost off and tell the engine how much of the reply was actually heard. */
   const interrupt = () => {
     if (playing.size > 0 && replyStart !== null && ws.readyState === WebSocket.OPEN) {
-      const command: LiveCommand = { type: 'interrupted', playedMs: Math.max(0, Math.round((player.currentTime - replyStart) * 1000)) };
+      const command: LiveCommand = { type: 'interrupted', reply: currentReply, playedMs: Math.max(0, Math.round((player.currentTime - replyStart) * 1000)) };
       ws.send(JSON.stringify(command));
     }
     flushPlayback();
@@ -103,7 +109,11 @@ export async function startLive(
     node.buffer = buffer;
     node.connect(player.destination);
     nextStart = Math.max(nextStart, player.currentTime + 0.03);
-    replyStart ??= nextStart;
+    if (replyStart === null) {
+      replyStart = nextStart;
+      // Tell the engine the moment this reply is heard, so a recording can place it exactly.
+      send({ type: 'played', reply: currentReply, atEpochMs: Math.round(Date.now() + (nextStart - player.currentTime + (player.outputLatency || 0)) * 1000) });
+    }
     node.start(nextStart);
     nextStart += buffer.duration;
     playing.add(node);
@@ -128,6 +138,7 @@ export async function startLive(
     flushPlayback();
     void player.close();
     if (ws.readyState <= WebSocket.OPEN) ws.close();
+    onSaved?.(null);
     onClose();
   };
 
@@ -141,11 +152,12 @@ export async function startLive(
       if (!localEars) interrupt();
     } else if (event.type === 'cohost-start') {
       // A reply to something the creator just said replaces whatever was still playing.
-      if (heardCreator) flushPlayback();
+      if (heardCreator) interrupt();
       heardCreator = false;
       muted = false;
       replyStart = null;
-    }
+      currentReply = event.reply;
+    } else if (event.type === 'saved') onSaved?.(event);
     onEvent(event);
   };
   ws.onclose = stop;
@@ -154,6 +166,8 @@ export async function startLive(
     ws.onopen = () => resolve();
     ws.onerror = () => reject(new Error('Could not reach the engine. Is `pnpm dev` running?'));
   });
+
+  if (settings.recording) send({ type: 'recording', ...settings.recording });
 
   const micTrack = mic?.getAudioTracks()[0];
   const micOn = !!micTrack && typeof MediaStreamTrackProcessor !== 'undefined';
@@ -186,6 +200,20 @@ export async function startLive(
     },
     setTalkOverEase(ease) {
       talkOver = talkOverSettings(ease);
+    },
+    finish() {
+      return new Promise<SavedRecording | null>((resolve) => {
+        if (ws.readyState !== WebSocket.OPEN) return resolve(null);
+        onSaved = resolve;
+        // Go quiet at once; the engine hangs up on the voice service and then writes the files.
+        void reader?.cancel().catch(() => undefined);
+        interrupt(); // whatever the cohost was still saying was not heard, so the recording must not keep it
+        send({ type: 'finalize' });
+        setTimeout(() => resolve(null), 60_000);
+      }).finally(() => {
+        onSaved = null;
+        stop();
+      });
     },
     setPace(value) {
       send({ type: 'pace', value });

@@ -126,6 +126,12 @@ input.say { flex: 1; min-width: 180px; background: #0b0d11; color: var(--text); 
 .slider { margin-top: 14px; max-width: 520px; }
 .slider-row { display: flex; align-items: center; gap: 10px; }
 .slider-row input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.recording { position: relative; margin-top: 14px; width: 240px; max-width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: #000; }
+.recording video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+.recording .badge { top: 8px; left: 8px; font-size: 12px; }
+.saved { list-style: none; margin: 0; padding: 0; }
+.saved li { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.saved li span { color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* Game board */
 .board-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
