@@ -1,0 +1,31 @@
+{
+  "name": "@yapped/engine",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "tsx --test test/*.test.ts",
+    "capture-test": "tsx scripts/capture-test.ts",
+    "render-test": "tsx scripts/render-test.ts",
+    "lab-smoke": "tsx scripts/lab-smoke.ts",
+    "realtime-spike": "tsx scripts/realtime-spike.ts",
+    "live-test": "tsx scripts/live-test.ts",
+    "realtime-probe": "tsx scripts/realtime-probe.ts",
+    "game-test": "tsx scripts/game-test.ts",
+    "referee-check": "tsx scripts/referee-check.ts"
+  },
+  "dependencies": {
+    "@fal-ai/client": "^1.10.1",
+    "@yapped/shared": "workspace:*",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3"
+  }
+}

@@ -1,0 +1,6 @@
+packages:
+  - shared
+  - engine
+  - studio
+onlyBuiltDependencies:
+  - esbuild

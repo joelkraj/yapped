@@ -1,0 +1,240 @@
+import type { GameAction, LiveCommand, LiveEvent } from '@yapped/shared';
+import { LIVE_SAMPLE_RATE } from '@yapped/shared';
+
+// Chrome-only API for reading raw frames from a mic track. See capture.ts for why
+// the mic is not pulled through an AudioContext.
+interface AudioFrame {
+  readonly numberOfFrames: number;
+  readonly sampleRate: number;
+  copyTo(dest: Float32Array, options: { planeIndex: number; format: 'f32-planar' }): void;
+  close(): void;
+}
+declare const MediaStreamTrackProcessor:
+  | (new (init: { track: MediaStreamTrack }) => { readable: ReadableStream<AudioFrame> })
+  | undefined;
+
+const BLOCK = LIVE_SAMPLE_RATE / 10; // send the mic in 100 ms pieces
+const LEVEL_WINDOW = LIVE_SAMPLE_RATE / 50; // measure mic loudness every 20 ms
+
+/** Where the talk-over slider starts: 0 is hardest to cut the cohost off, 100 is easiest. */
+export const DEFAULT_TALK_OVER_EASE = 88;
+
+/**
+ * Turn the slider into the two things that decide a cut-off: how loud the
+ * mic must be to count as speech, and for how long. At 0 it takes about
+ * 0.6 s of clearly raised voice; at 100, 40 ms of almost any sound.
+ */
+function talkOverSettings(ease: number) {
+  const t = Math.max(0, Math.min(100, ease)) / 100;
+  return {
+    /** Mic loudness (0 to 1) below this never counts as the creator speaking. */
+    minLevel: 0.05 - t * 0.042,
+    /** How many loud 20 ms windows in a row count as talking over the cohost. */
+    windows: Math.round(30 - t * 28),
+  };
+}
+
+export interface LiveHandle {
+  /** False when the mic could not be opened; typed lines still work. */
+  micOn: boolean;
+  sendText(text: string): void;
+  /** Make a game move by hand. */
+  sendGame(action: GameAction): void;
+  /** Change how easily talking cuts the cohost off (0 hardest, 100 easiest). Takes effect at once. */
+  setTalkOverEase(ease: number): void;
+  /** Change how fast the producer moves the game along (1 slowest, 100 fastest). Takes effect at once. */
+  setPace(value: number): void;
+  stop(): void;
+}
+
+/**
+ * Open a live conversation with the cohost. Mic audio goes up as 16-bit PCM,
+ * cohost speech comes back the same way and is played as it arrives.
+ *
+ * Talking over the cohost cuts it off. The voice service sends a whole reply
+ * within a second or so and we queue it for playback, so the cut has to
+ * happen here: the mic level is watched locally and playback is dropped
+ * once the creator has spoken loudly enough for long enough. How loud and
+ * how long is the creator's own setting (the talk-over slider). The
+ * service's "creator started talking" signal arrived up to a second late in
+ * testing, so it only cuts playback when there is no mic to watch.
+ */
+export async function startLive(
+  personaId: string,
+  setup: string,
+  deckId: string,
+  settings: { voice: string; pace: number },
+  mic: MediaStream | null,
+  onEvent: (event: LiveEvent) => void,
+  onClose: () => void,
+): Promise<LiveHandle> {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${scheme}://${location.host}/ws/live?${new URLSearchParams({ persona: personaId, setup, deck: deckId, voice: settings.voice, pace: String(settings.pace) })}`);
+  ws.binaryType = 'arraybuffer';
+
+  const player = new AudioContext({ sampleRate: LIVE_SAMPLE_RATE });
+  const playing = new Set<AudioBufferSourceNode>();
+  let nextStart = 0;
+  let replyStart: number | null = null; // when the current reply began playing, on the player's clock
+  const flushPlayback = () => {
+    for (const node of playing) node.stop();
+    playing.clear();
+    nextStart = 0;
+  };
+  /** Cut the cohost off and tell the engine how much of the reply was actually heard. */
+  const interrupt = () => {
+    if (playing.size > 0 && replyStart !== null && ws.readyState === WebSocket.OPEN) {
+      const command: LiveCommand = { type: 'interrupted', playedMs: Math.max(0, Math.round((player.currentTime - replyStart) * 1000)) };
+      ws.send(JSON.stringify(command));
+    }
+    flushPlayback();
+    muted = true;
+  };
+  // After an interruption, whatever is left of the old reply is thrown away
+  // until the engine says a new reply has started.
+  let muted = false;
+  const play = (data: ArrayBuffer) => {
+    const pcm = new Int16Array(data, 0, data.byteLength >> 1);
+    if (pcm.length === 0 || muted) return;
+    const buffer = player.createBuffer(1, pcm.length, LIVE_SAMPLE_RATE);
+    const out = buffer.getChannelData(0);
+    for (let i = 0; i < pcm.length; i++) out[i] = pcm[i]! / 32768;
+    const node = player.createBufferSource();
+    node.buffer = buffer;
+    node.connect(player.destination);
+    nextStart = Math.max(nextStart, player.currentTime + 0.03);
+    replyStart ??= nextStart;
+    node.start(nextStart);
+    nextStart += buffer.duration;
+    playing.add(node);
+    node.onended = () => playing.delete(node);
+  };
+
+  const send = (command: LiveCommand) => {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(command));
+  };
+
+  let talkOver = talkOverSettings(DEFAULT_TALK_OVER_EASE);
+  let localEars = false; // the mic is being watched here for talk-over
+  let heardCreator = false; // the voice service heard the creator since the cohost last started
+
+  let stopped = false;
+  let reader: ReadableStreamDefaultReader<AudioFrame> | null = null;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    void reader?.cancel().catch(() => undefined);
+    mic?.getTracks().forEach((t) => t.stop());
+    flushPlayback();
+    void player.close();
+    if (ws.readyState <= WebSocket.OPEN) ws.close();
+    onClose();
+  };
+
+  ws.onmessage = (msg) => {
+    if (typeof msg.data !== 'string') return play(msg.data as ArrayBuffer);
+    const event = JSON.parse(msg.data) as LiveEvent;
+    if (event.type === 'you-start') {
+      // With a mic, the slider decides what cuts the cohost off, so the voice
+      // service's own (later, fixed) signal only marks that a reply is coming.
+      heardCreator = true;
+      if (!localEars) interrupt();
+    } else if (event.type === 'cohost-start') {
+      // A reply to something the creator just said replaces whatever was still playing.
+      if (heardCreator) flushPlayback();
+      heardCreator = false;
+      muted = false;
+      replyStart = null;
+    }
+    onEvent(event);
+  };
+  ws.onclose = stop;
+
+  await new Promise<void>((resolve, reject) => {
+    ws.onopen = () => resolve();
+    ws.onerror = () => reject(new Error('Could not reach the engine. Is `pnpm dev` running?'));
+  });
+
+  const micTrack = mic?.getAudioTracks()[0];
+  const micOn = !!micTrack && typeof MediaStreamTrackProcessor !== 'undefined';
+  if (micOn) {
+    localEars = true;
+    reader = new MediaStreamTrackProcessor!({ track: micTrack }).readable.getReader();
+    // The quiet-room level is tracked so a noisy mic does not count as speech.
+    let quietLevel = 0.005;
+    let loudWindows = 0;
+    const onLevel = (level: number) => {
+      if (level < Math.max(talkOver.minLevel, quietLevel * 4)) {
+        quietLevel = quietLevel * 0.95 + level * 0.05;
+        loudWindows = 0;
+        return;
+      }
+      loudWindows += 1;
+      if (loudWindows >= talkOver.windows && playing.size > 0) {
+        interrupt();
+        onEvent({ type: 'you-start' });
+      }
+    };
+    void pumpMic(reader, ws, onLevel).catch(() => undefined);
+  }
+
+  return {
+    micOn,
+    sendText(text) {
+      interrupt();
+      send({ type: 'text', text });
+    },
+    setTalkOverEase(ease) {
+      talkOver = talkOverSettings(ease);
+    },
+    setPace(value) {
+      send({ type: 'pace', value });
+    },
+    sendGame(action) {
+      send({ type: 'game', action });
+    },
+    stop,
+  };
+}
+
+/**
+ * Read mic frames, convert to mono 16-bit at LIVE_SAMPLE_RATE, and send in
+ * 100 ms blocks. Reports the loudness of every 20 ms as it goes.
+ */
+async function pumpMic(reader: ReadableStreamDefaultReader<AudioFrame>, ws: WebSocket, onLevel: (level: number) => void): Promise<void> {
+  const block = new Int16Array(BLOCK);
+  let filled = 0;
+  let energy = 0;
+  let measured = 0;
+  let scratch = new Float32Array(0);
+  let position = 0; // where the next output sample falls, in input samples, relative to this frame
+  let previous = 0; // last input sample of the frame before, for interpolating across the join
+  for (;;) {
+    const { value: frame, done } = await reader.read();
+    if (done || !frame) return;
+    const count = frame.numberOfFrames;
+    if (scratch.length < count) scratch = new Float32Array(count);
+    frame.copyTo(scratch, { planeIndex: 0, format: 'f32-planar' });
+    const step = frame.sampleRate / LIVE_SAMPLE_RATE;
+    frame.close();
+    while (position < count) {
+      const index = Math.floor(position);
+      const before = index === 0 ? previous : scratch[index - 1]!;
+      const sample = before + (scratch[index]! - before) * (position - index);
+      block[filled++] = Math.max(-32768, Math.min(32767, Math.round(sample * 32767)));
+      energy += sample * sample;
+      if (++measured === LEVEL_WINDOW) {
+        onLevel(Math.sqrt(energy / LEVEL_WINDOW));
+        energy = 0;
+        measured = 0;
+      }
+      if (filled === BLOCK) {
+        if (ws.readyState === WebSocket.OPEN) ws.send(block.slice());
+        filled = 0;
+      }
+      position += step;
+    }
+    position -= count;
+    previous = scratch[count - 1]!;
+  }
+}

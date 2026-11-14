@@ -1,0 +1,141 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { WebSocketServer, type RawData } from 'ws';
+import type { CaptureReport, FinishRequest } from '@yapped/shared';
+import './env.js';
+import { studioDist } from './config.js';
+import { readJson, sendJson, UserError } from './http-util.js';
+import { handleLab } from './lab/routes.js';
+import { listDecks } from './game/decks.js';
+import { createSession, finishSession, getSession, openTrack } from './project.js';
+import { handleLiveSocket } from './live/socket.js';
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+/** Serve the built studio, so one localhost address is enough outside dev. */
+function serveStatic(urlPath: string, res: http.ServerResponse) {
+  const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+  const file = path.resolve(studioDist, rel);
+  if (!file.startsWith(studioDist + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+    res.writeHead(404, { 'content-type': 'text/plain' });
+    res.end('Not found');
+    return;
+  }
+  res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream' });
+  fs.createReadStream(file).pipe(res);
+}
+
+export interface Engine {
+  port: number;
+  /** Emits 'finished' with a CaptureReport when a capture session completes. */
+  events: EventEmitter;
+  close(): Promise<void>;
+}
+
+export function startEngine(port: number): Promise<Engine> {
+  const events = new EventEmitter();
+  const wss = new WebSocketServer({ noServer: true });
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    try {
+      if (url.pathname === '/api/health') return sendJson(res, 200, { ok: true });
+      if (req.method === 'GET' && url.pathname === '/api/games/decks') return sendJson(res, 200, await listDecks());
+
+      if (req.method === 'POST' && url.pathname === '/api/sessions') {
+        const session = await createSession();
+        return sendJson(res, 200, { sessionId: session.id });
+      }
+
+      const finish = url.pathname.match(/^\/api\/sessions\/([^/]+)\/finish$/);
+      if (req.method === 'POST' && finish) {
+        const session = getSession(finish[1]!);
+        if (!session) return sendJson(res, 404, { error: 'unknown session' });
+        const body = await readJson<FinishRequest>(req);
+        const report: CaptureReport = await finishSession(session, body);
+        events.emit('finished', report);
+        return sendJson(res, 200, report);
+      }
+
+      if (await handleLab(req, res, url)) return;
+
+      if (url.pathname.startsWith('/api/')) return sendJson(res, 404, { error: 'not found' });
+      if (req.method === 'GET') return serveStatic(url.pathname, res);
+      res.writeHead(405).end();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error('[engine] request failed:', message);
+      if (!res.headersSent) sendJson(res, err instanceof UserError ? err.status : 500, { error: message });
+      else res.end();
+    }
+  });
+
+  // /ws/live is a live conversation with the cohost. /ws/track is one socket per
+  // recorded track: every binary message is appended to that track's file.
+  server.on('upgrade', (req, socket, head) => {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    if (url.pathname === '/ws/live') {
+      wss.handleUpgrade(req, socket, head, (ws) => void handleLiveSocket(ws, url));
+      return;
+    }
+    if (url.pathname !== '/ws/track') {
+      socket.destroy();
+      return;
+    }
+    const session = getSession(url.searchParams.get('session') ?? '');
+    if (!session) {
+      socket.destroy();
+      return;
+    }
+    let track: ReturnType<typeof openTrack>;
+    try {
+      const format = url.searchParams.get('format') === 'pcm' ? 'pcm' : 'media';
+      track = openTrack(session, {
+        trackId: url.searchParams.get('track') ?? '',
+        format,
+        ext: url.searchParams.get('ext') ?? undefined,
+        sampleRate: Number(url.searchParams.get('rate')) || undefined,
+      });
+    } catch (err) {
+      console.error('[engine] track rejected:', err instanceof Error ? err.message : err);
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      ws.on('message', (data: RawData, isBinary: boolean) => {
+        if (!isBinary) return;
+        const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as ArrayBuffer);
+        track.append(buf);
+      });
+      ws.on('close', () => track.close());
+      ws.on('error', () => track.close());
+    });
+  });
+
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    // Local only: the engine holds keys and writes files, so it never listens on the network.
+    server.listen(port, '127.0.0.1', () => {
+      resolve({
+        port,
+        events,
+        close: () =>
+          new Promise<void>((done) => {
+            wss.close();
+            server.closeAllConnections();
+            server.close(() => done());
+          }),
+      });
+    });
+  });
+}

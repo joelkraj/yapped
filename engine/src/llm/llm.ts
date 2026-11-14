@@ -1,0 +1,146 @@
+import { env } from '../env.js';
+import { UserError } from '../http-util.js';
+
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+export interface LlmResult {
+  text: string;
+  /** Milliseconds until the first piece of the reply arrived. */
+  firstTokenMs: number;
+  totalMs: number;
+  costUsd: number | null;
+}
+
+export interface LlmProvider {
+  /** Shown in the studio so it is clear which service is being billed. */
+  name: string;
+  complete(model: string, messages: ChatMessage[], onDelta?: (text: string) => void): Promise<LlmResult>;
+}
+
+interface StreamChunk {
+  choices?: { delta?: { content?: string | null } }[];
+  usage?: { cost?: number } | null;
+  error?: { message?: string };
+}
+
+/**
+ * One adapter for every service that speaks the OpenAI chat-completions
+ * format. OpenRouter and fal's model router both do, so swapping between
+ * them (or adding another) is a base URL and a header.
+ */
+function openAiCompatible(name: string, baseUrl: string, headers: Record<string, string>): LlmProvider {
+  return {
+    name,
+    async complete(model, messages, onDelta) {
+      const began = performance.now();
+      const res = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify({
+          model,
+          messages,
+          stream: true,
+          // Room for models that think before answering; reply length is set by the prompt.
+          max_tokens: 2000,
+          reasoning: { effort: 'low' },
+          usage: { include: true },
+        }),
+        signal: AbortSignal.timeout(90_000),
+      });
+      if (!res.ok || !res.body) {
+        const detail = (await res.text().catch(() => '')).slice(0, 300);
+        throw new UserError(`${name} rejected the request for ${model} (${res.status}). ${detail}`, 502);
+      }
+
+      let text = '';
+      let firstTokenMs = 0;
+      let costUsd: number | null = null;
+      let buffer = '';
+      const decoder = new TextDecoder();
+      for await (const bytes of res.body) {
+        buffer += decoder.decode(bytes as Uint8Array, { stream: true });
+        let newline: number;
+        while ((newline = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, newline).trim();
+          buffer = buffer.slice(newline + 1);
+          if (!line.startsWith('data:')) continue;
+          const data = line.slice(5).trim();
+          if (!data || data === '[DONE]') continue;
+          let chunk: StreamChunk;
+          try {
+            chunk = JSON.parse(data) as StreamChunk;
+          } catch {
+            continue;
+          }
+          if (chunk.error?.message) throw new UserError(`${name}: ${chunk.error.message}`, 502);
+          const delta = chunk.choices?.[0]?.delta?.content;
+          if (delta) {
+            if (!firstTokenMs) firstTokenMs = performance.now() - began;
+            text += delta;
+            onDelta?.(delta);
+          }
+          if (typeof chunk.usage?.cost === 'number') costUsd = chunk.usage.cost;
+        }
+      }
+      const totalMs = performance.now() - began;
+      if (!text.trim()) throw new UserError(`${name} returned an empty reply from ${model}.`, 502);
+      return { text, firstTokenMs: firstTokenMs || totalMs, totalMs, costUsd };
+    },
+  };
+}
+
+const MOCK_LINES = [
+  '[outraged] Number three? For a man whose power is owning a bow?',
+  '[smug] Never missing is a skill. So is parallel parking. Neither one stops a planet from exploding.',
+  '[betrayed] Mid? She rewrote reality before breakfast. I am writing this down and I am bringing it up later.',
+  '[deadpan] Bold. Wrong, but bold.',
+];
+
+/** Canned replies with a fake delay, for checking the studio without spending money. */
+function mockProvider(): LlmProvider {
+  let next = 0;
+  return {
+    name: 'Mock (canned lines, no real model)',
+    async complete(_model, _messages, onDelta) {
+      const text = MOCK_LINES[next++ % MOCK_LINES.length]!;
+      const firstTokenMs = 300 + Math.random() * 400;
+      await new Promise((r) => setTimeout(r, firstTokenMs));
+      onDelta?.(text);
+      return { text, firstTokenMs, totalMs: firstTokenMs + 200, costUsd: 0 };
+    },
+  };
+}
+
+/** The configured language-model service, or null if no key is set. */
+export function getLlm(): LlmProvider | null {
+  if (env('YAPPED_MOCK_LLM') === '1') return mockProvider();
+  const openRouter = env('OPENROUTER_API_KEY');
+  if (openRouter) {
+    return openAiCompatible('OpenRouter', 'https://openrouter.ai/api/v1', {
+      authorization: `Bearer ${openRouter}`,
+      'x-title': 'Yapped',
+    });
+  }
+  const fal = env('FAL_KEY');
+  if (fal) {
+    return openAiCompatible('fal', 'https://fal.run/openrouter/router/openai/v1', {
+      authorization: `Key ${fal}`,
+    });
+  }
+  return null;
+}
+
+/** Models offered in the lab by default. Any provider/model id can be typed in as well. */
+export const LAB_MODELS = [
+  'anthropic/claude-sonnet-5.5',
+  'anthropic/claude-opus-5.5',
+  'anthropic/claude-haiku-5.5',
+  'openai/gpt-6.1-sol',
+  'openai/gpt-6.1-terra',
+  'google/gemini-4-carbon',
+  'google/gemini-3.8-flash',
+  'x-ai/grok-4.7',
+];

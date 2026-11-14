@@ -1,0 +1,390 @@
+import { useEffect, useRef, useState } from 'react';
+import type { AuctionState, DeckSummary, GameAction, GameState, LabConfig, LiveEvent, Persona, Player } from '@yapped/shared';
+import { LIVE_VOICES } from '@yapped/shared';
+import { DEFAULT_TALK_OVER_EASE, startLive, type LiveHandle } from './live-session';
+
+type Line = { who: 'you' | 'cohost' | 'producer'; text: string; open: boolean; latencyMs?: number | null };
+type Status = 'idle' | 'connecting' | 'live';
+
+const DEFAULT_SETUP =
+  'A Marvel blind ranking. Slots 1 to 8, where 1 is the most powerful. The creator reveals one character at a time and places it; you react and argue. Nothing is placed yet.';
+
+/** Replace the most recent open line from this speaker, or add one. */
+function upsert(lines: Line[], who: 'you' | 'cohost', change: (line: Line | null) => Line): Line[] {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (line.who === who && line.open) return [...lines.slice(0, i), change(line), ...lines.slice(i + 1)];
+  }
+  return [...lines, change(null)];
+}
+const closeAll = (lines: Line[], who: 'you' | 'cohost') => lines.map((line) => (line.who === who && line.open ? { ...line, open: false } : line));
+
+/** A setting kept in this browser between visits. */
+function useSaved(key: string, fallback: string): [string, (value: string) => void] {
+  const [value, setValue] = useState(() => {
+    try {
+      return localStorage.getItem(key) || fallback;
+    } catch {
+      return fallback;
+    }
+  });
+  return [
+    value,
+    (next) => {
+      setValue(next);
+      try {
+        localStorage.setItem(key, next);
+      } catch {
+        // The setting just won't be remembered.
+      }
+    },
+  ];
+}
+
+export function Live() {
+  const [personas, setPersonas] = useState<Persona[]>([]);
+  const [decks, setDecks] = useState<DeckSummary[]>([]);
+  const [personaId, setPersonaId] = useState('');
+  const [deckId, setDeckId] = useState('');
+  const [setup, setSetup] = useState(DEFAULT_SETUP);
+  const [status, setStatus] = useState<Status>('idle');
+  const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+  const [lines, setLines] = useState<Line[]>([]);
+  const [game, setGame] = useState<GameState | null>(null);
+  const [typed, setTyped] = useState('');
+  const [savedEase, saveEase] = useSaved('talkOverEase', String(DEFAULT_TALK_OVER_EASE));
+  const [savedPace, savePace] = useSaved('producerPace', '50');
+  const [voice, setVoice] = useSaved('liveVoice', '');
+  const ease = Number(savedEase) || DEFAULT_TALK_OVER_EASE;
+  const pace = Number(savedPace) || 50;
+  const changeEase = (value: number) => {
+    saveEase(String(value));
+    handle.current?.setTalkOverEase(value);
+  };
+  const changePace = (value: number) => {
+    savePace(String(value));
+    handle.current?.setPace(value);
+  };
+  const handle = useRef<LiveHandle | null>(null);
+  const bottom = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    Promise.all([fetch('/api/lab/config').then((r) => r.json()), fetch('/api/games/decks').then((r) => r.json())])
+      .then(([config, deckList]: [LabConfig, DeckSummary[]]) => {
+        setPersonas(config.personas);
+        setPersonaId((id) => id || config.personas[0]?.id || '');
+        setDecks(deckList);
+      })
+      .catch(() => setError('Could not reach the engine. Is `pnpm dev` running?'));
+    return () => handle.current?.stop();
+  }, []);
+
+  useEffect(() => {
+    // Braces matter: newer Chrome returns a promise from scrollIntoView, and an effect must not return one.
+    void bottom.current?.scrollIntoView({ block: 'nearest' });
+  }, [lines]);
+
+  const onEvent = (event: LiveEvent) => {
+    switch (event.type) {
+      case 'error':
+        return setError(event.message);
+      case 'ready':
+        return setStatus('live');
+      case 'game':
+        return setGame(event.state);
+      case 'you-stop':
+        return;
+    }
+    setLines((prev): Line[] => {
+      switch (event.type) {
+        case 'producer':
+          return [...prev, { who: 'producer', text: event.text, open: false }];
+        case 'you-start':
+          // The studio and the voice service can both report the same start; keep one line.
+          // Talking over the cohost closes its line where it stood.
+          return prev.some((l) => l.who === 'you' && l.open) ? prev : [...closeAll(prev, 'cohost'), { who: 'you', text: '', open: true }];
+        case 'you-text':
+          // What the cohost heard arrives as growing versions of the same sentence.
+          return upsert(prev, 'you', (line) => ({ ...(line ?? { who: 'you', open: true }), text: event.text }));
+        case 'cohost-start':
+          return [...closeAll(closeAll(prev, 'you'), 'cohost'), { who: 'cohost', text: '', open: true, latencyMs: event.latencyMs }];
+        case 'cohost-text':
+          return upsert(prev, 'cohost', (line) => ({ ...(line ?? { who: 'cohost', open: true }), text: (line?.text ?? '') + event.delta }));
+        case 'cohost-done':
+          return closeAll(prev, 'cohost');
+      }
+    });
+  };
+
+  const start = async () => {
+    setError('');
+    setNote('');
+    setLines([]);
+    setGame(null);
+    setStatus('connecting');
+    let mic: MediaStream | null = null;
+    try {
+      // Echo cancellation is on here so the cohost does not hear itself through speakers.
+      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    } catch {
+      setNote('No microphone available here, so this session is typed only. Open the page in Chrome and allow the mic to talk.');
+    }
+    try {
+      handle.current = await startLive(personaId, setup, deckId, { voice, pace }, mic, onEvent, () => {
+        handle.current = null;
+        setStatus('idle');
+      });
+      handle.current.setTalkOverEase(ease);
+      if (mic && !handle.current.micOn) setNote('This browser cannot read raw microphone audio, so this session is typed only. Use Chrome on desktop.');
+    } catch (err) {
+      mic?.getTracks().forEach((t) => t.stop());
+      setError(err instanceof Error ? err.message : 'Could not start the session.');
+      setStatus('idle');
+    }
+  };
+
+  const sendTyped = () => {
+    const text = typed.trim();
+    if (!text || !handle.current) return;
+    handle.current.sendText(text);
+    setLines((prev) => [...prev.map((l) => ({ ...l, open: false })), { who: 'you', text, open: false }]);
+    setTyped('');
+  };
+
+  const replies = lines.filter((l) => l.who === 'cohost' && typeof l.latencyMs === 'number');
+  const average = replies.length ? Math.round(replies.reduce((sum, l) => sum + (l.latencyMs ?? 0), 0) / replies.length) : null;
+  const persona = personas.find((p) => p.id === personaId);
+  const cohostName = persona?.name ?? 'Cohost';
+  const speaker = { you: 'You', cohost: cohostName, producer: 'Producer' };
+
+  return (
+    <div className="lab">
+      {error && <p className="notice">{error}</p>}
+      <section className="panel">
+        <h2>Setup</h2>
+        <div className="setup-grid">
+          <label className="field">
+            <span>Cohost</span>
+            <select value={personaId} onChange={(e) => setPersonaId(e.target.value)} disabled={status !== 'idle'}>
+              {personas.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} — {p.tagline}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Game (run by the producer)</span>
+            <select value={deckId} onChange={(e) => setDeckId(e.target.value)} disabled={status !== 'idle'}>
+              <option value="">No game, just talk</option>
+              {decks.map((d) => (
+                <option key={d.id} value={d.id}>
+                  Blind auction: {d.title} (${d.budget} each, {d.slots} slots, {d.itemCount} items)
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Voice</span>
+            <select value={voice} onChange={(e) => setVoice(e.target.value)} disabled={status !== 'idle'}>
+              <option value="">The cohost's own ({persona?.liveVoice ?? 'rex'})</option>
+              {LIVE_VOICES.map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {!deckId && (
+          <label className="field" style={{ marginTop: 12 }}>
+            <span>What the show is right now (the cohost is told this)</span>
+            <textarea rows={3} value={setup} onChange={(e) => setSetup(e.target.value)} disabled={status !== 'idle'} style={{ marginTop: 0 }} />
+          </label>
+        )}
+        <div className="row">
+          {status === 'idle' ? (
+            <button onClick={start} disabled={!personaId}>
+              {deckId ? 'Start the game' : 'Start talking'}
+            </button>
+          ) : (
+            <button className="stop" onClick={() => handle.current?.stop()}>
+              End session
+            </button>
+          )}
+          <span className="muted">
+            {status === 'connecting' && 'Connecting…'}
+            {status === 'live' && `Live with ${cohostName}. Just talk; talk over it to cut it off.`}
+            {status === 'idle' && 'Headphones are best. Each minute of session is billed by the voice service.'}
+          </span>
+        </div>
+        <label className="field slider">
+          <span>
+            How easily you can talk over the cohost: <strong>{ease}</strong>
+          </span>
+          <div className="slider-row">
+            <span className="muted">Hard</span>
+            <input type="range" min={1} max={100} value={ease} onChange={(e) => changeEase(Number(e.target.value))} />
+            <span className="muted">Easy</span>
+          </div>
+          <span className="muted">
+            Lower if coughs or keyboard noise cut it off; raise if you have to shout. You can move it while you talk.
+          </span>
+        </label>
+        <label className="field slider">
+          <span>
+            Producer pace: <strong>{pace}</strong>
+          </span>
+          <div className="slider-row">
+            <span className="muted">Slow</span>
+            <input type="range" min={1} max={100} value={pace} onChange={(e) => changePace(Number(e.target.value))} />
+            <span className="muted">Fast</span>
+          </div>
+          <span className="muted">How long the producer waits before the next item, an opening bid, or "Going once". You can move it mid-game.</span>
+        </label>
+        {note && <p className="muted">{note}</p>}
+      </section>
+
+      {game && <AuctionBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
+
+      {(status !== 'idle' || lines.length > 0) && (
+        <section className="panel">
+          <h2>Conversation</h2>
+          <div className="talk">
+            {lines.map((line, i) => (
+              <p key={i} className={line.who}>
+                <strong>{speaker[line.who]}:</strong> {line.text || '…'}
+                {typeof line.latencyMs === 'number' && <span className="stats"> ({line.latencyMs} ms)</span>}
+              </p>
+            ))}
+            <div ref={bottom} />
+          </div>
+          {average !== null && (
+            <p className="stats">
+              Average gap before the cohost answers: {average} ms over {replies.length} {replies.length === 1 ? 'reply' : 'replies'}
+            </p>
+          )}
+          {status === 'live' && (
+            <form
+              className="row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendTyped();
+              }}
+            >
+              <input className="say" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Or type a line instead of saying it" />
+              <button className="ghost" type="submit" disabled={!typed.trim()}>
+                Send
+              </button>
+            </form>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
+/** The auction as the producer shows it: the item on the block, the bidding, both lineups, and the creator's hand controls. */
+function AuctionBoard({ game, cohostName, live, act }: { game: AuctionState; cohostName: string; live: boolean; act: (action: GameAction) => void }) {
+  const [amount, setAmount] = useState('');
+  const names: Record<Player, string> = { creator: 'You', cohost: cohostName };
+  const { current, highBid, phase, lastResult } = game;
+  const minimum = (highBid?.amount ?? 0) + 1;
+  const bidding = live && phase === 'bidding';
+  const bid = Number(amount) || minimum;
+
+  const headline =
+    phase === 'intro'
+      ? 'First item coming up…'
+      : phase === 'finished'
+        ? 'Auction over. Whose lineup wins?'
+        : phase === 'sold' && lastResult
+          ? `Sold to ${lastResult.winner === 'creator' ? 'you' : cohostName} for $${lastResult.price}`
+          : highBid
+            ? `${highBid.forced ? 'Opening bid' : 'High bid'}: $${highBid.amount} (${highBid.by === 'creator' ? 'you' : cohostName})`
+            : 'No bids yet';
+
+  return (
+    <section className="panel board">
+      <header className="board-top">
+        <h2>{game.title}</h2>
+        <span className="muted">{game.itemNumber > 0 ? `Item ${game.itemNumber} of ${game.itemCount}` : `${game.itemCount} items, sealed`}</span>
+      </header>
+
+      <div className={`block ${phase}`}>
+        <div className="item-name">{current?.name ?? (phase === 'finished' ? 'Final lineups' : '?')}</div>
+        {current?.blurb && <div className="muted">{current.blurb}</div>}
+        <div className="headline">{headline}</div>
+      </div>
+
+      <form
+        className="row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          act({ kind: 'bid', amount: bid });
+          setAmount('');
+        }}
+      >
+        <input
+          className="say bid"
+          type="number"
+          min={minimum}
+          max={game.players.creator.budget}
+          value={amount}
+          placeholder={`$${minimum}`}
+          onChange={(e) => setAmount(e.target.value)}
+          disabled={!bidding}
+          aria-label="Your bid in dollars"
+        />
+        <button type="submit" disabled={!bidding}>
+          Bid ${bid}
+        </button>
+        <button type="button" className="ghost" disabled={!bidding || highBid?.by !== 'cohost'} onClick={() => act({ kind: 'let-go' })}>
+          Let it go
+        </button>
+        <span className="muted">Producer controls:</span>
+        <button type="button" className="ghost" disabled={!bidding || !highBid} onClick={() => act({ kind: 'undo' })}>
+          Undo last bid
+        </button>
+        <button type="button" className="ghost" disabled={!bidding} onClick={() => act({ kind: 'sold' })}>
+          Close bidding
+        </button>
+        <button type="button" className="ghost" disabled={!live || phase === 'finished'} onClick={() => act({ kind: 'next' })}>
+          Next item
+        </button>
+      </form>
+
+      <div className="lineups">
+        {(['creator', 'cohost'] as const).map((p) => {
+          const player = game.players[p];
+          return (
+            <div key={p} className="lineup">
+              <div className="lineup-top">
+                <strong>{names[p]}</strong>
+                <span className="money">${player.budget}</span>
+              </div>
+              <ol>
+                {Array.from({ length: game.slots }, (_, i) => {
+                  const slot = player.lineup[i];
+                  return (
+                    <li key={i} className={slot ? '' : 'empty'}>
+                      {slot ? (
+                        <>
+                          <span>{slot.item.name}</span>
+                          <span className="muted">${slot.price}</span>
+                        </>
+                      ) : (
+                        <span>Empty slot</span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

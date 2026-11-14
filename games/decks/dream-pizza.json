@@ -1,0 +1,20 @@
+{
+  "id": "dream-pizza",
+  "title": "Build your pizza",
+  "format": "blind-auction",
+  "goal": "the pizza people would actually want to eat",
+  "budget": 20,
+  "slots": 4,
+  "items": [
+    { "id": "pepperoni", "name": "Pepperoni" },
+    { "id": "pineapple", "name": "Pineapple" },
+    { "id": "mushrooms", "name": "Mushrooms" },
+    { "id": "extra-cheese", "name": "Extra cheese" },
+    { "id": "anchovies", "name": "Anchovies" },
+    { "id": "sausage", "name": "Italian sausage" },
+    { "id": "jalapenos", "name": "Jalapeños" },
+    { "id": "olives", "name": "Black olives" },
+    { "id": "bacon", "name": "Bacon" },
+    { "id": "hot-honey", "name": "Hot honey" }
+  ]
+}

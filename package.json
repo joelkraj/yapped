@@ -1,0 +1,13 @@
+{
+  "name": "yapped",
+  "private": true,
+  "version": "0.0.0",
+  "packageManager": "pnpm@10.14.0",
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "build": "pnpm --filter @yapped/studio build",
+    "typecheck": "pnpm -r typecheck",
+    "test:capture": "pnpm --filter @yapped/studio build && pnpm --filter @yapped/engine capture-test",
+    "test:render": "pnpm --filter @yapped/engine render-test"
+  }
+}

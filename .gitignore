@@ -1,0 +1,8 @@
+node_modules/
+dist/
+projects/
+.env
+.env.*
+*.log
+lab/runs/
+!.env.example
