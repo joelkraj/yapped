@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AuctionState, DeckSummary, GameAction, GameState, LabConfig, LiveEvent, Persona, Player } from '@yapped/shared';
 import { LIVE_VOICES } from '@yapped/shared';
+import { engineFetch } from './engine';
 import { DEFAULT_TALK_OVER_EASE, startLive, type LiveHandle } from './live-session';
 
 type Line = { who: 'you' | 'cohost' | 'producer'; text: string; open: boolean; latencyMs?: number | null };
@@ -70,7 +71,7 @@ export function Live() {
   const bottom = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    Promise.all([fetch('/api/lab/config').then((r) => r.json()), fetch('/api/games/decks').then((r) => r.json())])
+    Promise.all([engineFetch('/api/lab/config').then((r) => r.json()), engineFetch('/api/games/decks').then((r) => r.json())])
       .then(([config, deckList]: [LabConfig, DeckSummary[]]) => {
         setPersonas(config.personas);
         setPersonaId((id) => id || config.personas[0]?.id || '');

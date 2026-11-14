@@ -9,6 +9,7 @@ import type { LiveEvent } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { getPersona } from '../src/cohost/persona.js';
 import { defaultPort } from '../src/config.js';
+import { engineToken } from './engine-token.js';
 import { speak } from '../src/voice/fal-tts.js';
 
 const CHUNK = (LIVE_SAMPLE_RATE / 10) * 2; // 100 ms of 16-bit mono
@@ -29,7 +30,7 @@ const [first, second] = await Promise.all([
 ]);
 
 const setup = 'A Marvel blind ranking. Slots 1 to 8, 1 is most powerful. Nothing is placed yet.';
-const ws = new WebSocket(`ws://127.0.0.1:${defaultPort}/ws/live?${new URLSearchParams({ persona: 'gremlin', setup })}`);
+const ws = new WebSocket(`ws://127.0.0.1:${defaultPort}/ws/live?${new URLSearchParams({ persona: 'gremlin', setup, token: await engineToken(defaultPort) })}`);
 const t0 = Date.now();
 const log = (s: string) => console.log(`${String(Date.now() - t0).padStart(6)} ms  ${s}`);
 

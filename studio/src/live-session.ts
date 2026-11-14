@@ -1,5 +1,6 @@
 import type { GameAction, LiveCommand, LiveEvent } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
+import { engineSocketUrl } from './engine';
 
 // Chrome-only API for reading raw frames from a mic track. See capture.ts for why
 // the mic is not pulled through an AudioContext.
@@ -68,8 +69,7 @@ export async function startLive(
   onEvent: (event: LiveEvent) => void,
   onClose: () => void,
 ): Promise<LiveHandle> {
-  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = new WebSocket(`${scheme}://${location.host}/ws/live?${new URLSearchParams({ persona: personaId, setup, deck: deckId, voice: settings.voice, pace: String(settings.pace) })}`);
+  const ws = new WebSocket(await engineSocketUrl('/ws/live', { persona: personaId, setup, deck: deckId, voice: settings.voice, pace: String(settings.pace) }));
   ws.binaryType = 'arraybuffer';
 
   const player = new AudioContext({ sampleRate: LIVE_SAMPLE_RATE });

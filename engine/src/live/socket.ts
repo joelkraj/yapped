@@ -1,6 +1,9 @@
 import type { RawData, WebSocket } from 'ws';
 import type { LiveCommand, LiveEvent } from '@yapped/shared';
+import { LIVE_SAMPLE_RATE } from '@yapped/shared';
+import { env } from '../env.js';
 import { getPersona } from '../cohost/persona.js';
+import { UserError } from '../http-util.js';
 import { getDeck } from '../game/decks.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,6 +14,14 @@ import { openLiveCohost, type LiveCohost } from './grok-voice.js';
 
 const DEFAULT_SETUP = 'No game is running. This is open conversation: react to whatever the creator brings up.';
 const TICK_MS = 250;
+
+// Ceilings on a live session. The voice service bills by the minute, so a session
+// that is forgotten, or opened by something that should not have, cannot run on.
+const MAX_SESSION_MINUTES = Math.max(1, Number(env('YAPPED_MAX_SESSION_MINUTES')) || 30);
+const MAX_SESSIONS_AT_ONCE = 2;
+/** Mic audio is 48,000 bytes a second. Anything far beyond that is not a microphone. */
+const MAX_AUDIO_BYTES_PER_SECOND = 4 * LIVE_SAMPLE_RATE * 2;
+let sessionsOpen = 0;
 
 /** The pace slider (1 slowest to 100 fastest) as a multiplier on the producer's waits: 2.5x down to 0.4x, 1x in the middle. */
 const paceMultiplier = (value: number) => 2.5 * Math.pow(0.16, Math.max(1, Math.min(100, value)) / 100);
@@ -45,15 +56,28 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   let ticker: NodeJS.Timeout | undefined;
   let creatorStartedAt = Date.now();
   let pace = 1;
+  let ended = false;
   const end = () => {
+    if (ended) return;
+    ended = true;
+    sessionsOpen -= 1;
     clearInterval(ticker);
+    clearTimeout(timeLimit);
     cohost?.close();
     logStream.end();
   };
+  sessionsOpen += 1;
+  const timeLimit = setTimeout(() => {
+    send({ type: 'error', message: `This session reached the ${MAX_SESSION_MINUTES} minute limit and was ended, so it cannot keep billing. Start a new one to carry on.` });
+    ws.close();
+  }, MAX_SESSION_MINUTES * 60_000);
+  let audioWindow = 0;
+  let audioBytes = 0;
   ws.on('close', end);
   ws.on('error', end);
 
   try {
+    if (sessionsOpen > MAX_SESSIONS_AT_ONCE) throw new UserError('Too many live sessions are open at once. End one and try again.');
     const persona = await getPersona(url.searchParams.get('persona') ?? '');
     const deckId = url.searchParams.get('deck');
     let setup = (url.searchParams.get('setup') ?? '').slice(0, 4000).trim() || DEFAULT_SETUP;
@@ -108,7 +132,13 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
 
   ws.on('message', (data: RawData, isBinary: boolean) => {
     const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as ArrayBuffer);
-    if (isBinary) return cohost?.appendAudio(buf);
+    if (isBinary) {
+      const second = Math.floor(Date.now() / 1000);
+      if (second !== audioWindow) (audioWindow = second), (audioBytes = 0);
+      audioBytes += buf.length;
+      if (audioBytes <= MAX_AUDIO_BYTES_PER_SECOND) cohost?.appendAudio(buf);
+      return;
+    }
     let command: LiveCommand;
     try {
       command = JSON.parse(buf.toString('utf8')) as LiveCommand;

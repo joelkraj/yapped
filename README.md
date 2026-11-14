@@ -17,6 +17,17 @@ This repo has the foundations and risk tests from milestone 0, the personality l
 
 The studio only talks to the engine over `/api` (HTTP) and `/ws` (WebSocket). The engine listens on `127.0.0.1` only.
 
+### Who can use the engine
+
+The engine holds your API keys and starts paid sessions, so it only answers the studio:
+
+- It listens on `127.0.0.1` and refuses any request whose address is not a localhost name.
+- A browser request must come from the studio's own page (`localhost:5173` in development, or the engine's own port). Other websites, and other apps on this machine, are refused.
+- Everything except the health check needs the engine's token, a random value made fresh each time the engine starts. The studio fetches it for you.
+- A live session ends by itself after 30 minutes (`YAPPED_MAX_SESSION_MINUTES` changes that), at most two can be open at once, and lab and voice calls are limited to 30 a minute.
+
+If you serve the studio from another address, list it in `YAPPED_ALLOWED_ORIGINS` (comma-separated, for example `http://localhost:8080`).
+
 ## Requirements
 
 - Node 22+ and pnpm 10+
@@ -117,6 +128,12 @@ pnpm test:render
 ```
 
 Builds a small synthetic project and renders one hand-written edit to vertical (1080×1920) and square (1080×1080), then checks size, length and audio. Output lands in `projects/_render-fixture/edits/test-short/`.
+
+```bash
+pnpm test
+```
+
+Unit tests for the plain-code parts: reading spoken bids, and who the engine lets in. No keys or devices needed.
 
 ```bash
 pnpm typecheck

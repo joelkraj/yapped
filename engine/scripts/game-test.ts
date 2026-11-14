@@ -7,10 +7,11 @@
 import WebSocket from 'ws';
 import type { AuctionState, LiveCommand, LiveEvent } from '@yapped/shared';
 import { defaultPort } from '../src/config.js';
+import { engineToken } from './engine-token.js';
 import { getDeck } from '../src/game/decks.js';
 
 const deck = await getDeck(process.argv[2] ?? 'marvel-team');
-const ws = new WebSocket(`ws://127.0.0.1:${defaultPort}/ws/live?${new URLSearchParams({ persona: 'gremlin', deck: deck.id, playback: 'instant', pace: '100' })}`);
+const ws = new WebSocket(`ws://127.0.0.1:${defaultPort}/ws/live?${new URLSearchParams({ persona: 'gremlin', deck: deck.id, playback: 'instant', pace: '100', token: await engineToken(defaultPort) })}`);
 const t0 = Date.now();
 const log = (s: string) => console.log(`${String(Math.round((Date.now() - t0) / 100) / 10).padStart(6)} s  ${s}`);
 const send = (command: LiveCommand) => ws.send(JSON.stringify(command));

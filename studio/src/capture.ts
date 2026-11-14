@@ -1,4 +1,5 @@
 import type { CaptureReport, ClockSample, FinishRequest } from '@yapped/shared';
+import { engineFetch, engineSocketUrl } from './engine';
 
 const CAM_FORMATS: { mime: string; ext: 'mp4' | 'webm' }[] = [
   { mime: 'video/mp4;codecs=avc1.640028,mp4a.40.2', ext: 'mp4' },
@@ -24,9 +25,8 @@ const BLOCK_SAMPLES = 4800;
 /** A jump in capture timestamps bigger than this is treated as lost audio. */
 const GAP_THRESHOLD_SEC = 0.02;
 
-function openSocket(query: Record<string, string>): Promise<WebSocket> {
-  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = new WebSocket(`${scheme}://${location.host}/ws/track?${new URLSearchParams(query)}`);
+async function openSocket(query: Record<string, string>): Promise<WebSocket> {
+  const ws = new WebSocket(await engineSocketUrl('/ws/track', query));
   return new Promise((resolve, reject) => {
     ws.onopen = () => resolve(ws);
     ws.onerror = () => reject(new Error(`Could not open the ${query.track} connection to the engine`));
@@ -68,7 +68,7 @@ export async function startCapture(stream: MediaStream): Promise<CaptureHandle> 
   const format = CAM_FORMATS.find((f) => MediaRecorder.isTypeSupported(f.mime));
   if (!format) throw new Error('This browser cannot record video in a supported format');
 
-  const created = await fetch('/api/sessions', { method: 'POST' });
+  const created = await engineFetch('/api/sessions', { method: 'POST' });
   if (!created.ok) throw new Error('The engine did not start a session');
   const { sessionId } = (await created.json()) as { sessionId: string };
 
@@ -180,7 +180,7 @@ export async function startCapture(stream: MediaStream): Promise<CaptureHandle> 
           { id: 'creator-mic', startedAtMs: 0, stoppedAtMs: sessionMs },
         ],
       };
-      const res = await fetch(`/api/sessions/${sessionId}/finish`, {
+      const res = await engineFetch(`/api/sessions/${sessionId}/finish`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),

@@ -7,6 +7,7 @@
     "dev": "pnpm -r --parallel dev",
     "build": "pnpm --filter @yapped/studio build",
     "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @yapped/engine test",
     "test:capture": "pnpm --filter @yapped/studio build && pnpm --filter @yapped/engine capture-test",
     "test:render": "pnpm --filter @yapped/engine render-test"
   }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { engineFetch } from './engine';
 import type {
   LabConfig,
   LabReveal,
@@ -10,7 +11,7 @@ import type {
 } from '@yapped/shared';
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, init);
+  const res = await engineFetch(path, init);
   const body = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
   return body;

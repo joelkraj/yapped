@@ -6,6 +6,7 @@ import { WebSocketServer, type RawData } from 'ws';
 import type { CaptureReport, FinishRequest } from '@yapped/shared';
 import './env.js';
 import { studioDist } from './config.js';
+import { createGuard } from './guard.js';
 import { readJson, sendJson, UserError } from './http-util.js';
 import { handleLab } from './lab/routes.js';
 import { listDecks } from './game/decks.js';
@@ -44,12 +45,30 @@ export interface Engine {
 
 export function startEngine(port: number): Promise<Engine> {
   const events = new EventEmitter();
-  const wss = new WebSocketServer({ noServer: true });
+  const guard = createGuard(port);
+  // Large enough for a second of 1080p video, small enough that nothing can flood the engine's memory.
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     try {
       if (url.pathname === '/api/health') return sendJson(res, 200, { ok: true });
+
+      // Only the studio may use the engine. The studio's own files are public; the token is open to its page;
+      // everything else under /api also needs the token.
+      const isApi = url.pathname.startsWith('/api/');
+      const needsToken = isApi && url.pathname !== '/api/token';
+      const refused = isApi ? guard.refuse(req, needsToken ? { token: req.headers["x-yapped-token"] as string | undefined } : undefined) : null;
+      if (refused) return sendJson(res, 403, { error: refused });
+      if (req.method === 'GET' && url.pathname === '/api/token') {
+        res.setHeader('cache-control', 'no-store');
+        res.setHeader('x-content-type-options', 'nosniff');
+        return sendJson(res, 200, { token: guard.token });
+      }
+      // Lab runs and voice lines are paid calls; a runaway loop should not be able to make hundreds.
+      if (req.method === 'POST' && url.pathname.startsWith('/api/lab/') && guard.tooMany('lab', 30)) {
+        return sendJson(res, 429, { error: 'Too many requests in the last minute. Wait a moment and try again.' });
+      }
       if (req.method === 'GET' && url.pathname === '/api/games/decks') return sendJson(res, 200, await listDecks());
 
       if (req.method === 'POST' && url.pathname === '/api/sessions') {
@@ -84,6 +103,12 @@ export function startEngine(port: number): Promise<Engine> {
   // recorded track: every binary message is appended to that track's file.
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
+    const refused = guard.refuse(req, { token: url.searchParams.get('token') });
+    if (refused) {
+      console.error(`[engine] refused a connection to ${url.pathname}: ${refused}`);
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
     if (url.pathname === '/ws/live') {
       wss.handleUpgrade(req, socket, head, (ws) => void handleLiveSocket(ws, url));
       return;
