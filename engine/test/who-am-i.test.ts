@@ -227,7 +227,10 @@ test('the next round waits for them to stop talking, then deals new cards', () =
   quiet.ms = 0; // still going at each other
   wait(20_000);
   assert.equal(state().phase, 'solved');
-  quiet.ms = 3000;
+  quiet.ms = 3000; // a breath in the middle of an argument is not the end of it
+  wait(250);
+  assert.equal(state().phase, 'solved');
+  quiet.ms = 5000;
   wait(250);
   assert.equal(state().phase, 'asking');
   assert.equal(state().round, 2);
@@ -384,4 +387,79 @@ test("the picker cannot make the cohost guess the creator's card, and with no pi
 
   const b = play(); // no model and no openers
   assert.match(b.move('my_next_question', { their_answer: 'none' }).result!, /Nothing is prepared/);
+});
+
+test('the picker only guesses cards that are in the deck, and is told which they are', async () => {
+  let asked = '';
+  const think = async (system: string) => ((asked = system), '{"yes": {"guess": "Batman"}, "no": {"guess": "Batman"}, "kind of": {"guess": "Batman"}}');
+  const { move, creatorSays, quiet, game } = play([], think, withOpeners);
+  quiet.ms = 0;
+  move('my_next_question', { their_answer: 'none' });
+  await settle();
+  assert.ok(deck.items.every((item) => asked.includes(item.name)), 'the picker was not given the cards');
+  creatorSays('Yes. Am I tall?');
+  assert.doesNotMatch(move('my_next_question', { their_answer: 'yes' }).result!, /Batman/);
+  assert.equal((game.logEntry() as { guess: unknown }).guess, null);
+});
+
+test("a wrong guess from the creator comes back with the cohost's next question, and its answers are about their card", async () => {
+  const think = async () => '{"yes": {"ask": "Do I wear a cape?"}, "no": {"ask": "Do I wear a cape?"}, "kind of": {"ask": "Do I wear a cape?"}}';
+  const { move, creatorSays, quiet, secret, state } = play([], think, withOpeners);
+  quiet.ms = 0;
+  move('my_next_question', { their_answer: 'none' });
+  await settle();
+  creatorSays('No. Can you fly?');
+  const turn = move('my_next_question', { their_answer: 'no' }) as { result?: string; sayIt?: string };
+  assert.match(turn.result!, /Do I wear a cape\?/);
+  assert.ok(turn.sayIt!.includes(secret().creator), 'the cue does not say whose card the question is about');
+  await settle();
+  creatorSays('Yes. Am I Batman?');
+  const told = move('creator_guessed', { name: 'Batman' }).result!;
+  assert.match(told, /not their card/);
+  assert.match(told, /word for word|Nothing is prepared/);
+  assert.equal(state().phase, 'asking');
+});
+
+test('an argument is not a turn: no question is handed over mid-round, and the next cards wait longer after one', async () => {
+  const think = async () => '{"yes": {"ask": "Do I wear a cape?"}, "no": {"ask": "Do I wear a cape?"}, "kind of": {"ask": "Do I wear a cape?"}}';
+  const { move, creatorSays, quiet, wait, state, secret } = play([], think, withOpeners);
+  quiet.ms = 0;
+  move('my_next_question', { their_answer: 'none' });
+  await settle();
+  creatorSays('How is he a genius? Explain that to me.');
+  const told = move('my_next_question', { their_answer: 'none' }).result!;
+  assert.match(told, /arguing with you/);
+  assert.doesNotMatch(told, /word for word/);
+  // Back to the game: their question gets an answer and the cohost gets its own.
+  creatorSays('Fine. Am I tall?');
+  assert.match(move('my_next_question', { their_answer: 'none' }).result!, /word for word/);
+
+  creatorSays(`Am I ${secret().creator}?`);
+  assert.equal(state().phase, 'solved');
+  wait(6000);
+  creatorSays('No way, you said I had no powers.');
+  quiet.ms = 6000; // enough after a quiet round, not after an argument
+  wait(250);
+  assert.equal(state().phase, 'solved');
+  quiet.ms = 9000;
+  wait(250);
+  assert.equal(state().phase, 'asking');
+});
+
+test('asking for the cards deals them, whoever asks', () => {
+  const a = play();
+  a.quiet.ms = 0;
+  a.creatorSays(`Am I ${a.secret().creator}?`);
+  assert.equal(a.state().phase, 'solved');
+  a.wait(1000);
+  a.creatorSays('Fine. Deal the cards.');
+  assert.equal(a.state().round, 2);
+
+  const b = play();
+  b.quiet.ms = 0;
+  b.creatorSays(`Am I ${b.secret().creator}?`);
+  b.wait(2500);
+  b.lines.push('Lucky. Next round.');
+  b.wait(300);
+  assert.equal(b.state().round, 2);
 });

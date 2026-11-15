@@ -1,7 +1,8 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { Caption, Cut, EditDecision, Shape, Timeline, TrackRef } from '@yapped/shared';
+import type { Caption, Cut, EditDecision, Label, Shape, Timeline, TrackRef } from '@yapped/shared';
 import { ffmpeg } from '../ffmpeg.js';
+import { writeAvatarFrames } from './avatar.js';
 
 interface Box {
   x: number;
@@ -44,7 +45,7 @@ const COHOST_PANEL = '0x241a3a';
 const BACKGROUND = '0x0f1115';
 const COHOST_CAPTION = '&HE55D9B&'; // ASS colours are blue-green-red
 
-function assTime(sec: number): string {
+export function assTime(sec: number): string {
   const cs = Math.max(0, Math.round(sec * 100));
   const h = Math.floor(cs / 360000);
   const m = Math.floor((cs % 360000) / 6000);
@@ -53,9 +54,9 @@ function assTime(sec: number): string {
   return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(c).padStart(2, '0')}`;
 }
 
-/** Captions are timed on the session clock; cuts remove time, so remap them. */
-function captionsOnOutputClock(captions: Caption[], cuts: Cut[]): Caption[] {
-  const out: Caption[] = [];
+/** Captions and labels are timed on the session clock; cuts remove time, so remap them. */
+export function captionsOnOutputClock<T extends { startSec: number; endSec: number }>(captions: T[], cuts: Cut[]): T[] {
+  const out: T[] = [];
   let outStart = 0;
   for (const cut of cuts) {
     for (const cap of captions) {
@@ -69,7 +70,17 @@ function captionsOnOutputClock(captions: Caption[], cuts: Cut[]): Caption[] {
   return out;
 }
 
-function buildAss(layout: Layout, captions: Caption[]): string {
+function buildAss(layout: Layout, captions: Caption[], labels: Label[] = []): string {
+  const clean = (text: string) => text.replace(/[{}]/g, '').replace(/\r?\n/g, '\\N');
+  const small = Math.round(layout.captionSize * 0.62);
+  const labelLines = labels.flatMap((label) => {
+    const when = `${assTime(label.startSec)},${assTime(label.endSec)}`;
+    const { creator, cohost } = layout;
+    return [
+      label.creator ? `Dialogue: 0,${when},Default,,0,0,0,,{\\an8\\pos(${creator.x + creator.w / 2},${creator.y + Math.round(creator.h * 0.05)})\\fs${small}}${clean(label.creator)}` : '',
+      label.cohost ? `Dialogue: 0,${when},Default,,0,0,0,,{\\an5\\pos(${cohost.x + cohost.w / 2},${cohost.y + Math.round(cohost.h * 0.93)})\\fs${Math.round(layout.captionSize * 0.62)}\\c${COHOST_CAPTION}}${clean(label.cohost)}` : '',
+    ].filter(Boolean);
+  });
   const lines = captions.map((cap) => {
     const text = cap.text.replace(/[{}]/g, '').replace(/\r?\n/g, '\\N');
     const colour = cap.speaker === 'cohost' ? `\\c${COHOST_CAPTION}` : '';
@@ -88,13 +99,14 @@ function buildAss(layout: Layout, captions: Caption[]): string {
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    ...labelLines,
     ...lines,
     '',
   ].join('\n');
 }
 
 /** Cut one audio track on the session clock, keeping it aligned even if the track starts late. */
-function audioSegment(input: number, track: TrackRef, cut: Cut, label: string, pad: boolean): string {
+export function audioSegment(input: number, track: TrackRef, cut: Cut, label: string, pad: boolean): string {
   const start = cut.startSec - track.offsetSec;
   const end = cut.endSec - track.offsetSec;
   const steps = [`atrim=start=${Math.max(0, start).toFixed(4)}:end=${Math.max(0, end).toFixed(4)}`, 'asetpts=PTS-STARTPTS'];
@@ -109,8 +121,10 @@ export interface RenderOptions {
   timeline: Timeline;
   edit: EditDecision;
   shape: Shape;
-  /** Still image for the cohost panel until the real avatar exists. */
+  /** A still image for the cohost panel, when there is no pose art. */
   avatarFile?: string;
+  /** Folder of pose art (`<pose>-closed.png`, `<pose>-open.png`). The avatar changes pose with the edit and its mouth moves with the voice. */
+  avatarDir?: string;
 }
 
 /**
@@ -130,7 +144,7 @@ export async function renderShort(opts: RenderOptions): Promise<string> {
   const outDir = path.join(projectDir, 'edits', edit.id);
   await fsp.mkdir(outDir, { recursive: true });
   const assName = `${shape}.ass`;
-  await fsp.writeFile(path.join(outDir, assName), buildAss(layout, captionsOnOutputClock(edit.captions, edit.cuts)));
+  await fsp.writeFile(path.join(outDir, assName), buildAss(layout, captionsOnOutputClock(edit.captions, edit.cuts), captionsOnOutputClock(edit.labels ?? [], edit.cuts)));
 
   const inputs = ['-i', path.join(projectDir, cam.file), '-i', path.join(projectDir, mic.file)];
   let voiceInput = -1;
@@ -140,7 +154,22 @@ export async function renderShort(opts: RenderOptions): Promise<string> {
     inputs.push('-i', path.join(projectDir, voice.file));
     voiceInput = next++;
   }
-  if (opts.avatarFile) {
+  let posed = false;
+  if (opts.avatarDir && voice) {
+    posed = await writeAvatarFrames({
+      dir: opts.avatarDir,
+      voiceFile: path.join(projectDir, voice.file),
+      voiceOffsetSec: voice.offsetSec,
+      cuts: edit.cuts,
+      poses: edit.poses ?? [],
+      fps: FPS,
+      listFile: path.join(outDir, `${shape}.avatar.txt`),
+    });
+  }
+  if (posed) {
+    inputs.push('-f', 'concat', '-safe', '0', '-i', `${shape}.avatar.txt`);
+    avatarInput = next++;
+  } else if (opts.avatarFile) {
     inputs.push('-i', opts.avatarFile);
     avatarInput = next++;
   }
@@ -173,8 +202,10 @@ export async function renderShort(opts: RenderOptions): Promise<string> {
   graph.push(`[bg][cv]overlay=${creator.x}:${creator.y}:shortest=1[s1]`);
   let last = 's1';
   if (avatarInput >= 0) {
-    graph.push(`[${avatarInput}:v]scale=-1:${Math.round(cohost.h * 0.8)}[av]`);
-    graph.push(`[s1][av]overlay=x=${cohost.x}+(${cohost.w}-w)/2:y=${cohost.y}+(${cohost.h}-h)/2[s2]`);
+    // It breathes a little, so a held pose is not a still picture.
+    const bob = posed ? '+7*sin(2*PI*t/2.8)' : '';
+    graph.push(`[${avatarInput}:v]${posed ? `fps=${FPS},` : ''}scale=-1:${Math.round(cohost.h * 0.86)},format=rgba[av]`);
+    graph.push(`[s1][av]overlay=x=${cohost.x}+(${cohost.w}-w)/2:y=${cohost.y}+(${cohost.h}-h)/2-${Math.round(cohost.h * 0.03)}${bob}:eof_action=repeat[s2]`);
     last = 's2';
   }
   // The caption file is referenced by bare name (ffmpeg runs inside outDir),

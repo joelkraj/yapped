@@ -1,0 +1,223 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import type { Caption, Cut, EditDecision, Shot, SoundCue } from '@yapped/shared';
+import { ffmpeg } from '../ffmpeg.js';
+import { writeAvatarFrames } from './avatar.js';
+import { assTime, audioSegment, captionsOnOutputClock, type RenderOptions } from './render.js';
+
+// The speaker layout, 1080 by 1920. Whoever is talking has the whole frame and the other one sits in
+// the bottom-left corner, clear of the buttons a Shorts player draws down the right-hand side.
+const W = 1080;
+const H = 1920;
+const FPS = 30;
+const ZOOM = 1.15;
+const CAPTION_Y = 1050;
+const STAMP = { x: 700, y: 1420, size: 300 };
+const AVATAR_BIG = 1180;
+const AVATAR_SMALL = 440;
+
+// ASS colours are blue-green-red.
+const WHITE = '&HFFFFFF&';
+const COLOUR = { creator: '&HFFD03F&', cohost: '&H1F8AFF&', yes: '&H4BE03B&', no: '&H303BFF&', title: '&H3FD2FF&' };
+const SAYS_YES = /^(yes|yeah|yep|yup|correct)[.,!?]*$/i;
+const SAYS_NO = /^(no|nope|nah|wrong)[.,!?]*$/i;
+
+/** Where a moment of the session lands in the finished video, or null if it was cut out. */
+function onOutput(atSec: number, cuts: Cut[]): number | null {
+  let out = 0;
+  for (const cut of cuts) {
+    if (atSec >= cut.startSec && atSec < cut.endSec) return out + (atSec - cut.startSec);
+    out += cut.endSec - cut.startSec;
+  }
+  return null;
+}
+
+/** "between(t,a,b)+between(t,c,d)": true during any of these stretches of the finished video. */
+function during(spans: { startSec: number; endSec: number }[]): string {
+  return spans.length ? spans.map((span) => `between(t,${span.startSec.toFixed(3)},${span.endSec.toFixed(3)})`).join('+') : '0';
+}
+
+function captionText(cap: Caption, names: { creator: string; cohost: string }): string {
+  const words = cap.text
+    .replace(/[{}\\]/g, '')
+    .split(/\s+/)
+    .map((word) => (SAYS_YES.test(word) ? `{\\c${COLOUR.yes}}${word}{\\c${WHITE}}` : SAYS_NO.test(word) ? `{\\c${COLOUR.no}}${word}{\\c${WHITE}}` : word))
+    .join(' ');
+  const who = cap.speaker ?? 'creator';
+  return `{\\fs42\\c${COLOUR[who]}}${names[who].toUpperCase()}\\N{\\fs80\\c${WHITE}}${words}`;
+}
+
+function buildAss(edit: EditDecision, shots: Shot[]): string {
+  const names = edit.names ?? { creator: 'Me', cohost: 'Cohost' };
+  const pop = '\\fscx82\\fscy82\\t(0,80,\\fscx100\\fscy100)';
+  const lines: string[] = [];
+  const add = (start: number, end: number, style: string, text: string) => lines.push(`Dialogue: 0,${assTime(start)},${assTime(end)},${style},,0,0,0,,${text}`);
+
+  // What is on each card, over the head of whoever has the frame.
+  const tags: { startSec: number; endSec: number; text: string }[] = [];
+  for (const shot of shots) {
+    for (const label of edit.labels ?? []) {
+      const text = label[shot.on];
+      const startSec = Math.max(shot.startSec, label.startSec);
+      const endSec = Math.min(shot.endSec, label.endSec);
+      if (text && endSec - startSec > 0.05) tags.push({ startSec, endSec, text });
+    }
+  }
+  for (const tag of captionsOnOutputClock(tags, edit.cuts)) add(tag.startSec, tag.endSec, 'Card', `{\\pos(${W / 2},70)}${tag.text.replace(/[{}]/g, '').replace(/\r?\n/g, '\\N')}`);
+
+  for (const cap of captionsOnOutputClock(edit.captions, edit.cuts)) add(cap.startSec, cap.endSec, 'Cap', `{\\pos(${W / 2},${CAPTION_Y})${pop}}${captionText(cap, names)}`);
+
+  for (const stamp of edit.stamps ?? []) {
+    const at = onOutput(stamp.atSec, edit.cuts);
+    if (at === null) continue;
+    const mark = stamp.kind === 'yes' ? '✔' : '✘';
+    add(at, at + 1, 'Stamp', `{\\pos(${STAMP.x},${STAMP.y})\\c${COLOUR[stamp.kind]}\\fscx40\\fscy40\\t(0,110,\\fscx118\\fscy118)\\t(110,200,\\fscx100\\fscy100)}${mark}`);
+  }
+
+  if (edit.hook) {
+    const until = edit.hook.sec ?? 2.5;
+    const sub = edit.hook.sub ? `\\N{\\fs64\\c${WHITE}}${edit.hook.sub.replace(/[{}]/g, '')}` : '';
+    add(0, until, 'Title', `{\\pos(${W / 2},380)${pop}}${edit.hook.text.replace(/[{}]/g, '').toUpperCase()}${sub}`);
+  }
+
+  const style = 'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding';
+  return [
+    '[Script Info]',
+    'ScriptType: v4.00+',
+    `PlayResX: ${W}`,
+    `PlayResY: ${H}`,
+    'WrapStyle: 0',
+    '',
+    '[V4+ Styles]',
+    style,
+    'Style: Cap,Arial Black,80,&H00FFFFFF,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,8,2,5,70,70,60,1',
+    // A white box with black words: reads as a card.
+    'Style: Card,Arial Black,50,&H00000000,&H000000FF,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,0,0,3,14,0,8,60,60,60,1',
+    `Style: Title,Arial Black,112,&H003FD2FF,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,9,3,5,50,50,60,1`,
+    `Style: Stamp,Segoe UI Symbol,${STAMP.size},&H00FFFFFF,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,10,3,5,0,0,0,1`,
+    '',
+    '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    ...lines,
+    '',
+  ].join('\n');
+}
+
+/** The sound effects, made once with ffmpeg so the repo carries no audio files. */
+const SOUNDS: Record<SoundCue['name'], string[]> = {
+  ding: ['-f', 'lavfi', '-i', 'sine=f=1568:d=0.5', '-f', 'lavfi', '-i', 'sine=f=2349:d=0.5', '-filter_complex', 'amix=inputs=2:normalize=0,afade=t=out:st=0.02:d=0.46:curve=exp,volume=0.9'],
+  buzzer: ['-f', 'lavfi', '-i', 'sine=f=98:d=0.38', '-f', 'lavfi', '-i', 'sine=f=147:d=0.38', '-filter_complex', 'amix=inputs=2:normalize=0,volume=8,asoftclip=type=hard,volume=0.45,afade=t=out:st=0.3:d=0.08'],
+  pop: ['-f', 'lavfi', '-i', "aevalsrc='sin(2*PI*t*(900-4000*t))*exp(-30*t)':d=0.12:s=48000", '-af', 'volume=1.2'],
+  win: ['-f', 'lavfi', '-i', "aevalsrc='0.5*sin(2*PI*t*(1047*lt(t,0.1)+1319*between(t,0.1,0.2)+1568*between(t,0.2,0.3)+2093*gte(t,0.3)))*exp(-3.5*max(t-0.3,0))':d=1:s=48000"],
+};
+
+async function soundFiles(dir: string): Promise<Record<SoundCue['name'], string>> {
+  await fsp.mkdir(dir, { recursive: true });
+  const out = {} as Record<SoundCue['name'], string>;
+  for (const name of Object.keys(SOUNDS) as SoundCue['name'][]) {
+    out[name] = path.join(dir, `${name}.wav`);
+    if (!fs.existsSync(out[name])) await ffmpeg([...SOUNDS[name], '-ar', '48000', '-ac', '2', out[name]]);
+  }
+  return out;
+}
+
+/**
+ * Compose one Short in the speaker layout: the frame goes to whoever is talking, the creator's shot
+ * punches in where the edit says, the cohost is its avatar, and captions, card tags, ticks, crosses and
+ * sound effects are laid over the top. Returns the output file path.
+ */
+export async function renderSpeakerShort(opts: RenderOptions & { soundDir: string }): Promise<string> {
+  const { projectDir, timeline, edit } = opts;
+  const track = (id: string) => timeline.tracks.find((t) => t.id === id);
+  const cam = track('creator-cam');
+  const mic = track('creator-mic');
+  const voice = track('cohost-voice');
+  if (!cam || !mic || !voice) throw new Error('the speaker layout needs the camera, the mic and the cohost voice');
+  if (edit.cuts.length === 0) throw new Error('edit has no cuts');
+  if (!opts.avatarDir) throw new Error('the speaker layout needs avatar art');
+
+  const outDir = path.join(projectDir, 'edits', edit.id);
+  await fsp.mkdir(outDir, { recursive: true });
+  const shots = edit.shots ?? [];
+  await fsp.writeFile(path.join(outDir, 'speaker.ass'), buildAss(edit, shots));
+  const posed = await writeAvatarFrames({
+    dir: opts.avatarDir,
+    voiceFile: path.join(projectDir, voice.file),
+    voiceOffsetSec: voice.offsetSec,
+    cuts: edit.cuts,
+    poses: edit.poses ?? [],
+    fps: FPS,
+    listFile: path.join(outDir, 'speaker.avatar.txt'),
+  });
+  if (!posed) throw new Error(`no avatar art in ${opts.avatarDir}`);
+
+  const inputs = ['-i', path.join(projectDir, cam.file), '-i', path.join(projectDir, mic.file), '-i', path.join(projectDir, voice.file), '-f', 'concat', '-safe', '0', '-i', 'speaker.avatar.txt'];
+  let next = 4;
+  const graph: string[] = [];
+  const joined: string[] = [];
+  edit.cuts.forEach((cut, i) => {
+    const from = Math.max(0, cut.startSec - cam.offsetSec).toFixed(4);
+    const to = Math.max(0, cut.endSec - cam.offsetSec).toFixed(4);
+    graph.push(`[0:v]trim=start=${from}:end=${to},setpts=PTS-STARTPTS,fps=${FPS},scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1[v${i}]`);
+    graph.push(audioSegment(1, mic, cut, `m${i}`, false));
+    graph.push(audioSegment(2, voice, cut, `h${i}`, true));
+    graph.push(`[m${i}][h${i}]amix=inputs=2:duration=first:normalize=0[a${i}]`);
+    joined.push(`[v${i}][a${i}]`);
+  });
+  graph.push(`${joined.join('')}concat=n=${edit.cuts.length}:v=1:a=1[cv][ca]`);
+
+  // The creator's shot, with its punch-ins, and the cohost in the corner.
+  const zw = Math.round((W * ZOOM) / 2) * 2;
+  const zh = Math.round((H * ZOOM) / 2) * 2;
+  graph.push('[cv]split=3[c1][c2][c3]');
+  graph.push(`[c2]scale=${zw}:${zh},crop=${W}:${H}:${(zw - W) / 2}:${Math.round((zh - H) * 0.55)}[cz]`);
+  graph.push(`[c1][cz]overlay=enable='${during(captionsOnOutputClock(edit.zooms ?? [], edit.cuts))}'[cr]`);
+  graph.push(`[3:v]fps=${FPS},format=rgba,split=2[a1][a2]`);
+  graph.push(`[a1]scale=${AVATAR_BIG}:${AVATAR_BIG}[abig]`);
+  graph.push(`[a2]scale=${AVATAR_SMALL}:${AVATAR_SMALL}[asmall]`);
+  graph.push(`[cr][asmall]overlay=x=6:y=${H - AVATAR_SMALL - 190}+5*sin(2*PI*t/2.8):eof_action=repeat[creator]`);
+
+  // The cohost's shot: its avatar, big, with the creator in the corner.
+  graph.push(`gradients=s=${W}x${H}:r=${FPS}:c0=0x3b2a6b:c1=0x120c20:x0=${W / 2}:y0=760:x1=${W / 2}:y1=${H}:type=radial:speed=0[bg]`);
+  graph.push(`[bg][abig]overlay=x=${(W - AVATAR_BIG) / 2}:y=230+8*sin(2*PI*t/2.8):eof_action=repeat[co]`);
+  graph.push('[c3]scale=330:586,pad=342:598:6:6:white[inset]');
+  graph.push(`[co][inset]overlay=x=24:y=${H - 598 - 150}:eof_action=repeat[cohost]`);
+
+  const cohostShots = captionsOnOutputClock(shots.filter((shot) => shot.on === 'cohost'), edit.cuts);
+  graph.push(`[creator][cohost]overlay=enable='${during(cohostShots)}':shortest=1[shots]`);
+  graph.push('[shots]subtitles=speaker.ass[v]');
+
+  // Sound effects, each at its moment in the finished video.
+  const files = await soundFiles(opts.soundDir);
+  const cues = (edit.sounds ?? []).map((cue) => ({ name: cue.name, at: onOutput(cue.atSec, edit.cuts) })).filter((cue): cue is { name: SoundCue['name']; at: number } => cue.at !== null);
+  const mixed: string[] = ['[ca]'];
+  for (const name of Object.keys(files) as SoundCue['name'][]) {
+    const mine = cues.filter((cue) => cue.name === name);
+    if (!mine.length) continue;
+    inputs.push('-i', files[name]);
+    const input = next++;
+    graph.push(`[${input}:a]asplit=${mine.length}${mine.map((_, i) => `[${name}${i}]`).join('')}`);
+    mine.forEach((cue, i) => {
+      graph.push(`[${name}${i}]adelay=${Math.round(cue.at * 1000)}:all=1,volume=0.4[${name}d${i}]`);
+      mixed.push(`[${name}d${i}]`);
+    });
+  }
+  graph.push(mixed.length > 1 ? `${mixed.join('')}amix=inputs=${mixed.length}:duration=first:normalize=0[aout]` : '[ca]anull[aout]');
+
+  const outFile = path.join(outDir, 'speaker.mp4');
+  await fsp.writeFile(path.join(outDir, 'speaker.graph.txt'), graph.join(';\n'));
+  await ffmpeg(
+    [
+      ...inputs,
+      '-filter_complex', graph.join(';'),
+      '-map', '[v]', '-map', '[aout]',
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', String(FPS),
+      '-c:a', 'aac', '-b:a', '192k',
+      '-movflags', '+faststart',
+      outFile,
+    ],
+    { cwd: outDir },
+  );
+  return outFile;
+}

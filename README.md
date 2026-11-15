@@ -2,7 +2,7 @@
 
 An AI cohost and producer that makes content with you, then edits the session into Shorts. See [PLAN.md](PLAN.md) for the design and build plan.
 
-This repo has the foundations and risk tests from milestone 0, the personality lab from milestone 1 (built, persona still being tuned), live spoken conversation from milestone 2, a producer-run game from milestone 3 (Blind Auction Lineup), and the recording half of milestone 4: a live session is saved as camera, mic, cohost voice and timed events on one timeline. There is no avatar and no auto-editing yet.
+This repo has the foundations and risk tests from milestone 0, the personality lab from milestone 1 (built, persona still being tuned), live spoken conversation from milestone 2, a producer-run game from milestone 3 (Blind Auction Lineup), and the recording half of milestone 4: a live session is saved as camera, mic, cohost voice and timed events on one timeline. A recorded session can be cut into a Short from the command line (see Making a Short): you choose the stretches to use and the rest is worked out. The avatar exists in the edit only, not live, and nothing picks the moments for you yet.
 
 ## Layout
 
@@ -148,7 +148,7 @@ Pick a game under **Game (run by the producer)** before starting a session. The 
 - The board shows you the card on the cohost's head and a blank for your own. The cohost's model is told your card and never its own. The session log and the recording keep both cards, so the edit can show the viewer what neither of you knows.
 - Guess by saying the name ("Am I Thor?"). The producer listens for it and the cohost reports it too. If a guess is missed, use **I got mine** or **Gremlin got it** on the board; **Skip this round** shows both cards and nobody scores.
 - When the cohost guesses its own card ("Am I Thor?"), you are the one who tells it yes or no. The win sound and the reveal wait for your answer; if you say nothing for six seconds the producer settles it. The cohost is refused if it tries to guess the name on your card.
-- The producer waits according to whose move it is. While you are thinking about the cohost's question it leaves you alone for 16 seconds, then the cohost needles you once, and once more 20 seconds later. If you have spoken and the cohost has not answered within 4 seconds it is prompted. If nobody is asking anything for 8 seconds, the cohost asks. The next round's cards wait for 3 seconds of real silence. The pace slider scales all of these.
+- The producer waits according to whose move it is. While you are thinking about the cohost's question it leaves you alone for 16 seconds, then the cohost needles you once, and once more 20 seconds later. If you have spoken and the cohost has not answered within 4 seconds it is prompted. If nobody is asking anything for 8 seconds, the cohost asks. The next round's cards wait for 5 seconds of real silence, or 9 if you have said anything since the round ended, so an argument about it is not cut off. Saying "deal the cards" or "next round" (either of you) deals them at once. Mid-round, a line that argues rather than asks ("how is that true?", "you said...") is not a turn: the cohost argues back and no question is used up. The pace slider scales all of these.
 - "Silence" is measured from the microphone level in the engine, so the producer does not move while you are making any sound, even before your words have been transcribed.
 - The cohost does not make up its own questions. Its model is looking at your card, and whatever it is looking at leaks into the questions it invents (with Wii Sports in front of it, it asked whether it used motion controls). So a second, small model that never sees either card plays the guesser. While you are thinking about the cohost's question, it works out the next question, or a guess, for each answer you might give (`engine/src/game/think.ts`, about 0.8 s on `gemini-3.1-flash-lite` with `GOOGLE_API_KEY`; slower through fal without it). On its turn the cohost collects it with the `my_next_question` move and says it in its own voice. This adds a little under a second before the cohost speaks.
 - Each deck has a list of wide `openers`, used for the cohost's first question of a round and whenever the picker has nothing ready.
@@ -165,6 +165,25 @@ pnpm --filter @yapped/engine game-test marvel-team
 ```bash
 pnpm --filter @yapped/engine who-test who-marvel
 ```
+
+## Making a Short
+
+```bash
+pnpm --filter @yapped/engine make-edit projects/<session> <edit id> --beats 14.4-19.2,66-70.8,84.55-148.68 --hook "GUESS YOUR MARVEL CHARACTER|Human vs AI" --creator Joel
+```
+
+`--beats` are the stretches of the session to use, in seconds; choosing them is the one thing still done by hand. From those the builder (`engine/src/render/autoedit.ts`) makes the edit, and the renderer (`engine/src/render/speaker.ts`) composes it at 1080x1920:
+
+- **Cuts.** Every silence longer than 0.35 seconds comes out, with a little air left around each line.
+- **Shots.** Whoever is talking has the whole frame: the creator's camera, or the cohost's avatar. The other one sits in the bottom-left corner. A long line from the cohost gets a short look at the creator's face, and a long line from the creator punches in part of the way through.
+- **Captions.** Two to four words at a time, on the word, with the speaker's name in their colour. The words and their timings come from transcribing each voice track once through fal (about three cents a minute; kept in `events/words.json`). The cohost's own lines use the session's record of what it said, which is exact.
+- **Cards.** What is on each player's card is shown over whoever has the frame, read from the game's events.
+- **Ticks, crosses and sounds.** When a turn opens with a yes or a no to a question the viewer heard, a tick or cross pops up with a ding or a buzzer; the guess that wins a round gets a chime. The sounds are synthesised, so there are no audio files in the repo.
+- **The avatar.** Pose art lives in `personas/<persona>-avatar/` as `<pose>-closed.png` and `<pose>-open.png`. A small model picks a pose for every turn (how the cohost looks saying its lines, and listening to yours); the mouth opens and closes with the cohost's voice.
+
+The edit is written to `projects/<session>/edits/<id>.json`. Change it by hand (cuts, shots, poses, captions) and render it again with `render-edit <session> <edit.json>`.
+
+These choices follow a study of seventeen game Shorts with 5 to 52 million views (Makeshift Project, Full Squad, Barely Friends, Banter TV): no thinking time left in, a new shot every one and a half to two seconds, the game on screen from the first frame and the first question inside two and a half seconds, a hard cut on the last word, and length set by the game rather than by sixty seconds.
 
 ## Personality lab
 

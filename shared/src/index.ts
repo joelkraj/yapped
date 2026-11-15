@@ -40,12 +40,65 @@ export interface Caption {
   speaker?: 'creator' | 'cohost';
 }
 
+/** Words that stay on screen for a stretch of the session: what is on each player's card, say. */
+export interface Label {
+  startSec: number;
+  endSec: number;
+  /** Shown over the creator's camera. */
+  creator?: string;
+  /** Shown in the cohost's panel. */
+  cohost?: string;
+}
+
+/** The cohost's avatar changes pose at this moment of the session and holds it until the next change. */
+export interface PoseChange {
+  atSec: number;
+  /** The name of a pose there is art for: smug, outraged, gleeful, wounded, suspicious, deadpan, shocked. */
+  pose: string;
+}
+
+/** Who fills the frame for a stretch of the session. */
+export interface Shot {
+  startSec: number;
+  endSec: number;
+  on: 'creator' | 'cohost';
+}
+
+/** A big tick or cross that pops up when a yes-or-no question is answered. */
+export interface Stamp {
+  atSec: number;
+  kind: 'yes' | 'no';
+}
+
+/** A sound effect laid over the voices. */
+export interface SoundCue {
+  atSec: number;
+  name: 'ding' | 'buzzer' | 'pop' | 'win';
+}
+
 /** One Short, described as data against the session clock. */
 export interface EditDecision {
   id: string;
   title: string;
   cuts: Cut[];
   captions: Caption[];
+  labels?: Label[];
+  poses?: PoseChange[];
+  /**
+   * How the frame is laid out. 'split' is the creator above the cohost. 'speaker' gives the whole frame
+   * to whoever is talking, cutting between them, with the other one in a corner.
+   */
+  layout?: 'split' | 'speaker';
+  /** Speaker layout: who has the frame, and when. Anything not covered is the creator's. */
+  shots?: Shot[];
+  /** Speaker layout: stretches where the creator's shot punches in. */
+  zooms?: Cut[];
+  stamps?: Stamp[];
+  sounds?: SoundCue[];
+  /** Big words over the first seconds of the video: the game, and what is at stake. */
+  hook?: { text: string; sub?: string; sec?: number };
+  /** The names shown in front of each speaker's captions. */
+  names?: { creator: string; cohost: string };
 }
 
 /** What the studio tells the engine about each track when a session ends. */
