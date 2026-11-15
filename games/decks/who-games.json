@@ -1,0 +1,168 @@
+{
+  "id": "who-games",
+  "title": "Guess your video game",
+  "format": "who-am-i",
+  "noun": "video game",
+  "rounds": 3,
+  "openers": [
+    "Am I a shooter?",
+    "Was I released before 2010?",
+    "Am I mostly played online?",
+    "Am I a Nintendo game?",
+    "Do I have a story?",
+    "Am I free to play?",
+    "Am I part of a series?",
+    "Can you play me on a phone?",
+    "Am I a sports game?",
+    "Am I for kids?"
+  ],
+  "items": [
+    {
+      "id": "minecraft",
+      "name": "Minecraft",
+      "blurb": "Blocks, mining, building, survival. 2011."
+    },
+    {
+      "id": "fortnite",
+      "name": "Fortnite",
+      "blurb": "Battle royale with building and skins. 2017.",
+      "aliases": [
+        "Fort Nite"
+      ]
+    },
+    {
+      "id": "grand-theft-auto-v",
+      "name": "Grand Theft Auto V",
+      "blurb": "Open-world crime in Los Santos. 2013.",
+      "aliases": [
+        "GTA",
+        "GTA 5",
+        "GTA V",
+        "Grand Theft Auto",
+        "Grand Theft Auto 5"
+      ]
+    },
+    {
+      "id": "among-us",
+      "name": "Among Us",
+      "blurb": "Crewmates and impostors on a spaceship. 2018."
+    },
+    {
+      "id": "call-of-duty",
+      "name": "Call of Duty",
+      "blurb": "Military first-person shooter series.",
+      "aliases": [
+        "COD"
+      ]
+    },
+    {
+      "id": "fifa",
+      "name": "FIFA",
+      "blurb": "Football (soccer) series, now EA Sports FC.",
+      "aliases": [
+        "EA FC",
+        "EA Sports FC"
+      ]
+    },
+    {
+      "id": "roblox",
+      "name": "Roblox",
+      "blurb": "A platform of user-made games, blocky avatars."
+    },
+    {
+      "id": "the-legend-of-zelda",
+      "name": "The Legend of Zelda",
+      "blurb": "Nintendo adventure series. Link, Hyrule.",
+      "aliases": [
+        "Zelda",
+        "Legend of Zelda"
+      ]
+    },
+    {
+      "id": "super-mario",
+      "name": "Super Mario",
+      "blurb": "Nintendo platformer series. The plumber.",
+      "aliases": [
+        "Mario",
+        "Super Mario Bros"
+      ]
+    },
+    {
+      "id": "pokemon",
+      "name": "Pokemon",
+      "blurb": "Catch and battle creatures. Nintendo handheld series.",
+      "aliases": [
+        "Pokémon"
+      ]
+    },
+    {
+      "id": "tetris",
+      "name": "Tetris",
+      "blurb": "Falling blocks puzzle. 1980s."
+    },
+    {
+      "id": "skyrim",
+      "name": "Skyrim",
+      "blurb": "Open-world fantasy RPG with dragons. 2011.",
+      "aliases": [
+        "The Elder Scrolls",
+        "Elder Scrolls"
+      ]
+    },
+    {
+      "id": "rocket-league",
+      "name": "Rocket League",
+      "blurb": "Football with rocket cars."
+    },
+    {
+      "id": "mario-kart",
+      "name": "Mario Kart",
+      "blurb": "Nintendo kart racing with items.",
+      "aliases": [
+        "Mariokart"
+      ]
+    },
+    {
+      "id": "pac-man",
+      "name": "Pac-Man",
+      "blurb": "Arcade maze game with ghosts. 1980.",
+      "aliases": [
+        "Pacman"
+      ]
+    },
+    {
+      "id": "the-sims",
+      "name": "The Sims",
+      "blurb": "Life simulation: build a house, run people's lives.",
+      "aliases": [
+        "Sims"
+      ]
+    },
+    {
+      "id": "elden-ring",
+      "name": "Elden Ring",
+      "blurb": "Very hard open-world fantasy RPG. 2022."
+    },
+    {
+      "id": "overwatch",
+      "name": "Overwatch",
+      "blurb": "Team hero shooter.",
+      "aliases": [
+        "Overwatch 2"
+      ]
+    },
+    {
+      "id": "league-of-legends",
+      "name": "League of Legends",
+      "blurb": "Five-a-side online battle arena.",
+      "aliases": [
+        "League"
+      ]
+    },
+    {
+      "id": "wii-sports",
+      "name": "Wii Sports",
+      "blurb": "Motion-controlled tennis, bowling, boxing. 2006."
+    }
+  ]
+}

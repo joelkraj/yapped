@@ -1,0 +1,175 @@
+{
+  "id": "who-marvel",
+  "title": "Guess your Marvel character",
+  "format": "who-am-i",
+  "noun": "Marvel character",
+  "rounds": 3,
+  "openers": [
+    "Am I a guy?",
+    "Am I human?",
+    "Am I a villain?",
+    "Do I have powers?",
+    "Am I in the Avengers?",
+    "Do I wear a mask?",
+    "Can I fly?",
+    "Am I from Earth?",
+    "Do I use a weapon?",
+    "Am I in the X-Men?"
+  ],
+  "items": [
+    {
+      "id": "thor",
+      "name": "Thor",
+      "blurb": "God of thunder, with the hammer."
+    },
+    {
+      "id": "hulk",
+      "name": "Hulk",
+      "blurb": "Green, huge, angry. Bruce Banner.",
+      "aliases": [
+        "The Hulk",
+        "Bruce Banner",
+        "Incredible Hulk"
+      ]
+    },
+    {
+      "id": "iron-man",
+      "name": "Iron Man",
+      "blurb": "Tony Stark in a flying suit of armour.",
+      "aliases": [
+        "Tony Stark"
+      ]
+    },
+    {
+      "id": "spider-man",
+      "name": "Spider-Man",
+      "blurb": "Peter Parker. Bitten by a spider, swings on webs.",
+      "aliases": [
+        "Peter Parker",
+        "Spidey"
+      ]
+    },
+    {
+      "id": "captain-america",
+      "name": "Captain America",
+      "blurb": "Steve Rogers. Super soldier with a shield.",
+      "aliases": [
+        "Steve Rogers",
+        "Cap"
+      ]
+    },
+    {
+      "id": "black-widow",
+      "name": "Black Widow",
+      "blurb": "Natasha Romanoff. Spy, no powers.",
+      "aliases": [
+        "Natasha Romanoff"
+      ]
+    },
+    {
+      "id": "hawkeye",
+      "name": "Hawkeye",
+      "blurb": "Clint Barton. Archer, no powers.",
+      "aliases": [
+        "Clint Barton",
+        "Hawk Eye"
+      ]
+    },
+    {
+      "id": "scarlet-witch",
+      "name": "Scarlet Witch",
+      "blurb": "Wanda Maximoff. Reality-warping chaos magic.",
+      "aliases": [
+        "Wanda",
+        "Wanda Maximoff"
+      ]
+    },
+    {
+      "id": "doctor-strange",
+      "name": "Doctor Strange",
+      "blurb": "Surgeon turned sorcerer.",
+      "aliases": [
+        "Dr Strange",
+        "Stephen Strange"
+      ]
+    },
+    {
+      "id": "black-panther",
+      "name": "Black Panther",
+      "blurb": "T'Challa, king of Wakanda.",
+      "aliases": [
+        "T Challa"
+      ]
+    },
+    {
+      "id": "thanos",
+      "name": "Thanos",
+      "blurb": "Purple titan, the gauntlet, the snap. Villain."
+    },
+    {
+      "id": "loki",
+      "name": "Loki",
+      "blurb": "Thor's brother. God of mischief."
+    },
+    {
+      "id": "wolverine",
+      "name": "Wolverine",
+      "blurb": "Logan. Claws, heals from anything. X-Men.",
+      "aliases": [
+        "Logan"
+      ]
+    },
+    {
+      "id": "deadpool",
+      "name": "Deadpool",
+      "blurb": "Wade Wilson. Red suit, talks to the audience, cannot die.",
+      "aliases": [
+        "Wade Wilson",
+        "Dead Pool"
+      ]
+    },
+    {
+      "id": "groot",
+      "name": "Groot",
+      "blurb": "A walking tree who says three words. Guardians of the Galaxy."
+    },
+    {
+      "id": "rocket-raccoon",
+      "name": "Rocket Raccoon",
+      "blurb": "A talking raccoon with guns. Guardians of the Galaxy.",
+      "aliases": [
+        "Rocket"
+      ]
+    },
+    {
+      "id": "ant-man",
+      "name": "Ant-Man",
+      "blurb": "Scott Lang. Shrinks and grows.",
+      "aliases": [
+        "Scott Lang"
+      ]
+    },
+    {
+      "id": "venom",
+      "name": "Venom",
+      "blurb": "Black alien symbiote. Spider-Man villain, sometimes anti-hero."
+    },
+    {
+      "id": "star-lord",
+      "name": "Star-Lord",
+      "blurb": "Peter Quill. Human leader of the Guardians of the Galaxy.",
+      "aliases": [
+        "Peter Quill",
+        "Starlord"
+      ]
+    },
+    {
+      "id": "captain-marvel",
+      "name": "Captain Marvel",
+      "blurb": "Carol Danvers. Flies, shoots energy.",
+      "aliases": [
+        "Carol Danvers"
+      ]
+    }
+  ]
+}

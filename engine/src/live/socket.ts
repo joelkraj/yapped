@@ -10,10 +10,13 @@ import path from 'node:path';
 import { projectsDir } from '../config.js';
 import { createGame, type Game, type Set } from '../game/game.js';
 import { judgeBid } from '../game/referee.js';
+import { think } from '../game/think.js';
 import { getSession } from '../project.js';
 import { LiveRecording } from './recording.js';
+import { createReader } from './reader.js';
 import type { Deck } from '@yapped/shared';
-import { openLiveCohost, type LiveCohost } from './grok-voice.js';
+import { openCohost } from './cohost.js';
+import type { LiveCohost } from './grok-voice.js';
 
 const DEFAULT_SETUP = 'No game is running. This is open conversation: react to whatever the creator brings up.';
 const TICK_MS = 250;
@@ -25,6 +28,13 @@ const MAX_SESSIONS_AT_ONCE = 2;
 /** Mic audio is 48,000 bytes a second. Anything far beyond that is not a microphone. */
 const MAX_AUDIO_BYTES_PER_SECOND = 4 * LIVE_SAMPLE_RATE * 2;
 let sessionsOpen = 0;
+
+/** What a cohost remembers about past games with this creator. One small file per persona. */
+interface CohostMemory {
+  games: number;
+  /** `uses` counts how many games a memory has been brought up in; each is used once. */
+  memories: { at: string; text: string; uses?: number }[];
+}
 
 /** The pace slider (1 slowest to 100 fastest) as a multiplier on the producer's waits: 2.5x down to 0.4x, 1x in the middle. */
 const paceMultiplier = (value: number) => 2.5 * Math.pow(0.16, Math.max(1, Math.min(100, value)) / 100);
@@ -44,6 +54,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   logStream.on('error', () => undefined);
   const log = (entry: Record<string, unknown>) => logStream.write(JSON.stringify({ t: Math.round((Date.now() - startedAt) / 100) / 10, ...entry }) + '\n');
   let cohostSaid = '';
+  const cohostLines: string[] = [];
 
   // If the session is being recorded, the same events (and the cohost's voice) also go into the project.
   const recording = new LiveRecording();
@@ -61,24 +72,18 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       recording.replyText(currentReply, event.delta);
     } else if (event.type === 'cohost-done') {
       log({ type: 'cohost-said', text: cohostSaid });
+      if (cohostSaid.trim()) cohostLines.push(cohostSaid.trim());
+      if (cohostLines.length > 12) cohostLines.shift();
       cohostSaid = '';
     } else if (event.type === 'cohost-start') {
       currentReply = event.reply;
       log(event);
     } else if (event.type === 'game') {
-      const { state } = event;
-      const lineup = (who: 'creator' | 'cohost') => state.players[who].lineup.map((slot) => ({ item: slot.item.name, price: slot.price }));
-      keep({
-        type: 'game',
-        phase: state.phase,
-        itemNumber: state.itemNumber,
-        item: state.current?.name,
-        highBid: state.highBid,
-        budgets: { creator: state.players.creator.budget, cohost: state.players.cohost.budget },
-        lineups: { creator: lineup('creator'), cohost: lineup('cohost') },
-        lastResult: state.lastResult && { item: state.lastResult.item.name, winner: state.lastResult.winner, price: state.lastResult.price },
-      });
-    } else if (event.type === 'producer' || event.type === 'you-start' || event.type === 'you-stop' || event.type === 'you-text') keep(event);
+      // The log and the recording get the game's own account of the board, which may hold more than the studio is shown.
+      keep({ type: 'game', ...(game?.logEntry() ?? { phase: event.state.phase }) });
+    } else if (event.type === 'reader') keep({ type: 'reader', text: event.text, ms: Math.round(event.audio.length * 0.75 / (LIVE_SAMPLE_RATE * 2) * 1000) });
+    else if (event.type === 'sound') keep(event);
+    else if (event.type === 'producer' || event.type === 'you-start' || event.type === 'you-stop' || event.type === 'you-text') keep(event);
     else log(event);
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event));
   };
@@ -87,6 +92,34 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   let ticker: NodeJS.Timeout | undefined;
   let creatorStartedAt = Date.now();
   let pace = 1;
+  let readerUntil = 0; // the reader is speaking until then
+  let micLoudAt = 0; // when the creator's mic last carried a voice
+  let micFloor = 0.004; // the level of the room when nobody is talking
+  let micLoudMs = 0;
+  /** Note whether this stretch of mic audio has a voice in it: clearly above the room for a tenth of a second. */
+  const hearMic = (pcm: Buffer) => {
+    const samples = pcm.length >> 1;
+    if (!samples) return;
+    let sum = 0;
+    for (let i = 0; i < samples; i++) {
+      const s = pcm.readInt16LE(i * 2) / 32768;
+      sum += s * s;
+    }
+    const level = Math.sqrt(sum / samples);
+    if (level < Math.max(0.012, micFloor * 4)) {
+      micFloor = micFloor * 0.95 + level * 0.05;
+      micLoudMs = 0;
+      return;
+    }
+    const ms = (samples / LIVE_SAMPLE_RATE) * 1000;
+    // A steady sound that never lets up is the room, not a voice: the room level creeps up under it
+    // (speech has gaps, which pull it straight back down).
+    micFloor += (level - micFloor) * Math.min(1, ms / 20_000);
+    micLoudMs += ms;
+    if (micLoudMs >= 100) micLoudAt = Date.now();
+  };
+  let readerLines = 0;
+  let memoryFile: string | null = null;
   let ended = false;
   const end = () => {
     if (ended) return;
@@ -95,6 +128,18 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     clearInterval(ticker);
     clearTimeout(timeLimit);
     cohost?.close();
+    // What the cohost takes away from this game, for the next one. Kept on this machine only.
+    const fresh = game?.memories() ?? [];
+    if (memoryFile && fresh.length) {
+      const file = memoryFile;
+      void (async () => {
+        const past = await fs.promises.readFile(file, 'utf8').then((raw) => JSON.parse(raw) as CohostMemory, () => ({ games: 0, memories: [] }) as CohostMemory);
+        const at = new Date().toISOString().slice(0, 10);
+        const next: CohostMemory = { games: past.games + 1, memories: [...past.memories, ...fresh.map((text) => ({ at, text }))].slice(-24) };
+        await fs.promises.mkdir(path.dirname(file), { recursive: true });
+        await fs.promises.writeFile(file, JSON.stringify(next, null, 2));
+      })().catch(() => undefined);
+    }
     // If the studio vanished without asking, still write what was recorded.
     if (recording.attached) void recording.save().catch(() => undefined);
     logStream.end();
@@ -129,14 +174,43 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     let setup = (url.searchParams.get('setup') ?? '').slice(0, 4000).trim() || DEFAULT_SETUP;
     const voice = /^[a-z]{2,12}$/.test(url.searchParams.get('voice') ?? '') ? url.searchParams.get('voice')! : undefined;
     pace = paceMultiplier(Number(url.searchParams.get('pace')) || 50);
+    const creatorName = (url.searchParams.get('name') ?? '').replace(/[^\p{L}\p{N} '-]/gu, '').trim().slice(0, 24);
 
     // The producer's hands on the set. The game only ever acts through these.
+    const reader = createReader(persona);
     const set: Set = {
       announce: (text) => send({ type: 'producer', text }),
-      cue: (text, respond) => cohost?.note(text, respond),
+      read: (text) => {
+        const pcm = reader.get(text);
+        // With no recording of the line (no voice key, or it was not ready in time) it is shown instead.
+        if (!pcm) {
+          send({ type: 'producer', text });
+          return 0;
+        }
+        const ms = (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
+        readerUntil = Date.now() + ms;
+        send({ type: 'reader', text, audio: pcm.toString('base64') });
+        // The reader goes into the recording the same way a cohost reply does, under a number of its own.
+        const id = -(readerLines += 1);
+        recording.replyAudio(id, pcm);
+        recording.replyText(id, text);
+        recording.played(id, Date.now() + 80);
+        return ms;
+      },
+      sound: (name) => send({ type: 'sound', name }),
+      cue: (text, respond, delayMs) => cohost?.note(text, respond, delayMs),
+      interject: (text) => cohost?.interject(text),
+      creatorTalkingFor: () => cohost?.creatorTalkingFor() ?? 0,
       publish: () => game && send({ type: 'game', state: game.state() }),
-      quietFor: () => (cohost && !cohost.floorBusy() ? Date.now() - cohost.quietSince() : 0),
+      recentLines: () => cohostLines,
+      quietFor: () => (cohost && !cohost.floorBusy() && Date.now() >= readerUntil && Date.now() - micLoudAt > 400 ? Date.now() - Math.max(cohost.quietSince(), readerUntil, micLoudAt) : 0),
       pace: () => pace,
+      think: async (system, user) => {
+        const began = Date.now();
+        const reply = await think(system, user);
+        log({ type: 'thought', ms: Date.now() - began, asked: user.slice(-400), reply: reply?.slice(0, 400) ?? null });
+        return reply;
+      },
       judgeBid: async (line, situation) => {
         const amount = await judgeBid(line, situation);
         keep({ type: 'referee', line, amount });
@@ -146,11 +220,31 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     };
     if (deckId) {
       deckUsed = await getDeck(deckId);
-      game = createGame(deckUsed, set, persona.name);
+      // Automated tests ask for no memory, so a scripted game never becomes something the cohost "remembers" about the creator.
+      if (url.searchParams.get('memory') !== 'off') memoryFile = path.join(projectsDir, '_memory', `${persona.id}.v2.json`);
+      const past = memoryFile ? await fs.promises.readFile(memoryFile, 'utf8').then((raw) => JSON.parse(raw) as CohostMemory, () => null) : null;
+      // Bring back at most two things, each at most once, so the cohost does not open every game
+      // with the same memory. The ones chosen are marked as used straight away.
+      const recalled = (past?.memories ?? []).filter((m) => !m.uses && !m.text.includes('$')).slice(-2);
+      if (past && memoryFile && recalled.length) {
+        for (const memory of recalled) memory.uses = 1;
+        await fs.promises.writeFile(memoryFile, JSON.stringify(past, null, 2)).catch(() => undefined);
+      }
+      const cohostReads = url.searchParams.get('reads') === 'cohost';
+      game = createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { cohostReads });
+      log({ type: 'reads', who: cohostReads ? 'cohost' : 'reader' });
+      log({ type: 'remembered', memories: recalled.map((m) => m.text) });
+      // Record the reader's lines before anyone is on air. The first game on a deck waits a few seconds for this.
+      log({ type: 'reader', voice: reader.voice, ...(await reader.prepare(game.lines, 20_000)) });
       setup = game.rules;
     }
+    // Friends use each other's names, but only when they are needling or delivering a verdict.
+    if (creatorName) setup += `\nThe creator's name is ${creatorName}. Use it rarely, once or twice a game, and only to needle them or land a verdict: "Now you have four dollars left, ${creatorName}."`;
 
-    cohost = openLiveCohost(
+    const model = url.searchParams.get('model') || 'grok';
+    log({ type: 'model', model });
+    cohost = openCohost(
+      model,
       persona,
       setup,
       {
@@ -170,7 +264,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         onTrace: (what) => log({ type: 'trace', what }),
         onToolCall: (name, args) => game?.onCohostMove(name, args) ?? { ok: false, reason: 'No game is running.' },
       },
-      { tools: game?.tools, voice, instantPlayback: url.searchParams.get('playback') === 'instant' },
+      { tools: game?.tools, voice, instantPlayback: url.searchParams.get('playback') === 'instant', game: deckUsed?.format },
     );
     if (ws.readyState !== ws.OPEN) end();
   } catch (err) {
@@ -185,7 +279,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       const second = Math.floor(Date.now() / 1000);
       if (second !== audioWindow) (audioWindow = second), (audioBytes = 0);
       audioBytes += buf.length;
-      if (audioBytes <= MAX_AUDIO_BYTES_PER_SECOND) cohost?.appendAudio(buf);
+      if (audioBytes <= MAX_AUDIO_BYTES_PER_SECOND) {
+        hearMic(buf);
+        cohost?.appendAudio(buf);
+      }
       return;
     }
     let command: LiveCommand;
@@ -198,8 +295,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     if (command.type === 'text' || command.type === 'game') recording.note({ from: 'creator', ...command });
     if (command.type === 'text' && typeof command.text === 'string' && command.text.trim()) {
       const text = command.text.trim().slice(0, 2000);
-      cohost?.sendText(text);
+      // The game goes first, so anything it has to tell the cohost about this line travels with the line.
       game?.onCreatorSaid(text, Date.now());
+      cohost?.sendText(text);
     } else if (command.type === 'interrupted' && Number.isFinite(command.playedMs)) {
       const heardMs = Math.max(0, command.playedMs);
       const reply = Number.isInteger(command.reply) ? command.reply! : currentReply;

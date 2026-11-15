@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createFeelings } from '../src/cohost/feelings.js';
+
+test('nothing much felt means nothing is said about it', () => {
+  const f = createFeelings();
+  assert.deepEqual(f.direction(true), { text: '', blowing: false });
+  f.feel('anger', 'lost', 0.2);
+  assert.equal(f.direction(true).text, '');
+});
+
+test('anger builds, blows once, then lingers', () => {
+  const f = createFeelings();
+  f.feel('anger', 'lost', 0.45);
+  assert.equal(f.direction(true).blowing, false);
+  f.feel('anger', 'stuck', 0.45);
+  const blow = f.direction(true);
+  assert.equal(blow.blowing, true);
+  assert.match(blow.text, /snapped/);
+  // The blow-up happens once; what is left is the sulk.
+  const after = f.direction(true);
+  assert.equal(after.blowing, false);
+  assert.match(after.text, /sore/);
+  f.beat();
+  f.beat();
+  f.beat();
+  assert.equal(f.direction(true).text, '');
+});
+
+test('losing, the same anger is bitten back instead of shouted', () => {
+  const f = createFeelings();
+  f.feel('anger', 'lost', 0.45);
+  f.feel('anger', 'stuck', 0.45);
+  assert.match(f.direction(false).text, /behind your teeth/);
+});
+
+test('glee blows as gloating and fades faster than anger', () => {
+  const glee = createFeelings();
+  glee.feel('glee', 'won', 0.45);
+  glee.feel('glee', 'they-stuck', 0.45);
+  assert.match(glee.direction(true).text, /unbearable/);
+
+  const a = createFeelings();
+  const g = createFeelings();
+  a.feel('anger', 'x', 0.6);
+  g.feel('glee', 'x', 0.6);
+  a.beat();
+  g.beat();
+  assert.match(a.direction(true).text, /edge/);
+  assert.equal(g.direction(true).text, '');
+});
+
+test('the same thing over and over stings less each time', () => {
+  const same = createFeelings();
+  const varied = createFeelings();
+  for (let i = 0; i < 2; i++) same.feel('anger', 'lost', 0.42);
+  varied.feel('anger', 'lost', 0.42);
+  varied.feel('anger', 'stuck', 0.42);
+  assert.equal(same.direction(true).blowing, false);
+  assert.equal(varied.direction(true).blowing, true);
+});
+
+test('a win takes the edge off', () => {
+  const f = createFeelings();
+  f.feel('anger', 'lost', 0.6);
+  f.feel('glee', 'won', 0.4);
+  assert.equal(f.direction(true).text, '');
+});

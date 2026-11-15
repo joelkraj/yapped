@@ -15,9 +15,13 @@
     "live-test": "tsx scripts/live-test.ts",
     "realtime-probe": "tsx scripts/realtime-probe.ts",
     "game-test": "tsx scripts/game-test.ts",
+    "who-test": "tsx scripts/who-test.ts",
     "referee-check": "tsx scripts/referee-check.ts",
     "lock-check": "tsx scripts/lock-check.ts",
-    "record-test": "tsx scripts/record-test.ts"
+    "record-test": "tsx scripts/record-test.ts",
+    "session-score": "tsx scripts/session-score.ts",
+    "voice-audition": "tsx scripts/voice-audition.ts",
+    "hear-test": "tsx scripts/hear-test.ts"
   },
   "dependencies": {
     "@fal-ai/client": "^1.10.1",

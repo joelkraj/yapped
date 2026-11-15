@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AuctionState, CaptureReport, DeckSummary, GameAction, GameState, LabConfig, LiveEvent, Persona, Player } from '@yapped/shared';
+import type { AuctionState, CaptureReport, DeckSummary, GameAction, GameState, LabConfig, LiveEvent, LiveModelInfo, Persona, Player, WhoAmIState } from '@yapped/shared';
 import { LIVE_VOICES } from '@yapped/shared';
 import { engineFetch } from './engine';
 import { startCapture, type CaptureHandle } from './capture';
 import { DEFAULT_TALK_OVER_EASE, startLive, type LiveHandle, type SavedRecording } from './live-session';
 
-type Line = { who: 'you' | 'cohost' | 'producer'; text: string; open: boolean; latencyMs?: number | null };
+type Line = { who: 'you' | 'cohost' | 'producer' | 'reader'; text: string; open: boolean; latencyMs?: number | null };
 type Status = 'idle' | 'connecting' | 'live' | 'saving';
 
 const DEFAULT_SETUP =
@@ -58,7 +58,30 @@ export function Live() {
   const [savedEase, saveEase] = useSaved('talkOverEase', String(DEFAULT_TALK_OVER_EASE));
   const [savedPace, savePace] = useSaved('producerPace', '50');
   const [voice, setVoice] = useSaved('liveVoice', '');
+  const [reads, setReads] = useSaved('whoReads', 'reader');
   const [record, setRecord] = useSaved('recordSession', 'on');
+  const [creatorName, setCreatorName] = useSaved('creatorName', '');
+  const [model, setModel] = useSaved('liveModelV2', 'gemini');
+  const [models, setModels] = useState<LiveModelInfo[]>([]);
+  const [cameraId, setCameraId] = useSaved('cameraId', '');
+  const [micId, setMicId] = useSaved('micId', '');
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  /** List the cameras and mics. Chrome only names them once the page has been allowed to use them. */
+  const loadDevices = async (askFirst: boolean) => {
+    if (askFirst) {
+      try {
+        (await navigator.mediaDevices.getUserMedia({ video: true, audio: true })).getTracks().forEach((t) => t.stop());
+      } catch {
+        // Listed without names, or not at all, if access is refused.
+      }
+    }
+    setDevices(await navigator.mediaDevices.enumerateDevices().catch(() => []));
+  };
+  const cameras = devices.filter((d) => d.kind === 'videoinput');
+  const mics = devices.filter((d) => d.kind === 'audioinput' && d.deviceId !== 'default' && d.deviceId !== 'communications');
+  const unnamed = devices.length > 0 && devices.every((d) => !d.label);
+  // A saved choice that is no longer plugged in falls back to the system default.
+  const pick = (id: string, list: MediaDeviceInfo[]) => (id && list.some((d) => d.deviceId === id) ? { deviceId: { exact: id } } : {});
   const [recordNote, setRecordNote] = useState('');
   const [recording, setRecording] = useState(false);
   const [result, setResult] = useState<{ report: CaptureReport | null; saved: SavedRecording | null } | null>(null);
@@ -79,14 +102,18 @@ export function Live() {
   const bottom = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    Promise.all([engineFetch('/api/lab/config').then((r) => r.json()), engineFetch('/api/games/decks').then((r) => r.json())])
-      .then(([config, deckList]: [LabConfig, DeckSummary[]]) => {
+    Promise.all([engineFetch('/api/lab/config').then((r) => r.json()), engineFetch('/api/games/decks').then((r) => r.json()), engineFetch('/api/live/models').then((r) => r.json())])
+      .then(([config, deckList, modelList]: [LabConfig, DeckSummary[], LiveModelInfo[]]) => {
+        setModels(modelList);
         setPersonas(config.personas);
         setPersonaId((id) => id || config.personas[0]?.id || '');
         setDecks(deckList);
       })
       .catch(() => setError('Could not reach the engine. Is `pnpm dev` running?'));
+    void loadDevices(false);
+    navigator.mediaDevices?.addEventListener?.('devicechange', () => void loadDevices(false));
     return () => handle.current?.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -104,12 +131,15 @@ export function Live() {
         return setGame(event.state);
       case 'you-stop':
       case 'saved':
+      case 'sound':
         return;
     }
     setLines((prev): Line[] => {
       switch (event.type) {
         case 'producer':
           return [...prev, { who: 'producer', text: event.text, open: false }];
+        case 'reader':
+          return [...prev, { who: 'reader', text: event.text, open: false }];
         case 'you-start':
           // The studio and the voice service can both report the same start; keep one line.
           // Talking over the cohost closes its line where it stood.
@@ -158,8 +188,8 @@ export function Live() {
       try {
         // The recorded mic is the raw signal; the cohost gets its own echo-cancelled feed below.
         camera.current = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
-          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+          video: { ...pick(cameraId, cameras), width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+          audio: { ...pick(micId, mics), echoCancellation: false, noiseSuppression: false, autoGainControl: false },
         });
         capture.current = await startCapture(camera.current);
         recordingInfo = { sessionId: capture.current.sessionId, startedAtEpochMs: capture.current.startedAtEpochMs };
@@ -175,12 +205,13 @@ export function Live() {
     let mic: MediaStream | null = null;
     try {
       // Echo cancellation is on here so the cohost does not hear itself through speakers.
-      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      mic = await navigator.mediaDevices.getUserMedia({ audio: { ...pick(micId, mics), echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      void loadDevices(false); // now that access is granted, the devices have names
     } catch {
       setNote('No microphone available here, so this session is typed only. Open the page in Chrome and allow the mic to talk.');
     }
     try {
-      handle.current = await startLive(personaId, setup, deck, { voice, pace, recording: recordingInfo }, mic, onEvent, () => {
+      handle.current = await startLive(personaId, setup, deck, { model: models.some((m) => m.id === model && m.ready) ? model : (models.find((m) => m.ready)?.id ?? 'grok'), voice: model === 'grok' ? voice : '', pace, name: creatorName, reads, recording: recordingInfo }, mic, onEvent, () => {
         handle.current = null;
         // If the session dropped while recording, still stop the camera and keep what was recorded.
         if (capture.current) void end();
@@ -225,7 +256,7 @@ export function Live() {
   const average = replies.length ? Math.round(replies.reduce((sum, l) => sum + (l.latencyMs ?? 0), 0) / replies.length) : null;
   const persona = personas.find((p) => p.id === personaId);
   const cohostName = persona?.name ?? 'Cohost';
-  const speaker = { you: 'You', cohost: cohostName, producer: 'Producer' };
+  const speaker = { you: 'You', cohost: cohostName, producer: 'Producer', reader: 'Reader' };
 
   return (
     <div className="lab">
@@ -249,14 +280,32 @@ export function Live() {
               <option value="">No game, just talk</option>
               {decks.map((d) => (
                 <option key={d.id} value={d.id}>
-                  Blind auction: {d.title} (${d.budget} each, {d.slots} slots, {d.itemCount} items)
+                  {d.format === 'who-am-i' ? `Who am I: ${d.title} (${d.rounds ?? 3} rounds)` : `Blind auction: ${d.title} ($${d.budget} each, ${d.itemsPerGame ?? d.itemCount} items)`}
                 </option>
               ))}
             </select>
           </label>
           <label className="field">
-            <span>Voice</span>
-            <select value={voice} onChange={(e) => setVoice(e.target.value)} disabled={status !== 'idle'}>
+            <span>Who reads the items</span>
+            <select value={reads} onChange={(e) => setReads(e.target.value)} disabled={status !== 'idle' || decks.find((d) => d.id === deckId)?.format !== 'blind-auction'}>
+              <option value="reader">A reader's voice (off camera)</option>
+              <option value="cohost">{cohostName} reads them, and plays</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>Voice model</span>
+            <select value={model} onChange={(e) => setModel(e.target.value)} disabled={status !== 'idle'}>
+              {models.map((m) => (
+                <option key={m.id} value={m.id} disabled={!m.ready}>
+                  {m.label}
+                  {m.ready ? '' : ` (add ${m.needs} to .env)`}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Voice{model === 'grok' ? '' : ' (Grok only)'}</span>
+            <select value={voice} onChange={(e) => setVoice(e.target.value)} disabled={status !== 'idle' || model !== 'grok'}>
               <option value="">The cohost's own ({persona?.liveVoice ?? 'rex'})</option>
               {LIVE_VOICES.map((v) => (
                 <option key={v} value={v}>
@@ -265,7 +314,41 @@ export function Live() {
               ))}
             </select>
           </label>
+          <label className="field">
+            <span>What the cohost calls you (optional)</span>
+            <input className="say" value={creatorName} maxLength={24} onChange={(e) => setCreatorName(e.target.value)} disabled={status !== 'idle'} placeholder="A name or nickname" />
+          </label>
+          <label className="field">
+            <span>Camera</span>
+            <select value={cameraId} onChange={(e) => setCameraId(e.target.value)} disabled={status !== 'idle'}>
+              <option value="">System default</option>
+              {cameras.map((d, i) => (
+                <option key={d.deviceId || i} value={d.deviceId}>
+                  {d.label || `Camera ${i + 1}`}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Microphone</span>
+            <select value={micId} onChange={(e) => setMicId(e.target.value)} disabled={status !== 'idle'}>
+              <option value="">System default</option>
+              {mics.map((d, i) => (
+                <option key={d.deviceId || i} value={d.deviceId}>
+                  {d.label || `Microphone ${i + 1}`}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
+        {unnamed && status === 'idle' && (
+          <p className="muted">
+            Chrome hides camera and mic names until you allow access.{' '}
+            <button type="button" className="ghost" onClick={() => void loadDevices(true)}>
+              Show my devices
+            </button>
+          </p>
+        )}
         {!deckId && (
           <label className="field" style={{ marginTop: 12 }}>
             <span>What the show is right now (the cohost is told this)</span>
@@ -315,7 +398,7 @@ export function Live() {
             <input type="range" min={1} max={100} value={pace} onChange={(e) => changePace(Number(e.target.value))} />
             <span className="muted">Fast</span>
           </div>
-          <span className="muted">How long the producer waits before the next item, an opening bid, or "Going once". You can move it mid-game.</span>
+          <span className="muted">How long the producer waits before the next item and before an unanswered bid wins. You can move it mid-game.</span>
         </label>
         {recordNote && <p className="muted">{recordNote}</p>}
         {note && <p className="muted">{note}</p>}
@@ -362,7 +445,8 @@ export function Live() {
         </section>
       )}
 
-      {game && <AuctionBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
+      {game?.format === 'blind-auction' && <AuctionBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
+      {game?.format === 'who-am-i' && <WhoAmIBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
 
       {(status !== 'idle' || lines.length > 0) && (
         <section className="panel">
@@ -416,16 +500,21 @@ function AuctionBoard({ game, cohostName, live, act }: { game: AuctionState; coh
       : phase === 'finished'
         ? 'Auction over. Whose lineup wins?'
         : phase === 'sold' && lastResult
-          ? `Sold to ${lastResult.winner === 'creator' ? 'you' : cohostName} for $${lastResult.price}`
-          : highBid
-            ? `${highBid.forced ? 'Opening bid' : 'High bid'}: $${highBid.amount} (${highBid.by === 'creator' ? 'you' : cohostName})`
-            : 'No bids yet';
+          ? `${lastResult.winner === 'creator' ? 'Yours' : `${cohostName}'s`} for $${lastResult.price}`
+          : phase === 'sold'
+            ? 'No takers. Set aside.'
+            : highBid
+              ? `$${highBid.amount} (${highBid.by === 'creator' ? 'you' : cohostName})`
+              : 'Open: first to say a number';
 
   return (
     <section className="panel board">
       <header className="board-top">
         <h2>{game.title}</h2>
-        <span className="muted">{game.itemNumber > 0 ? `Item ${game.itemNumber} of ${game.itemCount}` : `${game.itemCount} items, sealed`}</span>
+        <span className="muted">
+          {game.itemNumber > 0 ? `Item ${game.itemNumber} of ${game.itemCount}` : `${game.itemCount} items, sealed`}
+          {game.unsold.length > 0 && ` · ${game.unsold.length} set aside`}
+        </span>
       </header>
 
       <div className={`block ${phase}`}>
@@ -481,17 +570,17 @@ function AuctionBoard({ game, cohostName, live, act }: { game: AuctionState; coh
                 <span className="money">${player.budget}</span>
               </div>
               <ol>
-                {Array.from({ length: game.slots }, (_, i) => {
+                {Array.from({ length: Math.max(game.slots, player.lineup.length) }, (_, i) => {
                   const slot = player.lineup[i];
                   return (
                     <li key={i} className={slot ? '' : 'empty'}>
                       {slot ? (
                         <>
                           <span>{slot.item.name}</span>
-                          <span className="muted">${slot.price}</span>
+                          <span className="muted">{slot.price ? `$${slot.price}` : 'handed out'}</span>
                         </>
                       ) : (
-                        <span>Empty slot</span>
+                        <span>Empty</span>
                       )}
                     </li>
                   );
@@ -500,6 +589,65 @@ function AuctionBoard({ game, cohostName, live, act }: { game: AuctionState; coh
             </div>
           );
         })}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Who Am I as the creator sees it: the card on the cohost's head, a blank where their own is, and the
+ * score. Their own card only appears once the round is over.
+ */
+function WhoAmIBoard({ game, cohostName, live, act }: { game: WhoAmIState; cohostName: string; live: boolean; act: (action: GameAction) => void }) {
+  const { phase, cards, lastResult } = game;
+  const asking = live && phase === 'asking';
+  const over = phase === 'solved' || phase === 'finished';
+  const headline =
+    phase === 'intro'
+      ? 'Cards coming up…'
+      : phase === 'asking'
+        ? `Ask yes-or-no questions. First to name their own card wins.${game.round % 2 === 1 && game.questions.creator === 0 ? ' You ask first.' : ''}`
+        : lastResult?.winner
+          ? `${lastResult.winner === 'creator' ? 'You' : cohostName} got it${phase === 'finished' ? '. Game over.' : ''}`
+          : `Round skipped${phase === 'finished' ? '. Game over.' : ''}`;
+  const heads: { who: Player; label: string; name: string }[] = [
+    { who: 'cohost', label: `On ${cohostName}'s head`, name: cards.cohost?.name ?? '?' },
+    { who: 'creator', label: 'On your head', name: cards.creator?.name ?? '?' },
+  ];
+
+  return (
+    <section className="panel board">
+      <header className="board-top">
+        <h2>{game.title}</h2>
+        <span className="muted">{game.round > 0 ? `Round ${game.round} of ${game.rounds}` : `${game.rounds} rounds`}</span>
+      </header>
+
+      <div className="heads">
+        {heads.map(({ who, label, name }) => (
+          <div key={who} className={`block ${over && lastResult?.winner === who ? 'sold' : phase === 'asking' ? 'bidding' : ''}`}>
+            <div className="muted">{label}</div>
+            <div className="item-name">{name}</div>
+            <div className="headline">
+              {game.score[who]} won · {game.questions[who]} asked
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="headline" style={{ textAlign: 'center' }}>
+        {headline}
+      </p>
+
+      <div className="row">
+        <span className="muted">Producer controls (if a guess was missed):</span>
+        <button type="button" className="ghost" disabled={!asking} onClick={() => act({ kind: 'got-it', by: 'creator' })}>
+          I got mine
+        </button>
+        <button type="button" className="ghost" disabled={!asking} onClick={() => act({ kind: 'got-it', by: 'cohost' })}>
+          {cohostName} got it
+        </button>
+        <button type="button" className="ghost" disabled={!live || phase === 'finished'} onClick={() => act({ kind: 'next' })}>
+          {phase === 'asking' ? 'Skip this round' : 'Deal the cards'}
+        </button>
       </div>
     </section>
   );

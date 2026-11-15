@@ -10,6 +10,7 @@ import { createGuard } from './guard.js';
 import { readJson, sendJson, UserError } from './http-util.js';
 import { handleLab } from './lab/routes.js';
 import { listDecks } from './game/decks.js';
+import { liveModels } from './live/cohost.js';
 import { createSession, finishSession, getSession, openTrack } from './project.js';
 import { handleLiveSocket } from './live/socket.js';
 
@@ -70,6 +71,7 @@ export function startEngine(port: number): Promise<Engine> {
         return sendJson(res, 429, { error: 'Too many requests in the last minute. Wait a moment and try again.' });
       }
       if (req.method === 'GET' && url.pathname === '/api/games/decks') return sendJson(res, 200, await listDecks());
+      if (req.method === 'GET' && url.pathname === '/api/live/models') return sendJson(res, 200, liveModels());
 
       if (req.method === 'POST' && url.pathname === '/api/sessions') {
         const session = await createSession();

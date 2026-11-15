@@ -5,6 +5,7 @@
   "goal": "the pizza people would actually want to eat",
   "budget": 20,
   "slots": 4,
+  "itemsPerGame": 8,
   "items": [
     { "id": "pepperoni", "name": "Pepperoni" },
     { "id": "pineapple", "name": "Pineapple" },

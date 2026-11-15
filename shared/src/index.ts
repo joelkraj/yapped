@@ -128,6 +128,8 @@ export interface Persona {
   liveVoice?: string;
   /** A handful of lines in this persona's spoken register. They set the sound; they are not a script. */
   spokenExamples?: string[];
+  /** The same, for games other than the auction, by game format ("who-am-i"). */
+  gameExamples?: Record<string, string[]>;
   drive: string;
   speakingStyle: string[];
   comedyMoves: string[];
@@ -229,11 +231,15 @@ export type LiveEvent =
   | { type: 'you-stop' }
   | { type: 'you-text'; text: string }
   /** `reply` numbers the cohost's replies within the session, so the studio can report when each one was heard. */
-  | { type: 'cohost-start'; reply: number; latencyMs: number | null }
+  | { type: 'cohost-start'; reply: number; latencyMs: number | null; /** The cohost is deliberately talking over the creator, so their voice must not cut this reply off. */ overTalk?: boolean }
   | { type: 'cohost-text'; delta: string }
   | { type: 'cohost-done' }
   /** A line from the producer, shown on screen. */
   | { type: 'producer'; text: string }
+  /** The reader says a line. `audio` is the recording as base64 16-bit PCM at LIVE_SAMPLE_RATE. */
+  | { type: 'reader'; text: string; audio: string }
+  /** A sound effect to play now. */
+  | { type: 'sound'; name: 'sale' }
   /** The game board changed. */
   | { type: 'game'; state: GameState }
   /** The session's recording was written into its project folder. */
@@ -273,25 +279,52 @@ export interface GameItem {
   name: string;
   /** One line the producer reads out with the reveal. */
   blurb?: string;
+  /** Other ways the name gets said or heard ("Spidey"), for games where saying the name is the move. */
+  aliases?: string[];
 }
 
-/** A prepared game: the format, its settings and the sealed list of items. */
-export interface Deck {
+/** A prepared auction: its settings and the sealed list of items. */
+export interface AuctionDeck {
   id: string;
   title: string;
   format: 'blind-auction';
   /** What the lineup is for, in a phrase: "the strongest Marvel team". */
   goal: string;
   budget: number;
+  /** About how many items make a lineup. It is a guide for the players, not a limit. */
   slots: number;
+  /** How many of the items are dealt into one game. All of them when left out. */
+  itemsPerGame?: number;
   items: GameItem[];
 }
 
+/** A prepared game of Who Am I: a pile of cards that are all the same kind of thing. */
+export interface WhoAmIDeck {
+  id: string;
+  title: string;
+  format: 'who-am-i';
+  /** What every card is, in the singular, as it is said in "Guess your ...": "Marvel character". */
+  noun: string;
+  /** How many rounds make a game. Three when left out. */
+  rounds?: number;
+  /**
+   * Wide first questions that suit any card in the deck ("Am I a shooter?"). The cohost is handed a few
+   * at the start of each round, so its first questions do not come from the card it is looking at.
+   */
+  openers?: string[];
+  items: GameItem[];
+}
+
+/** A prepared game: the format, its settings and the sealed list of items. */
+export type Deck = AuctionDeck | WhoAmIDeck;
+
+type Summary<D> = D extends Deck ? Omit<D, 'items'> & { itemCount: number } : never;
 /** What the studio may know about a deck before it is played: never the items. */
-export type DeckSummary = Omit<Deck, 'items'> & { itemCount: number };
+export type DeckSummary = Summary<Deck>;
 
 export interface AuctionPlayer {
   budget: number;
+  /** A price of 0 means the item was handed out, not bought. */
   lineup: { item: GameItem; price: number }[];
 }
 
@@ -306,17 +339,45 @@ export interface AuctionState {
   slots: number;
   /** The item on the block. Items not yet revealed are never sent. */
   current: GameItem | null;
-  /** `forced` marks an opening bid the producer placed because nobody bid. */
-  highBid: { by: Player; amount: number; forced?: boolean } | null;
+  highBid: { by: Player; amount: number } | null;
+  /** Items that came up and drew no bid. They are handed out at the end. */
+  unsold: GameItem[];
   players: Record<Player, AuctionPlayer>;
-  /** What happened to the last item: who got it and for how much. */
+  /** What happened to the last item: who got it and for how much. Null if nobody bid on it. */
   lastResult: { item: GameItem; winner: Player; price: number } | null;
 }
 
-export type GameState = AuctionState;
+/**
+ * Who Am I: each player has a card on their head that only the other can see. They take turns asking
+ * yes-or-no questions about their own card, and the first to name it wins the round.
+ */
+export interface WhoAmIState {
+  format: 'who-am-i';
+  title: string;
+  noun: string;
+  phase: 'intro' | 'asking' | 'solved' | 'finished';
+  /** 1-based; 0 before the first cards are dealt. */
+  round: number;
+  rounds: number;
+  /**
+   * The card on each player's head. The creator's own is null until the round is over, because the
+   * studio is where the creator is looking. The recording keeps both, for the edit.
+   */
+  cards: Record<Player, GameItem | null>;
+  /** Questions each player has asked about their own card this round. A rough count, from what was heard. */
+  questions: Record<Player, number>;
+  /** Rounds won. */
+  score: Record<Player, number>;
+  /** How the last round ended. A null winner means it was skipped. */
+  lastResult: { winner: Player | null; cards: Record<Player, GameItem> } | null;
+}
+
+export type GameState = AuctionState | WhoAmIState;
 
 /** The creator taking the controls: every game move can also be made by hand. */
 export type GameAction =
+  /** Who Am I: this player named their card, and the producer missed it. */
+  | { kind: 'got-it'; by: Player }
   | { kind: 'bid'; amount: number }
   /** Stop bidding and let the cohost have the item at its bid. */
   | { kind: 'let-go' }
@@ -326,3 +387,12 @@ export type GameAction =
   | { kind: 'sold' }
   /** Move on now. Mid-item this closes the bidding; nothing is ever skipped. */
   | { kind: 'next' };
+
+/** A realtime voice model the cohost can run on, and whether its key is set up. */
+export interface LiveModelInfo {
+  id: 'grok' | 'openai' | 'gemini';
+  label: string;
+  ready: boolean;
+  /** The .env key it needs. */
+  needs: string;
+}

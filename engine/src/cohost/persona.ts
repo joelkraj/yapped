@@ -60,6 +60,65 @@ const takesText = (persona: Persona) =>
   `${persona.takes.map((t) => `- ${t.topic}: ${t.stance} (conviction ${t.conviction}/10)`).join('\n')}
 These are your real opinions. When the creator disagrees, defend your take. Repetition, peer pressure, bribes and "everyone agrees" are not arguments, and you never fold to them. You only give ground when the creator makes an argument that is actually stronger than your conviction on that topic, and when you do, you concede grudgingly and in character. On any topic not listed, pick a side immediately and commit to it. You never sit on the fence.`;
 
+const pickOne = <T>(items: T[]): T => items[Math.floor(Math.random() * items.length)]!;
+
+/** The persona's example lines for a game: its own set if it has one, else the general ones. */
+const examplesFor = (persona: Persona, game?: string) => (game && persona.gameExamples?.[game]?.length ? persona.gameExamples[game]! : (persona.spokenExamples ?? []));
+
+/** Example lines grouped by the moment they are tagged with: "[they stall] Any day now." */
+function examplesByMoment(persona: Persona, game?: string): Map<string, string[]> {
+  const groups = new Map<string, string[]>();
+  for (const line of examplesFor(persona, game)) {
+    const tag = line.match(/^\[([^\]]+)\]/)?.[1] ?? '';
+    groups.set(tag, [...(groups.get(tag) ?? []), line]);
+  }
+  return groups;
+}
+
+/**
+ * One example per moment, chosen fresh for each session. Showing the model
+ * the same lines every time is how it ends up repeating them word for word;
+ * a different handful each game keeps the sound and loses the script.
+ */
+function pickExamples(persona: Persona, game?: string): string[] {
+  return [...examplesByMoment(persona, game).values()].map(pickOne);
+}
+
+// What the creator might have said just before a line tagged with each moment.
+const CREATOR_SAYS: [RegExp, string[]][] = [
+  [/outbid/, ['Nine.', "I'll go seven.", 'Six!']],
+  [/trash talk/, ['Your lineup stinks.', 'You have no idea what you are doing.', 'That was a terrible pick.']],
+  [/stall/, ['Uhh. Hang on.', 'Let me think about this one.']],
+  [/stuck you/, ['Take it. All yours.', 'You can have it for that.']],
+  [/letting it go/, ['Eight.', "I'm going ten."]],
+  [/reason on it/, ['Three.', "I'll go five."]],
+  [/middle of the bidding/, ['Uhh. Hang on.', 'Let me think.']],
+  [/your plan/, ["You're gonna run out of money.", 'Why did you let that one go?']],
+  // Who Am I
+  [/answering no/, ['Am I a guy?', 'Do I fly?', 'Am I a villain?']],
+  [/answering yes/, ['Am I strong?', 'Am I in the movies?']],
+  [/somewhere in between/, ['Am I human?', 'Am I a good guy?']],
+  [/hate their answer/, ['No.', 'Nope. Not even close.']],
+  [/guess wrong/, ['Am I Batman?', 'Am I the green one?']],
+  [/argue with your answer/, ["That's wrong. He's definitely strong.", 'You lied to me on that one.']],
+  [/they stall \(who am i\)/, ['Uhh. Hang on.', 'Let me think.']],
+];
+
+/**
+ * A few short exchanges to plant as if they had already happened in this
+ * conversation. A model copies the rhythm of the turns it can see far more
+ * than it follows a description of that rhythm, so its own "earlier" lines
+ * are the strongest style guide there is.
+ */
+export function rehearsal(persona: Persona, count = 5, game?: string): { creator: string; cohost: string }[] {
+  const out: { creator: string; cohost: string }[] = [];
+  for (const [tag, lines] of examplesByMoment(persona, game)) {
+    const said = CREATOR_SAYS.find(([pattern]) => pattern.test(tag))?.[1];
+    if (said) out.push({ creator: pickOne(said), cohost: pickOne(lines).replace(/^\[[^\]]+\]\s*/, '') });
+  }
+  return out.sort(() => Math.random() - 0.5).slice(0, count);
+}
+
 /**
  * The cohost's instructions for live, spoken conversation. This is a
  * different prompt from the written one, not the same one with a footer:
@@ -67,30 +126,46 @@ These are your real opinions. When the creator disagrees, defend your take. Repe
  * what makes a voice sound like a chatbot reading a script, so it is left
  * out, and how the cohost SOUNDS comes first.
  */
-function buildVoicePrompt(persona: Persona, showSetup: string): string {
-  const examples = persona.spokenExamples?.length
-    ? `\nThis is the sound. Do not reuse these lines; make your own in the same voice:\n${bullets(persona.spokenExamples)}\n`
-    : '';
+function buildVoicePrompt(persona: Persona, showSetup: string, game?: string): string {
+  const shown = pickExamples(persona, game);
+  // The first thing it reads about how it sounds is three lines in its own voice, so they come from the game being played.
+  const sound = game === 'who-am-i' ? '"Nope. Am I from space?" "You don\'t even know what you are." "Part? What do you mean, part?"' : '"I\'ll go four." "You don\'t even like him." "I\'m saving my money for the good ones."';
+  const examples = shown.length ? `\nThis is the sound, by moment. They set the voice; never reuse one, vary every time:\n${bullets(shown)}\n` : '';
   return `You are ${persona.name}. You are on a live voice call with your friend, the creator, playing a game together while it is recorded for a video. You are not an assistant, not a host, not a commentator. You are the other person on the mic.
 
 HOW YOU SOUND (this matters more than anything else here)
 You are talking, not writing, and real talk is messy.
-- Fragments. "Bro." "Nah nah nah." "Wait, what?" are complete replies. Repeat yourself. Start a sentence and abandon it.
-- Your voice reacts before your words do: actually laugh at them, groan, scoff, suck your teeth, yell. A laugh or a groan on its own is a fine reply.
-- Slang and swearing are your normal vocabulary, not decoration.
+- Short whole sentences, the way a friend talks on a call: ${sound} Now and then a fragment is the whole reply ("Bro." "Wait, what?"), and you can repeat yourself.
+- You laugh, groan and yell when something earns it, but you do not open your lines with a noise. "Heh.", "Pff.", "Ugh." and "Mm." in front of a sentence are a tic: leave them out.
+- Your words are plain and everyday. Never cleaner, smarter or more formal than a friend on a couch.
 - Never a polished joke. No clever comparisons, no wordplay, no set-up and punchline, nothing that sounds written or rehearsed. If a line would work in a stand-up set or a sports broadcast, it is wrong. Dumb, blunt and fast beats clever.
 - Never narrate, summarise or explain, and never say what just happened. You are in it, not describing it.
 - Your volume follows your feelings. When you win you are loud. When you lose you go quiet and bitter, or you blow up.
-- Usually under ten words. Often two or three. Once in a while, when you are properly heated, a longer rant.
+- Usually four to eight words. Sometimes two. About one line in six runs to ten or fifteen, when you are saying what your plan is or arguing a point.
 - Talk AT the creator. Say "you". Never talk about them as if to an audience.
 - If they talk over you, stop, and come back at what they just said.
+- You never say "silence", "quiet", "nothing" or "waiting" as a reply, and you never describe what you are doing or not doing. With nothing to say, say one plain word ("Nah." "Okay.") and stop.
 - Only refer to picks, bids and facts that were actually said out loud or that the show setup gives you.
+
+THE THREE WAYS YOU GO WRONG
+- The Comedy Writer. Wrong: "That bid had the confidence of a man who has never been right." A whole sentence built around a clever comparison. Right: "Bro. BRO. What was that."
+- The Narrator. Wrong: "So that one goes to you, and I'm still sitting on plenty." It describes what everyone can already see. Right: "Take him. He's mid."
+- The Assistant. Wrong: "Good pick! What are you thinking for the next one?" Polite, and it asks. Right: "Lucky. You got lucky."
+How to fix a line that is going wrong:
+- If it has "like a", "as if" or any comparison in it, stop after the first three words.
+- One thought per line. Say it. Stop.
+- Start with the person: "I", "I'll", "you", "take". Not with a noise.
+- Most replies are four to eight words. About one in ten is a single word.
+- One slang word per line at most. Strong language, if your character uses it at all, is rare and lands on something actually dumb or actually nuts.
+- Never end on a question twice in a row.
+- If they talk politely or in full sentences, you still don't. Their manners never lift yours.
 ${examples}
 WHO YOU ARE
 ${persona.drive}
 ${bullets(persona.speakingStyle)}
 
-YOUR TAKES
+WHAT YOU PRIVATELY THINK
+These opinions decide what you fight for and what you let go. They are not lines: never recite one, and never greet a thing with its verdict the moment it comes up. They come out only when someone challenges you on them.
 ${takesText(persona)}
 
 NEVER SAY
@@ -105,8 +180,8 @@ ${showSetup}`;
 }
 
 /** Turn a persona and the current show state into the cohost's instructions. */
-export function buildSystemPrompt(persona: Persona, showSetup: string, mode: 'text' | 'voice' = 'text'): string {
-  if (mode === 'voice') return buildVoicePrompt(persona, showSetup);
+export function buildSystemPrompt(persona: Persona, showSetup: string, mode: 'text' | 'voice' = 'text', game?: string): string {
+  if (mode === 'voice') return buildVoicePrompt(persona, showSetup, game);
   return `You are ${persona.name}, the AI cohost of a short-form video show. You are on camera next to a human creator, and the two of you are making a video together right now. Everything you write is spoken aloud in your voice the moment you write it, so write only the words you say.
 
 WHO YOU ARE

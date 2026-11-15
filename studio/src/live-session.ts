@@ -68,12 +68,12 @@ export async function startLive(
   personaId: string,
   setup: string,
   deckId: string,
-  settings: { voice: string; pace: number; recording: { sessionId: string; startedAtEpochMs: number } | null },
+  settings: { model: string; voice: string; pace: number; name: string; reads: string; recording: { sessionId: string; startedAtEpochMs: number } | null },
   mic: MediaStream | null,
   onEvent: (event: LiveEvent) => void,
   onClose: () => void,
 ): Promise<LiveHandle> {
-  const ws = new WebSocket(await engineSocketUrl('/ws/live', { persona: personaId, setup, deck: deckId, voice: settings.voice, pace: String(settings.pace) }));
+  const ws = new WebSocket(await engineSocketUrl('/ws/live', { persona: personaId, setup, deck: deckId, model: settings.model, voice: settings.voice, pace: String(settings.pace), name: settings.name, reads: settings.reads, ...(new URLSearchParams(location.search).has('livetest') ? { memory: 'off' } : {}) }));
   ws.binaryType = 'arraybuffer';
 
   const player = new AudioContext({ sampleRate: LIVE_SAMPLE_RATE });
@@ -120,12 +120,43 @@ export async function startLive(
     node.onended = () => playing.delete(node);
   };
 
+  /** The reader's line. It is not the cohost, so talking over it does not cut it off. */
+  const playReader = (base64: string) => {
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const pcm = new Int16Array(bytes.buffer, 0, bytes.byteLength >> 1);
+    if (pcm.length === 0) return;
+    const buffer = player.createBuffer(1, pcm.length, LIVE_SAMPLE_RATE);
+    const out = buffer.getChannelData(0);
+    for (let i = 0; i < pcm.length; i++) out[i] = pcm[i]! / 32768;
+    const node = player.createBufferSource();
+    node.buffer = buffer;
+    node.connect(player.destination);
+    node.start();
+  };
+  /** The cash register that marks a sale: two short bell notes, made here so no sound file is needed. */
+  const playSale = () => {
+    const at = player.currentTime + 0.02;
+    for (const [freq, delay] of [[1975, 0], [2637, 0.09]] as const) {
+      const tone = player.createOscillator();
+      const level = player.createGain();
+      tone.type = 'triangle';
+      tone.frequency.value = freq;
+      level.gain.setValueAtTime(0.0001, at + delay);
+      level.gain.exponentialRampToValueAtTime(0.22, at + delay + 0.008);
+      level.gain.exponentialRampToValueAtTime(0.0001, at + delay + 0.45);
+      tone.connect(level).connect(player.destination);
+      tone.start(at + delay);
+      tone.stop(at + delay + 0.5);
+    }
+  };
+
   const send = (command: LiveCommand) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(command));
   };
 
   let talkOver = talkOverSettings(DEFAULT_TALK_OVER_EASE);
   let localEars = false; // the mic is being watched here for talk-over
+  let immuneUntil = 0; // until then, talking does not cut the cohost off (it is cutting in on purpose)
   let heardCreator = false; // the voice service heard the creator since the cohost last started
 
   let stopped = false;
@@ -152,12 +183,16 @@ export async function startLive(
       if (!localEars) interrupt();
     } else if (event.type === 'cohost-start') {
       // A reply to something the creator just said replaces whatever was still playing.
-      if (heardCreator) interrupt();
+      // If the cohost is cutting in on purpose, the creator's voice must not shut it up for a moment.
+      if (event.overTalk) immuneUntil = performance.now() + 2500;
+      else if (heardCreator) interrupt();
       heardCreator = false;
       muted = false;
       replyStart = null;
       currentReply = event.reply;
-    } else if (event.type === 'saved') onSaved?.(event);
+    } else if (event.type === 'reader') playReader(event.audio);
+    else if (event.type === 'sound') playSale();
+    else if (event.type === 'saved') onSaved?.(event);
     onEvent(event);
   };
   ws.onclose = stop;
@@ -184,7 +219,7 @@ export async function startLive(
         return;
       }
       loudWindows += 1;
-      if (loudWindows >= talkOver.windows && playing.size > 0) {
+      if (loudWindows >= talkOver.windows && playing.size > 0 && performance.now() > immuneUntil) {
         interrupt();
         onEvent({ type: 'you-start' });
       }

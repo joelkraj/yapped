@@ -142,6 +142,7 @@ input.say { flex: 1; min-width: 180px; background: #0b0d11; color: var(--text); 
 .item-name { font-size: 32px; font-weight: 800; line-height: 1.15; overflow-wrap: anywhere; }
 .headline { margin-top: 10px; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
 input.bid { flex: 0 0 110px; min-width: 0; }
+.heads { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .lineups { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 16px; }
 .lineup { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
 .lineup-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }

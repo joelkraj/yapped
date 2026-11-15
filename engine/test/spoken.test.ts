@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readSpokenMove } from '../src/game/spoken.js';
+import { numberInWords, readSpokenMove } from '../src/game/spoken.js';
 
 const bid = (amount: number) => ({ kind: 'bid', amount, sure: true });
 
@@ -18,6 +18,11 @@ test('plain bids are read and trusted', () => {
     ['Fourteen for him.', 14],
     ["I'm at thirty.", 30],
     ['Nah. Twenty.', 20],
+    ['Uh, 1 dollar. 2 dollars.', 2],
+    ['drei', 3],
+    ['nein', 9],
+    ['Okay. Cinco.', 5],
+    ['Hmm. Okay. Six.', 6],
   ];
   for (const [line, amount] of lines) assert.deepEqual(readSpokenMove(line), bid(amount), line);
 });
@@ -46,14 +51,31 @@ test('talk that mentions money is never trusted as a bid', () => {
 });
 
 test('lines with no move in them', () => {
-  for (const line of ['Hawkeye is not worth fifty of anything.', 'He has like three movies.', 'That was a great pass in the game last night.', 'Take it then.', 'Oh come on.']) {
+  for (const line of ['Hawkeye is not worth fifty of anything.', 'He has like three movies.', 'That was a great pass in the game last night.', "I'd take it then.", 'Oh come on.']) {
     const move = readSpokenMove(line);
     assert.ok(move === null || (move.kind === 'bid' && !move.sure), `"${line}" was read as ${JSON.stringify(move)}`);
   }
 });
 
 test('giving an item up', () => {
-  for (const line of ['I pass, you can have him.', "Nah, I'm out.", "Fine, he's all yours.", 'Too rich for me.']) {
+  for (const line of ['Okay, pass.', 'Nah, pass on that.', 'fase', 'You go.', 'Alright, buddy. Just go.', 'I pass, you can have him.', "Nah, I'm out.", "Fine, he's all yours.", 'Too rich for me.']) {
     assert.deepEqual(readSpokenMove(line), { kind: 'let-go' }, line);
   }
+});
+
+test('numbers in words read back as the same number', () => {
+  assert.equal(numberInWords(25), 'twenty-five');
+  assert.equal(numberInWords(14), 'fourteen');
+  assert.equal(numberInWords(100), 'one hundred');
+  assert.equal(numberInWords(140), 'one hundred forty');
+  for (let n = 1; n <= 200; n++) assert.deepEqual(readSpokenMove(`${numberInWords(n)}!`), bid(n), String(n));
+});
+
+test('handing an item over is giving it up, even with the price in it', () => {
+  for (const line of ['Take it.', 'Take it for six.', 'Fine, take it for eight.', 'Nah, you can have it for 5.', 'Just take him.', 'Take it then.', 'Okay. Take it for twelve dollars.']) {
+    assert.deepEqual(readSpokenMove(line), { kind: 'let-go' }, line);
+  }
+  // Taking it yourself is still a bid.
+  assert.deepEqual(readSpokenMove("I'll take it for six."), { kind: 'bid', amount: 6, sure: true });
+  assert.deepEqual(readSpokenMove("I'll take him for 14"), { kind: 'bid', amount: 14, sure: true });
 });

@@ -9,7 +9,15 @@ const DECK_ID = /^[a-z0-9][a-z0-9-]{0,40}$/;
 
 function check(deck: Deck, file: string): Deck {
   const whole = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n > 0;
-  if (deck.format !== 'blind-auction') throw new UserError(`${file}: unknown game format "${deck.format}".`);
+  if (deck.format === 'who-am-i') {
+    if (!DECK_ID.test(deck.id ?? '') || !deck.title || !deck.noun) throw new UserError(`${file}: a Who Am I deck needs an id, a title and a noun ("Marvel character").`);
+    if (deck.rounds !== undefined && !whole(deck.rounds)) throw new UserError(`${file}: rounds must be a whole number above zero.`);
+    if (!Array.isArray(deck.items) || deck.items.length < 2 || !deck.items.every((item) => item?.id && item?.name)) {
+      throw new UserError(`${file}: a Who Am I deck needs at least two cards, each with an id and a name.`);
+    }
+    return deck;
+  }
+  if (deck.format !== 'blind-auction') throw new UserError(`${file}: unknown game format "${(deck as { format?: string }).format}".`);
   if (!DECK_ID.test(deck.id ?? '') || !deck.title || !deck.goal) throw new UserError(`${file}: a deck needs an id, a title and a goal.`);
   if (!whole(deck.budget) || !whole(deck.slots)) throw new UserError(`${file}: budget and slots must be whole numbers above zero.`);
   if (!Array.isArray(deck.items) || deck.items.length < deck.slots || !deck.items.every((item) => item?.id && item?.name)) {
@@ -35,5 +43,8 @@ export async function listDecks(): Promise<DeckSummary[]> {
   const decks = await Promise.all(files.map((f) => getDeck(f.slice(0, -5)).catch(() => null)));
   return decks
     .filter((deck): deck is Deck => deck !== null)
-    .map(({ items, ...summary }) => ({ ...summary, itemCount: items.length }));
+    .map((deck) => {
+      const { items, ...summary } = deck;
+      return { ...summary, itemCount: items.length } as DeckSummary;
+    });
 }

@@ -154,7 +154,7 @@ export class LiveRecording {
       ...this.events.map(({ at, entry }) => ({ t: round((at - startEpoch) / 1000), ...entry })),
       ...placed.map((p) => ({
         t: round(p.startByte / BYTES_PER_SECOND),
-        type: 'cohost-reply',
+        type: p.id < 0 ? 'reader-line' : 'cohost-reply',
         reply: p.id,
         durationSec: round(p.audio.length / BYTES_PER_SECOND),
         cut: p.cut,

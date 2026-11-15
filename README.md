@@ -58,6 +58,15 @@ pnpm dev
 Open http://localhost:5173 in Chrome, allow the microphone, press **Start talking** and just talk. The cohost answers out loud; talk over it to cut it off. You can also type a line. Headphones are best.
 
 - The cohost is Grok Voice (xAI), a realtime speech-to-speech model, reached through fal with `FAL_KEY`. The session is billed per minute while it is open, so press **End session** when you are done.
+- **Voice model** in Setup switches the service the cohost runs on. The persona, the producer and the game are the same on all of them; only how it sounds and behaves changes.
+
+  | Model | Key in `.env` | Notes |
+  |---|---|---|
+  | Grok Voice 3.0 (through fal) | `FAL_KEY` | The default. |
+  | Gemini 3.8 Live | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | Cheapest. Tested: a full auction runs on it. Sessions are limited to about 10 to 15 minutes by Google. |
+  | OpenAI gpt-realtime-2.1 | `OPENAI_API_KEY` | Written to OpenAI's documentation but not yet run, for want of a key. Several times the price of the others. |
+
+  To hear the same four moods on each (`lab/auditions/`): `pnpm --filter @yapped/engine voice-audition --model=gemini` (or `--model=openai`, `--model=grok`).
 - The persona's `liveVoice` picks the voice (for example `rex`, `eve`, `leo`, `sal`, `ara`).
 - The box under the cohost picker is the show setup the cohost is told about.
 
@@ -66,6 +75,32 @@ To test the live path without a microphone (needs `pnpm dev` running; makes real
 ```bash
 pnpm --filter @yapped/engine live-test
 ```
+
+## How the cohost is kept from sounding like a chatbot
+
+The persona file says who the cohost is. Three things in code keep it sounding like a person through a whole session:
+
+- **A temper that builds.** `engine/src/cohost/feelings.ts` holds anger and glee as pressures that build with what happens, blow once when they cross a line, then linger. The cohost is told how it feels in a sentence, never a number, and nothing when it feels nothing much.
+- **The producer sets the size of every reaction**, including silence: a sound, a few words, a line, or a rant. It also hands the cohost specific grudges to throw back, tells it which words it is overusing, and repeats a one-line reminder of the voice with every cue.
+- **It is shown how to talk, not just told.** Each session the cohost sees a different handful of the persona's example lines, and a few are planted as things it has already said, because a model copies the rhythm of the turns in front of it far more than it follows a description. It also gets a private mission for each game.
+- **Nobody comments on an item when it appears.** Whoever speaks first opens the bidding, the bidding itself is a clean chain of numbers, and the talking happens after the sale. The cohost's fixed opinions decide what it bids on; they are not lines for it to recite.
+- **The game is modelled on how people play it on camera** (a reader who only names the item, openers of one to five dollars, one-dollar raises, "take it for six", a ten-second item and a ninety-second game), from a study of 81 real auction-draft Shorts.
+- **A score.** Every live session is logged, and this counts the signs of a chatbot in what the cohost said (long replies, narrating, comparisons, polite phrasing, repeats, flat intensity), so two versions of a persona can be compared on numbers:
+
+```bash
+pnpm --filter @yapped/engine session-score 3
+```
+
+- **It listens, waits and cuts in.** What you say that is not a bid is handed to the cohost to answer before anything about the game. It pauses before answering when it is sulking or the price is high, and if you talk for more than seven seconds it talks over you.
+- **It remembers you.** After a game it keeps a few specifics (what you took off it, what you overpaid for, what you called it) in `projects/_memory/<persona>.v2.json`, on this machine only. It opens the next game by needling you about one of them as something from last time, and each memory is brought up once. Delete that file to make it forget.
+
+To hear whether a voice really carries emotion, this records the same four moods on several voices into `lab/auditions/` and measures how much the loudness and pace change (makes real, billed calls):
+
+```bash
+pnpm --filter @yapped/engine voice-audition rex helix sal
+```
+
+In a game the cohost has no spending limit: running out of money is part of the game. It is only told, privately, roughly where an ordinary item stops being worth it.
 
 ## Recording a session
 
@@ -93,15 +128,31 @@ pnpm test:record
 
 ## Games
 
-Pick a game under **Game (run by the producer)** before starting a session. The producer then conducts: it reveals each item from a sealed, shuffled deck, confirms bids, closes bidding, and moves on when the talking stops. Neither you nor the cohost sees an item before its reveal.
+Pick a game under **Game (run by the producer)** before starting a session. The producer then conducts, silently: a reader's voice names each item from a sealed, shuffled deck, the board follows the bids, a cash-register sound marks each sale, and the next item comes a few seconds later. Neither you nor the cohost sees an item before its reveal.
 
-**Blind Auction Lineup:** equal budgets, a fixed number of slots, open bidding out loud.
+**Blind Auction Lineup:** $20 each, eight items, open bidding out loud, played the way it is on camera.
 
-- Bid by saying it ("I'll bid twenty", "thirty dollars", or just "Forty!") or pass ("I pass", "you can have it"). A number only counts when it is phrased as a bid.
-- A bid must beat the high bid and fit your budget. A pass is final for that item.
-- If nobody speaks for a while the producer calls "Going once…" and sells, or discards an item with no bids.
+- There are no turns: whoever says a number first opens, at whatever they like. Bid by saying it ("Three.", "I'll go six").
+- A bid must beat the high bid and fit your money. Give an item up with "take it", "take it for six" or "pass"; the other player gets it at their bid.
+- The producer waits. Live, the game runs at the speed you actually talk; the edit is what makes the video fast. The next item is not read out until you have both stopped talking for about 2.5 seconds, so an argument runs as long as you keep it going.
+- A bid nobody answers wins after the cohost has asked if you are in or out (about 3 seconds in) and a further 5 seconds of silence. An item nobody bids on is set aside. The pace slider scales all of these waits.
+- When either of you runs out of money, or the items run out, the reader hands out whatever is left: each item to whoever has fewer.
+- **Who reads the items** is a setting. By default it is a reader's voice off camera, as in most of the videos this copies. Set it to the cohost and it reads each item off its "laptop" and then bids like anyone else, opens the video with what the game is, and hands out the leftovers itself; it still only learns each item at the moment it reads it.
+- The reader's lines are recorded in a third voice before the game starts and kept in `projects/_reader`, so the first game on a deck takes a few seconds longer to start. Set `YAPPED_READER_VOICE` to change the voice.
 - You can take the controls at any time with the buttons on the board: bid, pass, **Undo last bid** (for a misheard bid), **Close bidding**, **Next item**.
 - The cohost bids by calling a game move, so its bids are exact and are refused if it cannot afford them.
+
+**Who Am I ("Guess your ..."):** each of you has a card on your head that only the other can see. First to name their own card wins the round; three rounds a game.
+
+- A turn is an answer and then a question: you answer the cohost's yes-or-no question, then ask one about your own card ("No. Am I a guy?"). You go first on odd rounds.
+- The board shows you the card on the cohost's head and a blank for your own. The cohost's model is told your card and never its own. The session log and the recording keep both cards, so the edit can show the viewer what neither of you knows.
+- Guess by saying the name ("Am I Thor?"). The producer listens for it and the cohost reports it too. If a guess is missed, use **I got mine** or **Gremlin got it** on the board; **Skip this round** shows both cards and nobody scores.
+- When the cohost guesses its own card ("Am I Thor?"), you are the one who tells it yes or no. The win sound and the reveal wait for your answer; if you say nothing for six seconds the producer settles it. The cohost is refused if it tries to guess the name on your card.
+- The producer waits according to whose move it is. While you are thinking about the cohost's question it leaves you alone for 16 seconds, then the cohost needles you once, and once more 20 seconds later. If you have spoken and the cohost has not answered within 4 seconds it is prompted. If nobody is asking anything for 8 seconds, the cohost asks. The next round's cards wait for 3 seconds of real silence. The pace slider scales all of these.
+- "Silence" is measured from the microphone level in the engine, so the producer does not move while you are making any sound, even before your words have been transcribed.
+- The cohost does not make up its own questions. Its model is looking at your card, and whatever it is looking at leaks into the questions it invents (with Wii Sports in front of it, it asked whether it used motion controls). So a second, small model that never sees either card plays the guesser. While you are thinking about the cohost's question, it works out the next question, or a guess, for each answer you might give (`engine/src/game/think.ts`, about 0.8 s on `gemini-3.1-flash-lite` with `GOOGLE_API_KEY`; slower through fal without it). On its turn the cohost collects it with the `my_next_question` move and says it in its own voice. This adds a little under a second before the cohost speaks.
+- Each deck has a list of wide `openers`, used for the cohost's first question of a round and whenever the picker has nothing ready.
+- The cohost plays this game through a "player layer" (`engine/src/game/player.ts`): react to what was just said before making a move, short turns, visibly wanting to win, never explaining the game. Its example lines for this game are in the persona file under `gameExamples`.
 
 Decks live in `games/decks/<id>.json`. The game rules are plain code in `engine/src/game/`; adding a format means adding one file there that implements the `Game` interface.
 
@@ -109,6 +160,10 @@ To play a whole game without a microphone (needs `pnpm dev` running; makes real,
 
 ```bash
 pnpm --filter @yapped/engine game-test marvel-team
+```
+
+```bash
+pnpm --filter @yapped/engine who-test who-marvel
 ```
 
 ## Personality lab

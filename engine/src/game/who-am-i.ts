@@ -1,0 +1,690 @@
+import type { GameAction, GameItem, Player, WhoAmIDeck, WhoAmIState } from '@yapped/shared';
+import { createFeelings } from '../cohost/feelings.js';
+import type { Game, Set } from './game.js';
+import { PLAYER_LAYER } from './player.js';
+import { numberInWords } from './spoken.js';
+
+// Pacing at normal speed, in ms. The creator's pace setting scales all of it.
+//
+// The producer waits, and in this game it waits a long time. Someone looking at a card and working
+// out what to ask next takes two to eight seconds, and now and then ten; that silence is the game,
+// not a stall. So nothing here fires on silence alone. Each wait depends on whose move it is.
+/** The first cards wait for the cohost's opening line to be said, or this long if it never comes. */
+const FIRST_CARDS_AT_LATEST = 12_000;
+/** After a round is won, the next cards wait at least this long... */
+const NEXT_ROUND_AFTER = 3000;
+/** ...and then for this much unbroken silence, so they can go at each other about it first. */
+const NEXT_ROUND_GAP = 3000;
+/** A backstop only. */
+const NEXT_ROUND_AT_LATEST = 60_000;
+/** The creator has said something and the cohost has not answered. It normally answers within a second. */
+const COHOST_OWES_AFTER = 4000;
+/** The cohost asked and the creator is thinking. After this long it needles them, once... */
+const NEEDLE_AFTER = 16_000;
+/** ...and once more this much later, and then leaves them alone. */
+const NEEDLE_AGAIN_AFTER = 20_000;
+/** Nobody is asking anything (the round has just begun, or the last thing said was not a question). */
+const NOBODY_ASKING_AFTER = 8000;
+/** The cohost has guessed a name. The creator gets this long to tell it yes or no before the producer does. */
+const GUESS_ANSWER_AFTER = 6000;
+/** A guess is settled after this long whatever is being said. Only a backstop. */
+const GUESS_AT_LATEST = 12_000;
+/** A round that has run this long gets pushed towards a guess... */
+const PUSH_AFTER = 90_000;
+/** ...and again this often for as long as it goes on. */
+const PUSH_AGAIN_AFTER = 45_000;
+
+const ANCHOR = 'Talk like a friend on a call: plain words, a short whole sentence, no noise in front of it.';
+
+/** A yes-or-no question a player asks about the card on their own head. */
+const ASKS_ABOUT_SELF = /\b(am i|do i|did i|have i|can i|could i|would i|was i|is my|are my|does my|do my|is mine|does mine)\b/i;
+/** The cohost guessing at its own card without making the move. */
+const GUESSES_SELF = /\b(am i|i'm|i am|is it|it's|i'm guessing|my guess)\b/i;
+/** The cohost telling the creator they got it. */
+const SAYS_YES = /\b(yes|yeah|yep|yup|correct|right|got it|you got|lucky|finally)\b/i;
+
+const tokens = (text: string) => text.toLowerCase().replace(/['’]/g, '').match(/[a-z0-9]+/g) ?? [];
+
+type Answer = 'yes' | 'no' | 'kind of';
+const ANSWERS: Answer[] = ['yes', 'no', 'kind of'];
+/** What the cohost does next about its own card: ask this, or guess this name. */
+type Move = { ask: string } | { guess: string };
+
+/** A spoken answer as yes, no or in between, from its first words. Null when it is not an answer. */
+function readAnswer(text: string): Answer | null {
+  const said = text.trim().toLowerCase().replace(/^[^a-z]+/, '');
+  if (/^(kind of|kinda|sort of|sorta|part\b|partly|sometimes|maybe|technically|depends|half)/.test(said)) return 'kind of';
+  if (/^(yes|yeah|yep|yup|ya\b|yea\b|mhm|mm-hmm|uh-huh|correct|right\b|absolutely|definitely|of course|sure\b|obviously)/.test(said)) return 'yes';
+  if (/^(no\b|nope|nah|not\b|never|negative)/.test(said)) return 'no';
+  return null;
+}
+
+function asMove(raw: unknown): Move | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const { ask, guess } = raw as { ask?: unknown; guess?: unknown };
+  if (typeof guess === 'string' && guess.trim()) return { guess: guess.trim().slice(0, 60) };
+  if (typeof ask === 'string' && ask.trim().length > 5) return { ask: ask.trim().slice(0, 90) };
+  return null;
+}
+
+/** How a question about your own card starts. */
+const SELF_STARTS = ['am i ', 'do i ', 'did i ', 'can i ', 'was i ', 'have i ', 'is my ', 'does my '];
+
+/** The yes-or-no question about its own card in a line of the cohost's, if there is one. */
+function questionIn(line: string): string {
+  const asked = line.split(/(?<=[.!?])\s+/).map((sentence) => sentence.trim()).filter((sentence) => sentence.endsWith('?') && sentence.split(/\s+/).length >= 3);
+  return asked.filter((sentence) => ASKS_ABOUT_SELF.test(sentence) || /^(is it|does it|is this|does this|is there|are there|can you|do you)\b/i.test(sentence)).at(-1) ?? '';
+}
+
+/** Whether two questions are the same question, give or take a word. */
+function sameQuestion(a: string, b: string): boolean {
+  const [x, y] = [new Set(tokens(a)), new Set(tokens(b))];
+  if (!x.size || !y.size) return false;
+  const shared = [...x].filter((word) => y.has(word)).length;
+  return shared / Math.min(x.size, y.size) >= 0.8 && Math.abs(x.size - y.size) <= 2;
+}
+
+/** What the question-picker is told. It plays the guesser and knows nothing about either card. */
+const PICKER = (noun: string) =>
+  [
+    `You are the guesser in a game of Who Am I (twenty questions). The hidden card is a ${noun}: a well-known one. You are given the questions asked so far with the answers they got, and any names already guessed wrong. You decide the next move.`,
+    'A move is one of two things.',
+    '- A yes-or-no question about the card, in the first person, seven words or fewer, the way a person says it out loud: "Am I a villain?" "Do I use a bow?" "Was I made before 2010?" Never one that was already asked, and never one whose answer already follows from what is known. Each question should split what is still possible roughly in half. Plain words; no "or" questions.',
+    '- A guess at the name: the single most likely card given everything known. The cards are household names, the biggest and most mainstream there are, so guess the obvious famous one before anything obscure. Never a name already guessed.',
+    'Guess early. Once three or four things are known and one name fits them best, guess it: a confident wrong guess is fine, and asking for ever is not. After a wrong guess, ask one or two more questions and guess again.',
+    'Reply with the JSON you are asked for and nothing else.',
+  ].join('\n');
+
+/** Whether a line has a real question in it: a sentence of three words or more that ends in a question mark, or one about the speaker's own card. An echo ("No?") is not one. */
+const asksSomething = (line: string) => ASKS_ABOUT_SELF.test(line) || line.split(/(?<=[.!?])\s+/).some((sentence) => sentence.trim().endsWith('?') && sentence.trim().split(/\s+/).length >= 3);
+
+function shuffle<T>(items: T[]): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j]!, out[i]!];
+  }
+  return out;
+}
+
+
+/**
+ * Whether a line names this card. Spacing and punctuation do not count ("Spider-Man", "spiderman",
+ * "spider man"), and neither does a leading "the". A name only matches whole words, so "Thor" is not
+ * found inside "author".
+ */
+export function namesCard(text: string, item: GameItem): boolean {
+  const said = tokens(text);
+  for (const name of [item.name, ...(item.aliases ?? [])]) {
+    const want = tokens(name).filter((word, i) => !(i === 0 && word === 'the')).join('');
+    if (!want) continue;
+    for (let from = 0; from < said.length; from++) {
+      let joined = '';
+      for (let to = from; to < said.length && joined.length < want.length; to++) {
+        joined += said[to];
+        if (joined === want) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** What the reader says to open a round. */
+const readerLine = (noun: string, round: number) => (round === 1 ? `Guess your ${noun}.` : `Round ${numberInWords(round)}.`);
+
+/**
+ * Who Am I, played the way it is played on camera ("Guess your person").
+ *
+ * Each player has a card on their head that only the other one can see. They take turns asking one
+ * yes-or-no question about their own card; the other answers and then asks theirs. The first to name
+ * their own card wins the round.
+ *
+ * The producer deals the cards and keeps the secret that matters: the cohost's model is told the
+ * creator's card and never its own, and the studio is shown the cohost's card and never the creator's.
+ * The recording keeps both, so the edit can show the viewer what neither player knows.
+ *
+ * One thing shapes how the producer talks to the cohost here. On the voice service this is tuned on, a
+ * note that does not ask for a reply is not delivered until the next one that does. So anything the
+ * cohost must know before it next speaks is either a cue that asks it to speak, or the result of a move.
+ */
+export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = []): Game {
+  const rounds = Math.max(1, Math.min(deck.rounds ?? 3, Math.floor(deck.items.length / 2)));
+  const sealed = shuffle(deck.items).slice(0, rounds * 2);
+  let phase: WhoAmIState['phase'] = 'intro';
+  let round = 0;
+  let cards: Record<Player, GameItem> | null = null;
+  const questions: Record<Player, number> = { creator: 0, cohost: 0 };
+  const score: Record<Player, number> = { creator: 0, cohost: 0 };
+  let lastResult: WhoAmIState['lastResult'] = null;
+
+  let settledAt = Date.now(); // when the last round ended (or the game began): the clock the next deal runs on
+  let advanceWhenQuiet = false;
+  let dealtAt = 0; // when this round's reader line finishes
+  let openingCue = '';
+  let openingAskedAgain = false;
+  let pushAt = 0; // when the cohost is next told to stop asking and guess
+  let lastLineSeen = ''; // the cohost's last line the producer has looked at
+  const counted = new Set<number>(); // the creator's lines already counted as a question
+  const stung = new Set<number>(); // the creator's lines already felt as an insult
+  const feelings = createFeelings();
+  /** How each round went, for what the cohost remembers afterwards. */
+  const history: { winner: Player | null; cards: Record<Player, GameItem>; questions: Record<Player, number> }[] = [];
+  /** Wrong guesses this round, so the cohost can be told what it has already tried. */
+  let wrong: string[] = [];
+
+  /**
+   * Whose move it is, worked out from who spoke last and whether it was a question. The producer's
+   * patience depends on it: it waits a long time for the creator and hardly at all for the cohost.
+   */
+  let last: { by: Player | 'nobody'; asked: boolean; text: string } = { by: 'nobody', asked: false, text: '' };
+  let prodded = 0; // how many times the cohost has been prodded since anyone last spoke
+  let prodAt = 0; // when it was last prodded
+  /**
+   * A name the cohost has guessed for its own card, waiting to be answered. The creator is the one who
+   * says yes or no, the way it goes on camera; the producer only steps in if they say nothing.
+   */
+  let guess: { name: string; right: boolean; at: number; voicedAt: number } | null = null;
+  let creatorSpokeAt = 0; // when the creator last began a line
+  /** The creator named their card and the cohost has yet to tell them so. Holds what it is told if it does not. */
+  let unconfirmed: string | null = null;
+  const VERDICT = 'End the game with ONE biased verdict on the whole thing, eight words or fewer. No summary, no thanks, no sign-off.';
+
+  // The question-picker.
+  //
+  // The cohost's model is looking at the creator's card, and whatever it is looking at leaks into the
+  // questions it makes up about its own: with Wii Sports in front of it, it asked whether it used motion
+  // controls. Telling it not to only goes so far. So its questions are not its own. A second, small model
+  // that has never seen either card plays the guesser: it is given what the cohost has found out so far,
+  // and while the creator is thinking about the question just asked, it works out the next move for each
+  // answer they might give. The cohost collects that move on its turn and says it in its own voice.
+  /** What the cohost has found out about its own card this round: its questions and the answers it got. */
+  let facts: { q: string; a: string }[] = [];
+  let pendingQ = ''; // the cohost's question the creator has yet to answer
+  let pendingSaid = false; // whether it has actually been asked out loud
+  let heard: Answer | null = null; // the creator's answer to it, as far as the producer could tell from their words
+  let ready: Partial<Record<Answer, Move>> | null = null; // the next move for each answer, once worked out
+  let planNumber = 0;
+  let sinceGuess = 0; // questions asked since the round began or the last guess
+  let openerQueue: string[] = [];
+
+  function plan(question: string, said: boolean) {
+    pendingQ = question;
+    pendingSaid = said;
+    heard = null;
+    ready = null;
+    const mine = ++planNumber;
+    if (!set.think) return;
+    const known = facts.length ? facts.map((fact) => `- "${fact.q}" -> ${fact.a}`).join('\n') : '(nothing yet)';
+    const push = sinceGuess >= 5 ? ' Enough questions have been asked: EVERY move you give now must be a guess.' : sinceGuess >= 3 ? ' You are far enough in to guess: give a guess wherever one name is the most likely.' : '';
+    const want = question
+      ? `The question just asked, not answered yet: "${question}"\nGive the next move for each answer it might get, as JSON: {"yes": MOVE, "no": MOVE, "kind of": MOVE}`
+      : 'Give the next move, as JSON: {"next": MOVE}';
+    void set
+      .think(PICKER(deck.noun), `Known about the card so far:\n${known}\nNames already guessed, all wrong: ${wrong.join(', ') || 'none'}.${push}\n${want}\nA MOVE is {"ask": "..."} or {"guess": "..."}.`)
+      .then((reply) => {
+        const json = reply?.match(/\{[\s\S]*\}/)?.[0];
+        if (mine !== planNumber || !json) return;
+        const parsed = JSON.parse(json) as Record<string, unknown>;
+        const moves: Partial<Record<Answer, Move>> = {};
+        for (const answer of ANSWERS) {
+          const move = asMove(parsed[answer] ?? parsed.next);
+          if (move) moves[answer] = move;
+        }
+        ready = moves;
+      })
+      .catch(() => undefined);
+  }
+
+  /** The question the creator was asked has its answer, or never got one. */
+  function closeQuestion(answer: Answer | null) {
+    if (pendingQ && pendingSaid) facts.push({ q: pendingQ, a: answer ?? heard ?? 'no clear answer' });
+    pendingQ = '';
+  }
+
+  /** The cohost's next move: the one worked out for this answer if there is one, else a stock opener, else nothing. */
+  function nextMove(answer: Answer | null): Move | null {
+    const usable = (move: Move | undefined): move is Move =>
+      !!move && ('ask' in move ? !facts.some((fact) => sameQuestion(fact.q, move.ask)) : !namesCard(move.guess, cards!.creator) && !wrong.some((tried) => tokens(tried).join('') === tokens(move.guess).join('')));
+    const picked = answer ? ready?.[answer] : undefined;
+    if (usable(picked)) return picked;
+    while (openerQueue.length) {
+      const opener = openerQueue.shift()!;
+      if (!facts.some((fact) => sameQuestion(fact.q, opener))) return { ask: opener };
+    }
+    // The answer was not caught, or its move was no good: a question meant for another answer is still a fresh question.
+    return ANSWERS.map((other) => ready?.[other]).find((move): move is Move => usable(move) && 'ask' in move) ?? null;
+  }
+
+  const scoreline = () => `You have won ${score.cohost}, they have won ${score.creator}.`;
+  const ahead = () => score.cohost >= score.creator;
+
+  function deal() {
+    advanceWhenQuiet = false;
+    if (round >= rounds) return;
+    round += 1;
+    cards = { creator: sealed[(round - 1) * 2]!, cohost: sealed[(round - 1) * 2 + 1]! };
+    questions.creator = 0;
+    questions.cohost = 0;
+    counted.clear();
+    wrong = [];
+    guess = null;
+    unconfirmed = null;
+    last = { by: 'nobody', asked: false, text: '' };
+    prodded = 0;
+    phase = 'asking';
+    feelings.beat();
+    const readMs = set.read(readerLine(deck.noun, round));
+    dealtAt = Date.now() + readMs;
+    pushAt = dealtAt + PUSH_AFTER * set.pace();
+    // They take it in turns to go first, starting with the creator.
+    const cohostFirst = round % 2 === 0;
+    facts = [];
+    pendingQ = '';
+    heard = null;
+    ready = null;
+    planNumber += 1;
+    sinceGuess = 0;
+    openerQueue = shuffle(deck.openers ?? []);
+    // This cue always asks for a line, even when the creator goes first: it is the only way to be sure
+    // the cohost has been told their card before they ask about it.
+    set.cue(
+      `${round === 1 ? 'The cards are on.' : 'New round, new cards. Forget the last round: nothing you learned about your old card applies to this one.'} The card on THEIR head says: ${cards.creator.name}. They cannot see it. Never say that name or any word in it, and never describe it. You use it for ONE thing: answering their questions truthfully. ` +
+        `The card on your own head is a different ${deck.noun}, dealt at random, and nobody will tell you what it is. It has nothing in common with theirs. You do not make up your own questions about it: every question you ask this round comes from my_next_question. ` +
+        (cohostFirst
+          ? 'You go first this round: call my_next_question now, before you say anything, and ask the question it gives you, and nothing else.'
+          : 'They go first this round. Tell them so in two or three words ("You first." "Go on, ask.") and stop. Do not ask your own question until you have answered one of theirs.') +
+        ` ${ANCHOR}`,
+      true,
+      readMs + Math.random() * 300,
+    );
+    set.publish();
+  }
+
+  /** The round is over. `by` named their card first, or nobody did and it was skipped. Returns what the cohost is to be told. */
+  function settle(by: Player | null): string {
+    if (phase !== 'asking' || !cards) return '';
+    const dealt = cards;
+    if (by) score[by] += 1;
+    lastResult = { winner: by, cards: dealt };
+    history.push({ winner: by, cards: dealt, questions: { ...questions } });
+    const lastRound = round >= rounds;
+    phase = lastRound ? 'finished' : 'solved';
+    settledAt = Date.now();
+    advanceWhenQuiet = !lastRound;
+    guess = null;
+
+    const quick = by ? questions[by] <= 3 : false;
+    let beat: string;
+    if (by === 'cohost') {
+      feelings.feel('glee', 'won', quick ? 0.5 : 0.35);
+      beat = `You were right: you are ${dealt.cohost.name}. You win the round. Rub it in, to their face, in one line${quick ? ', and make sure they know how few questions it took you' : ''}. They never worked theirs out: you can tell them it was ${dealt.creator.name}, and how obvious that was.`;
+    } else if (by === 'creator') {
+      feelings.feel('anger', 'lost', quick ? 0.5 : 0.35);
+      beat = `They got it: they are ${dealt.creator.name}. They win the round. Tell them yes in one word, then ONE sore line, ten words at most: it was a lucky guess, or your card was harder, or they took forever. The card on your head was ${dealt.cohost.name}, and you never worked it out. Have an excuse.`;
+    } else {
+      beat = `The round was skipped. They were ${dealt.creator.name} and you were ${dealt.cohost.name}. One short line about it: you were about to get yours.`;
+    }
+    const feeling = feelings.direction(ahead());
+    const ending = lastRound
+      ? `That was the last round. ${scoreline()} After your reaction, end the game with ONE biased verdict on the whole thing, eight words or fewer. No summary, no thanks, no sign-off.`
+      : `${scoreline()} They can see the score, so do not say it. New cards are coming: do not ask a question until they are on.`;
+    set.sound('sale');
+    set.publish();
+    return `${beat} ${ending} ${feeling.text ? `${feeling.text} ` : ''}${ANCHOR}`;
+  }
+
+  /** The cohost's guess has been answered, by the creator or by nobody. */
+  function settleGuess(answered: boolean) {
+    if (!guess || phase !== 'asking') return;
+    const { name, right } = guess;
+    guess = null;
+    prodded = 0;
+    if (right) {
+      const told = settle('cohost');
+      // If the creator said yes, the cohost is already crowing about it; one line is enough. Its card and
+      // the score reach it with the next cards. If they said nothing, it has to be told now.
+      if (!answered) set.cue(`They are not saying it, but your guess was right. ${told}`, true);
+      else if (round >= rounds) set.cue(`You were right, and that was the last round. ${scoreline()} ${VERDICT}`, true);
+      return;
+    }
+    wrong.push(name);
+    facts.push({ q: `Am I ${name}?`, a: 'no' });
+    plan('', false);
+    if (!answered) set.cue(`They are not answering, so the producer will: you are not ${name}. React in a few words, and leave it there: the next question is theirs. ${ANCHOR}`, true);
+  }
+
+  /** The creator named their own card. */
+  function creatorGotIt(toldByCohost: boolean): string {
+    const told = settle('creator');
+    // The cohost heard the guess itself and knows their card, so it is usually already saying yes. If its
+    // next line does not, it is told then.
+    if (!toldByCohost) unconfirmed = told;
+    return told;
+  }
+
+  const state = (): WhoAmIState => ({
+    format: 'who-am-i',
+    title: deck.title,
+    noun: deck.noun,
+    phase,
+    round,
+    rounds,
+    // While the round is on, the creator's own card is not sent: the studio is where they are looking.
+    cards: { creator: cards && phase !== 'asking' ? cards.creator : null, cohost: cards?.cohost ?? null },
+    questions: { ...questions },
+    score: { ...score },
+    lastResult,
+  });
+
+  const api: Game = {
+    rules: [
+      `You are playing WHO AM I against the creator: "Guess your ${deck.noun}".`,
+      `- You each have a card on your head with a ${deck.noun} on it. You can see theirs and they can see yours. Neither of you can see your own.`,
+      '- You take turns asking ONE yes-or-no question about your own card ("Am I a guy?" "Do I fly?"). The other one answers it, then asks theirs.',
+      `- The first to name their own card wins the round. A wrong guess costs you nothing but the turn. The game is ${numberInWords(rounds)} round${rounds === 1 ? '' : 's'}, with new cards each round.`,
+      'THE RHYTHM. A turn is an answer and then a question, in one breath, and it is over in a few seconds:',
+      '- They ask. The instant they stop, and before you say a word, you call my_next_question. Then you say your whole turn in one breath: your answer to their question in a word or two, then the question you were handed. "Nope. Am I from space?" Then you STOP and wait for their answer, for as long as they take. They are thinking. Do not fill the silence, do not ask again, do not add a second question.',
+      '- ONE question a turn. Never two, and never a question before you have answered theirs. If they have not answered your last question, do not ask a new one: ask for the answer.',
+      '- However they word it ("Am I...", "Is mine...", "Are you seeing a..."), a question from them is about the card on THEIR head, and your answer is about that card.',
+      'YOUR ANSWERS:',
+      '- Always true. Yes, no, or the honest in-between when that is the truth: "Kind of." "Part." "Sometimes." If you really do not know, say so in three words.',
+      '- One to three words. Then, if you like, a few words on how good or how stupid the question was. Never a clue past the answer itself.',
+      '- Never say the name on their card, any word in it, or anything that describes it. If they are miles off, enjoy it out loud. If they are getting close, get nervous and try to hurry them into a wrong guess.',
+      '- If they say your answer was wrong, stand by it, and argue for it.',
+      'YOUR QUESTIONS:',
+      '- YOU DO NOT MAKE UP YOUR OWN QUESTIONS. Their card is the one thing in front of you, so any question you invent drifts towards it and tells them what they are. Every turn starts with my_next_question: call it before you speak, telling it what they answered to your last question. It hands you the question to ask. Ask it word for word, in your own voice. Never say a question of your own while you wait for it.',
+      '- When it hands you a guess instead of a question, say the guess as a question, sounding completely sure, and stop.',
+      '- The question is handed to you; how you say it is yours. When their last answer surprised you or hurt, react to it first: "No? What do you mean, no. Fine. Do I fly?"',
+      '- Now and then accuse them of lying to you, when their answers do not add up.',
+      'GUESSING:',
+      '- The name on their card is the one name you can never be. Never guess it.',
+      '- A guess is said as a question ("Am I Thor?"), and then you STOP. Say nothing after it. THEY tell you if you are right, out loud, and that moment belongs to them. Never answer your own guess.',
+      '- Guesses normally come from my_next_question. If a name comes to you by yourself, say it as a question and call guess_my_card with it.',
+      '- You are also the producer\'s ears. When they guess a name for THEIR card, call creator_guessed with the name they said, right or wrong. The producer tells you which.',
+      '- SPEAK FIRST, THEN MOVE: the words come out before the call, so there is no dead air.',
+      PLAYER_LAYER,
+      'ONLY TRUE THINGS: never invent what they said, what the score is or what a card is. If you are not sure what happened, react to the mood instead of stating a fact.',
+      'A separate PRODUCER runs the game. Messages starting "PRODUCER:" are from the producer, not the creator. They are the true state of the game. Never read them aloud or mention them; just act on them. If what you heard and what the producer says differ, the producer is right.',
+    ].join('\n'),
+
+    tools: [
+      {
+        name: 'my_next_question',
+        description: 'Get what you say this turn. Call it FIRST, the instant they stop talking, BEFORE you say a single word. It hands you the question to ask about your OWN card (or tells you it is time to guess). Tell it what they answered to the question you asked LAST turn.',
+        parameters: {
+          type: 'object',
+          properties: { their_answer: { type: 'string', enum: ['yes', 'no', 'kind of', 'none'], description: 'Their answer to your last question. "none" if you have not asked one yet this round, or they did not answer it.' } },
+          required: ['their_answer'],
+        },
+      },
+      {
+        name: 'guess_my_card',
+        description: 'Record a guess you have JUST SAID out loud at the name on your OWN card ("Am I Thor?"). Say the guess first, then call this, then stop talking. Not for ordinary yes-or-no questions.',
+        parameters: { type: 'object', properties: { name: { type: 'string', description: 'The name you guessed' } }, required: ['name'] },
+      },
+      {
+        name: 'creator_guessed',
+        description: 'Report a name you HEARD the creator guess for the card on THEIR head ("Am I Hulk?"), whether it is right or wrong. Not for their ordinary yes-or-no questions.',
+        parameters: { type: 'object', properties: { name: { type: 'string', description: 'The name the creator said' } }, required: ['name'] },
+      },
+    ],
+
+    lines: Array.from({ length: rounds }, (_, i) => readerLine(deck.noun, i + 1)),
+
+    start() {
+      settledAt = Date.now();
+      openingCue =
+        (remembered.length
+          ? `You have played this creator before. One thing you remember from an EARLIER game, not this one: ${remembered[0]}. Open by needling them about it as something from last time ("last time you..."), in your own words, in one short line. `
+          : 'Open with one short line of trash talk aimed at the creator, eight words or fewer: you are going to work yours out before they work out theirs. This is your first game against them, so do not mention past games. ') +
+        'Do not explain the game. The cards are not on yet, so do not ask a question.';
+      set.cue(openingCue, true);
+      advanceWhenQuiet = true;
+      set.publish();
+    },
+
+    onCreatorSaid(text, startedAt) {
+      // Being insulted stings whenever it happens.
+      if (/\b(shut up|you suck|you'?re (?:so )?(?:trash|garbage|bad|dumb|stupid|cooked|an idiot|a bot|a robot)|idiot|dumbass|loser|clown|cheater|cheating|liar|lying)\b/i.test(text) && !stung.has(startedAt)) {
+        stung.add(startedAt);
+        feelings.feel('anger', 'insult', 0.2);
+      }
+      // A line the creator began before these cards were dealt is about the last round.
+      if (phase !== 'asking' || !cards || startedAt < dealtAt - 500) return;
+      creatorSpokeAt = startedAt;
+      last = { by: 'creator', asked: asksSomething(text), text };
+      prodded = 0;
+      if (namesCard(text, cards.creator)) {
+        creatorGotIt(false);
+        return;
+      }
+      // Whatever they say once the cohost's guess is out is their answer to it.
+      if (guess?.voicedAt && startedAt >= guess.voicedAt - 700) settleGuess(true);
+      if (phase !== 'asking') return;
+      // Their first words are usually the answer to the cohost's question.
+      if (pendingQ) heard = readAnswer(text) ?? heard;
+      // The same sentence arrives several times as it is transcribed; a line counts as one question.
+      if (asksSomething(text) && !counted.has(startedAt)) {
+        counted.add(startedAt);
+        questions.creator += 1;
+        set.publish();
+      }
+    },
+
+    onCohostMove(move, args) {
+      {
+        const name = typeof args.name === 'string' ? args.name.trim().slice(0, 60) : '';
+        if (move !== 'guess_my_card' && move !== 'creator_guessed' && move !== 'my_next_question') return { ok: false, reason: 'No such move.' };
+        if (move !== 'my_next_question' && !name) return { ok: false, reason: 'A guess needs a name.' };
+        if (phase !== 'asking' || !cards) {
+          // The producer may already have heard the creator get it, a moment before this report came in.
+          const won = lastResult?.winner;
+          if (won === 'creator' && unconfirmed) {
+            const told = unconfirmed;
+            unconfirmed = null;
+            return { ok: true, result: `The producer heard it too. ${told}` };
+          }
+          return { ok: true, result: won ? `That round is already over: ${won === 'cohost' ? 'you' : 'they'} got it. New cards are coming; do not ask a question yet.` : 'No round is on right now. Wait for the cards.' };
+        }
+        if (move === 'my_next_question') {
+          if (guess) return { ok: true, result: 'Your guess is still waiting for their answer. Say nothing more until they give it.' };
+          // What the cohost says it heard wins; failing that, the creator's own first words.
+          const hadQuestion = !!pendingQ;
+          const answer = (typeof args.their_answer === 'string' ? readAnswer(args.their_answer) : null) ?? heard;
+          closeQuestion(answer);
+          // With no question waiting (the round has just begun, or a guess has just missed) there is one move for any answer.
+          const next = nextMove(hadQuestion ? answer : 'no');
+          if (!next) {
+            // Nothing is ready (the picker was slow, or there is no model). The cohost asks its own, and the producer hears it.
+            return { ok: true, result: 'Nothing is prepared this turn. Ask ONE new yes-or-no question about your own card, from what they have told you about it so far. It must not be something that is true of THEIR card. Then stop and wait.' };
+          }
+          if ('guess' in next) {
+            sinceGuess = 0;
+            guess = { name: next.guess, right: namesCard(next.guess, cards.cohost), at: Date.now(), voicedAt: 0 };
+            return {
+              ok: true,
+              result: `No question this turn: it is time to guess. If you have not answered theirs yet, do that first in a word or two. Then say your guess as a question, sounding sure of it: "Am I ${next.guess}?" Then stop: not another word after it. They will tell you out loud whether you are right. Do not answer it yourself.`,
+              mustSay: tokens(next.guess).filter((word) => word.length > 2),
+              sayIt: last.by === 'creator' && last.asked ? `They asked: "${last.text.slice(-90)}" Say your turn now: your true answer in a word or two, then your guess, sounding sure: "Am I ${next.guess}?" Only those words. They will tell you if you are right.` : `Say your guess now, sounding sure: "Am I ${next.guess}?" Only those words. They will tell you if you are right.`,
+            };
+          }
+          sinceGuess += 1;
+          plan(next.ask, false);
+          const words = tokens(next.ask);
+          const theirs = last.by === 'creator' && last.asked;
+          return {
+            ok: true,
+            result: `Your question this turn, word for word: "${next.ask}"`,
+            // If it has already asked something of its own in this breath, that stands: two questions in a turn is worse than one of its own.
+            mustSay: [...new Set([...words.filter((word) => word.length > 3), words.at(-1) ?? '', ...SELF_STARTS])].filter(Boolean),
+            // Kept as plain as a line in a script: a longer instruction here got read out loud, working and all.
+            sayIt: theirs ? `They asked: "${last.text.slice(-90)}" Say your turn now: your true answer in a word or two, then ask "${next.ask}" Only those words.` : `Ask it now: "${next.ask}" Only those words.`,
+          };
+        }
+        if (move === 'guess_my_card') {
+          if (namesCard(name, cards.creator)) return { ok: false, reason: 'STOP. That is the name on THEIR card. You can see it, so it cannot be yours, and saying it gives it away. Do not say it. Ask a yes-or-no question about your own card instead.' };
+          if (wrong.some((tried) => tokens(tried).join('') === tokens(name).join(''))) return { ok: true, result: `You already tried ${name} this round and it was wrong. Say so in a word and ask a real question instead.` };
+          // Right or wrong, it is told the same thing: the answer is the creator's to give.
+          closeQuestion(null);
+          sinceGuess = 0;
+          guess = { name, right: namesCard(name, cards.cohost), at: Date.now(), voicedAt: 0 };
+          return {
+            ok: true,
+            result: `Your guess is in. If you have not said it out loud yet, say it now, as a question: "Am I ${name}?" Then stop: not another word after it. They will tell you out loud whether you are right. Do not answer it yourself. Once they have answered, the game goes on as before: answer their question, then ask yours.`,
+            mustSay: tokens(name).filter((word) => word.length > 2),
+            sayIt: `Your guess is in, but you did not say it, so they do not know. Ask it out loud now, as a question: "Am I ${name}?" Then stop and wait for their answer.`,
+          };
+        }
+        if (namesCard(name, cards.creator)) return { ok: true, result: `They are right. ${creatorGotIt(true)}` };
+        return { ok: true, result: 'That is not their card. Tell them no in a word or two, enjoy it, and ask your next question.' };
+      }
+    },
+
+    onAction(action: GameAction) {
+      switch (action.kind) {
+        case 'got-it':
+          if (phase === 'asking' && (action.by === 'creator' || action.by === 'cohost')) set.cue(settle(action.by), true);
+          break;
+        case 'next':
+          // Mid-round this skips it: both cards are shown and nobody scores.
+          if (phase === 'asking') set.cue(settle(null), true);
+          else if (phase === 'intro' || phase === 'solved') deal();
+          break;
+      }
+    },
+
+    tick() {
+      const now = Date.now();
+      const quiet = set.quietFor();
+      const pace = set.pace();
+
+      // The cohost's lines are the only record of what it asked, and of a guess it said without making the move.
+      const line = set.recentLines().at(-1) ?? '';
+      const fresh = line !== lastLineSeen;
+      if (fresh) lastLineSeen = line;
+
+      // The creator got it. The cohost heard the guess and usually says yes by itself; if its next line
+      // does not, or it says nothing at all, it is told. The last round also needs its closing line.
+      if (unconfirmed && (fresh || (now - settledAt >= 2500 * pace && quiet >= 1500))) {
+        const told = unconfirmed;
+        unconfirmed = null;
+        if (!fresh || !SAYS_YES.test(line)) set.cue(`Correction: they WERE right. ${told}`, true);
+        else if (phase === 'finished') set.cue(`That was the last round. ${scoreline()} ${VERDICT}`, true);
+      }
+      if (advanceWhenQuiet) {
+        const since = now - settledAt;
+        const due = phase === 'intro' ? (set.recentLines().length > 0 && quiet >= 1500 * pace) || since >= FIRST_CARDS_AT_LATEST * pace : (since >= NEXT_ROUND_AFTER * pace && quiet >= NEXT_ROUND_GAP * pace) || since >= NEXT_ROUND_AT_LATEST * pace;
+        if (due) deal();
+        else if (phase === 'intro' && !openingAskedAgain && since >= 5000 && quiet > 0 && set.recentLines().length === 0) {
+          // The opening line can get lost in the first second of a session.
+          openingAskedAgain = true;
+          set.cue(openingCue, true);
+        }
+        return;
+      }
+      if (phase !== 'asking' || !cards || now < dealtAt) return;
+
+      if (fresh) {
+        // A needle, or a reaction, said while its question is still waiting for an answer does not replace the question.
+        const stands = last.by === 'cohost' && last.asked && !asksSomething(line);
+        if (!stands) {
+          last = { by: 'cohost', asked: asksSomething(line), text: line };
+          prodded = 0;
+        }
+        if (guess && !guess.voicedAt) {
+          // Its guess is out. If the creator talked over the end of it, that was their answer.
+          guess.voicedAt = now;
+          if (creatorSpokeAt >= now - 700) settleGuess(true);
+        } else if (!guess && GUESSES_SELF.test(line)) {
+          // A guess it said without making the move still counts.
+          const named = [cards.cohost, ...deck.items.filter((item) => item !== cards!.creator)].find((item) => namesCard(line, item));
+          if (named) guess = { name: named.name, right: named === cards.cohost, at: now - 1000, voicedAt: now };
+        }
+        const own = guess ? '' : questionIn(line);
+        if (own && sameQuestion(own, pendingQ)) pendingSaid = true;
+        else if (own) {
+          // It asked a question of its own. That is the one the creator will answer.
+          closeQuestion(null);
+          sinceGuess += 1;
+          plan(own, true);
+        }
+        if (!guess && !stands && asksSomething(line)) {
+          questions.cohost += 1;
+          set.publish();
+        }
+      }
+
+      // A guess waits for the creator's answer. If none comes, the producer gives it.
+      if (guess) {
+        if ((guess.voicedAt && quiet >= GUESS_ANSWER_AFTER * pace) || now - guess.at >= GUESS_AT_LATEST * pace) settleGuess(false);
+        return;
+      }
+
+      // Whose move is it, and have they had long enough?
+      if (quiet < 1000) {
+        // Someone is talking, or only just stopped.
+      } else if (last.by === 'creator') {
+        // They said something and the cohost has not answered. This is the one wait that is short.
+        if (prodded === 0 && quiet >= COHOST_OWES_AFTER * pace) {
+          prodded = 1;
+          set.cue(`They said: "${last.text.slice(0, 140)}" and you have not answered. Answer it now${last.asked ? ' in a word or two' : ''}, then ask your next question about your own card. ${ANCHOR}`, true);
+        }
+      } else if (last.by === 'cohost' && last.asked) {
+        // It asked, and they are thinking. Leave them to it for a good while, then needle them: twice at most.
+        if ((prodded === 0 && quiet >= NEEDLE_AFTER * pace) || (prodded === 1 && now - prodAt >= NEEDLE_AGAIN_AFTER * pace && quiet >= 5000 * pace)) {
+          prodded += 1;
+          prodAt = now;
+          set.cue(
+            prodded === 1
+              ? `They have been thinking about your question for a long time. Needle them about it in three to five words ("Any day now." "It's yes or no."). Do NOT ask a new question and do not repeat the old one. ${ANCHOR}`
+              : `Still nothing from them. Ask your last question again, shorter, and tell them to just guess if they are stuck. ${ANCHOR}`,
+            true,
+          );
+        }
+      } else if (prodded === 0 && quiet >= NOBODY_ASKING_AFTER * pace) {
+        // Nobody is asking: the round has only just begun, or the last thing said was not a question.
+        prodded = 1;
+        set.cue(`Nobody is asking anything. Ask your next question about your own card now: one question. ${ANCHOR}`, true);
+      }
+
+      if (now >= pushAt) {
+        pushAt = now + PUSH_AGAIN_AFTER * pace;
+        // Not urgent enough to make it speak: it reaches the cohost with whatever it is next told.
+        set.cue(`This round is dragging. You have asked enough: do not ask anything you have asked before. On your next turn, answer them, then guess a name for your own card from what you have been told, and sound sure of it.${wrong.length ? ` You have already tried: ${wrong.join(', ')}.` : ''}`);
+      }
+    },
+
+    state,
+
+    logEntry() {
+      // The recording keeps both cards, so the edit can put on screen what the players cannot see.
+      return {
+        format: 'who-am-i',
+        phase,
+        round,
+        cards: cards && { creator: cards.creator.name, cohost: cards.cohost.name },
+        questions: { ...questions },
+        score: { ...score },
+        guess: guess && { name: guess.name, right: guess.right },
+        // What the cohost has found out about its own card, for the edit.
+        learned: facts.map((fact) => `${fact.q} ${fact.a}`),
+        lastResult: lastResult && { winner: lastResult.winner, creator: lastResult.cards.creator.name, cohost: lastResult.cards.cohost.name },
+      };
+    },
+
+    memories() {
+      // Only a game that got somewhere is worth remembering.
+      if (history.length < 2) return [];
+      const out: string[] = [];
+      const missed = history.filter((h) => h.winner === 'cohost').at(-1);
+      if (missed) out.push(`in an earlier game of Who Am I they could not work out that they were ${missed.cards.creator.name}`);
+      const slow = history.filter((h) => h.winner === 'creator' && h.questions.creator >= 6).at(-1);
+      if (slow) out.push(`in an earlier game of Who Am I it took them ${numberInWords(slow.questions.creator)} questions to work out they were ${slow.cards.creator.name}`);
+      if (phase === 'finished' && score.cohost !== score.creator) {
+        out.push(score.cohost > score.creator ? `you beat them ${numberInWords(score.cohost)} to ${numberInWords(score.creator)} at Who Am I` : `they beat you ${numberInWords(score.creator)} to ${numberInWords(score.cohost)} at Who Am I, and you want it back`);
+      }
+      return out.slice(-3);
+    },
+  };
+  return api;
+}

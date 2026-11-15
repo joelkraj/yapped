@@ -1,7 +1,8 @@
 import { fal } from '@fal-ai/client';
+import WebSocket from 'ws';
 import type { LiveEvent, Persona } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
-import { buildSystemPrompt } from '../cohost/persona.js';
+import { buildSystemPrompt, rehearsal } from '../cohost/persona.js';
 import { env } from '../env.js';
 import { UserError } from '../http-util.js';
 
@@ -24,7 +25,11 @@ export interface LiveCohost {
    * Tell the cohost something from the producer: game state, a ruling, a cue.
    * It is context, not speech. With `respond`, the cohost then speaks.
    */
-  note(text: string, respond?: boolean): void;
+  note(text: string, respond?: boolean, delayMs?: number): void;
+  /** Make the cohost speak right now, over the creator if they are talking. */
+  interject(text: string): void;
+  /** How long the creator has been talking without a break, in ms. 0 when they are not. */
+  creatorTalkingFor(): number;
   /** The creator talked over the cohost after hearing only `playedMs` of its current reply. */
   interrupted(playedMs: number): void;
   /** True while the creator is speaking, the cohost is composing a reply, or its reply is still playing. */
@@ -40,7 +45,12 @@ export interface LiveCohostHandlers {
   onAudio(pcm: Buffer): void;
   /** For the session log: what the voice service sent, and anything odd about the conversation's state. */
   onTrace?(what: string): void;
-  /** The cohost called a tool. The returned value is shown to it as the result. */
+  /**
+   * The cohost called a tool. The returned value is shown to it as the result.
+   * If the result has `mustSay` (a list of words, any one of which will do),
+   * and the cohost did not say one of them in this reply, it is cued to speak
+   * again: an action taken in silence is invisible on a voice call.
+   */
   onToolCall?(name: string, args: Record<string, unknown>): unknown;
 }
 
@@ -48,8 +58,12 @@ export interface LiveCohostOptions {
   tools?: CohostTool[];
   /** Use this voice instead of the persona's own. */
   voice?: string;
+  /** Which service to run on. xAI's realtime events follow OpenAI's, so one implementation serves both. */
+  provider?: 'grok' | 'openai';
   /** For tests: treat cohost speech as taking no time to play. */
   instantPlayback?: boolean;
+  /** The format of the game being played, so the cohost is shown how it sounds in that game. */
+  game?: string;
 }
 
 const BYTES_PER_MS = (LIVE_SAMPLE_RATE * 2) / 1000;
@@ -68,11 +82,12 @@ const NOT_TRACED = new Set(['ping', 'response.output_audio.delta', 'response.aud
  * silently ignored, so a cut-off reply is corrected with a producer note.
  */
 export function openLiveCohost(persona: Persona, showSetup: string, handlers: LiveCohostHandlers, options: LiveCohostOptions = {}): LiveCohost {
-  const key = env('FAL_KEY');
+  const openai = options.provider === 'openai';
+  const key = openai ? env('OPENAI_API_KEY') : env('FAL_KEY');
   if (!key) throw new UserError('Live conversation needs a FAL_KEY. Add it to the .env file and restart the engine.');
-  fal.config({ credentials: key });
+  if (!openai) fal.config({ credentials: key });
 
-  const voice = options.voice ?? persona.liveVoice ?? 'rex';
+  const voice = options.voice ?? (openai ? 'cedar' : (persona.liveVoice ?? 'rex'));
   let ready = false;
   let closed = false;
 
@@ -84,6 +99,16 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
   let wantResponse = false; // a reply was asked for while one was already being composed
   let lastResponseDoneAt = Date.now();
   let replyNumber = 0;
+  let seeding = false;
+  let creatorStartedAt = 0;
+  let holding = 0; // cues waiting out a deliberate pause before the cohost answers
+  let overTalkNext = false; // the next reply is the cohost cutting in on purpose
+  // A tool call made in the reply now being composed: whether it failed, and what has to be heard.
+  // Judged when the reply ends, because the words often arrive after the call they go with.
+  let toolCall: { failed: boolean; mustSay: string[]; sayIt?: string } | null = null;
+  // Everything said in the reply now being composed. Kept apart from replyText, which restarts
+  // whenever the voice service thinks it heard the creator, and so can lose words already said.
+  let responseText = '';
   let lastHeardAt = Date.now(); // when the voice service last sent anything about a reply
   // Whether anything has been added to the conversation since the service last started a reply.
   // The service silently ignores a request to reply when there is nothing new to reply to.
@@ -117,11 +142,9 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
     send({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } });
   };
 
-  const conn = fal.realtime.connect<Record<string, unknown>, Record<string, any>>('xai/grok-voice/realtime', {
-    // The client's default throttle drops messages sent close together, which would lose mic audio.
-    throttleInterval: 0,
-    onError: (err) => fail(`The voice service reported a problem: ${err?.message ?? 'unknown error'}`),
-    onResult: (ev) => {
+  const onError = (err: { message?: string } | undefined) => fail(`The voice service reported a problem: ${err?.message ?? 'unknown error'}`);
+  const onResult = (ev: Record<string, any>) => {
+    {
       if (closed) return;
       if (!NOT_TRACED.has(ev.type)) handlers.onTrace?.(String(ev.type));
       if (ev.type !== 'ping') lastHeardAt = Date.now();
@@ -129,11 +152,20 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
         case 'session.updated':
           if (!ready) {
             ready = true;
+            // Plant a few of the cohost's lines as turns it has already said. Not every service accepts
+            // history written this way, so a refusal here is noted in the log and otherwise ignored.
+            seeding = true;
+            for (const turn of rehearsal(persona, 5, options.game)) {
+              conn.send({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: turn.creator }] } });
+              conn.send({ type: 'conversation.item.create', item: { type: 'message', role: 'assistant', content: [{ type: openai ? 'output_text' : 'text', text: turn.cohost }] } });
+            }
+            setTimeout(() => (seeding = false), 1500);
             handlers.onEvent({ type: 'ready', voice });
           }
           break;
         case 'input_audio_buffer.speech_started':
           creatorSpeaking = true;
+          creatorStartedAt = Date.now();
           speaking = false;
           handlers.onEvent({ type: 'you-start' });
           break;
@@ -145,7 +177,12 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
         case 'conversation.item.input_audio_transcription.completed':
           if (typeof ev.transcript === 'string' && ev.transcript.trim()) handlers.onEvent({ type: 'you-text', text: ev.transcript.trim() });
           break;
+        case 'response.output_audio_transcript.done':
+          // The service's own final wording for this stretch of speech, in case any piece was missed.
+          if (typeof ev.transcript === 'string' && !responseText.includes(ev.transcript)) responseText += ` ${ev.transcript}`;
+          break;
         case 'response.created':
+          responseText = '';
           responding = true;
           newInput = false;
           replySpoke = false;
@@ -158,7 +195,8 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
             replyText = '';
             replyAudioBytes = 0;
             replyStartedAt = Date.now();
-            handlers.onEvent({ type: 'cohost-start', reply: ++replyNumber, latencyMs: waitingSince === null ? null : Date.now() - waitingSince });
+            handlers.onEvent({ type: 'cohost-start', reply: ++replyNumber, latencyMs: waitingSince === null ? null : Date.now() - waitingSince, ...(overTalkNext ? { overTalk: true } : {}) });
+            overTalkNext = false;
             waitingSince = null;
           }
           if (typeof ev.delta !== 'string') break;
@@ -171,6 +209,7 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
         }
         case 'response.output_audio_transcript.delta':
           if (typeof ev.delta === 'string') {
+            responseText += ev.delta;
             replyText += ev.delta;
             handlers.onEvent({ type: 'cohost-text', delta: ev.delta });
           }
@@ -182,15 +221,26 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
           } catch {
             // Leave the arguments empty; the tool will reject the call.
           }
-          const result = handlers.onToolCall?.(String(ev.name), args) ?? { ok: false, reason: 'No such action.' };
+          const raw = handlers.onToolCall?.(String(ev.name), args) ?? { ok: false, reason: 'No such action.' };
+          const { mustSay, sayIt, ...result } = (typeof raw === 'object' && raw !== null ? raw : { result: raw }) as { mustSay?: string[]; sayIt?: string; ok?: unknown };
           newInput = true;
           send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: ev.call_id, output: JSON.stringify(result) } });
-          // If the cohost already said its piece alongside a successful action, a second reply would just repeat it.
-          const failed = typeof result === 'object' && result !== null && (result as { ok?: unknown }).ok === false;
-          if (failed || !replySpoke) wantResponse = true;
+          toolCall = { failed: result.ok === false || (toolCall?.failed ?? false), mustSay: mustSay ?? toolCall?.mustSay ?? [], sayIt: sayIt ?? toolCall?.sayIt };
           break;
         }
         case 'response.done':
+          if (toolCall) {
+            // If the cohost already said its piece alongside a successful action, a second reply would just repeat it.
+            const spoken = responseText.toLowerCase();
+            const saidIt = toolCall.mustSay.length === 0 || toolCall.mustSay.some((word) => spoken.includes(word.toLowerCase()));
+            // Only a move made in total silence is chased up. If the cohost said anything, a late
+            // "say the number" would arrive after the moment has passed and sound like a stale bid.
+            const again = toolCall.failed || !spoken.trim();
+            handlers.onTrace?.(`after its move (must say ${toolCall.mustSay[0] ?? 'nothing'}) it said "${spoken.trim().slice(0, 60)}": ${again ? (saidIt ? 'cued to speak' : 'cued to say the number') : 'nothing more needed'}`);
+            if (!spoken.trim() && !saidIt) addText(`PRODUCER: ${toolCall.sayIt ?? `You did that without saying it out loud, so they do not know. Say it now, once, your way: ${toolCall.mustSay[0]}.`}`);
+            if (again) wantResponse = true;
+            toolCall = null;
+          }
           responding = false;
           lastResponseDoneAt = Date.now();
           if (speaking) {
@@ -205,22 +255,49 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
           }
           break;
         case 'error':
+          if (seeding) {
+            handlers.onTrace?.(`rehearsal lines were refused: ${JSON.stringify(ev.error ?? ev).slice(0, 160)}`);
+            break;
+          }
           fail(`The voice service rejected a request: ${ev.error?.message ?? ev.message ?? JSON.stringify(ev).slice(0, 200)}`);
           break;
       }
-    },
-  });
+    }
+  };
+
+  const conn: { send(message: Record<string, unknown>): void; close(): void } = openai
+    ? openAiSocket(key, onResult, onError)
+    : fal.realtime.connect<Record<string, unknown>, Record<string, any>>('xai/grok-voice/realtime', {
+        // The client's default throttle drops messages sent close together, which would lose mic audio.
+        throttleInterval: 0,
+        onError,
+        onResult,
+      });
 
   const pcmFormat = { format: { type: 'audio/pcm', rate: LIVE_SAMPLE_RATE } };
+  const instructions = buildSystemPrompt(persona, showSetup, 'voice', options.game);
+  const tools = options.tools?.length ? { tools: options.tools.map((tool) => ({ type: 'function', ...tool })) } : {};
   conn.send({
     type: 'session.update',
-    session: {
-      instructions: buildSystemPrompt(persona, showSetup, 'voice'),
-      voice,
-      turn_detection: { type: 'server_vad' },
-      audio: { input: { ...pcmFormat, transcription: { model: 'grok-transcribe' } }, output: pcmFormat },
-      ...(options.tools?.length ? { tools: options.tools.map((tool) => ({ type: 'function', ...tool })) } : {}),
-    },
+    session: openai
+      ? {
+          // OpenAI keeps the voice and the turn detection inside the audio settings.
+          type: 'realtime',
+          output_modalities: ['audio'],
+          instructions,
+          audio: {
+            input: { ...pcmFormat, transcription: { model: 'gpt-4o-mini-transcribe' }, turn_detection: { type: 'server_vad' } },
+            output: { ...pcmFormat, voice },
+          },
+          ...tools,
+        }
+      : {
+          instructions,
+          voice,
+          turn_detection: { type: 'server_vad' },
+          audio: { input: { ...pcmFormat, transcription: { model: 'grok-transcribe' } }, output: pcmFormat },
+          ...tools,
+        },
   });
 
   return {
@@ -234,10 +311,25 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
       addText(text);
       requestResponse();
     },
-    note(text, respond = false) {
+    note(text, respond = false, delayMs = 0) {
       addText(`PRODUCER: ${text}`);
-      if (respond) requestResponse();
+      if (!respond) return;
+      if (delayMs <= 0) return requestResponse();
+      // A person does not always answer at once. The pause is real silence, held here.
+      holding += 1;
+      setTimeout(() => {
+        holding -= 1;
+        // If the creator started talking during the pause, the reply to them covers it.
+        if (!closed && !creatorSpeaking) requestResponse();
+      }, delayMs);
     },
+    interject(text) {
+      if (!ready || closed) return;
+      addText(`PRODUCER: ${text}`);
+      overTalkNext = true;
+      requestResponse();
+    },
+    creatorTalkingFor: () => (creatorSpeaking ? Date.now() - creatorStartedAt : 0),
     interrupted(playedMs) {
       const totalMs = replyAudioBytes / BYTES_PER_MS;
       playbackEndsAt = Date.now();
@@ -260,13 +352,47 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
         responding = wantResponse = false;
         lastResponseDoneAt = Date.now();
       }
-      return creatorSpeaking || responding || wantResponse || Date.now() < playbackEndsAt;
+      return creatorSpeaking || responding || wantResponse || holding > 0 || Date.now() < playbackEndsAt;
     },
     quietSince: () => Math.max(creatorStoppedAt, lastResponseDoneAt, playbackEndsAt),
     close() {
       if (closed) return;
       closed = true;
       conn.close();
+    },
+  };
+}
+
+const OPENAI_MODEL = 'gpt-realtime-2.1';
+
+/** A plain WebSocket to OpenAI's Realtime API. Messages sent before it opens wait until it does. */
+function openAiSocket(key: string, onResult: (ev: Record<string, any>) => void, onError: (err: { message?: string }) => void) {
+  const ws = new WebSocket(`wss://api.openai.com/v1/realtime?model=${OPENAI_MODEL}`, { headers: { Authorization: `Bearer ${key}` } });
+  const waiting: string[] = [];
+  let shut = false;
+  ws.on('open', () => {
+    for (const message of waiting.splice(0)) ws.send(message);
+  });
+  ws.on('message', (data) => {
+    try {
+      onResult(JSON.parse(data.toString()));
+    } catch {
+      // Not a message we understand.
+    }
+  });
+  ws.on('error', (err) => onError({ message: err.message }));
+  ws.on('close', (code, reason) => {
+    if (!shut && code !== 1000) onError({ message: `the session was closed${reason.length ? `: ${reason.toString().slice(0, 200)}` : ` (code ${code})`}` });
+  });
+  return {
+    send(message: Record<string, unknown>) {
+      const text = JSON.stringify(message);
+      if (ws.readyState === WebSocket.OPEN) ws.send(text);
+      else if (ws.readyState === WebSocket.CONNECTING) waiting.push(text);
+    },
+    close() {
+      shut = true;
+      ws.close(1000);
     },
   };
 }

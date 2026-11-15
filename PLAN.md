@@ -130,8 +130,9 @@ The engine is plain deterministic code. The language model never does arithmetic
 ### Stage 1 formats
 
 **Blind Auction Lineup**
-- Equal budgets (e.g. $100), 5 lineup slots, about 10 items revealed one at a time.
-- Open bidding by voice. Minimum raise $1. A "pass" ends bidding on that item. Both lineups must be full at the end.
+- Built to match the format as played on camera: $20 each, 8 items read out one at a time by a third voice that says nothing else.
+- Open bidding by voice, no turns. Minimum raise $1. "Take it" gives the item up; a bid unanswered for about 3 s wins. No spending limit and no slot limit.
+- When a player is out of money, or the items run out, the rest are handed out. Target: a 10-second item, a 90-second game.
 - Each recognised bid shows on screen immediately, with a key or tap to correct a mis-heard number.
 - The cohost knows the theme, its remaining money and how many items remain — the same as the creator.
 - Viewers pick the winner in the comments. The AI does not judge its own lineup.

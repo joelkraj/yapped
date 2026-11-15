@@ -1,6 +1,7 @@
 import type { Deck, GameAction, GameState } from '@yapped/shared';
 import type { CohostTool } from '../live/grok-voice.js';
 import { createBlindAuction } from './blind-auction.js';
+import { createWhoAmI } from './who-am-i.js';
 
 /**
  * What the producer can do on the set while it runs a game. The game never
@@ -8,12 +9,25 @@ import { createBlindAuction } from './blind-auction.js';
  * unchanged whatever the cohost is built on.
  */
 export interface Set {
-  /** Put a producer line on screen for the creator and viewers. */
+  /** Put a producer note on screen for the creator: a correction, or why a bid did not count. Never spoken. */
   announce(text: string): void;
+  /**
+   * Have the reader say a line out loud, now. It has to be one of the game's `lines`, which are
+   * recorded before the game starts. Returns how long it takes to say, in ms (0 if it could only be shown).
+   */
+  read(text: string): number;
+  /** Play a sound effect in the studio. */
+  sound(name: 'sale'): void;
   /** Tell the cohost something privately. With `respond`, cue it to speak. */
-  cue(text: string, respond?: boolean): void;
+  cue(text: string, respond?: boolean, delayMs?: number): void;
+  /** Have the cohost cut in right now, over the creator if they are talking. */
+  interject(text: string): void;
+  /** How long the creator has been talking without a break, in ms. */
+  creatorTalkingFor(): number;
   /** Send the current board to the studio. */
   publish(): void;
+  /** The cohost's last few spoken lines, oldest first, so the producer can steer it off repeating itself. */
+  recentLines(): string[];
   /** How long nobody has been talking, in ms. 0 while anyone is. */
   quietFor(): number;
   /** The creator's pace setting as a multiplier on every wait: 1 is normal, above 1 is slower. */
@@ -23,6 +37,11 @@ export interface Set {
    * bid. Resolves to the amount if the creator really is bidding, else null.
    */
   judgeBid(line: string, situation: string): Promise<number | null>;
+  /**
+   * A private thought: one question to a small language model that is not the cohost and shares nothing
+   * with it. Resolves to its reply, or null if there is none. Missing on a set with no model.
+   */
+  think?(system: string, user: string): Promise<string | null>;
 }
 
 /**
@@ -34,6 +53,8 @@ export interface Game {
   rules: string;
   /** Moves the cohost makes by calling them, so they are exact. */
   tools: CohostTool[];
+  /** Every line the reader may say during the game, so they can be recorded in the reader's voice beforehand. */
+  lines: string[];
   start(): void;
   /** The creator said something (in a line they began at `startedAt`); it may contain a move. */
   onCreatorSaid(text: string, startedAt: number): void;
@@ -44,11 +65,26 @@ export interface Game {
   /** Called a few times a second so the producer can keep the pace. */
   tick(): void;
   state(): GameState;
+  /**
+   * The board as it goes into the session log and the recording. Unlike `state`, it may hold what the
+   * creator must not see in the studio, because the edit needs it.
+   */
+  logEntry(): Record<string, unknown>;
+  /** What the cohost should remember about this game next time, as short plain phrases. */
+  memories(): string[];
 }
 
-export function createGame(deck: Deck, set: Set, cohostName: string): Game {
+/** How this session wants a game played. */
+export interface GameOptions {
+  /** The cohost reads the items out itself, instead of a separate reader's voice. */
+  cohostReads?: boolean;
+}
+
+export function createGame(deck: Deck, set: Set, cohostName: string, remembered: string[] = [], options: GameOptions = {}): Game {
   switch (deck.format) {
     case 'blind-auction':
-      return createBlindAuction(deck, set, cohostName);
+      return createBlindAuction(deck, set, cohostName, remembered, options);
+    case 'who-am-i':
+      return createWhoAmI(deck, set, remembered);
   }
 }

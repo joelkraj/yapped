@@ -34,6 +34,17 @@ function toNumber(text: string): number | null {
   return total;
 }
 
+/** A whole number from 1 to 999 in words, the way it is said aloud: 25 -> "twenty-five". */
+export function numberInWords(n: number): string {
+  if (!Number.isInteger(n) || n < 0 || n > 999) return String(n);
+  const unit = (v: number) => Object.keys(UNITS).find((word) => UNITS[word] === v)!;
+  const hundreds = Math.floor(n / 100);
+  const rest = n % 100;
+  const tens = Math.floor(rest / 10) * 10;
+  const below = rest < 20 ? (rest === 0 && hundreds ? '' : unit(rest)) : `${Object.keys(TENS).find((word) => TENS[word] === tens)}${rest % 10 ? `-${unit(rest % 10)}` : ''}`;
+  return [hundreds ? `${unit(hundreds)} hundred` : '', below].filter(Boolean).join(' ');
+}
+
 /** Phrasings that are a bid by themselves: "I'll bid 20", "I'll take him for 14", "14 for him", "I'm at 30", or just "Forty!". */
 const CLEAR_BIDS = [
   new RegExp(`\\b(?:bid|go|raise(?: it| you)?(?: to)?|make it|say)\\s+\\$?(${NUMBER})\\b`, 'g'),
@@ -60,7 +71,16 @@ const DESCRIBING = /\b(?:worth|left|remaining|budget|have|has|had|got|cost|costs
 // Giving an item up. "Take him" alone is not here on purpose: "I'll take him
 // for fourteen" is a bid, and it used to be misread as giving up.
 const LET_GO_PATTERN =
-  /\b(?:i(?:'ll| will)? pass|i(?:'m| am) (?:out|passing|done)|pass(?:ing)? on (?:it|him|her|that|this)|you (?:can |could |go ahead and )?(?:have|take|keep) (?:it|him|her|that|them)|(?:it|he|she|that)(?:'s| is) (?:all )?yours|all yours|not bidding|no bid|i fold|too rich for me)\b|^pass[.!]*$/;
+  /\b(?:i(?:'ll| will)? pass|i(?:'m| am) (?:out|passing|done)|pass(?:ing)? on (?:it|him|her|that|this)|you (?:can |could |go ahead and )?(?:have|take|keep) (?:it|him|her|that|them)|(?:it|he|she|that)(?:'s| is) (?:all )?yours|all yours|not bidding|no bid|i fold|too rich for me|you go|you open|you start|go ahead|your turn|just go)\b|^pass[.!]*$/;
+
+/**
+ * Handing the item over, which is how most items end on camera: "Take it." "Take it for six."
+ * "Fine, you can have it for eight." The number in it is the price being conceded, not a bid, so
+ * this is checked before anything is read as a bid. It has to open the sentence or follow "you":
+ * "I'll take it for six" is still a bid.
+ */
+const HAND_OVER =
+  /^(?:(?:okay|ok|fine|all right|alright|nah|no|nope|man|bro|dude|just|whatever|ugh|then|well|so|yeah)\s+)*(?:(?:take|have|keep)\s+(?:it|him|her|that|them|this)\b|you\s+(?:can\s+|could\s+|go ahead and\s+)?(?:take|have|keep)\s+(?:it|him|her|that|them|this)\b)/;
 
 export type SpokenMove =
   /** `sure` is false when the line mentions an amount but may just be talk. */
@@ -75,9 +95,22 @@ function sentenceAt(text: string, at: number): string {
   return text.slice(start, end === -1 ? text.length : at + end + 1);
 }
 
+// Speech is occasionally written down in the wrong language ("drei" for "three"). The small numbers
+// a bid is made of are mapped back, so the bid still counts.
+const FOREIGN: Record<string, string> = {
+  eins: 'one', zwei: 'two', drei: 'three', vier: 'four', 'fünf': 'five', funf: 'five', sechs: 'six', sieben: 'seven', acht: 'eight', neun: 'nine', zehn: 'ten',
+  uno: 'one', dos: 'two', tres: 'three', cuatro: 'four', cinco: 'five', seis: 'six', siete: 'seven', ocho: 'eight', nueve: 'nine', diez: 'ten',
+  nein: 'nine', fase: 'pass', paso: 'pass', pasa: 'pass', passe: 'pass', pas: 'pass',
+  deux: 'two', trois: 'three', quatre: 'four', cinq: 'five', sept: 'seven', huit: 'eight', neuf: 'nine', dix: 'ten',
+};
+
 /** The game move in a spoken line, if there is one. With several amounts in a line, the last one wins. */
 export function readSpokenMove(said: string): SpokenMove {
-  const text = said.toLowerCase().replace(/,/g, '').trim();
+  const text = said
+    .toLowerCase()
+    .replace(/,/g, '')
+    .replace(/[a-zà-ÿ]+/g, (word) => FOREIGN[word] ?? word)
+    .trim();
   let best: { amount: number; at: number; clear: boolean } | null = null;
   for (const [patterns, clear] of [[CLEAR_BIDS, true], [POSSIBLE_BIDS, false]] as const) {
     for (const pattern of patterns) {
@@ -91,10 +124,22 @@ export function readSpokenMove(said: string): SpokenMove {
       }
     }
   }
+  // A closing sentence that is nothing but an amount is the plainest bid there is, whatever came before it:
+  // "Uh, one dollar. Two dollars." is a bid of two.
+  const sentences = text.split(/(?<=[.?!])\s+/).filter(Boolean);
+  if (sentences.some((sentence) => HAND_OVER.test(sentence.trim()))) return { kind: 'let-go' };
+  const closing = sentences.at(-1) ?? '';
+  const bare = new RegExp(`^(?:okay|ok|fine|all right|alright|no|nah|yeah|yes|um|uh|uhh|and|then|make it|\\s)*\\$?(${NUMBER})(?:\\s+(?:dollars?|bucks?))?[.!]*$`).exec(closing);
+  if (bare && sentences.length > 1) {
+    const amount = toNumber(bare[1]!);
+    if (amount !== null && amount > 0) return { kind: 'bid', amount, sure: true };
+  }
   if (best) {
     const sentence = sentenceAt(text, best.at);
     const talk = NEGATED.test(sentence) || ABOUT_SOMEONE_ELSE.test(sentence) || DESCRIBING.test(sentence) || sentence.trimEnd().endsWith('?');
     return { kind: 'bid', amount: best.amount, sure: best.clear && !talk };
   }
-  return LET_GO_PATTERN.test(text) ? { kind: 'let-go' } : null;
+  // "Pass" in a sentence of a few words is a pass, however it is dressed: "Okay, pass." "Nah, pass on that."
+  const shortPass = sentences.some((sentence) => /\bpass\b/.test(sentence) && sentence.split(/\s+/).length <= 4);
+  return shortPass || LET_GO_PATTERN.test(text) ? { kind: 'let-go' } : null;
 }
