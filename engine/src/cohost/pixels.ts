@@ -44,7 +44,7 @@ export function encode(picture: Picture, file: string): Promise<void> {
     const raw = path.join(dir, 'out.raw');
     await fsp.writeFile(raw, picture.data);
     await fsp.mkdir(path.dirname(file), { recursive: true });
-    await ffmpeg(['-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${picture.w}x${picture.h}`, '-i', raw, '-frames:v', '1', file]);
+    await ffmpeg(['-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${picture.w}x${picture.h}`, '-i', raw, '-frames:v', '1', '-update', '1', file]);
   });
 }
 
@@ -83,6 +83,43 @@ export function cutOut(picture: Picture, tolerance = 48): Mask {
     if (x < w - 1) visit(i + 1);
     if (i >= w) visit(i - w);
     if (i < w * (h - 1)) visit(i + w);
+  }
+  // Background caught inside the character (the gap between a raised arm and the head) never touches
+  // the edge of the picture. It is told from a dark part of the character, a pupil say, by what
+  // surrounds it: the white sticker border, not a drawn outline.
+  // Much stricter than the flood from the edge: the character's own dark outlines are close to a dark
+  // background in colour, and a caught patch must not leak along them.
+  const ISLAND = 10;
+  const seen = new Uint8Array(w * h);
+  for (let start = 0; start < w * h; start++) {
+    if (alpha[start] === 0 || seen[start] || far(start) > ISLAND) continue;
+    const region: number[] = [start];
+    seen[start] = 1;
+    let light = 0;
+    let edge = 0;
+    for (let at = 0; at < region.length; at++) {
+      const i = region[at]!;
+      const x = i % w;
+      for (const next of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i >= w ? i - w : -1, i < w * (h - 1) ? i + w : -1]) {
+        if (next < 0 || seen[next]) continue;
+        if (alpha[next] !== 0 && far(next) <= ISLAND) {
+          seen[next] = 1;
+          region.push(next);
+        } else if (alpha[next] !== 0) {
+          edge += 1;
+// A hard edge leaves a thin dark ring just outside the background, so look a few pixels past
+          // it: beyond a caught patch is the white border.
+          const step = next - i;
+          const past = next + step * 3;
+          const inRow = Math.abs(step) !== 1 || Math.floor(past / w) === Math.floor(next / w);
+          const at = past >= 0 && past < w * h && inRow ? past : next;
+          if (Math.min(data[at * 4]!, data[at * 4 + 1]!, data[at * 4 + 2]!) > 200) light += 1;
+        }
+      }
+    }
+    // Big, and mostly ringed by white: a pupil the colour of the background is small, and shading on
+    // dark clothes is ringed by the clothes.
+    if (region.length >= w * h * 0.0015 && edge > 0 && light / edge > 0.5) for (const i of region) alpha[i] = 0;
   }
   // The rim: a pixel touching the background is part character, part background.
   const out = alpha.slice();

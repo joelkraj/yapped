@@ -190,35 +190,47 @@ export async function repaintLook(id: string): Promise<Making> {
   return making;
 }
 
-/** One mood: mouth shut, then only the mouth opened, then only the eyes closed. */
-export async function paintPose(dir: string, pose: string, base: Buffer): Promise<void> {
-  await fsp.mkdir(path.join(dir, 'raw'), { recursive: true });
-  const raw = (name: string) => path.join(dir, 'raw', `${pose}-${name}.png`);
-  const shutImage = await paint(
-    `This is the character. Draw the SAME character again: the same art style, colours, outfit, proportions, framing and size, with its white sticker border, on the same completely flat dark navy background. Change only its expression and body language to: ${POSES[pose]}. Its mouth is CLOSED.`,
-    [base],
-  );
-  await fsp.writeFile(raw('closed'), shutImage);
-  const shut = await decode(shutImage, SIZE);
+const rawFile = (dir: string, pose: string, name: string) => path.join(dir, 'raw', `${pose}-${name}.png`);
+
+/**
+ * Build a pose's finished art from the model's own pictures in raw/: the character cut out of its
+ * background, then the same with only the mouth taken from the "open" edit and only the eyes from the
+ * "eyes shut" edit. Run again any time the cutting improves, without paying to repaint.
+ */
+export async function cutPose(dir: string, pose: string): Promise<void> {
+  const shut = await decode(await fsp.readFile(rawFile(dir, pose, 'closed')), SIZE);
   const alpha = cutOut(shut);
   const solid = alpha.reduce((n, v) => n + (v > 0 ? 1 : 0), 0) / alpha.length;
   if (solid < 0.08 || solid > 0.92) throw new Error('the character could not be cut out of its background');
   await encode(blend(shut, shut, new Uint8Array(alpha.length), alpha), path.join(dir, `${pose}-closed.png`));
-
-  const edit = async (what: string, name: string, out: string) => {
-    const image = await paint(`Edit this image. Keep EVERYTHING exactly the same, pixel for pixel: the same pose, size, position, outlines, colours and background. Change only ${what} Do not move or redraw anything else.`, [shutImage]);
-    await fsp.writeFile(raw(name), image);
-    const edited: Picture = await decode(image, SIZE);
+  const lay = async (name: string, out: string) => {
+    const edited: Picture = await decode(await fsp.readFile(rawFile(dir, pose, name)), SIZE);
     const mask = patch(changed(shut, edited), SIZE, SIZE);
     const box = boxOf(mask, SIZE, SIZE);
     if (!box || box.w * box.h > SIZE * SIZE * 0.25) throw new Error(`the ${name} edit changed too much, or nothing`);
     await encode(blend(shut, edited, mask, alpha), path.join(dir, out));
   };
-  await edit('the mouth: open it wide, as if caught mid-word while talking, keeping the same expression.', 'open', `${pose}-open.png`);
-  if (BLINKS.includes(pose)) {
-    // A blink that fails is no loss: the pose simply does not blink.
-    await edit('the eyes: draw them fully closed, as a mid-blink, the eyelids shut as a curved line with the skin colour filling where the eye was.', 'eyes-shut', `${pose}-blink.png`).catch(() => undefined);
-  }
+  await lay('open', `${pose}-open.png`);
+  // A blink that fails is no loss: the pose simply does not blink.
+  if (fs.existsSync(rawFile(dir, pose, 'eyes-shut'))) await lay('eyes-shut', `${pose}-blink.png`).catch(() => fsp.rm(path.join(dir, `${pose}-blink.png`), { force: true }));
+}
+
+/** One mood: mouth shut, then only the mouth opened, then only the eyes closed. */
+export async function paintPose(dir: string, pose: string, base: Buffer): Promise<void> {
+  await fsp.mkdir(path.join(dir, 'raw'), { recursive: true });
+  const shutImage = await paint(
+    `This is the character. Draw the SAME character again: the same art style, colours, outfit, proportions, framing and size, with its white sticker border, on the same completely flat dark navy background. Change only its expression and body language to: ${POSES[pose]}. Its mouth is CLOSED. It has exactly two arms, and both are doing what the pose says: if the character was holding something, leave that thing out of this picture rather than give it another hand to hold it.`,
+    [base],
+  );
+  await fsp.writeFile(rawFile(dir, pose, 'closed'), shutImage);
+  const edit = async (what: string, name: string) => {
+    const image = await paint(`Edit this image. Keep EVERYTHING exactly the same, pixel for pixel: the same pose, size, position, outlines, colours and background. Change only ${what} Do not move or redraw anything else.`, [shutImage]);
+    await fsp.writeFile(rawFile(dir, pose, name), image);
+  };
+  await edit('the mouth: open it wide, as if caught mid-word while talking, keeping the same expression.', 'open');
+  await fsp.rm(rawFile(dir, pose, 'eyes-shut'), { force: true });
+  if (BLINKS.includes(pose)) await edit('the eyes: draw them fully closed, as a mid-blink, the eyelids shut as a curved line with the skin colour filling where the eye was.', 'eyes-shut').catch(() => undefined);
+  await cutPose(dir, pose);
 }
 
 const making = new Set<string>();

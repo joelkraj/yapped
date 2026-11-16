@@ -57,3 +57,22 @@ test('a written character becomes a persona with the house rules, minus anything
   assert.equal(persona.takes[0]!.conviction, 10);
   assert.equal(persona.look, 'a parrot');
 });
+
+test('background caught inside the character is removed, but a small dark pupil is not', () => {
+  const size = 160;
+  const data = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const d = Math.hypot(x - 80, y - 80);
+      // A white-rimmed red disc with a big navy hole ringed in white (an arm held away from the body),
+      // and a small navy pupil sitting straight on the red.
+      const hole = Math.hypot(x - 80, y - 50);
+      const pupil = Math.hypot(x - 80, y - 110);
+      const [r, g, b] = d >= 70 ? [36, 26, 63] : d >= 64 ? [255, 255, 255] : hole < 12 ? [36, 26, 63] : hole < 18 ? [255, 255, 255] : pupil < 4 ? [36, 26, 63] : [220, 40, 40];
+      data.set([r!, g!, b!, 255], (y * size + x) * 4);
+    }
+  const alpha = cutOut({ w: size, h: size, data });
+  assert.equal(alpha[50 * size + 80], 0);
+  assert.equal(alpha[110 * size + 80], 255);
+  assert.equal(alpha[80 * size + 80], 255);
+});
