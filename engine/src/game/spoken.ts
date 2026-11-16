@@ -110,6 +110,8 @@ export function readSpokenMove(said: string): SpokenMove {
     .toLowerCase()
     .replace(/,/g, '')
     .replace(/[a-zà-ÿ]+/g, (word) => FOREIGN[word] ?? word)
+    // "For a dollar" and "a buck" are one.
+    .replace(/\b(?:a|a single) (dollar|buck)\b/g, 'one $1')
     .trim();
   let best: { amount: number; at: number; clear: boolean } | null = null;
   for (const [patterns, clear] of [[CLEAR_BIDS, true], [POSSIBLE_BIDS, false]] as const) {

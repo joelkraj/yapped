@@ -106,15 +106,16 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       sum += s * s;
     }
     const level = Math.sqrt(sum / samples);
+    const ms = (samples / LIVE_SAMPLE_RATE) * 1000;
+    // The room level follows the quietest the mic gets: down at once, up only very slowly, and never
+    // past what a room can be. It used to creep up under a long sentence until the sentence itself read
+    // as silence, and the game dealt the next round over someone in full flow.
+    if (level < micFloor) micFloor = micFloor * 0.8 + level * 0.2;
+    else micFloor = Math.min(0.012, micFloor + (level - micFloor) * Math.min(1, ms / 60_000));
     if (level < Math.max(0.012, micFloor * 4)) {
-      micFloor = micFloor * 0.95 + level * 0.05;
       micLoudMs = 0;
       return;
     }
-    const ms = (samples / LIVE_SAMPLE_RATE) * 1000;
-    // A steady sound that never lets up is the room, not a voice: the room level creeps up under it
-    // (speech has gaps, which pull it straight back down).
-    micFloor += (level - micFloor) * Math.min(1, ms / 20_000);
     micLoudMs += ms;
     if (micLoudMs >= 100) micLoudAt = Date.now();
   };

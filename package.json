@@ -9,6 +9,8 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm --filter @yapped/engine test",
     "test:capture": "pnpm --filter @yapped/studio build && pnpm --filter @yapped/engine capture-test",
+    "phone": "pnpm --filter @yapped/studio build && pnpm --filter @yapped/engine start",
+    "shorts": "pnpm --filter @yapped/engine auto-edit",
     "test:render": "pnpm --filter @yapped/engine render-test",
     "test:record": "pnpm --filter @yapped/studio build && pnpm --filter @yapped/engine record-test"
   }

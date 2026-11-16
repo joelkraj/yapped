@@ -1,5 +1,8 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
 import type http from 'node:http';
+import path from 'node:path';
+import { projectsDir } from './config.js';
 import { env } from './env.js';
 
 /** The studio's dev server port. The built studio is served by the engine itself, on the engine's own port. */
@@ -18,13 +21,36 @@ const STUDIO_DEV_PORT = 5173;
  * 2. A browser request must come from the studio's own page (Origin / Sec-Fetch-Site).
  * 3. Everything that does anything needs the engine's token, a random value made
  *    fresh each time the engine starts. Only the studio's own page can read it.
+ *
+ * One exception is made on purpose: a phone. With YAPPED_PHONE_HOST set to this machine's Tailscale
+ * name, the studio can also be opened at https://<that name>, which Tailscale Serve forwards to the
+ * engine from the creator's own devices only. A request that arrives that way is told apart from a
+ * local one by the headers Tailscale adds (and strips if a client tries to send them), and has to
+ * come from a paired device as well: the phone is paired once, with a code the engine prints when
+ * it starts, and after that carries a secret of its own.
  */
+const LOCAL_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
+const PROXY_HEADERS = ['tailscale-user-login', 'tailscale-user-name', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'forwarded'];
+const hash = (secret: string) => createHash('sha256').update(secret).digest('hex');
 export function createGuard(enginePort: number) {
   const token = randomBytes(24).toString('base64url');
   const origins = new Set<string>();
   for (const port of [enginePort, STUDIO_DEV_PORT]) {
     for (const host of ['localhost', '127.0.0.1']) origins.add(`http://${host}:${port}`);
   }
+  const phoneHost = (env('YAPPED_PHONE_HOST') ?? '').toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  if (phoneHost) origins.add(`https://${phoneHost}`);
+  // Paired phones are remembered across restarts, as hashes: the file is no use to anyone who reads it.
+  const devicesFile = path.join(projectsDir, '_devices.json');
+  let devices: string[] = [];
+  try {
+    devices = JSON.parse(fs.readFileSync(devicesFile, 'utf8')) as string[];
+  } catch {
+    // No phone has been paired yet.
+  }
+  const newCode = () => randomBytes(5).toString('hex').toUpperCase().replace(/^(.{5})/, '$1-');
+  let pairingCode = newCode();
+  const remote = (req: http.IncomingMessage) => PROXY_HEADERS.some((name) => req.headers[name] !== undefined) || !LOCAL_HOST.test(req.headers.host ?? '');
   for (const extra of (env('YAPPED_ALLOWED_ORIGINS') ?? '').split(',')) {
     if (extra.trim()) origins.add(extra.trim().replace(/\/$/, ''));
   }
@@ -33,10 +59,38 @@ export function createGuard(enginePort: number) {
 
   return {
     token,
+    /** The address a phone opens, if one is allowed. */
+    phoneHost,
+    /** What to type on the phone to pair it. Used once, then replaced. */
+    pairingCode: () => pairingCode,
+    /** Whether this request came in through Tailscale rather than from this machine. */
+    remote,
+    /** Whether this secret belongs to a phone that has been paired. */
+    paired(secret: string | null | undefined): boolean {
+      return !!secret && secret.length >= 32 && devices.includes(hash(secret));
+    },
+    /** Pair a phone: the right code buys a secret for that phone to keep. */
+    pair(code: string): string | null {
+      const clean = (value: string) => value.toUpperCase().replace(/[^0-9A-F]/g, '');
+      const given = Buffer.from(clean(code));
+      const wanted = Buffer.from(clean(pairingCode));
+      if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) return null;
+      const secret = randomBytes(32).toString('base64url');
+      devices = [...devices, hash(secret)].slice(-10);
+      fs.mkdirSync(path.dirname(devicesFile), { recursive: true });
+      fs.writeFileSync(devicesFile, JSON.stringify(devices));
+      pairingCode = newCode();
+      console.log(`[engine] a phone was paired. The next pairing code is ${pairingCode}`);
+      return secret;
+    },
 
     /** Why this request is refused, or null if it may go ahead. `presented` is the token it came with, if it needs one. */
     refuse(req: http.IncomingMessage, presented?: { token: string | null | undefined }): string | null {
-      if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(req.headers.host ?? '')) return 'The engine only answers to localhost.';
+      if (remote(req)) {
+        // Through Tailscale: only if a phone is allowed at all, and only at the name it was given.
+        const host = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
+        if (!phoneHost || (!LOCAL_HOST.test(host) && host !== phoneHost)) return 'The engine only answers to localhost.';
+      }
 
       const origin = req.headers.origin;
       const site = req.headers['sec-fetch-site'];

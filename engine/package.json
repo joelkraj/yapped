@@ -12,6 +12,7 @@
     "render-test": "tsx scripts/render-test.ts",
     "render-edit": "tsx scripts/render-edit.ts",
     "make-edit": "tsx scripts/make-edit.ts",
+    "auto-edit": "tsx scripts/auto-edit.ts",
     "lab-smoke": "tsx scripts/lab-smoke.ts",
     "realtime-spike": "tsx scripts/realtime-spike.ts",
     "live-test": "tsx scripts/live-test.ts",

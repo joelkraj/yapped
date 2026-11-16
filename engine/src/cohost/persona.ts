@@ -103,6 +103,8 @@ const CREATOR_SAYS: [RegExp, string[]][] = [
   [/say they built you/, ['I built you.', 'You work for me. I coded you.']],
   [/want you to admit it/, ["Say it. Say I'm smarter than you.", 'Just admit I am better than you.']],
   [/human versus AI/, ['Humans two, AI zero.', 'You are just an AI.']],
+  [/prove you wrong/, ['He has never flown without the stones. Name one scene.', 'That is just false, and you know it.']],
+  [/ask for a clue/, ['What letter do I start with?', 'What colour am I?']],
   [/argue with your answer/, ["That's wrong. He's definitely strong.", 'You lied to me on that one.']],
   [/they stall \(who am i\)/, ['Uhh. Hang on.', 'Let me think.']],
 ];

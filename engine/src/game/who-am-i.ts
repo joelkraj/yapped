@@ -79,7 +79,10 @@ function questionIn(line: string): string {
 }
 
 /** Either player asking for the next round. */
-const WANTS_CARDS = /\b(deal|next round|next one|new cards|round (?:two|three|four|five|2|3|4|5)|go again|let'?s go again|run it back)\b/i;
+const WANTS_CARDS = /\b(deal|next round|next one|next game|go next|new cards|round (?:two|three|four|five|2|3|4|5)|go again|let'?s go again|run it back)\b/i;
+
+/** A question that cannot be answered yes or no: it asks for a clue. */
+const OPEN_QUESTION = /\b(what|which|who|where|how many|how much)\b[^.?!]*\b(am i|do i|is my|is mine|are my|does my|did i|was i|letter|colou?r)\b/i;
 
 /** The creator is pushing back or picking a fight, not taking a turn. */
 const ARGUES = /\b(why|how (?:is|are|was|do|does|did|can|could|come|so)|explain|what do you mean|what are you talking|you said|you just said|that'?s (?:wrong|not true|not right|a lie|insane|crazy|ridiculous)|this is (?:insane|crazy|ridiculous)|no way|no he|no she|no they|are you sure|are you kidding|doesn'?t count|does that count|does it count|prove it|tell me|hold on|hang on|you'?re (?:wrong|lying)|liar|lying|cheat)/i;
@@ -345,7 +348,7 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
     const feeling = feelings.direction(ahead());
     const ending = lastRound
       ? `That was the last round. ${scoreline()} After your reaction, end the game with ONE biased verdict on the whole thing, eight words or fewer. No summary, no thanks, no sign-off.`
-      : `${scoreline()} They can see the score, so do not say it. New cards are coming, but not while you two are still talking: if they want to argue about that round, argue it properly, with your real reasons. Both cards are out now, so you can say the names. Do not ask a question until the new cards are on. Nobody presses anything and nobody deals by hand: the cards come when either of you says \"deal the cards\" or \"next round\", or when you both go quiet. So when the argument is done, or they ask for the cards, say \"Next round.\" Never tell THEM to deal or to press a button.`;
+      : `${scoreline()} They can see the score, so do not say it. New cards are coming, but not while you two are still talking: if they want to argue about that round, argue it properly, from what is actually true of those characters or games, with your real reasons. Both cards are out now, so you can say the names. Do not ask a question until the new cards are on. Nobody presses anything and nobody deals by hand: the cards come when either of you says \"deal the cards\" or \"next round\", or when you both go quiet. So when the argument is done, or they ask for the cards, say \"Next round.\" Never tell THEM to deal or to press a button.`;
     set.sound('sale');
     set.publish();
     return `${beat} ${ending} ${feeling.text ? `${feeling.text} ` : ''}${ANCHOR}`;
@@ -406,10 +409,12 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       '- However they word it ("Am I...", "Is mine...", "Are you...", "Do you...", "Can you..."), a question from them is about the card on THEIR head, and your answer is the truth about that card. They often say "you" and mean the character on their own head. It is NEVER about your card: you do not know your card.',
       '- When they are not asking but ARGUING (with your answer, about the last round, about anything), that is not a turn. Stay in the argument for as long as they do: talk back, give your reasons, ask them what they mean. No game question until it is settled. The cards and the game wait.',
       'YOUR ANSWERS:',
+      '- Only yes-or-no questions get an answer. If they ask anything else ("What colour am I?" "What letter do I start with?" "What am I?"), you do not answer it, not even partly: tell them, in a few words and with relish, that it has to be yes or no, and make them ask again. A letter, a colour or a number is a clue, and giving one is cheating for them.',
+      '- Never reply with a bare "Okay" or "Yeah" to something that was not a question. If they are muttering or thinking aloud, either say nothing or needle them.',
       '- Always true. Yes, no, or the honest in-between when that is the truth: "Kind of." "Part." "Sometimes." If you really do not know, say so in three words.',
       '- One to three words. Then, if you like, a few words on how good or how stupid the question was. Never a clue past the answer itself.',
       '- Never say the name on their card, any word in it, or anything that describes it. If they are miles off, enjoy it out loud. If they are getting close, get nervous and try to hurry them into a wrong guess.',
-      '- If they say your answer was wrong, stand by it and argue for it properly: your actual reason, in a sentence or two, without naming their card. "Deal with it" is not an argument. If they turn out to be right, change your answer, and hate doing it.',
+      '- If they say your answer was wrong, stand by it and argue for it properly: your actual reason, in a sentence or two, without naming their card. Argue from what is actually true of the thing you are arguing about: a real scene, a real power, a real fact about the game or the film, named specifically. Never make something up to win, and do not fall back on attitude when you have run out of facts. "Deal with it" is not an argument. If they turn out to be right, change your answer, and hate doing it.',
       'YOUR QUESTIONS:',
       '- YOU DO NOT MAKE UP YOUR OWN QUESTIONS. Their card is the one thing in front of you, so any question you invent drifts towards it and tells them what they are. Every turn starts with my_next_question: call it before you speak, telling it what they answered to your last question. It hands you the question to ask. Ask it word for word, in your own voice. Never say a question of your own while you wait for it.',
       '- When it hands you a guess instead of a question, say the guess as a question, sounding completely sure, and stop.',
@@ -515,6 +520,10 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
         }
         const dealt = cards;
         const handOver = (said: unknown) => {
+          if (!guess && last.by === 'creator' && OPEN_QUESTION.test(last.text) && !ASKS_ABOUT_SELF.test(last.text.replace(OPEN_QUESTION, ''))) {
+            const told = `They asked: "${last.text.slice(-120)}" That is not a yes-or-no question, so it gets no answer and no clue. Tell them so in a few words, enjoying it, and make them ask a real one. Do not ask your own question yet.`;
+            return { ok: true, result: told, sayIt: told };
+          }
           if (!guess && last.by === 'creator' && argues(last.text)) {
             const told = `They are not taking a turn, they are arguing with you: "${last.text.slice(-140)}" This is the good part, and the game waits for it. Argue back: your real reason, in a sentence or two, and stand your ground unless they are actually right. If it is about their card (${dealt.creator.name}), make your case without saying the name. Do not ask your question yet.`;
             return { ok: true, result: told, sayIt: told };
@@ -555,6 +564,12 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
         };
         if (move === 'my_next_question') return handOver(args.their_answer);
         if (move === 'guess_my_card') {
+          // A name the creator has just said is THEIR guess at their own card, not the cohost's at its own.
+          if (last.by === 'creator' && tokens(last.text).join('').includes(tokens(name).join('')) && !namesCard(name, dealt.cohost)) {
+            if (namesCard(name, dealt.creator)) return { ok: true, result: `That was THEIR guess, for their own card, and they are right. ${creatorGotIt(true)}` };
+            return { ok: true, result: `That was THEIR guess, for the card on their own head, not a guess of yours. It is wrong: tell them no in a word or two and enjoy it. Do not repeat the name as if you were guessing it.` };
+          }
+          if (!deck.items.some((item) => namesCard(name, item))) return { ok: true, result: `${name} is not one of the cards in this game, so it cannot be yours. Do not guess it. Ask your next question instead.` };
           // The same guess reported twice (handed over, said, then reported) is one guess.
           if (guess && tokens(guess.name).join('') === tokens(name).join('')) return { ok: true, result: 'That guess is already in. Not another word until they answer it.' };
           if (namesCard(name, cards.creator)) return { ok: false, reason: 'STOP. That is the name on THEIR card. You can see it, so it cannot be yours, and saying it gives it away. Do not say it. Ask a yes-or-no question about your own card instead.' };

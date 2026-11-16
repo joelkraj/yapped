@@ -463,3 +463,22 @@ test('asking for the cards deals them, whoever asks', () => {
   b.wait(300);
   assert.equal(b.state().round, 2);
 });
+
+test('a question that asks for a clue gets none, and a name the creator said is their guess, not the cohost\'s', async () => {
+  const think = async () => '{"yes": {"ask": "Do I wear a cape?"}, "no": {"ask": "Do I wear a cape?"}, "kind of": {"ask": "Do I wear a cape?"}}';
+  const { move, creatorSays, quiet, secret, state } = play([], think, withOpeners);
+  quiet.ms = 0;
+  move('my_next_question', { their_answer: 'none' });
+  await settle();
+  creatorSays('What letter do I start with?');
+  const refused = move('my_next_question', { their_answer: 'none' }).result!;
+  assert.match(refused, /not a yes-or-no question/);
+  assert.doesNotMatch(refused, /word for word/);
+
+  const other = deck.items.map((item) => item.name).find((name) => name !== secret().creator && name !== secret().cohost)!;
+  creatorSays(`${other}?`);
+  const echoed = move('guess_my_card', { name: other }).result!;
+  assert.match(echoed, /THEIR guess/);
+  assert.equal((state() as unknown as { phase: string }).phase, 'asking');
+  assert.match(move('guess_my_card', { name: 'Pocket God' }).result!, /not one of the cards/);
+});

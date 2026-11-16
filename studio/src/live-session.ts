@@ -2,17 +2,7 @@ import type { GameAction, LiveCommand, LiveEvent } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { engineSocketUrl } from './engine';
 
-// Chrome-only API for reading raw frames from a mic track. See capture.ts for why
-// the mic is not pulled through an AudioContext.
-interface AudioFrame {
-  readonly numberOfFrames: number;
-  readonly sampleRate: number;
-  copyTo(dest: Float32Array, options: { planeIndex: number; format: 'f32-planar' }): void;
-  close(): void;
-}
-declare const MediaStreamTrackProcessor:
-  | (new (init: { track: MediaStreamTrack }) => { readable: ReadableStream<AudioFrame> })
-  | undefined;
+import { micReader, type MicReader } from './mic';
 
 export type SavedRecording = Extract<LiveEvent, { type: 'saved' }>;
 
@@ -160,8 +150,15 @@ export async function startLive(
   let heardCreator = false; // the voice service heard the creator since the cohost last started
 
   let stopped = false;
-  let reader: ReadableStreamDefaultReader<AudioFrame> | null = null;
+  let reader: MicReader | null = null;
+  // A phone that dims and locks mid-session stops the camera and the mic, so the screen is held on.
+  let awake: { release(): Promise<void> } | null = null;
+  void (navigator as Navigator & { wakeLock?: { request(type: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock
+    ?.request('screen')
+    .then((lock) => (awake = lock))
+    .catch(() => undefined);
   const stop = () => {
+    void awake?.release().catch(() => undefined);
     if (stopped) return;
     stopped = true;
     void reader?.cancel().catch(() => undefined);
@@ -205,10 +202,10 @@ export async function startLive(
   if (settings.recording) send({ type: 'recording', ...settings.recording });
 
   const micTrack = mic?.getAudioTracks()[0];
-  const micOn = !!micTrack && typeof MediaStreamTrackProcessor !== 'undefined';
-  if (micOn) {
+  if (micTrack) reader = await micReader(micTrack).catch(() => null);
+  const micOn = !!reader;
+  if (reader) {
     localEars = true;
-    reader = new MediaStreamTrackProcessor!({ track: micTrack }).readable.getReader();
     // The quiet-room level is tracked so a noisy mic does not count as speech.
     let quietLevel = 0.005;
     let loudWindows = 0;
@@ -264,7 +261,7 @@ export async function startLive(
  * Read mic frames, convert to mono 16-bit at LIVE_SAMPLE_RATE, and send in
  * 100 ms blocks. Reports the loudness of every 20 ms as it goes.
  */
-async function pumpMic(reader: ReadableStreamDefaultReader<AudioFrame>, ws: WebSocket, onLevel: (level: number) => void): Promise<void> {
+async function pumpMic(reader: MicReader, ws: WebSocket, onLevel: (level: number) => void): Promise<void> {
   const block = new Int16Array(BLOCK);
   let filled = 0;
   let energy = 0;
