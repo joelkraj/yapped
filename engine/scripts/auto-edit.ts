@@ -15,7 +15,7 @@ import type { Timeline } from '@yapped/shared';
 import { projectsDir, repoRoot } from '../src/config.js';
 import { probe } from '../src/ffmpeg.js';
 import { buildEdit } from '../src/render/autoedit.js';
-import { pickMoments, scriptOf, tasteFile, type Verdict } from '../src/render/moments.js';
+import { addVerdict, pickMoments, scriptOf, verdictFor } from '../src/render/moments.js';
 import { renderSpeakerShort } from '../src/render/speaker.js';
 
 const args = process.argv.slice(2);
@@ -31,19 +31,7 @@ if (args[0] === 'rate') {
     process.exit(1);
   }
   const edit = JSON.parse(await fsp.readFile(path.join(path.resolve(process.env.INIT_CWD ?? process.cwd(), project), 'edits', `${id}.json`), 'utf8')) as { title: string; captions: { text: string; speaker?: string }[]; names?: { creator: string; cohost: string } };
-  // The cut as it was heard: each speaker's caption cards joined back into lines.
-  const script: string[] = [];
-  let last = '';
-  for (const cap of edit.captions) {
-    const who = (cap.speaker === 'cohost' ? edit.names?.cohost : edit.names?.creator) ?? cap.speaker ?? '';
-    if (who === last) script[script.length - 1] += ` ${cap.text}`;
-    else script.push(`${who.toUpperCase()}: ${cap.text}`);
-    last = who;
-  }
-  const verdict: Verdict = { good: mark === 'good', why: why.join(' '), title: edit.title, script };
-  await fsp.mkdir(path.dirname(tasteFile), { recursive: true });
-  await fsp.appendFile(tasteFile, `${JSON.stringify(verdict)}
-`);
+  await addVerdict(verdictFor(edit, mark === 'good', why.join(' ')));
   console.log(`Noted: "${edit.title}" was ${mark}. The picker reads this the next time it runs.`);
   process.exit(0);
 }

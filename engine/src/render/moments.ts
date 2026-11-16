@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Cut, Timeline } from '@yapped/shared';
-import { repoRoot } from '../config.js';
+import { tasteFileFor } from '../channels.js';
 import { getLlm } from '../llm/llm.js';
 import { withCohostLines, type SessionEvent } from './autoedit.js';
 import { heat, signalNote, signalsFor, trackLevels } from './signals.js';
@@ -128,7 +128,7 @@ export function repair(units: Unit[], chosen: number[]): number[] {
 }
 
 /** Where the creator's verdicts on earlier cuts are kept: one per line, newest last. */
-export const tasteFile = path.join(repoRoot, 'editing', 'taste.jsonl');
+export const tasteFile = tasteFileFor('main');
 
 export interface Verdict {
   good: boolean;
@@ -137,8 +137,30 @@ export interface Verdict {
   script: string[];
 }
 
+/** A verdict on a finished edit: the cut as it was heard, each speaker's caption cards joined back into lines. */
+export function verdictFor(edit: { title: string; captions: { text: string; speaker?: string }[]; names?: { creator: string; cohost: string } }, good: boolean, why = ''): Verdict {
+  const script: string[] = [];
+  let last = '';
+  for (const cap of edit.captions) {
+    const who = (cap.speaker === 'cohost' ? edit.names?.cohost : edit.names?.creator) ?? cap.speaker ?? '';
+    if (who === last) script[script.length - 1] += ` ${cap.text}`;
+    else script.push(`${who.toUpperCase()}: ${cap.text}`);
+    last = who;
+  }
+  return { good, why, title: edit.title, script };
+}
+
+/** Remember a verdict for the next time the picker runs. */
+export async function addVerdict(verdict: Verdict, channel = 'main') {
+  const file = tasteFileFor(channel);
+  await fsp.mkdir(path.dirname(file), { recursive: true });
+  await fsp.appendFile(file, `${JSON.stringify(verdict)}
+`);
+}
+
 /** What the creator thought of earlier cuts, as something the picker can learn their taste from. */
-function taste(): string {
+function taste(channel: string): string {
+  const tasteFile = tasteFileFor(channel);
   if (!fs.existsSync(tasteFile)) return '';
   const verdicts = fs
     .readFileSync(tasteFile, 'utf8')
@@ -250,7 +272,7 @@ function parse<T>(text: string): T | null {
  * viewer meets it, marks it, and may take sentences out or put neighbours back. Cuts it marks low are
  * dropped.
  */
-export async function pickMoments(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }, count: number): Promise<Moment[]> {
+export async function pickMoments(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }, count: number, channel = 'main'): Promise<Moment[]> {
   const { units, events } = await sessionUnits(projectDir, timeline);
   if (!units.length) throw new Error('nobody says anything in this session');
   const llm = getLlm();
@@ -274,7 +296,7 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
   const script = [...numbered, ...notes].sort((a, b) => a.t - b.t).map((entry) => entry.text);
 
   const first = await llm.complete(PICKER_MODEL, [
-    { role: 'system', content: PICK + taste() },
+    { role: 'system', content: PICK + taste(channel) },
     { role: 'user', content: `${names.creator} is the creator and ${names.cohost} is the AI cohost. Propose up to ${count + 1} Shorts.\n\n${script.join('\n')}` },
   ]);
   const proposed = parse<{ shorts?: { title?: string; stake?: string; why?: string; ranges?: [number, number][] }[] }>(first.text);

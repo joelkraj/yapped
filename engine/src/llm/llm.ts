@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { env } from '../env.js';
 import { UserError } from '../http-util.js';
 
@@ -12,6 +13,25 @@ export interface LlmResult {
   firstTokenMs: number;
   totalMs: number;
   costUsd: number | null;
+}
+
+/**
+ * What a piece of work has spent on language models. Run the work inside `spending.run(tally, ...)` and
+ * every model call made within it, however deep, adds its cost to the tally.
+ */
+export interface Tally {
+  usd: number;
+  calls: number;
+  /** Calls whose price the service did not report. */
+  unpriced: number;
+}
+export const spending = new AsyncLocalStorage<Tally>();
+function charge(costUsd: number | null) {
+  const tally = spending.getStore();
+  if (!tally) return;
+  tally.calls += 1;
+  if (costUsd === null) tally.unpriced += 1;
+  else tally.usd += costUsd;
 }
 
 export interface LlmProvider {
@@ -87,6 +107,7 @@ function openAiCompatible(name: string, baseUrl: string, headers: Record<string,
       }
       const totalMs = performance.now() - began;
       if (!text.trim()) throw new UserError(`${name} returned an empty reply from ${model}.`, 502);
+      charge(costUsd);
       return { text, firstTokenMs: firstTokenMs || totalMs, totalMs, costUsd };
     },
   };

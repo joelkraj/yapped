@@ -1,0 +1,369 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import type { EditDecision } from '@yapped/shared';
+import { getChannel, listChannels, sessionInfo, type Channel } from './channels.js';
+import { projectsDir } from './config.js';
+import { env } from './env.js';
+import { UserError } from './http-util.js';
+import { getLlm } from './llm/llm.js';
+import { addVerdict, verdictFor } from './render/moments.js';
+import { PART, SESSION, renderOf } from './shorts.js';
+
+/**
+ * Posting finished Shorts, through Upload-Post (upload-post.com).
+ *
+ * Nothing goes out without the creator tapping Post on that Short. Each approved Short is handed to
+ * Upload-Post straight away, with the next free posting time: Upload-Post holds it and publishes it then,
+ * so this computer does not have to be on at that hour. Upload-Post has already been through each
+ * platform's app review, which is why we do not talk to TikTok, YouTube and Instagram ourselves.
+ *
+ * Every Post and every Skip is also a verdict for the clip picker's taste file, so it learns what gets posted.
+ */
+
+export type Platform = 'tiktok' | 'youtube' | 'instagram';
+export const PLATFORMS: Platform[] = ['tiktok', 'youtube', 'instagram'];
+
+export interface Captions {
+  /** The caption on TikTok and Instagram, hashtags included. */
+  caption: string;
+  youtubeTitle: string;
+  youtubeDescription: string;
+}
+
+export interface PlatformResult {
+  ok: boolean;
+  url?: string;
+  error?: string;
+}
+
+export interface Post {
+  /** `<session>/<edit>` */
+  key: string;
+  /** The channel it is posted on. */
+  channel?: string;
+  sessionId: string;
+  editId: string;
+  title: string;
+  status: 'scheduled' | 'posting' | 'posted' | 'failed' | 'skipped';
+  platforms: Platform[];
+  captions?: Captions;
+  /** When it goes out, ISO. Missing for "post now". */
+  at?: string;
+  jobId?: string;
+  requestId?: string;
+  results?: Partial<Record<Platform, PlatformResult>>;
+  error?: string;
+  /** The last time the engine asked Upload-Post how it went. */
+  checkedAt?: string;
+  updatedAt: string;
+}
+
+const API = 'https://api.upload-post.com/api';
+const store = path.join(projectsDir, '_posting', 'posts.json');
+/** Asking Upload-Post about one post more often than this is wasted. */
+const CHECK_EVERY_MS = 60_000;
+
+export interface PostingSettings {
+  apiKey?: string;
+  profile?: string;
+  platforms: Platform[];
+  /** Times of day, local, like "17:00". */
+  times: string[];
+  /** Who can see a TikTok. Left out, TikTok uses the account's own default. */
+  tiktokPrivacy?: string;
+}
+
+export function settings(channel: Channel): PostingSettings {
+  const platforms = channel.posting.platforms.filter((p): p is Platform => (PLATFORMS as string[]).includes(p));
+  const times = channel.posting.times.filter((t) => /^\d{1,2}:\d{2}$/.test(t));
+  return { apiKey: env('UPLOAD_POST_API_KEY'), profile: channel.posting.profile, platforms, times, tiktokPrivacy: channel.posting.tiktokPrivacy };
+}
+
+/** Why posting cannot work yet, or '' when it can. */
+export function notReady(s: PostingSettings): string {
+  if (!s.apiKey) return 'Add UPLOAD_POST_API_KEY to the .env file (from the API Keys page on upload-post.com).';
+  if (!s.profile) return 'This channel has no Upload-Post profile. Add UPLOAD_POST_PROFILE to the .env file: the name of the profile your accounts are connected to.';
+  if (!s.platforms.length) return 'This channel names no platform to post on. Use tiktok, youtube and instagram.';
+  return '';
+}
+
+/**
+ * The next posting time no other post has taken, at least ten minutes from now so the upload has time
+ * to land. Times are the computer's local time of day.
+ */
+export function nextSlot(times: string[], taken: string[], now = new Date()): Date | null {
+  const busy = new Set(taken.map((iso) => Math.round(new Date(iso).getTime() / 60_000)));
+  const earliest = now.getTime() + 10 * 60_000;
+  const clock = times
+    .map((t) => t.split(':').map(Number) as [number, number])
+    .filter(([h, m]) => h < 24 && m < 60)
+    .sort((a, b) => a[0] * 60 + a[1] - (b[0] * 60 + b[1]));
+  if (!clock.length) return null;
+  for (let day = 0; day < 60; day++) {
+    for (const [h, m] of clock) {
+      const at = new Date(now);
+      at.setDate(now.getDate() + day);
+      at.setHours(h, m, 0, 0);
+      if (at.getTime() >= earliest && !busy.has(Math.round(at.getTime() / 60_000))) return at;
+    }
+  }
+  return null;
+}
+
+async function load(): Promise<Record<string, Post>> {
+  try {
+    return JSON.parse(await fsp.readFile(store, 'utf8')) as Record<string, Post>;
+  } catch {
+    return {};
+  }
+}
+
+async function save(posts: Record<string, Post>) {
+  await fsp.mkdir(path.dirname(store), { recursive: true });
+  const temp = `${store}.tmp`;
+  await fsp.writeFile(temp, JSON.stringify(posts, null, 2));
+  await fsp.rename(temp, store);
+}
+
+/** One write at a time: two taps arriving together must not lose each other's change. */
+let queue: Promise<unknown> = Promise.resolve();
+function locked<T>(work: () => Promise<T>): Promise<T> {
+  const next = queue.then(work, work);
+  queue = next.catch(() => undefined);
+  return next;
+}
+
+async function readEdit(sessionId: string, editId: string) {
+  if (!SESSION.test(sessionId) || sessionId.startsWith('_') || !PART.test(editId)) throw new UserError('That is not a Short.');
+  const dir = path.join(projectsDir, sessionId);
+  try {
+    const edit = JSON.parse(await fsp.readFile(path.join(dir, 'edits', `${editId}.json`), 'utf8')) as EditDecision;
+    return { edit, dir };
+  } catch {
+    throw new UserError('That Short is gone.', 404);
+  }
+}
+
+const CAPTIONS = `You write the words that go with a short comedy video on TikTok, YouTube Shorts and Instagram Reels.
+The show: a creator plays party games against Gremlin, a smug AI cohost, and they argue.
+Write like a person posting their own clip, not like a brand. Plain words, lowercase is fine, no exclamation marks in a row, no emojis unless one really lands, never "hilarious", "epic", "you won't believe", "wait for it" or "POV".
+- caption: one short line (under 100 characters) that makes someone want to watch, then 3 to 5 hashtags. Always include #ai and one tag for the game or topic.
+- youtube_title: under 70 characters, the hook as a plain statement or question. No hashtags.
+- youtube_description: one or two sentences, then the same hashtags plus #shorts.
+Reply with JSON only: {"caption":"...","youtube_title":"...","youtube_description":"..."}`;
+
+/** Words to post a Short with, written from its title and what is said in it. */
+export async function draftCaptions(sessionId: string, editId: string): Promise<Captions> {
+  const { edit } = await readEdit(sessionId, editId);
+  const plain: Captions = { caption: `${edit.title} #ai #gaming`, youtubeTitle: edit.title.slice(0, 100), youtubeDescription: `${edit.title} #ai #shorts` };
+  const llm = getLlm();
+  if (!llm) return plain;
+  const script = verdictFor(edit, true).script.join('\n');
+  const reply = await llm.complete(env('YAPPED_CAPTION_MODEL') ?? 'anthropic/claude-sonnet-5.5', [
+    { role: 'system', content: CAPTIONS },
+    { role: 'user', content: `Working title: ${edit.title}\n\nWhat is said:\n${script}` },
+  ]);
+  try {
+    const got = JSON.parse(reply.text.match(/\{[\s\S]*\}/)?.[0] ?? '') as { caption?: string; youtube_title?: string; youtube_description?: string };
+    return {
+      caption: got.caption?.trim() || plain.caption,
+      youtubeTitle: (got.youtube_title?.trim() || plain.youtubeTitle).replace(/[<>]/g, '').slice(0, 100),
+      youtubeDescription: got.youtube_description?.trim() || plain.youtubeDescription,
+    };
+  } catch {
+    return plain;
+  }
+}
+
+type Fetch = typeof fetch;
+
+/** Hand one Short to Upload-Post. Returns what to record about it. */
+export async function upload(
+  post: Pick<Post, 'key' | 'platforms' | 'captions' | 'at'>,
+  file: string,
+  s: PostingSettings,
+  doFetch: Fetch = fetch,
+): Promise<Pick<Post, 'status' | 'jobId' | 'requestId' | 'results' | 'error'>> {
+  const c = post.captions!;
+  const form = new FormData();
+  form.append('user', s.profile!);
+  for (const p of post.platforms) form.append('platform[]', p);
+  form.append('video', await fs.openAsBlob(file, { type: 'video/mp4' }), 'short.mp4');
+  // title is the TikTok and Instagram caption; YouTube gets its own.
+  form.append('title', c.caption);
+  form.append('youtube_title', c.youtubeTitle);
+  form.append('youtube_description', c.youtubeDescription);
+  form.append('privacyStatus', 'public');
+  form.append('selfDeclaredMadeForKids', 'false');
+  if (s.tiktokPrivacy) form.append('privacy_level', s.tiktokPrivacy);
+  form.append('external_id', post.key);
+  if (post.at) form.append('scheduled_date', new Date(post.at).toISOString());
+  else form.append('async_upload', 'true');
+
+  const res = await doFetch(`${API}/upload`, {
+    method: 'POST',
+    // Sending the same Short twice by accident returns the first job instead of posting it again.
+    headers: { Authorization: `Apikey ${s.apiKey}`, 'Idempotency-Key': `yapped-${post.key}-${post.at ?? 'now'}` },
+    body: form,
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    success?: boolean;
+    message?: string;
+    error?: string;
+    job_id?: string;
+    request_id?: string;
+    results?: Record<string, { success?: boolean; url?: string; post_url?: string; error?: string; message?: string }>;
+  };
+  if (!res.ok || body.success === false) return { status: 'failed', error: body.message ?? body.error ?? `Upload-Post said ${res.status}` };
+  if (body.job_id) return { status: 'scheduled', jobId: body.job_id };
+  if (body.request_id) return { status: 'posting', requestId: body.request_id };
+  const results = readResults(Object.entries(body.results ?? {}).map(([platform, r]) => ({ platform, ...r })));
+  return { status: Object.values(results).some((r) => !r?.ok) ? 'failed' : 'posted', results };
+}
+
+function readResults(list: { platform?: string; success?: boolean; url?: string; post_url?: string; error?: string; message?: string }[]) {
+  const results: Partial<Record<Platform, PlatformResult>> = {};
+  for (const r of list) {
+    if (!r.platform || !(PLATFORMS as string[]).includes(r.platform)) continue;
+    const url = r.post_url ?? r.url;
+    results[r.platform as Platform] = { ok: !!r.success, ...(url && /^https?:/.test(url) ? { url } : {}), ...(r.success ? {} : { error: r.error ?? r.message ?? 'failed' }) };
+  }
+  return results;
+}
+
+/** Ask Upload-Post how a scheduled or running post went. */
+export async function check(post: Post, s: PostingSettings, doFetch: Fetch = fetch): Promise<Partial<Post>> {
+  const query = post.jobId ? `job_id=${encodeURIComponent(post.jobId)}` : post.requestId ? `request_id=${encodeURIComponent(post.requestId)}` : '';
+  if (!query) return {};
+  const res = await doFetch(`${API}/uploadposts/status?${query}`, { headers: { Authorization: `Apikey ${s.apiKey}` } });
+  const body = (await res.json().catch(() => ({}))) as { status?: string; results?: { platform?: string; success?: boolean; message?: string; post_url?: string; url?: string }[] };
+  const checkedAt = new Date().toISOString();
+  if (!res.ok) return { checkedAt };
+  const results = readResults(body.results ?? []);
+  if (body.status === 'completed') return { checkedAt, results, status: Object.values(results).some((r) => !r?.ok) ? 'failed' : 'posted' };
+  if (body.status === 'failed') return { checkedAt, results, status: 'failed', error: 'Upload-Post could not post it.' };
+  return { checkedAt, results };
+}
+
+const takenBy = (posts: Record<string, Post>, channel: string) =>
+  Object.values(posts)
+    .filter((p) => (p.channel ?? 'main') === channel && p.status === 'scheduled' && p.at)
+    .map((p) => p.at!);
+
+/** Every post this computer has made or skipped, after asking Upload-Post about any that are due. */
+export async function listPosts(doFetch: Fetch = fetch) {
+  const channels = await listChannels();
+  const first = settings(channels[0]!);
+  const posts = await load();
+  const now = Date.now();
+  const due = Object.values(posts).filter(
+    (p) =>
+      (p.status === 'posting' || (p.status === 'scheduled' && p.at && new Date(p.at).getTime() <= now) || (p.status === 'posted' && PLATFORMS.some((pl) => p.platforms.includes(pl) && !p.results?.[pl]?.url) && now - new Date(p.updatedAt).getTime() < 86_400_000)) &&
+      (!p.checkedAt || now - new Date(p.checkedAt).getTime() > CHECK_EVERY_MS),
+  );
+  if (due.length && first.apiKey) {
+    const changes = await Promise.all(due.map((p) => check(p, first, doFetch).catch((): Partial<Post> => ({ checkedAt: new Date().toISOString() }))));
+    await locked(async () => {
+      const fresh = await load();
+      due.forEach((p, i) => {
+        if (fresh[p.key]) fresh[p.key] = { ...fresh[p.key]!, ...changes[i], updatedAt: changes[i]!.status ? new Date().toISOString() : fresh[p.key]!.updatedAt };
+      });
+      await save(fresh);
+      Object.assign(posts, fresh);
+    });
+  }
+  return {
+    // The first channel's, for a studio that shows one channel.
+    problem: notReady(first),
+    platforms: first.platforms,
+    nextSlot: nextSlot(first.times, takenBy(posts, channels[0]!.id))?.toISOString() ?? null,
+    channels: channels.map((channel) => {
+      const s = settings(channel);
+      return { id: channel.id, name: channel.name, problem: notReady(s), platforms: s.platforms, nextSlot: nextSlot(s.times, takenBy(posts, channel.id))?.toISOString() ?? null };
+    }),
+    posts: Object.values(posts).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+  };
+}
+
+export interface PostRequest {
+  sessionId: string;
+  editId: string;
+  captions: Captions;
+  platforms?: Platform[];
+  /** Post straight away instead of at the next free time. */
+  now?: boolean;
+}
+
+/** The creator approved a Short: send it to be posted, and remember that they wanted it. */
+export async function approve(req: PostRequest, doFetch: Fetch = fetch): Promise<Post> {
+  const { edit, dir } = await readEdit(req.sessionId, req.editId);
+  const channel = await getChannel((await sessionInfo(dir)).channel);
+  const s = settings(channel);
+  const problem = notReady(s);
+  if (problem) throw new UserError(problem);
+  const render = await renderOf(dir, req.editId);
+  if (!render) throw new UserError('That Short has not been rendered yet.');
+  const c = req.captions;
+  if (!c?.caption?.trim() || !c.youtubeTitle?.trim()) throw new UserError('A Short needs a caption and a YouTube title.');
+  const platforms = (req.platforms?.length ? req.platforms : s.platforms).filter((p) => s.platforms.includes(p));
+  if (!platforms.length) throw new UserError('Pick at least one place to post it.');
+  const key = `${req.sessionId}/${req.editId}`;
+
+  // Claim the Short and its time before the upload, so a second tap cannot post it twice.
+  const claimed = await locked(async () => {
+    const posts = await load();
+    const was = posts[key];
+    if (was && was.status !== 'failed' && was.status !== 'skipped') throw new UserError(was.status === 'posted' ? 'That Short is already posted.' : 'That Short is already on its way.');
+    const at = req.now ? undefined : nextSlot(s.times, takenBy(posts, channel.id))?.toISOString();
+    const post: Post = {
+      key,
+      channel: channel.id,
+      sessionId: req.sessionId,
+      editId: req.editId,
+      title: edit.title,
+      status: 'posting',
+      platforms,
+      captions: { caption: c.caption.trim(), youtubeTitle: c.youtubeTitle.trim().slice(0, 100), youtubeDescription: (c.youtubeDescription ?? '').trim() },
+      ...(at ? { at } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    posts[key] = post;
+    await save(posts);
+    return { post, firstTime: !was };
+  });
+
+  let outcome: Awaited<ReturnType<typeof upload>>;
+  try {
+    outcome = await upload(claimed.post, render.file, s, doFetch);
+  } catch (err) {
+    outcome = { status: 'failed', error: err instanceof Error ? err.message : String(err) };
+  }
+  const done = await locked(async () => {
+    const posts = await load();
+    const post: Post = { ...claimed.post, ...outcome, updatedAt: new Date().toISOString() };
+    posts[key] = post;
+    await save(posts);
+    return post;
+  });
+  if (claimed.firstTime) await addVerdict(verdictFor(edit, true), channel.id).catch(() => undefined);
+  return done;
+}
+
+/** The creator passed on a Short. A reason other than "duplicate" teaches the picker. */
+export async function skip(req: { sessionId: string; editId: string; why?: string; duplicate?: boolean }): Promise<Post> {
+  const { edit, dir } = await readEdit(req.sessionId, req.editId);
+  const channel = (await sessionInfo(dir)).channel;
+  const key = `${req.sessionId}/${req.editId}`;
+  const post = await locked(async () => {
+    const posts = await load();
+    const was = posts[key];
+    if (was && was.status !== 'failed' && was.status !== 'skipped') throw new UserError('That Short is already sent to be posted.');
+    const next: Post = { key, channel, sessionId: req.sessionId, editId: req.editId, title: edit.title, status: 'skipped', platforms: [], updatedAt: new Date().toISOString() };
+    posts[key] = next;
+    await save(posts);
+    return { next, firstTime: !was };
+  });
+  if (post.firstTime && !req.duplicate) await addVerdict(verdictFor(edit, false, (req.why ?? '').slice(0, 300)), channel).catch(() => undefined);
+  return post.next;
+}

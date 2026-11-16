@@ -3,6 +3,7 @@ import type { AuctionState, CaptureReport, DeckSummary, DuelState, GameAction, G
 import { LIVE_VOICES } from '@yapped/shared';
 import type { SavedRecording } from './live-session';
 import { ShortsFeed } from './Shorts';
+import { TodaySheet } from './Today';
 import { Picture } from './Picture';
 import { DenWindow } from './Den';
 
@@ -115,7 +116,7 @@ const clock = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec 
  */
 export function PhoneLive(p: PhoneProps) {
   const video = useRef<HTMLVideoElement>(null);
-  const [sheet, setSheet] = useState<'none' | 'settings' | 'shorts'>('none');
+  const [sheet, setSheet] = useState<'none' | 'settings' | 'shorts' | 'today'>('none');
   const [seconds, setSeconds] = useState(0);
   const live = p.status === 'live';
   const busy = p.status !== 'idle';
@@ -157,8 +158,8 @@ export function PhoneLive(p: PhoneProps) {
           </span>
           <span className="phone-bar-right">
             {!busy && (
-              <button className="pill" onClick={() => setSheet('shorts')}>
-                Shorts
+              <button className="pill" onClick={() => setSheet('today')}>
+                Today
               </button>
             )}
             <button className="round" onClick={p.flip} disabled={busy} aria-label="Flip the camera">
@@ -215,7 +216,17 @@ export function PhoneLive(p: PhoneProps) {
         {p.status === 'idle' && <p className="hint">Headphones are best. Tap to start{deck ? ` ${deck.title}` : ''}.</p>}
       </div>
 
-      {sheet === 'shorts' && <ShortsFeed close={() => setSheet('none')} />}
+      {sheet === 'shorts' && <ShortsFeed close={() => setSheet('today')} />}
+      {sheet === 'today' && (
+        <TodaySheet
+          close={() => setSheet('none')}
+          review={() => setSheet('shorts')}
+          play={(deckId) => {
+            p.setDeckId(deckId);
+            setSheet('none');
+          }}
+        />
+      )}
 
       {sheet === 'settings' && (
         <div className="sheet-back" onClick={() => setSheet('none')}>

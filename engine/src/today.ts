@@ -1,0 +1,108 @@
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { listChannels, sessionInfo } from './channels.js';
+import { projectsDir } from './config.js';
+import { listDecks } from './game/decks.js';
+import { listPosts } from './posting.js';
+import { productionOf } from './produce.js';
+import { SESSION, listShorts } from './shorts.js';
+
+/**
+ * What the creator needs to know when they sit down: what to record, what is being edited, and which
+ * Shorts are waiting for a yes. One entry per channel.
+ */
+
+export interface RecordIdea {
+  deckId: string;
+  title: string;
+  format: string;
+  /** Why this one: never played, or how long since. */
+  reason: string;
+}
+
+export interface TodayChannel {
+  id: string;
+  name: string;
+  record: RecordIdea[];
+  /** Sessions being cut right now, or waiting to be. */
+  editing: { sessionId: string; step: string }[];
+  /** Sessions whose edit failed, newest first. */
+  failed: { sessionId: string; error: string }[];
+  /** Shorts rendered and not yet posted or skipped. */
+  waiting: number;
+  /** The best of those, in the order to look at them. */
+  top: { sessionId: string; id: string; title: string; rank?: number; score?: number }[];
+  scheduled: number;
+  nextPostAt: string | null;
+  /** Why posting cannot work yet, or ''. */
+  postingProblem: string;
+}
+
+const daysAgo = (iso: string, now: number) => Math.floor((now - new Date(iso).getTime()) / 86_400_000);
+
+/** The decks to play next: ones never played first, then the ones played longest ago. */
+export function recordIdeas(decks: { id: string; title: string; format: string }[], lastPlayed: Map<string, string>, now = Date.now(), count = 3): RecordIdea[] {
+  return decks
+    .map((deck) => ({ deck, last: lastPlayed.get(deck.id) }))
+    .sort((a, b) => (a.last ?? '').localeCompare(b.last ?? ''))
+    // One of each kind of game before a second of any, so the list is not three of the same thing.
+    .map((entry, i, all) => ({ entry, repeat: all.slice(0, i).filter((e) => e.deck.format === entry.deck.format).length }))
+    .sort((a, b) => a.repeat - b.repeat)
+    .map(({ entry }) => entry)
+    .slice(0, count)
+    .map(({ deck, last }) => {
+      const days = last ? daysAgo(last, now) : -1;
+      return { deckId: deck.id, title: deck.title, format: deck.format, reason: !last ? 'Never played' : days === 0 ? 'Played today' : days === 1 ? 'Played yesterday' : `Played ${days} days ago` };
+    });
+}
+
+export async function today(key: string): Promise<{ channels: TodayChannel[] }> {
+  const [channels, decks, posting, shorts] = await Promise.all([listChannels(), listDecks(), listPosts(), listShorts(key)]);
+  const sessions = (await fsp.readdir(projectsDir).catch(() => [])).filter((name) => SESSION.test(name) && !name.startsWith('_')).sort();
+
+  // What each session was: its channel, the deck it played, and how its edit is going.
+  const about = await Promise.all(
+    sessions.map(async (sessionId) => {
+      const dir = path.join(projectsDir, sessionId);
+      const [info, production, deckFiles, recorded] = await Promise.all([
+        sessionInfo(dir),
+        productionOf(sessionId),
+        fsp.readdir(path.join(dir, 'deck')).catch(() => [] as string[]),
+        fsp.stat(path.join(dir, 'timeline.json')).then(() => true, () => false),
+      ]);
+      const day = `${sessionId.slice(0, 10)}T${sessionId.slice(11, 19).replace(/-/g, ':')}Z`;
+      return { sessionId, channel: info.channel, production, decks: recorded ? deckFiles.filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)) : [], day };
+    }),
+  );
+  const channelOf = new Map(about.map((s) => [s.sessionId, s.channel]));
+  const decided = new Set(posting.posts.map((p) => p.key));
+
+  return {
+    channels: channels.map((channel) => {
+      const mine = about.filter((s) => s.channel === channel.id);
+      const lastPlayed = new Map<string, string>();
+      for (const s of mine) for (const deck of s.decks) lastPlayed.set(deck, s.day);
+      const waiting = shorts
+        .filter((v) => v.kind === 'short' && channelOf.get(v.sessionId) === channel.id && !decided.has(`${v.sessionId}/${v.id}`))
+        // Newest session first; inside a session, the picker's order; unranked ones last.
+        .sort((a, b) => b.sessionId.localeCompare(a.sessionId) || (a.rank ?? 99) - (b.rank ?? 99));
+      const scheduled = posting.posts.filter((p) => (p.channel ?? 'main') === channel.id && p.status === 'scheduled' && p.at).sort((a, b) => a.at!.localeCompare(b.at!));
+      return {
+        id: channel.id,
+        name: channel.name,
+        record: recordIdeas(decks, lastPlayed),
+        editing: mine.filter((s) => s.production && (s.production.status === 'working' || s.production.status === 'waiting')).map((s) => ({ sessionId: s.sessionId, step: s.production!.step })),
+        failed: mine
+          .filter((s) => s.production?.status === 'failed')
+          .reverse()
+          .slice(0, 3)
+          .map((s) => ({ sessionId: s.sessionId, error: s.production!.error ?? 'It failed.' })),
+        waiting: waiting.length,
+        top: waiting.slice(0, 5).map((v) => ({ sessionId: v.sessionId, id: v.id, title: v.title, rank: v.rank, score: v.score })),
+        scheduled: scheduled.length,
+        nextPostAt: scheduled[0]?.at ?? null,
+        postingProblem: posting.channels.find((c) => c.id === channel.id)?.problem ?? '',
+      };
+    }),
+  };
+}

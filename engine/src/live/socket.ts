@@ -13,6 +13,8 @@ import { judgeBid } from '../game/referee.js';
 import { think } from '../game/think.js';
 import { getSession } from '../project.js';
 import { LiveRecording } from './recording.js';
+import { getChannel, writeSessionInfo } from '../channels.js';
+import { produceLater } from '../produce.js';
 import { createReader } from './reader.js';
 import type { Deck } from '@yapped/shared';
 import { openCohost } from './cohost.js';
@@ -61,6 +63,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   let currentReply = 0;
   let deckUsed: Deck | null = null;
   let personaUsed: Persona | null = null;
+  let creatorUsed = '';
   /** Log something that belongs in the recording too. */
   const keep = (entry: Record<string, unknown>) => {
     log(entry);
@@ -149,7 +152,11 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       })().catch(() => undefined);
     }
     // If the studio vanished without asking, still write what was recorded.
-    if (recording.attached) void recording.save().catch(() => undefined);
+    if (recording.attached)
+      void recording
+        .save()
+        .then((saved) => saved?.onTimeline && produceLater(path.basename(saved.projectDir)))
+        .catch(() => undefined);
     logStream.end();
   };
   sessionsOpen += 1;
@@ -167,6 +174,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     try {
       const saved = await recording.save();
       if (saved) send({ type: 'saved', ...saved });
+      // The session is on disk: start cutting its Shorts without being asked.
+      if (saved?.onTimeline) produceLater(path.basename(saved.projectDir));
     } catch (err) {
       send({ type: 'error', message: `The recording could not be saved: ${err instanceof Error ? err.message : err}` });
     }
@@ -184,6 +193,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     const voice = /^[a-z]{2,12}$/.test(url.searchParams.get('voice') ?? '') ? url.searchParams.get('voice')! : undefined;
     pace = paceMultiplier(Number(url.searchParams.get('pace')) || 50);
     const creatorName = (url.searchParams.get('name') ?? '').replace(/[^\p{L}\p{N} '-]/gu, '').trim().slice(0, 24);
+    creatorUsed = creatorName;
 
     // The producer's hands on the set. The game only ever acts through these.
     const reader = createReader(persona);
@@ -320,6 +330,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       // The start time comes from this machine's own clock a moment ago; anything else is nonsense.
       if (project && Math.abs(Date.now() - command.startedAtEpochMs) < 10 * 60_000) {
         recording.attach(project.dir, command.startedAtEpochMs);
+        // Which show this session belongs to, so everything made from it lands on the right channel.
+        void getChannel(url.searchParams.get('channel') ?? undefined)
+          .then((channel) => writeSessionInfo(project.dir, { channel: channel.id, persona: personaUsed?.id ?? channel.persona, creator: creatorUsed || channel.creator }))
+          .catch(() => undefined);
         if (deckUsed) void fs.promises.writeFile(path.join(project.dir, 'deck', `${deckUsed.id}.json`), JSON.stringify(deckUsed, null, 2)).catch(() => undefined);
       }
     } else if (command.type === 'finalize') {

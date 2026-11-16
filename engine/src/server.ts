@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { WebSocketServer, type RawData } from 'ws';
 import type { CaptureReport, FinishRequest } from '@yapped/shared';
 import './env.js';
-import { repoRoot, studioDist } from './config.js';
+import { projectsDir, repoRoot, studioDist } from './config.js';
 import { createGuard } from './guard.js';
 import { readJson, sendJson, UserError } from './http-util.js';
 import { handleLab } from './lab/routes.js';
@@ -16,6 +16,10 @@ import { createSession, finishSession, getSession, openTrack } from './project.j
 import { handleLiveSocket } from './live/socket.js';
 import { checkMediaLink, listShorts, sendMedia } from './shorts.js';
 import { picturePath } from './game/pictures.js';
+import { approve, draftCaptions, listPosts, skip, type PostRequest } from './posting.js';
+import { listChannels } from './channels.js';
+import { produceLater, productionOf, resumeProductions } from './produce.js';
+import { today } from './today.js';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -99,6 +103,31 @@ export function startEngine(port: number): Promise<Engine> {
       }
       if (req.method === 'GET' && url.pathname === '/api/live/models') return sendJson(res, 200, liveModels());
       if (req.method === 'GET' && url.pathname === '/api/shorts') return sendJson(res, 200, await listShorts(guard.token));
+      if (req.method === 'GET' && url.pathname === '/api/today') return sendJson(res, 200, await today(guard.token));
+      if (req.method === 'GET' && url.pathname === '/api/channels') return sendJson(res, 200, await listChannels());
+      // Cut a session's Shorts (again). It happens by itself when a live session is saved.
+      const cut = url.pathname.match(/^\/api\/sessions\/([a-zA-Z0-9_-]{1,80})\/produce$/);
+      if (cut && req.method === 'GET') return sendJson(res, 200, (await productionOf(cut[1]!)) ?? { status: 'none' });
+      if (cut && req.method === 'POST') {
+        // Cutting a session is several paid calls to a language model.
+        if (guard.tooMany('produce', 6)) return sendJson(res, 429, { error: 'Too many edits started in the last minute. Wait a moment.' });
+        if (!fs.existsSync(path.join(projectsDir, cut[1]!, 'timeline.json'))) return sendJson(res, 404, { error: 'That session has no recording to edit.' });
+        produceLater(cut[1]!, true);
+        return sendJson(res, 202, { status: 'waiting' });
+      }
+      // Posting. Nothing is posted without the creator tapping Post on that Short.
+      if (req.method === 'GET' && url.pathname === '/api/posts') return sendJson(res, 200, await listPosts());
+      if (req.method === 'POST' && url.pathname === '/api/posts/draft') {
+        // Writing captions is a paid call to a language model.
+        if (guard.tooMany('captions', 20)) return sendJson(res, 429, { error: 'Too many captions in the last minute. Wait a moment.' });
+        const body = await readJson<{ sessionId: string; editId: string }>(req);
+        return sendJson(res, 200, await draftCaptions(String(body.sessionId), String(body.editId)));
+      }
+      if (req.method === 'POST' && url.pathname === '/api/posts') {
+        if (guard.tooMany('posts', 10)) return sendJson(res, 429, { error: 'Too many posts in the last minute. Wait a moment.' });
+        return sendJson(res, 200, await approve(await readJson<PostRequest>(req)));
+      }
+      if (req.method === 'POST' && url.pathname === '/api/posts/skip') return sendJson(res, 200, await skip(await readJson<{ sessionId: string; editId: string; why?: string; duplicate?: boolean }>(req)));
       // The picture of a game item, for the studio's cards.
       const picture = url.pathname.match(/^\/api\/pictures\/(.+)$/);
       if (req.method === 'GET' && picture) {
@@ -197,6 +226,8 @@ export function startEngine(port: number): Promise<Engine> {
     server.once('error', reject);
     // Local only: the engine holds keys and writes files, so it never listens on the network.
     server.listen(port, '127.0.0.1', () => {
+      // Carry on with any session that was being cut when the engine last stopped.
+      void resumeProductions().catch(() => undefined);
       if (guard.phoneHost) console.log(`[engine] phone: open https://${guard.phoneHost} and pair it with the code ${guard.pairingCode()}`);
       resolve({
         port,

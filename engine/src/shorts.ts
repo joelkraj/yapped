@@ -24,11 +24,14 @@ export interface ShortVideo {
   /** When the file was rendered, ISO. */
   madeAt: string;
   url: string;
+  /** Where the picker put it among its session's Shorts (1 is best), and the score behind that. */
+  rank?: number;
+  score?: number;
 }
 
 const LINK_HOURS = 6;
-const SESSION = /^[a-zA-Z0-9_-]{1,80}$/;
-const PART = /^[a-zA-Z0-9_.-]{1,120}$/;
+export const SESSION = /^[a-zA-Z0-9_-]{1,80}$/;
+export const PART = /^[a-zA-Z0-9_.-]{1,120}$/;
 
 const sign = (key: string, file: string, expires: number) => createHmac('sha256', key).update(`${file}|${expires}`).digest('base64url');
 
@@ -63,6 +66,20 @@ async function stat(file: string) {
   }
 }
 
+/** An edit's finished video. It is named after the layout; the newest wins if the edit was rendered in more than one. */
+export async function renderOf(sessionDir: string, editId: string) {
+  const renders = (
+    await Promise.all(
+      ['speaker', 'vertical'].map(async (layout) => {
+        const file = path.join(sessionDir, 'edits', editId, `${layout}.mp4`);
+        const s = await stat(file);
+        return s ? { layout, file, s } : null;
+      }),
+    )
+  ).filter((r) => r !== null);
+  return renders.sort((a, b) => b.s.mtimeMs - a.s.mtimeMs)[0] ?? null;
+}
+
 /** Every rendered Short and session preview, newest first, each with a signed link. */
 export async function listShorts(key: string): Promise<ShortVideo[]> {
   const out: ShortVideo[] = [];
@@ -81,6 +98,14 @@ export async function listShorts(key: string): Promise<ShortVideo[]> {
     } catch {
       // A session with no edits yet.
     }
+    // How the picker ranked this session's Shorts, if it was cut automatically.
+    const ranks = new Map<string, { rank: number; score: number }>();
+    try {
+      const made = JSON.parse(await fsp.readFile(path.join(dir, 'produce.json'), 'utf8')) as { shorts?: { id: string; rank: number; score: number }[] };
+      for (const short of made.shorts ?? []) ranks.set(short.id, { rank: short.rank, score: short.score });
+    } catch {
+      // Cut by hand, or not cut yet.
+    }
     for (const name of edits) {
       const id = name.slice(0, -5);
       if (!PART.test(id)) continue;
@@ -90,16 +115,7 @@ export async function listShorts(key: string): Promise<ShortVideo[]> {
       } catch {
         continue;
       }
-      // The render is named after the layout; take the newest one if the edit was rendered in more than one.
-      const renders = (
-        await Promise.all(
-          ['speaker', 'vertical'].map(async (layout) => {
-            const s = await stat(path.join(editsDir, id, `${layout}.mp4`));
-            return s ? { layout, s } : null;
-          }),
-        )
-      ).filter((r) => r !== null);
-      const render = renders.sort((a, b) => b.s.mtimeMs - a.s.mtimeMs)[0];
+      const render = await renderOf(dir, id);
       if (!render) continue;
       out.push({
         sessionId,
@@ -110,6 +126,7 @@ export async function listShorts(key: string): Promise<ShortVideo[]> {
         bytes: render.s.size,
         madeAt: render.s.mtime.toISOString(),
         url: mediaLink(key, sessionId, `edits/${id}/${render.layout}.mp4`),
+        ...ranks.get(id),
       });
     }
     const preview = await stat(path.join(dir, 'preview.mp4'));

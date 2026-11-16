@@ -11,6 +11,37 @@ interface ShortVideo {
   bytes: number;
   madeAt: string;
   url: string;
+  rank?: number;
+  score?: number;
+}
+
+type Platform = 'tiktok' | 'youtube' | 'instagram';
+interface Captions {
+  caption: string;
+  youtubeTitle: string;
+  youtubeDescription: string;
+}
+interface Post {
+  key: string;
+  status: 'scheduled' | 'posting' | 'posted' | 'failed' | 'skipped';
+  platforms: Platform[];
+  at?: string;
+  results?: Partial<Record<Platform, { ok: boolean; url?: string; error?: string }>>;
+  error?: string;
+}
+interface Posting {
+  problem: string;
+  platforms: Platform[];
+  nextSlot: string | null;
+  posts: Post[];
+}
+const NAMES: Record<Platform, string> = { tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram' };
+
+async function call<T>(path: string, body?: unknown): Promise<T> {
+  const res = await engineFetch(path, body === undefined ? undefined : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const got = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error(got.error || `The engine said ${res.status}.`);
+  return got;
 }
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -23,10 +54,39 @@ export function ShortsFeed({ close }: { close(): void }) {
   const [videos, setVideos] = useState<ShortVideo[] | null>(null);
   const [problem, setProblem] = useState('');
   const [showPreviews, setShowPreviews] = useState(false);
+  // Start on the Shorts still waiting for a yes or no; the rest are a tap away.
+  const [showAll, setShowAll] = useState(false);
   const [muted, setMuted] = useState(false);
   const [paused, setPaused] = useState(false);
   const [current, setCurrent] = useState(0);
   const feed = useRef<HTMLDivElement>(null);
+  const [posting, setPosting] = useState<Posting | null>(null);
+  const [sheet, setSheet] = useState<{ kind: 'post' | 'skip'; video: ShortVideo } | null>(null);
+
+  const loadPosts = () =>
+    call<Posting>('/api/posts')
+      .then(setPosting)
+      .catch(() => undefined);
+  useEffect(() => {
+    void loadPosts();
+    // Scheduled posts go out while the feed is open; look again now and then.
+    const timer = setInterval(() => void loadPosts(), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const postOf = (v: ShortVideo) => posting?.posts.find((p) => p.key === `${v.sessionId}/${v.id}`);
+  // What was on screen when a decision was made stays put until the feed is reopened, so the list does not jump.
+  const [settled, setSettled] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    if (posting && !settled) setSettled(new Set(posting.posts.map((p) => p.key)));
+  }, [posting, settled]);
+  const shown = (videos ?? [])
+    .filter((v) => (showPreviews || v.kind === 'short') && (showAll || v.kind === 'preview' || !settled?.has(`${v.sessionId}/${v.id}`)))
+    // Newest session first; inside it, the picker's best first.
+    .sort((a, b) => (showAll ? 0 : b.sessionId.localeCompare(a.sessionId) || (a.rank ?? 99) - (b.rank ?? 99)));
+  const closeSheet = () => {
+    setSheet(null);
+    void loadPosts();
+  };
 
   useEffect(() => {
     engineFetch('/api/shorts')
@@ -38,7 +98,6 @@ export function ShortsFeed({ close }: { close(): void }) {
       .catch((err: unknown) => setProblem(err instanceof Error ? err.message : String(err)));
   }, []);
 
-  const shown = (videos ?? []).filter((v) => showPreviews || v.kind === 'short');
 
   // Play whichever video fills the screen and pause the rest.
   useEffect(() => {
@@ -54,7 +113,7 @@ export function ShortsFeed({ close }: { close(): void }) {
     );
     root.querySelectorAll('.short').forEach((el) => seen.observe(el));
     return () => seen.disconnect();
-  }, [shown.length, showPreviews]);
+  }, [shown.length, showPreviews, showAll]);
 
   useEffect(() => {
     const root = feed.current;
@@ -107,10 +166,13 @@ export function ShortsFeed({ close }: { close(): void }) {
         <button className="round" onClick={close} aria-label="Back to the camera">
           ✕
         </button>
-        <span className="pill">{videos ? `${shown.length ? current + 1 : 0} of ${shown.length}` : 'Loading…'}</span>
+        <span className="pill">{videos ? `${shown.length ? current + 1 : 0}/${shown.length}` : 'Loading…'}</span>
         <span className="phone-bar-right">
+          <button className={showAll ? 'pill on' : 'pill'} onClick={() => setShowAll(!showAll)}>
+            All
+          </button>
           <button className={showPreviews ? 'pill on' : 'pill'} onClick={() => setShowPreviews(!showPreviews)}>
-            Full sessions
+            Full
           </button>
           <button className="round" onClick={toggleSound} aria-label={muted ? 'Turn the sound on' : 'Mute'}>
             {muted ? '🔇' : '🔊'}
@@ -119,21 +181,179 @@ export function ShortsFeed({ close }: { close(): void }) {
       </div>
 
       {problem && <p className="shorts-empty">{problem}</p>}
-      {videos && !shown.length && !problem && <p className="shorts-empty">No finished Shorts yet. Make one from a recorded session and it shows up here.</p>}
+      {videos && !shown.length && !problem && <p className="shorts-empty">{showAll ? 'No finished Shorts yet. Record a session and they show up here.' : 'Nothing waiting. Tap All to see the ones you posted or skipped.'}</p>}
 
       <div className="shorts-feed" ref={feed}>
         {shown.map((v, i) => (
           <section key={`${v.sessionId}/${v.id}`} className="short" data-index={i} onClick={togglePlay}>
             <video src={`${v.url}#t=0.1`} playsInline loop preload={Math.abs(i - current) <= 1 ? 'auto' : 'metadata'} />
             {paused && i === current && <div className="short-paused">▶</div>}
+            {v.kind === 'short' && <PostActions post={postOf(v)} open={(kind) => setSheet({ kind, video: v })} />}
             <div className="short-info">
               <strong>{v.title}</strong>
               <span>
-                {v.kind === 'preview' ? 'Full session preview' : v.layout} · {when(v.madeAt)} · {(v.bytes / 1e6).toFixed(1)} MB
+                {v.kind === 'preview' ? 'Full session preview' : v.rank ? `Pick ${v.rank} of its session` : v.layout} · {when(v.madeAt)} · {(v.bytes / 1e6).toFixed(1)} MB
               </span>
             </div>
           </section>
         ))}
+      </div>
+
+      {sheet?.kind === 'post' && posting && <PostSheet video={sheet.video} posting={posting} done={closeSheet} />}
+      {sheet?.kind === 'skip' && <SkipSheet video={sheet.video} done={closeSheet} />}
+    </div>
+  );
+}
+
+/** What has happened to a Short, or the buttons to decide. */
+function PostActions({ post, open }: { post?: Post; open(kind: 'post' | 'skip'): void }) {
+  const stop = (e: React.MouseEvent) => e.stopPropagation();
+  if (post && post.status !== 'failed' && post.status !== 'skipped') {
+    const label = post.status === 'scheduled' && post.at ? `Posts ${when(post.at)}` : post.status === 'posting' ? 'Posting…' : 'Posted';
+    return (
+      <div className="short-post" onClick={stop}>
+        <span className="pill on">{label}</span>
+        {post.platforms.map((p) => {
+          const r = post.results?.[p];
+          if (r?.url)
+            return (
+              <a key={p} className="pill" href={r.url} target="_blank" rel="noreferrer">
+                {NAMES[p]} ↗
+              </a>
+            );
+          if (r && !r.ok)
+            return (
+              <span key={p} className="pill bad" title={r.error}>
+                {NAMES[p]} failed
+              </span>
+            );
+          return null;
+        })}
+      </div>
+    );
+  }
+  return (
+    <div className="short-post" onClick={stop}>
+      {post?.status === 'failed' && <span className="pill bad">{post.error ?? 'Failed'}</span>}
+      {post?.status === 'skipped' && <span className="pill">Skipped</span>}
+      <button className="pill on" onClick={() => open('post')}>
+        {post?.status === 'failed' ? 'Try again' : 'Post'}
+      </button>
+      {!post && (
+        <button className="pill" onClick={() => open('skip')}>
+          Skip
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Check the words, pick where, and send it. */
+function PostSheet({ video, posting, done }: { video: ShortVideo; posting: Posting; done(): void }) {
+  const [captions, setCaptions] = useState<Captions | null>(null);
+  const [platforms, setPlatforms] = useState<Platform[]>(posting.platforms);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState(posting.problem);
+
+  useEffect(() => {
+    call<Captions>('/api/posts/draft', { sessionId: video.sessionId, editId: video.id })
+      .then(setCaptions)
+      .catch((err: unknown) => {
+        setProblem(err instanceof Error ? err.message : String(err));
+        setCaptions({ caption: video.title, youtubeTitle: video.title, youtubeDescription: video.title });
+      });
+  }, [video]);
+
+  const send = async (now: boolean) => {
+    if (!captions) return;
+    setBusy(true);
+    setProblem('');
+    try {
+      const post = await call<Post>('/api/posts', { sessionId: video.sessionId, editId: video.id, captions, platforms, now });
+      if (post.status === 'failed') setProblem(post.error ?? 'It did not go through.');
+      else done();
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const edit = (field: keyof Captions) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    const value = e.target.value;
+    setCaptions((c) => (c ? { ...c, [field]: value } : c));
+  };
+  const blocked = busy || !captions || !platforms.length || !!posting.problem;
+  return (
+    <div className="post-sheet" onClick={(e) => e.target === e.currentTarget && !busy && done()}>
+      <div className="post-panel">
+        <strong>Post “{video.title}”</strong>
+        {!captions ? (
+          <p className="post-note">Writing captions…</p>
+        ) : (
+          <>
+            <label>
+              TikTok and Instagram caption
+              <textarea rows={3} value={captions.caption} onChange={edit('caption')} />
+            </label>
+            {platforms.includes('youtube') && (
+              <label>
+                YouTube title
+                <input value={captions.youtubeTitle} maxLength={100} onChange={edit('youtubeTitle')} />
+              </label>
+            )}
+          </>
+        )}
+        <div className="post-row">
+          {posting.platforms.map((p) => (
+            <button key={p} className={platforms.includes(p) ? 'pill on' : 'pill'} onClick={() => setPlatforms((all) => (all.includes(p) ? all.filter((x) => x !== p) : [...all, p]))}>
+              {NAMES[p]}
+            </button>
+          ))}
+        </div>
+        {problem && <p className="post-note bad">{problem}</p>}
+        <div className="post-row">
+          <button className="pill" disabled={busy} onClick={done}>
+            Cancel
+          </button>
+          <button className="pill" disabled={blocked} onClick={() => void send(true)}>
+            Post now
+          </button>
+          <button className="pill on" disabled={blocked || !posting.nextSlot} onClick={() => void send(false)}>
+            {busy ? 'Sending…' : posting.nextSlot ? `Post ${when(posting.nextSlot)}` : 'No free time'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Pass on a Short, and say why so the picker learns. A duplicate teaches it nothing. */
+function SkipSheet({ video, done }: { video: ShortVideo; done(): void }) {
+  const [problem, setProblem] = useState('');
+  const skip = (why: string, duplicate = false) =>
+    call('/api/posts/skip', { sessionId: video.sessionId, editId: video.id, why, duplicate })
+      .then(done)
+      .catch((err: unknown) => setProblem(err instanceof Error ? err.message : String(err)));
+  return (
+    <div className="post-sheet" onClick={(e) => e.target === e.currentTarget && done()}>
+      <div className="post-panel">
+        <strong>Skip “{video.title}”?</strong>
+        <div className="post-row">
+          <button className="pill" onClick={() => void skip('not funny')}>
+            Not funny
+          </button>
+          <button className="pill" onClick={() => void skip('the cut is off: it starts or ends in the wrong place')}>
+            Cut is off
+          </button>
+          <button className="pill" onClick={() => void skip('', true)}>
+            Duplicate
+          </button>
+        </div>
+        {problem && <p className="post-note bad">{problem}</p>}
+        <button className="pill" onClick={done}>
+          Cancel
+        </button>
       </div>
     </div>
   );

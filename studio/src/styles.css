@@ -196,6 +196,27 @@ main { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16
 .short-info strong { font-size: 16px; }
 .short-info span { font-size: 12px; opacity: 0.75; }
 .short-paused { position: absolute; display: grid; place-items: center; width: 72px; height: 72px; border-radius: 50%; background: #0008; font-size: 30px; pointer-events: none; }
+.short-post { position: absolute; right: 12px; bottom: 120px; z-index: 1; display: grid; gap: 8px; justify-items: end; max-width: 70%; }
+.short-post .pill { font-size: 14px; padding: 8px 14px; }
+.pill.bad { background: #c0392b; color: #fff; }
+.post-sheet { position: absolute; inset: 0; z-index: 5; display: flex; align-items: flex-end; background: #0008; }
+.post-panel { width: 100%; display: grid; gap: 12px; padding: 18px 16px max(18px, env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0; background: #1b1b1f; color: #fff; }
+.post-panel label { display: grid; gap: 6px; font-size: 13px; }
+.post-panel textarea, .post-panel input { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 10px; border: 1px solid #444; background: #0e0e10; color: #fff; font: inherit; font-size: 16px; }
+.post-panel .pill:disabled { opacity: 0.4; }
+.post-panel > .pill { justify-self: start; }
+.post-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.post-note { margin: 0; font-size: 13px; opacity: 0.85; }
+.post-note.bad { color: #ff8a80; opacity: 1; }
+.today h1 { margin: 6px 0 0; font-size: 18px; }
+.today-row { display: grid; gap: 2px; width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: none; color: inherit; font: inherit; text-align: left; }
+.today-row strong { font-size: 15px; }
+.today-row span { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.today-row.go { background: var(--text); color: var(--panel); border-color: var(--text); }
+.today-row.go span { color: inherit; opacity: 0.7; }
+.today-note { margin: 0; font-size: 13px; color: var(--muted); }
+.today-note.bad { color: #e5534b; }
+.today-channel { display: grid; gap: 8px; }
 .shorts-empty { position: absolute; inset: 0; display: grid; place-content: center; padding: 32px; text-align: center; opacity: 0.8; }
 .phone .toast { margin: 0; padding: 8px 12px; border-radius: 10px; background: #000a; font-size: 13px; }
 .phone .toast.bad { background: #b3261ecc; }

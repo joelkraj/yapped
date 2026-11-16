@@ -1,0 +1,75 @@
+# Roadmap: one person, one app, a whole content brand
+
+Written 2026-11-16. The goal is for the creator to do one thing by hand: record. The app does everything before and after a session, across many channels, and later long-form videos and livestreams.
+
+## The loop
+
+```
+research → plan → [ RECORD ] → edit → pick → post → measure
+    ↑                                                  │
+    └──────────────── what worked ─────────────────────┘
+```
+
+The creator opens the app and sees **Today**: what to record, for which channel, with the decks ready. They record. Everything after that happens on its own, and the results feed back into what Today asks for next.
+
+## Where each step stands
+
+| Step | Today | Missing |
+|---|---|---|
+| Research | Done by hand in chat, with YouTube and vidIQ tools | A daily job that finds what is working in each channel's niche and turns it into ideas for formats and decks |
+| Plan (pre-production) | Deck writer, automatic pictures | A list of what to record, per channel, built from research and from which formats did well |
+| Record | Phone studio, live Gremlin, games | Nothing (this step is the creator's) |
+| Edit | `pnpm shorts` picks and renders the Shorts | **It doesn't run by itself when a session ends** |
+| Pick | The picker with signals, taste file, Skip and Post verdicts | Rank each session's cuts and keep a daily queue; measure the picker against what gets posted (recall@3) |
+| Post | Post/Skip in the phone feed through Upload-Post, with posting times | Several channels; posting without a tap once the picker earns it |
+| Measure | Nothing | Views and retention per post, back into taste and into planning |
+| Channels | One persona, one Upload-Post profile | A channel = its own persona, formats, accounts, posting times and goals |
+| Long form | Session previews | Full episodes: chapters, intro and outro, thumbnails, YouTube upload |
+| Live | Live cohost in the studio | Streaming out to YouTube, Twitch and TikTok with Gremlin, and clipping the stream afterwards |
+
+## Phases
+
+1. **Close the loop for one channel.**
+   - When a session ends, it gets edited, rendered and ranked on its own.
+   - A **Today** screen shows two things: what to record, and the ranked Shorts waiting for a tap.
+   - After posting, views come back from each platform.
+   - When it's done: record, tap Post a few times, and nothing else.
+2. **Channels.**
+   - Each channel has its own persona, formats, accounts, posting times and goals.
+   - Today covers all of them.
+   - Each channel's videos must be its own. Posting the same videos across channels gets marked as spam or "reused content", and can lose the right to earn money.
+3. **Autopilot.**
+   - Research runs on a schedule.
+   - What to record is planned from research plus results.
+   - A channel can post its top-ranked Shorts without a tap, but only once the picker's choices match the creator's (recall@3) well enough. It can be switched off per channel.
+4. **Long form.** Each session also becomes a full episode with chapters and a thumbnail, posted to YouTube.
+5. **Live.**
+   - Stream from the studio with the cohost on screen.
+   - The stream is recorded like a session, so the same edit and post loop clips it.
+
+## Two products from one codebase
+
+The same app runs the creator's own channels and is the base of a product for other creators.
+
+- **Ships to customers (the core):** record with an AI cohost, games, automatic Shorts, tap to post.
+- **Stays the creator's (the operator layer):** scheduled research, planning what to record, autopilot, running many channels.
+
+Three build rules keep the core ready to package:
+
+1. **Everything belongs to a channel**: persona, accounts, posting times, taste, sessions, posts. (`engine/src/channels.ts`; one channel, "main", comes from `.env` when there are no channel files.)
+2. **Every paid call is metered per session.** Language-model spend is counted per edit now (`spend` in each session's `produce.json`). Voice, transcription and live-session costs are not counted yet.
+3. **The engine API is the product.** Nothing works only from a terminal: `/api/today`, `/api/channels`, `/api/sessions/<id>/produce`, `/api/posts`.
+
+Before any launch: a persona maker, so each customer has their own cohost, and web pictures of copyrighted characters switched off for customers. No customer-only work (accounts, billing, installers) starts until one of the creator's own channels is growing. Local-first (the engine on the customer's computer) is the default until there is a reason to pay for cloud rendering.
+
+## Phase 1 progress (2026-11-16)
+
+- Done: sessions are cut, rendered and ranked by themselves when a live session is saved (`engine/src/produce.ts`); Today screen on the phone; ranked review queue; Post and Skip through Upload-Post; channels; model spend per edit.
+- Left: views coming back from each platform; measuring the picker against what gets posted (recall@3); a first real post once the Upload-Post key is in.
+
+## Rules that stay
+
+- Recording is the creator's.
+- Nothing posts without the creator's say-so, until they switch autopilot on for a channel.
+- Keys stay in `.env`. Posting goes through Upload-Post, whose apps have already passed each platform's review.
+- An agent (Claude or Codex) can drive any step through the engine's own API, but follows the same rules as the app.
