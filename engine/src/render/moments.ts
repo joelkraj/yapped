@@ -5,7 +5,8 @@ import type { Cut, Timeline } from '@yapped/shared';
 import { repoRoot } from '../config.js';
 import { getLlm } from '../llm/llm.js';
 import { withCohostLines, type SessionEvent } from './autoedit.js';
-import { sessionWords, type Word } from './words.js';
+import { heat, signalNote, signalsFor, trackLevels } from './signals.js';
+import { sessionSounds, sessionWords, type Word } from './words.js';
 
 /** The model that reads a whole session and chooses what goes in a Short. It is asked a few times per session, so it can be a good one. */
 const PICKER_MODEL = process.env.YAPPED_MOMENT_MODEL ?? 'anthropic/claude-sonnet-5.5';
@@ -20,6 +21,8 @@ export interface Unit {
   startSec: number;
   endSec: number;
   text: string;
+  /** Its words with their timings, so a cut can start on the right one. */
+  words?: Word[];
 }
 
 /** A Short the picker proposes. */
@@ -33,6 +36,8 @@ export interface Moment {
   review?: { hook: number; payoff: number; clarity: number; conflict: number; note: string };
   /** The sentences it is made of, by number, after repairs. */
   units: number[];
+  /** How many of its lines the audio and the game mark as hot (two or more signals agreeing). */
+  hot?: number;
   beats: Cut[];
 }
 
@@ -56,8 +61,9 @@ export async function sessionUnits(projectDir: string, timeline: Timeline): Prom
       if (open && last && word.startSec - last.endSec < 0.9 && !/[.?!…]["']?$/.test(last.text)) {
         open.text += ` ${word.text}`;
         open.endSec = word.endSec;
+        open.words!.push(word);
       } else {
-        open = { speaker, startSec: word.startSec, endSec: word.endSec, text: word.text };
+        open = { speaker, startSec: word.startSec, endSec: word.endSec, text: word.text, words: [word] };
         units.push(open);
       }
       last = word;
@@ -104,6 +110,14 @@ export function repair(units: Unit[], chosen: number[]): number[] {
   }
   // It opens on something being asked or claimed, never on the tail of an earlier exchange.
   while (keep.size && BARE_ANSWER.test(units[ordered()[0]!]!.text) && !keep.has(other(ordered()[0]!, -1, 12))) keep.delete(ordered()[0]!);
+  // It does not stop halfway through a thought: a last line that trails off on a comma takes the rest of
+  // what that speaker said straight after.
+  for (let guard = 0; guard < 3 && keep.size; guard++) {
+    const last = ordered().at(-1)!;
+    const next = units.findIndex((unit, j) => j > last && unit.speaker === units[last]!.speaker);
+    if (!/,["']?$/.test(units[last]!.text.trim()) || next < 0 || units[next]!.startSec - units[last]!.endSec > 3 || HOUSEKEEPING.test(units[next]!.text)) break;
+    keep.add(next);
+  }
   // It does not end on housekeeping, or on a question nobody answers.
   for (let guard = 0; guard < 6 && keep.size; guard++) {
     const last = ordered().at(-1)!;
@@ -143,6 +157,16 @@ function taste(): string {
   ].join(NL);
 }
 
+const DANGLING = /^(so|and|but|then|because|cause|like|anyway|um+|uh+)[,.…]?$/i;
+
+/** When a sentence should start if it opens a stretch: past any word that only links back to what came before. */
+export function openingWord(unit: Unit): number {
+  const words = unit.words ?? [];
+  let i = 0;
+  while (i < words.length - 2 && i < 2 && DANGLING.test(words[i]!.text)) i++;
+  return words[i]?.startSec ?? unit.startSec;
+}
+
 /** The stretches of the session a set of sentences covers. Sentences said back to back become one stretch. */
 function beatsFor(units: Unit[], kept: number[], timeline: Timeline): Cut[] {
   const beats: Cut[] = [];
@@ -151,9 +175,12 @@ function beatsFor(units: Unit[], kept: number[], timeline: Timeline): Cut[] {
     // Never reach into a neighbour that was dropped: the same speaker's next sentence can start almost at once.
     const before = units.slice(0, i).filter((each) => each.speaker === unit.speaker).at(-1);
     const after = units.slice(i + 1).find((each) => each.speaker === unit.speaker);
-    const startSec = Math.max(0, unit.startSec - 0.15, before ? before.endSec + 0.02 : 0);
-    const endSec = Math.min(timeline.durationSec, unit.endSec + 0.2, after ? Math.max(unit.endSec, after.startSec - 0.02) : Infinity);
     const open = beats.at(-1);
+    // A stretch never opens on a word that hangs off something cut away: "so", "and", "but".
+    let first = unit.startSec;
+    if (!open || first - open.endSec >= 0.5) first = openingWord(unit);
+    const startSec = Math.max(0, first - 0.15, before ? before.endSec + 0.02 : 0);
+    const endSec = Math.min(timeline.durationSec, unit.endSec + 0.3, after ? Math.max(unit.endSec, after.startSec - 0.02) : Infinity);
     if (open && startSec - open.endSec < 0.5) open.endSec = Math.max(open.endSec, endSec);
     else beats.push({ startSec, endSec });
   }
@@ -177,6 +204,8 @@ How to cut one:
 - Then only what is needed, in order. Skip sentences freely: a dull exchange in the middle goes. But every answer kept has its question kept, every reaction has the thing it reacts to, and if a guess is in, its answer is in.
 - END on the strongest line: the punchline, the win, the last word of the argument. Stop there. Do not let it trail into a weaker line, a question nobody answers, or anyone asking for the next round.
 - Length follows the content. An argument is twenty to sixty seconds of talking. A whole round only if every exchange in it earns its place. Never pad.
+
+Markers after a line come from the audio and the game, not from the words: "<Joel laughs right after>", "<said loud>", "<fast back-and-forth>", "<round won here>". A laugh marks the line BEFORE it as the one that landed. One marker alone means little (a loud line can just be a loud line). Where two or more agree, the line is marked HOT: that is very likely a real moment, and a Short that builds to a HOT line and ends on it is usually the best one in the session. Still judge by the words: a HOT line with nothing set up before it is not a Short.
 
 Propose the candidates you would genuinely post, best first, at most the number asked for. Fewer is fine; none is fine. They must not overlap.
 
@@ -238,7 +267,10 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
     }
     if (event.type === 'sound' && event.name === 'sale') notes.push({ t: event.t, text: '--- a card was guessed correctly: the round is won ---' });
   }
-  const numbered = units.map((unit, i) => ({ t: unit.startSec, text: `[${i}] ${who(unit)}: ${unit.text}${i > 0 && unit.startSec < units[i - 1]!.endSec - 0.2 ? '  (talking over the line before)' : ''}` }));
+  // What the audio and the game say about each line, beyond its words.
+  const wins = events.filter((event) => event.type === 'sound' && event.name === 'sale').map((event) => event.t);
+  const signals = signalsFor(units, await trackLevels(projectDir, timeline), await sessionSounds(projectDir, timeline).catch(() => []), wins);
+  const numbered = units.map((unit, i) => ({ t: unit.startSec, text: `[${i}] ${who(unit)}: ${unit.text}${i > 0 && unit.startSec < units[i - 1]!.endSec - 0.2 ? '  (talking over the line before)' : ''}${signalNote(signals[i]!, names.creator)}` }));
   const script = [...numbered, ...notes].sort((a, b) => a.t - b.t).map((entry) => entry.text);
 
   const first = await llm.complete(PICKER_MODEL, [
@@ -283,7 +315,7 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
     const title = (short.title ?? 'Untitled').slice(0, 80);
     let id = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40).replace(/-$/, '') || `short-${moments.length + 1}`;
     while (moments.some((moment) => moment.id === id) || fs.existsSync(path.join(projectDir, 'edits', `${id}.json`))) id = `${id}-${moments.length + 2}`;
-    moments.push({ id, title, stake: (short.stake ?? '').slice(0, 30), why: short.why ?? '', review, units: kept, beats: beatsFor(units, kept, timeline) });
+    moments.push({ id, title, stake: (short.stake ?? '').slice(0, 30), why: short.why ?? '', review, units: kept, hot: kept.filter((i) => heat(signals[i]!) >= 2).length, beats: beatsFor(units, kept, timeline) });
   }
   // The order is the first reader's, who saw the whole session. The second reader's marks are shown, not
   // ranked on: marking the same cut twice gives different numbers.
