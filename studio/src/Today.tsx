@@ -151,7 +151,7 @@ export function TodaySheet({
             {c.waiting > 0 ? (
               <button className="today-row go" onClick={() => review(c.id)}>
                 <strong>
-                  Review {c.waiting} Short{c.waiting === 1 ? '' : 's'}
+                  Review {c.waiting} video{c.waiting === 1 ? '' : 's'}
                 </strong>
                 <span>{c.top[0] ? `Best first: ${c.top[0].title}` : ''}</span>
               </button>

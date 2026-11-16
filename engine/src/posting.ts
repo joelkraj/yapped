@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { EditDecision } from '@yapped/shared';
 import { getChannel, listChannels, sessionInfo, type Channel } from './channels.js';
 import { projectsDir } from './config.js';
+import { episodeDir, episodeOf, withChapters } from './episode.js';
 import { env } from './env.js';
 import { UserError } from './http-util.js';
 import { getLlm } from './llm/llm.js';
@@ -71,6 +72,8 @@ export interface Post {
   postedAt?: string;
   metrics?: Partial<Record<Platform, Metrics>>;
   metricsAt?: string;
+  /** A full-length episode, not a Short. */
+  episode?: boolean;
   /** A private post made to check that posting works: only the creator can see it, and it teaches nothing. */
   test?: boolean;
   /** Skipped only because it repeats another Short: says nothing about the picker's taste. */
@@ -203,6 +206,7 @@ export async function upload(
   file: string,
   s: PostingSettings,
   doFetch: Fetch = fetch,
+  thumbnail?: string,
 ): Promise<Pick<Post, 'status' | 'jobId' | 'requestId' | 'results' | 'error'>> {
   const c = post.captions!;
   const form = new FormData();
@@ -219,6 +223,7 @@ export async function upload(
   form.append('facebook_title', c.youtubeTitle);
   form.append('facebook_description', c.caption);
   form.append('selfDeclaredMadeForKids', 'false');
+  if (thumbnail && fs.existsSync(thumbnail)) form.append('thumbnail', await fs.openAsBlob(thumbnail, { type: 'image/jpeg' }), 'thumbnail.jpg');
   if (post.test) form.append('privacy_level', 'SELF_ONLY');
   else if (s.tiktokPrivacy) form.append('privacy_level', s.tiktokPrivacy);
   // Our own id for the upload, so its results and numbers can be asked for later whatever kind of job it becomes.
@@ -475,6 +480,66 @@ export async function approve(req: PostRequest, doFetch: Fetch = fetch): Promise
   });
   if (claimed.firstTime && !req.test) await addVerdict(verdictFor(edit, true), channel.id).catch(() => undefined);
   return done;
+}
+
+export interface EpisodeRequest {
+  sessionId: string;
+  title: string;
+  description: string;
+  now?: boolean;
+  /** Upload it private, to look at before it is public. */
+  test?: boolean;
+}
+
+/** The creator approved a session's full episode: send it to YouTube, with its chapters and thumbnail. */
+export async function approveEpisode(req: EpisodeRequest, doFetch: Fetch = fetch): Promise<Post> {
+  if (!SESSION.test(req.sessionId) || req.sessionId.startsWith('_')) throw new UserError('That is not a session.');
+  const episode = await episodeOf(req.sessionId);
+  if (!episode) throw new UserError('That session has no full episode yet.', 404);
+  const channel = await getChannel((await sessionInfo(path.join(projectsDir, req.sessionId))).channel);
+  const s = settings(channel);
+  const problem = notReady(s);
+  if (problem) throw new UserError(problem);
+  if (!s.platforms.includes('youtube')) throw new UserError('Full episodes go to YouTube, and this channel does not post there.');
+  const title = (req.title ?? '').trim().slice(0, 100);
+  if (!title) throw new UserError('An episode needs a title.');
+  const key = `${req.sessionId}/episode`;
+  const claimed = await locked(async () => {
+    const posts = await load();
+    const was = posts[key];
+    if (was && was.status !== 'failed' && !was.test) throw new UserError(was.status === 'posted' ? 'That episode is already posted.' : 'That episode is already on its way.');
+    const at = req.now || req.test ? undefined : nextSlot(s.times, takenBy(posts, channel.id))?.toISOString();
+    const post: Post = {
+      key,
+      channel: channel.id,
+      sessionId: req.sessionId,
+      editId: 'episode',
+      title,
+      status: 'posting',
+      platforms: ['youtube'],
+      episode: true,
+      ...(req.test ? { test: true } : {}),
+      captions: { caption: title, youtubeTitle: title, youtubeDescription: withChapters((req.description ?? '').trim(), episode.chapters) },
+      ...(at ? { at } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    posts[key] = post;
+    await save(posts);
+    return post;
+  });
+  let outcome: Awaited<ReturnType<typeof upload>>;
+  try {
+    outcome = await upload(claimed, path.join(episodeDir(req.sessionId), 'episode.mp4'), s, doFetch, path.join(episodeDir(req.sessionId), 'thumb.jpg'));
+  } catch (err) {
+    outcome = { status: 'failed', error: err instanceof Error ? err.message : String(err) };
+  }
+  return locked(async () => {
+    const posts = await load();
+    const post: Post = { ...claimed, ...outcome, ...(outcome.status === 'posted' ? { postedAt: new Date().toISOString() } : {}), updatedAt: new Date().toISOString() };
+    posts[key] = post;
+    await save(posts);
+    return post;
+  });
 }
 
 /** The creator passed on a Short. A reason other than "duplicate" teaches the picker. */

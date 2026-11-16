@@ -74,6 +74,11 @@ Before any launch: a persona maker, so each customer has their own cohost, and w
 - Done since: a cohost maker (`engine/src/cohost/maker.ts`). From a description it writes the personality, picks voices, paints one picture to approve, then paints seven moods (mouth shut, mouth open, blink) and a room with the chalkboard in the usual place. Art is painted by GPT Image 2.5 Sunburst through fal, or Gemini. First real one: Squawkbeard.
 - Left: a first real session and post on a second channel; hearing a made cohost's voice before choosing it.
 
+## Phase 4 progress (2026-11-16)
+
+- Done: every session also becomes a full-length 16:9 episode (`engine/src/episode.ts`): the whole game with the dead air trimmed from each end, the cohost in a window in its room, both voices, captions, the score, a written title and description, chapters by round, and a thumbnail. It is made after the Shorts, shows in the review feed, and posts to YouTube only, with a "Private first" option.
+- Left: a first real episode post; the game's cards and pictures on screen; cutting long silences inside the game.
+
 ## Rules that stay
 
 - Recording is the creator's.

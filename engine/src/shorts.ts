@@ -15,10 +15,10 @@ import { projectsDir } from './config.js';
 
 export interface ShortVideo {
   sessionId: string;
-  /** The edit's id, or 'preview' for a session's full preview. */
+  /** The edit's id, 'episode' for the session's full-length video, or 'preview' for its raw preview. */
   id: string;
   title: string;
-  kind: 'short' | 'preview';
+  kind: 'short' | 'episode' | 'preview';
   layout: string;
   bytes: number;
   /** When the file was rendered, ISO. */
@@ -137,6 +137,16 @@ export async function listShorts(key: string): Promise<ShortVideo[]> {
         url: mediaLink(key, sessionId, `edits/${id}/${render.layout}.mp4`),
         ...ranks.get(id),
       });
+    }
+    const episode = await stat(path.join(dir, 'episode', 'episode.mp4'));
+    if (episode) {
+      let title = 'Full episode';
+      try {
+        title = (JSON.parse(await fsp.readFile(path.join(dir, 'episode', 'episode.json'), 'utf8')) as { title?: string }).title || title;
+      } catch {
+        // Rendered but not described: it still plays.
+      }
+      out.push({ sessionId, id: 'episode', channel, title, kind: 'episode', layout: 'wide', bytes: episode.size, madeAt: episode.mtime.toISOString(), url: mediaLink(key, sessionId, 'episode/episode.mp4') });
     }
     const preview = await stat(path.join(dir, 'preview.mp4'));
     if (preview) {

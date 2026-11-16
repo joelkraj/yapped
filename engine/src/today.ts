@@ -121,7 +121,7 @@ export async function today(key: string): Promise<{ channels: TodayChannel[] }> 
       const lastPlayed = new Map<string, string>();
       for (const s of mine) for (const deck of s.decks) lastPlayed.set(deck, s.day);
       const waiting = shorts
-        .filter((v) => v.kind === 'short' && channelOf.get(v.sessionId) === channel.id && !decided.has(`${v.sessionId}/${v.id}`))
+        .filter((v) => v.kind !== 'preview' && channelOf.get(v.sessionId) === channel.id && !decided.has(`${v.sessionId}/${v.id}`))
         // Newest session first; inside a session, the picker's order; unranked ones last.
         .sort((a, b) => b.sessionId.localeCompare(a.sessionId) || (a.rank ?? 99) - (b.rank ?? 99));
       const scheduled = posting.posts.filter((p) => (p.channel ?? 'main') === channel.id && p.status === 'scheduled' && p.at).sort((a, b) => a.at!.localeCompare(b.at!));

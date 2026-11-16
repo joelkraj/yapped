@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Timeline } from '@yapped/shared';
 import { getChannel, sessionInfo } from './channels.js';
 import { projectsDir, repoRoot } from './config.js';
+import { makeEpisode } from './episode.js';
 import { UserError } from './http-util.js';
 import { spending, type Tally } from './llm/llm.js';
 import { buildEdit } from './render/autoedit.js';
@@ -39,6 +40,8 @@ export interface Production {
   finishedAt?: string;
   error?: string;
   shorts: ProducedShort[];
+  /** The full-length video of the whole game, if it could be made. */
+  episode?: { title: string; durationSec: number };
   /** What the language models cost for this session's edit. Voice and transcription are not counted yet. */
   spend: Tally;
 }
@@ -121,6 +124,15 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       if (options.render === false) continue;
       await renderSpeakerShort({ projectDir, timeline, edit, shape: 'vertical', avatarDir, soundDir: path.join(projectsDir, '_sounds') });
       production.shorts[i]!.rendered = true;
+    }
+    if (options.render !== false) {
+      await at('Making the full episode');
+      // The Shorts stand without it: a session with no game, or a cohost with no art, has none.
+      const episode = await spending.run(production.spend, () => makeEpisode(sessionId, log)).catch((err: unknown) => {
+        log(`No full episode: ${err instanceof Error ? err.message : err}`);
+        return null;
+      });
+      if (episode) production.episode = { title: episode.title, durationSec: episode.durationSec };
     }
     production.status = 'done';
     await at(ranked.length ? `${ranked.length} Shorts ready` : 'Nothing in this session was worth a Short');

@@ -6,7 +6,7 @@ interface ShortVideo {
   sessionId: string;
   id: string;
   title: string;
-  kind: 'short' | 'preview';
+  kind: 'short' | 'episode' | 'preview';
   layout: string;
   bytes: number;
   madeAt: string;
@@ -83,7 +83,7 @@ export function ShortsFeed({ close, channel }: { close(): void; channel?: string
     if (posting && !settled) setSettled(new Set(posting.posts.map((p) => p.key)));
   }, [posting, settled]);
   const shown = (videos ?? [])
-    .filter((v) => (!channel || (v.channel ?? 'main') === channel) && (showPreviews || v.kind === 'short') && (showAll || v.kind === 'preview' || !settled?.has(`${v.sessionId}/${v.id}`)))
+    .filter((v) => (!channel || (v.channel ?? 'main') === channel) && (showPreviews || v.kind !== 'preview') && (showAll || v.kind === 'preview' || !settled?.has(`${v.sessionId}/${v.id}`)))
     // Newest session first; inside it, the picker's best first.
     .sort((a, b) => (showAll ? 0 : b.sessionId.localeCompare(a.sessionId) || (a.rank ?? 99) - (b.rank ?? 99)));
   const closeSheet = () => {
@@ -191,26 +191,29 @@ export function ShortsFeed({ close, channel }: { close(): void; channel?: string
           <section key={`${v.sessionId}/${v.id}`} className="short" data-index={i} onClick={togglePlay}>
             <video src={`${v.url}#t=0.1`} playsInline loop preload={Math.abs(i - current) <= 1 ? 'auto' : 'metadata'} />
             {paused && i === current && <div className="short-paused">▶</div>}
-            {v.kind === 'short' && <PostActions post={postOf(v)} open={(kind) => setSheet({ kind, video: v })} />}
+            {v.kind !== 'preview' && <PostActions post={postOf(v)} canSkip={v.kind === 'short'} open={(kind) => setSheet({ kind, video: v })} />}
             <div className="short-info">
               <strong>{v.title}</strong>
               <span>
-                {v.kind === 'preview' ? 'Full session preview' : v.rank ? `Pick ${v.rank} of its session` : v.layout} · {when(v.madeAt)} · {(v.bytes / 1e6).toFixed(1)} MB
+                {v.kind === 'preview' ? 'Full session preview' : v.kind === 'episode' ? 'Full episode for YouTube' : v.rank ? `Pick ${v.rank} of its session` : v.layout} · {when(v.madeAt)} · {(v.bytes / 1e6).toFixed(1)} MB
               </span>
             </div>
           </section>
         ))}
       </div>
 
-      {sheet?.kind === 'post' && posting && <PostSheet video={sheet.video} posting={posting} done={closeSheet} />}
+      {sheet?.kind === 'post' && posting && sheet.video.kind === 'episode' && <EpisodeSheet video={sheet.video} posting={posting} done={closeSheet} />}
+      {sheet?.kind === 'post' && posting && sheet.video.kind === 'short' && <PostSheet video={sheet.video} posting={posting} done={closeSheet} />}
       {sheet?.kind === 'skip' && <SkipSheet video={sheet.video} done={closeSheet} />}
     </div>
   );
 }
 
 /** What has happened to a Short, or the buttons to decide. */
-function PostActions({ post, open }: { post?: Post; open(kind: 'post' | 'skip'): void }) {
+function PostActions({ post, open, canSkip }: { post?: Post; canSkip: boolean; open(kind: 'post' | 'skip'): void }) {
   const stop = (e: React.MouseEvent) => e.stopPropagation();
+  // A private test of a full episode can be followed by the real thing.
+  const again = post?.test && post.status === 'posted' && !canSkip;
   if (post && post.status !== 'failed' && post.status !== 'skipped') {
     const label = post.status === 'scheduled' && post.at ? `Posts ${when(post.at)}` : post.status === 'posting' ? 'Posting…' : post.test ? 'Private test' : 'Posted';
     return (
@@ -233,6 +236,11 @@ function PostActions({ post, open }: { post?: Post; open(kind: 'post' | 'skip'):
             );
           return null;
         })}
+        {again && (
+          <button className="pill on" onClick={() => open('post')}>
+            Post for real
+          </button>
+        )}
       </div>
     );
   }
@@ -243,7 +251,7 @@ function PostActions({ post, open }: { post?: Post; open(kind: 'post' | 'skip'):
       <button className="pill on" onClick={() => open('post')}>
         {post?.status === 'failed' ? 'Try again' : 'Post'}
       </button>
-      {!post && (
+      {!post && canSkip && (
         <button className="pill" onClick={() => open('skip')}>
           Skip
         </button>
@@ -324,6 +332,68 @@ function PostSheet({ video, posting, done }: { video: ShortVideo; posting: Posti
             Post now
           </button>
           <button className="pill on" disabled={blocked || !posting.nextSlot} onClick={() => void send(false)}>
+            {busy ? 'Sending…' : posting.nextSlot ? `Post ${when(posting.nextSlot)}` : 'No free time'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A full episode goes to YouTube only: check its title and description, then send it, privately first if wanted. */
+function EpisodeSheet({ video, posting, done }: { video: ShortVideo; posting: Posting; done(): void }) {
+  const [title, setTitle] = useState(video.title);
+  const [description, setDescription] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState(posting.problem);
+
+  useEffect(() => {
+    call<{ title?: string; description?: string }>(`/api/sessions/${video.sessionId}/episode`)
+      .then((episode) => {
+        if (episode.title) setTitle(episode.title);
+        setDescription(episode.description ?? '');
+      })
+      .catch(() => setDescription(''));
+  }, [video]);
+
+  const send = async (how: { now?: boolean; test?: boolean }) => {
+    setBusy(true);
+    setProblem('');
+    try {
+      const post = await call<Post>('/api/posts/episode', { sessionId: video.sessionId, title, description: description ?? '', ...how });
+      if (post.status === 'failed') setProblem(post.error ?? 'It did not go through.');
+      else done();
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const blocked = busy || description === null || !title.trim() || !!posting.problem;
+  return (
+    <div className="post-sheet" onClick={(e) => e.target === e.currentTarget && !busy && done()}>
+      <div className="post-panel">
+        <strong>Post the full episode to YouTube</strong>
+        <label>
+          Title
+          <input value={title} maxLength={100} onChange={(e) => setTitle(e.target.value)} />
+        </label>
+        <label>
+          Description (the chapters are added underneath)
+          <textarea rows={4} value={description ?? ''} onChange={(e) => setDescription(e.target.value)} />
+        </label>
+        {problem && <p className="post-note bad">{problem}</p>}
+        <div className="post-row">
+          <button className="pill" disabled={busy} onClick={done}>
+            Cancel
+          </button>
+          <button className="pill" disabled={blocked} onClick={() => void send({ test: true })}>
+            Private first
+          </button>
+          <button className="pill" disabled={blocked} onClick={() => void send({ now: true })}>
+            Post now
+          </button>
+          <button className="pill on" disabled={blocked || !posting.nextSlot} onClick={() => void send({})}>
             {busy ? 'Sending…' : posting.nextSlot ? `Post ${when(posting.nextSlot)}` : 'No free time'}
           </button>
         </div>

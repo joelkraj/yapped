@@ -16,7 +16,8 @@ import { createSession, finishSession, getSession, openTrack } from './project.j
 import { handleLiveSocket } from './live/socket.js';
 import { checkMediaLink, listShorts, sendMedia } from './shorts.js';
 import { picturePath } from './game/pictures.js';
-import { approve, draftCaptions, listPosts, skip, type PostRequest } from './posting.js';
+import { approve, approveEpisode, draftCaptions, listPosts, skip, type EpisodeRequest, type PostRequest } from './posting.js';
+import { episodeOf } from './episode.js';
 import { channelProblems, listChannels, saveChannel, type Channel } from './channels.js';
 import { listPersonas } from './cohost/persona.js';
 import { makingOf, repaintLook, startArt, startMaking } from './cohost/maker.js';
@@ -148,6 +149,13 @@ export function startEngine(port: number): Promise<Engine> {
       if (req.method === 'POST' && url.pathname === '/api/posts') {
         if (guard.tooMany('posts', 10)) return sendJson(res, 429, { error: 'Too many posts in the last minute. Wait a moment.' });
         return sendJson(res, 200, await approve(await readJson<PostRequest>(req)));
+      }
+      // A session's full-length episode: what was written for it, and sending it to YouTube.
+      const about = url.pathname.match(/^\/api\/sessions\/([a-zA-Z0-9_-]{1,80})\/episode$/);
+      if (about && req.method === 'GET') return sendJson(res, 200, (await episodeOf(about[1]!)) ?? { title: '' });
+      if (req.method === 'POST' && url.pathname === '/api/posts/episode') {
+        if (guard.tooMany('posts', 10)) return sendJson(res, 429, { error: 'Too many posts in the last minute. Wait a moment.' });
+        return sendJson(res, 200, await approveEpisode(await readJson<EpisodeRequest>(req)));
       }
       if (req.method === 'POST' && url.pathname === '/api/posts/skip') return sendJson(res, 200, await skip(await readJson<{ sessionId: string; editId: string; why?: string; duplicate?: boolean }>(req)));
       // The picture of a game item, for the studio's cards.

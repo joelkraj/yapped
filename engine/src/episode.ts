@@ -1,0 +1,326 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import type { PoseChange, Timeline } from '@yapped/shared';
+import { getChannel, sessionInfo } from './channels.js';
+import { projectsDir, repoRoot } from './config.js';
+import { ffmpeg } from './ffmpeg.js';
+import { UserError } from './http-util.js';
+import { getLlm } from './llm/llm.js';
+import { posesIn, writeAvatarFrames } from './render/avatar.js';
+import { sessionWords, type Word } from './render/words.js';
+import { SESSION } from './shorts.js';
+
+/**
+ * A session as one full-length video for YouTube: the whole game, wide, with the cohost on screen in
+ * its room, both voices, captions, the score, chapters and a thumbnail.
+ *
+ * Nothing is cut except the dead air before the first word and after the last. The Shorts are the
+ * highlights; this is the game.
+ */
+
+export interface Chapter {
+  atSec: number;
+  title: string;
+}
+
+export interface Episode {
+  title: string;
+  description: string;
+  chapters: Chapter[];
+  durationSec: number;
+  /** Words for the thumbnail, three or four at most. */
+  thumbnailText: string;
+  madeAt: string;
+}
+
+interface GameEvent {
+  t: number;
+  type: string;
+  phase?: string;
+  round?: number;
+  score?: { creator: number; cohost: number };
+}
+
+const W = 1920;
+const H = 1080;
+const FPS = 30;
+/** The cohost's window: a square of its room in the bottom right corner. */
+const PANEL = 400;
+const MARGIN = 36;
+/** How long a win or a loss shows on the cohost's face. */
+const REACTION_SEC = 7;
+
+export const episodeDir = (sessionId: string) => path.join(projectsDir, sessionId, 'episode');
+
+export async function episodeOf(sessionId: string): Promise<Episode | null> {
+  try {
+    const episode = JSON.parse(await fsp.readFile(path.join(episodeDir(sessionId), 'episode.json'), 'utf8')) as Episode;
+    return fs.existsSync(path.join(episodeDir(sessionId), 'episode.mp4')) ? episode : null;
+  } catch {
+    return null;
+  }
+}
+
+const clock = (sec: number) => {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`;
+};
+
+/**
+ * Chapters YouTube will accept: the first at 0:00, at least three, none shorter than ten seconds.
+ * One per round of the game. Returns none when the session does not have enough rounds.
+ */
+export function chaptersFor(events: GameEvent[], startSec: number, endSec: number): Chapter[] {
+  const chapters: Chapter[] = [{ atSec: 0, title: 'The setup' }];
+  let lastRound = 0;
+  for (const event of events) {
+    if (event.type !== 'game' || !event.round || event.round <= lastRound || event.t <= startSec || event.t >= endSec - 10) continue;
+    lastRound = event.round;
+    const atSec = event.t - startSec;
+    if (atSec - chapters.at(-1)!.atSec < 10) {
+      // Too close to the one before: the round takes over that chapter, unless it is the opening.
+      if (chapters.length > 1) chapters[chapters.length - 1] = { atSec: chapters.at(-1)!.atSec, title: `Round ${event.round}` };
+      continue;
+    }
+    chapters.push({ atSec, title: `Round ${event.round}` });
+  }
+  return chapters.length >= 3 ? chapters : [];
+}
+
+/** The cohost's face through the game: pleased after it wins a round, furious after it loses one. */
+export function reactionsFor(events: GameEvent[], known: string[]): PoseChange[] {
+  const poses: PoseChange[] = [];
+  let score = { creator: 0, cohost: 0 };
+  const calm = known.includes('smug') ? 'smug' : known[0];
+  if (!calm) return poses;
+  for (const event of events) {
+    if (event.type !== 'game' || !event.score) continue;
+    const won = event.score.cohost > score.cohost;
+    const lost = event.score.creator > score.creator;
+    score = event.score;
+    const pose = won ? 'gleeful' : lost ? 'outraged' : '';
+    if (!pose || !known.includes(pose)) continue;
+    poses.push({ atSec: event.t, pose }, { atSec: event.t + REACTION_SEC, pose: calm });
+  }
+  return poses;
+}
+
+interface Line {
+  speaker: Word['speaker'];
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+/** Words gathered into caption lines: a new line at each change of speaker, each pause, and every few words. */
+export function captionLines(words: Word[], maxWords = 7, maxChars = 42): Line[] {
+  const lines: Line[] = [];
+  for (const word of words) {
+    const last = lines.at(-1);
+    const fits = last && last.speaker === word.speaker && word.startSec - last.endSec < 0.7 && last.text.split(' ').length < maxWords && last.text.length + word.text.length < maxChars;
+    if (fits) {
+      last.text += ` ${word.text}`;
+      last.endSec = word.endSec;
+    } else lines.push({ speaker: word.speaker, startSec: word.startSec, endSec: word.endSec, text: word.text });
+  }
+  // A line stays up until the next one, but not through a long silence.
+  lines.forEach((line, i) => {
+    const next = lines[i + 1];
+    line.endSec = Math.min(next ? next.startSec : line.endSec + 1, line.endSec + 1.2);
+  });
+  return lines;
+}
+
+const assTime = (sec: number) => {
+  const cs = Math.max(0, Math.round(sec * 100));
+  return `${Math.floor(cs / 360000)}:${String(Math.floor((cs % 360000) / 6000)).padStart(2, '0')}:${String(Math.floor((cs % 6000) / 100)).padStart(2, '0')}.${String(cs % 100).padStart(2, '0')}`;
+};
+const assText = (text: string) => text.replace(/[{}\\]/g, '').replace(/\r?\n/g, ' ');
+
+function buildAss(lines: Line[], events: GameEvent[], startSec: number, endSec: number, names: { creator: string; cohost: string }): string {
+  const head = [
+    '[Script Info]',
+    'ScriptType: v4.00+',
+    `PlayResX: ${W}`,
+    `PlayResY: ${H}`,
+    'WrapStyle: 0',
+    '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    // Captions sit bottom centre, kept clear of the cohost's window on the right.
+    `Style: Me,Arial,58,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,4,1,2,${MARGIN},${PANEL + MARGIN * 2},70,1`,
+    `Style: Cohost,Arial,58,&H001F8AFF,&H001F8AFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,4,1,2,${MARGIN},${PANEL + MARGIN * 2},70,1`,
+    `Style: Score,Arial,44,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,3,10,0,7,${MARGIN},${MARGIN},${MARGIN},1`,
+    '',
+    '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+  ];
+  const out: string[] = [];
+  for (const line of lines) {
+    if (line.endSec <= startSec || line.startSec >= endSec) continue;
+    out.push(`Dialogue: 1,${assTime(line.startSec - startSec)},${assTime(line.endSec - startSec)},${line.speaker === 'cohost' ? 'Cohost' : 'Me'},,0,0,0,,${assText(line.text)}`);
+  }
+  // The score, top left, from the moment the first round starts.
+  const scores = events.filter((event) => event.type === 'game' && event.score && event.round);
+  scores.forEach((event, i) => {
+    const from = Math.max(startSec, event.t);
+    const to = Math.min(endSec, scores[i + 1]?.t ?? endSec);
+    if (to - from < 0.05) return;
+    out.push(`Dialogue: 0,${assTime(from - startSec)},${assTime(to - startSec)},Score,,0,0,0,,${assText(names.creator.toUpperCase())}  ${event.score!.creator} - ${event.score!.cohost}  ${assText(names.cohost.toUpperCase())}`);
+  });
+  return [...head, ...out, ''].join('\n');
+}
+
+const WRITE = `You title a full-length YouTube video: one whole party game between a creator and their smug AI cohost, who argue the entire time.
+Write like a person naming their own video. No clickbait words ("insane", "you won't believe"), no all caps, no emojis.
+Reply with JSON only:
+{"title":"under 70 characters: what happened, as a plain statement or question",
+ "description":"two or three sentences on what the game is and what goes wrong in it. No hashtags, no timestamps.",
+ "thumbnail":"2 to 4 words for the thumbnail, the sharpest thing said or the stakes"}`;
+
+async function describe(script: string, fallback: string): Promise<{ title: string; description: string; thumbnail: string }> {
+  const plain = { title: fallback, description: fallback, thumbnail: fallback.split(' ').slice(0, 3).join(' ') };
+  const llm = getLlm();
+  if (!llm) return plain;
+  try {
+    const reply = await llm.complete(process.env.YAPPED_CAPTION_MODEL ?? 'anthropic/claude-sonnet-5.5', [
+      { role: 'system', content: WRITE },
+      { role: 'user', content: `The game: ${fallback}\n\nWhat is said:\n${script}` },
+    ]);
+    const got = JSON.parse(reply.text.match(/\{[\s\S]*\}/)?.[0] ?? '') as { title?: string; description?: string; thumbnail?: string };
+    return {
+      title: (got.title?.trim() || plain.title).replace(/[<>]/g, '').slice(0, 100),
+      description: got.description?.trim() || plain.description,
+      thumbnail: (got.thumbnail?.trim() || plain.thumbnail).replace(/[{}\\<>]/g, '').slice(0, 40),
+    };
+  } catch {
+    return plain;
+  }
+}
+
+/** The description as YouTube reads it: the words, then the chapters as timestamps. */
+export const withChapters = (description: string, chapters: Chapter[]) => (chapters.length ? `${description}\n\n${chapters.map((c) => `${clock(c.atSec)} ${c.title}`).join('\n')}` : description);
+
+export async function makeEpisode(sessionId: string, log: (line: string) => void = () => undefined): Promise<Episode> {
+  if (!SESSION.test(sessionId) || sessionId.startsWith('_')) throw new UserError('That is not a session.');
+  const projectDir = path.join(projectsDir, sessionId);
+  let timeline: Timeline;
+  try {
+    timeline = JSON.parse(await fsp.readFile(path.join(projectDir, 'timeline.json'), 'utf8')) as Timeline;
+  } catch {
+    throw new UserError('That session has no recording.', 404);
+  }
+  const cam = timeline.tracks.find((t) => t.id === 'creator-cam');
+  const mic = timeline.tracks.find((t) => t.id === 'creator-mic');
+  const voice = timeline.tracks.find((t) => t.id === 'cohost-voice');
+  if (!cam || !mic || !voice) throw new UserError('A full episode needs the camera, the mic and the cohost’s voice.');
+
+  const info = await sessionInfo(projectDir);
+  const channel = await getChannel(info.channel);
+  const persona = info.persona ?? channel.persona;
+  const names = { creator: info.creator ?? channel.creator, cohost: persona[0]!.toUpperCase() + persona.slice(1) };
+  const avatarDir = path.join(repoRoot, 'personas', `${persona}-avatar`);
+  const den = path.join(repoRoot, 'personas', `${persona}-den`, 'den.png');
+  const known = posesIn(avatarDir);
+  if (!known.length) throw new UserError('This cohost has no art yet, so it cannot be put on screen.');
+
+  log('Reading what was said');
+  const words = (await sessionWords(projectDir, timeline)).filter((w) => w.speaker !== 'producer');
+  if (!words.length) throw new UserError('Nobody says anything in this session.');
+  const events = timeline.events
+    ? (await fsp.readFile(path.join(projectDir, timeline.events), 'utf8'))
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as GameEvent)
+    : [];
+  const startSec = Math.max(0, words[0]!.startSec - 1);
+  const endSec = Math.min(timeline.durationSec, words.at(-1)!.endSec + 1.5);
+  const durationSec = endSec - startSec;
+
+  const out = episodeDir(sessionId);
+  await fsp.mkdir(out, { recursive: true });
+  const lines = captionLines(words);
+  await fsp.writeFile(path.join(out, 'episode.ass'), buildAss(lines, events, startSec, endSec, names));
+  await writeAvatarFrames({
+    dir: avatarDir,
+    voiceFile: path.join(projectDir, voice.file),
+    voiceOffsetSec: voice.offsetSec,
+    cuts: [{ startSec, endSec }],
+    poses: reactionsFor(events, known),
+    fps: FPS,
+    listFile: path.join(out, 'episode.avatar.txt'),
+  });
+
+  // The deck's own name is what the game is called.
+  const deckDir = path.join(projectDir, 'deck');
+  const deckFile = fs.existsSync(deckDir) ? fs.readdirSync(deckDir).find((name) => name.endsWith('.json')) : undefined;
+  const deckTitle = deckFile ? ((JSON.parse(await fsp.readFile(path.join(deckDir, deckFile), 'utf8')) as { title?: string }).title ?? '') : '';
+  log('Writing the title');
+  const script = lines
+    .slice(0, 260)
+    .map((line) => `${(line.speaker === 'cohost' ? names.cohost : names.creator).toUpperCase()}: ${line.text}`)
+    .join('\n');
+  const written = await describe(script, deckTitle || `${names.creator} vs ${names.cohost}`);
+  const chapters = chaptersFor(events, startSec, endSec);
+
+  log(`Rendering the full episode (${clock(durationSec)})`);
+  // A track's own clock is the session's minus its offset.
+  const seek = (offsetSec: number) => Math.max(0, startSec - offsetSec).toFixed(3);
+  const hasDen = fs.existsSync(den);
+  const inputs = [
+    '-ss', startSec.toFixed(3), '-t', durationSec.toFixed(3), '-i', path.join(projectDir, cam.file),
+    '-ss', seek(mic.offsetSec), '-t', durationSec.toFixed(3), '-i', path.join(projectDir, mic.file),
+    '-ss', seek(voice.offsetSec), '-t', durationSec.toFixed(3), '-i', path.join(projectDir, voice.file),
+    '-f', 'concat', '-safe', '0', '-i', 'episode.avatar.txt',
+    ...(hasDen ? ['-loop', '1', '-framerate', String(FPS), '-i', den] : []),
+  ];
+  const inner = PANEL - 12;
+  const graph = [
+    `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},fps=${FPS},setsar=1[cam]`,
+    // The cohost's window: the middle of its room, with it sitting in front, in a white frame.
+    hasDen ? `[4:v]crop=iw:iw:0:ih*0.2,scale=${inner}:${inner},fps=${FPS}[room]` : `color=c=0x241a3f:s=${inner}x${inner}:r=${FPS}[room]`,
+    `[3:v]fps=${FPS},scale=${Math.round(inner * 0.92)}:-1[body]`,
+    `[room][body]overlay=(W-w)/2:H-h+${Math.round(inner * 0.06)}:shortest=1,pad=${PANEL}:${PANEL}:6:6:white[panel]`,
+    `[cam][panel]overlay=${W - PANEL - MARGIN}:${H - PANEL - MARGIN}:shortest=1[framed]`,
+    '[framed]subtitles=episode.ass[v]',
+    '[1:a]aresample=48000[me]',
+    '[2:a]aresample=48000[them]',
+    '[me][them]amix=inputs=2:duration=longest:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[a]',
+  ];
+  await ffmpeg(
+    [...inputs, '-filter_complex', graph.join(';'), '-map', '[v]', '-map', '[a]', '-t', durationSec.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-movflags', '+faststart', 'episode.mp4'],
+    { cwd: out },
+  );
+
+  // The thumbnail: a frame from a third of the way in, darkened, with the cohost gloating and a few big words.
+  log('Making the thumbnail');
+  const face = ['gleeful', 'smug', known[0]!].find((pose) => known.includes(pose))!;
+  await fsp.writeFile(
+    path.join(out, 'thumb.ass'),
+    [
+      '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1280', 'PlayResY: 720', 'WrapStyle: 0', '',
+      '[V4+ Styles]',
+      'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+      'Style: Big,Impact,120,&H0000E5FF,&H0000E5FF,&H00000000,&H00000000,0,0,0,0,100,100,1,0,1,9,3,7,50,560,40,1',
+      '', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+      `Dialogue: 0,0:00:00.00,0:00:10.00,Big,,0,0,0,,${assText(written.thumbnail.toUpperCase())}`,
+      '',
+    ].join('\n'),
+  );
+  await ffmpeg(
+    [
+      // From the camera itself, so the thumbnail has no captions or score burned into it.
+      '-ss', (startSec + durationSec / 3).toFixed(2), '-i', path.join(projectDir, cam.file), '-i', path.join(avatarDir, `${face}-open.png`),
+      '-filter_complex', `[0:v]scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,eq=brightness=-0.12:saturation=1.15[bg];[1:v]scale=620:620[face];[bg][face]overlay=660:110,subtitles=thumb.ass[v]`,
+      '-map', '[v]', '-frames:v', '1', '-update', '1', '-q:v', '3', 'thumb.jpg',
+    ],
+    { cwd: out },
+  ).catch(() => undefined);
+
+  const episode: Episode = { title: written.title, description: written.description, chapters, durationSec, thumbnailText: written.thumbnail, madeAt: new Date().toISOString() };
+  await fsp.writeFile(path.join(out, 'episode.json'), JSON.stringify(episode, null, 2));
+  return episode;
+}
