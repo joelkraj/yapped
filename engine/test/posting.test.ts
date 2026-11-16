@@ -38,7 +38,11 @@ test('a scheduled upload sends the right fields and comes back scheduled', async
     { ...settings, platforms: [...settings.platforms] },
     fake,
   );
-  assert.deepEqual(out, { status: 'scheduled', jobId: 'job-1' });
+  assert.equal(out.status, 'scheduled');
+  assert.equal(out.jobId, 'job-1');
+  // Our own id goes with the upload, so its numbers can be asked for later.
+  assert.equal(out.requestId, sent!.form.get('request_id'));
+  assert.ok(out.requestId);
   const s = sent!;
   assert.equal(s.url, 'https://api.upload-post.com/api/upload');
   assert.equal(s.headers.Authorization, 'Apikey k');

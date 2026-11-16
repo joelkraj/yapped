@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -37,6 +38,14 @@ export interface PlatformResult {
   error?: string;
 }
 
+/** How one post did on one platform. A number the platform did not report is left out. */
+export interface Metrics {
+  views?: number;
+  likes?: number;
+  comments?: number;
+  shares?: number;
+}
+
 export interface Post {
   /** `<session>/<edit>` */
   key: string;
@@ -56,6 +65,12 @@ export interface Post {
   error?: string;
   /** The last time the engine asked Upload-Post how it went. */
   checkedAt?: string;
+  /** When it actually went out, ISO. */
+  postedAt?: string;
+  metrics?: Partial<Record<Platform, Metrics>>;
+  metricsAt?: string;
+  /** Skipped only because it repeats another Short: says nothing about the picker's taste. */
+  duplicate?: boolean;
   updatedAt: string;
 }
 
@@ -197,6 +212,9 @@ export async function upload(
   form.append('privacyStatus', 'public');
   form.append('selfDeclaredMadeForKids', 'false');
   if (s.tiktokPrivacy) form.append('privacy_level', s.tiktokPrivacy);
+  // Our own id for the upload, so its results and numbers can be asked for later whatever kind of job it becomes.
+  const requestId = randomUUID();
+  form.append('request_id', requestId);
   form.append('external_id', post.key);
   if (post.at) form.append('scheduled_date', new Date(post.at).toISOString());
   else form.append('async_upload', 'true');
@@ -216,10 +234,10 @@ export async function upload(
     results?: Record<string, { success?: boolean; url?: string; post_url?: string; error?: string; message?: string }>;
   };
   if (!res.ok || body.success === false) return { status: 'failed', error: body.message ?? body.error ?? `Upload-Post said ${res.status}` };
-  if (body.job_id) return { status: 'scheduled', jobId: body.job_id };
+  if (body.job_id) return { status: 'scheduled', jobId: body.job_id, requestId: body.request_id ?? requestId };
   if (body.request_id) return { status: 'posting', requestId: body.request_id };
   const results = readResults(Object.entries(body.results ?? {}).map(([platform, r]) => ({ platform, ...r })));
-  return { status: Object.values(results).some((r) => !r?.ok) ? 'failed' : 'posted', results };
+  return { status: Object.values(results).some((r) => !r?.ok) ? 'failed' : 'posted', results, requestId };
 }
 
 function readResults(list: { platform?: string; success?: boolean; url?: string; post_url?: string; error?: string; message?: string }[]) {
@@ -241,10 +259,65 @@ export async function check(post: Post, s: PostingSettings, doFetch: Fetch = fet
   const checkedAt = new Date().toISOString();
   if (!res.ok) return { checkedAt };
   const results = readResults(body.results ?? []);
-  if (body.status === 'completed') return { checkedAt, results, status: Object.values(results).some((r) => !r?.ok) ? 'failed' : 'posted' };
+  if (body.status === 'completed') return { checkedAt, results, postedAt: checkedAt, status: Object.values(results).some((r) => !r?.ok) ? 'failed' : 'posted' };
   if (body.status === 'failed') return { checkedAt, results, status: 'failed', error: 'Upload-Post could not post it.' };
   return { checkedAt, results };
 }
+
+const HOUR = 3_600_000;
+/** How long to wait between looks at a post's numbers: often while it is new, then daily, then never. */
+export function metricsDue(post: Pick<Post, 'status' | 'postedAt' | 'updatedAt' | 'metricsAt'>, now = Date.now()): boolean {
+  if (post.status !== 'posted') return false;
+  const age = now - new Date(post.postedAt ?? post.updatedAt).getTime();
+  if (age > 30 * 24 * HOUR) return false;
+  const every = age < 3 * 24 * HOUR ? 3 * HOUR : 24 * HOUR;
+  return !post.metricsAt || now - new Date(post.metricsAt).getTime() > every;
+}
+
+const count = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+
+/** Fetch a posted Short's links and numbers. The links come from the upload history, the numbers from each platform. */
+export async function measure(post: Post, s: PostingSettings, doFetch: Fetch = fetch): Promise<Partial<Post>> {
+  const headers = { Authorization: `Apikey ${s.apiKey}` };
+  const out: Partial<Post> = { metricsAt: new Date().toISOString() };
+  let requestId = post.requestId;
+  const results = { ...post.results };
+  // The history is filed under the id we gave the upload, and has what the status call may leave out.
+  if (!requestId || post.platforms.some((p) => !results[p]?.url)) {
+    const res = await doFetch(`${API}/uploadposts/history?external_id=${encodeURIComponent(post.key)}&limit=20`, { headers });
+    const body = (await res.json().catch(() => ({}))) as { history?: { platform?: string; success?: boolean; post_url?: string | null; request_id?: string; error_message?: string }[] };
+    for (const row of body.history ?? []) {
+      requestId ??= row.request_id;
+      if (!row.platform || !(PLATFORMS as string[]).includes(row.platform)) continue;
+      const platform = row.platform as Platform;
+      if (row.success && row.post_url && /^https?:/.test(row.post_url)) results[platform] = { ok: true, url: row.post_url };
+      else if (!results[platform]) results[platform] = row.success ? { ok: true } : { ok: false, error: row.error_message ?? 'failed' };
+    }
+    out.results = results;
+    if (requestId) out.requestId = requestId;
+  }
+  if (!requestId) return out;
+  const res = await doFetch(`${API}/uploadposts/post-analytics/${encodeURIComponent(requestId)}`, { headers });
+  if (!res.ok) return out;
+  const body = (await res.json().catch(() => ({}))) as { platforms?: Record<string, { post_url?: string; post_metrics?: Record<string, unknown> }> };
+  const metrics: Partial<Record<Platform, Metrics>> = { ...post.metrics };
+  for (const [name, got] of Object.entries(body.platforms ?? {})) {
+    if (!(PLATFORMS as string[]).includes(name) || !got.post_metrics) continue;
+    const m = got.post_metrics;
+    const next: Metrics = { views: count(m.views), likes: count(m.likes), comments: count(m.comments), shares: count(m.shares) };
+    for (const key of Object.keys(next) as (keyof Metrics)[]) if (next[key] === undefined) delete next[key];
+    if (Object.keys(next).length) metrics[name as Platform] = next;
+    if (got.post_url && /^https?:/.test(got.post_url) && !results[name as Platform]?.url) {
+      results[name as Platform] = { ok: true, url: got.post_url };
+      out.results = results;
+    }
+  }
+  out.metrics = metrics;
+  return out;
+}
+
+/** Every view a post has had, across the places it went. */
+export const viewsOf = (post: Pick<Post, 'metrics'>) => Object.values(post.metrics ?? {}).reduce((sum, m) => sum + (m?.views ?? 0), 0);
 
 const takenBy = (posts: Record<string, Post>, channel: string) =>
   Object.values(posts)
@@ -268,6 +341,21 @@ export async function listPosts(doFetch: Fetch = fetch) {
       const fresh = await load();
       due.forEach((p, i) => {
         if (fresh[p.key]) fresh[p.key] = { ...fresh[p.key]!, ...changes[i], updatedAt: changes[i]!.status ? new Date().toISOString() : fresh[p.key]!.updatedAt };
+      });
+      await save(fresh);
+      Object.assign(posts, fresh);
+    });
+  }
+  // Numbers for what is already out. A few at a time: each one is a call to every platform it went to.
+  const stale = Object.values(posts)
+    .filter((p) => metricsDue(p, now))
+    .slice(0, 6);
+  if (stale.length && first.apiKey) {
+    const changes = await Promise.all(stale.map((p) => measure(p, first, doFetch).catch((): Partial<Post> => ({ metricsAt: new Date().toISOString() }))));
+    await locked(async () => {
+      const fresh = await load();
+      stale.forEach((p, i) => {
+        if (fresh[p.key]) fresh[p.key] = { ...fresh[p.key]!, ...changes[i] };
       });
       await save(fresh);
       Object.assign(posts, fresh);
@@ -341,7 +429,7 @@ export async function approve(req: PostRequest, doFetch: Fetch = fetch): Promise
   }
   const done = await locked(async () => {
     const posts = await load();
-    const post: Post = { ...claimed.post, ...outcome, updatedAt: new Date().toISOString() };
+    const post: Post = { ...claimed.post, ...outcome, ...(outcome.status === 'posted' ? { postedAt: new Date().toISOString() } : {}), updatedAt: new Date().toISOString() };
     posts[key] = post;
     await save(posts);
     return post;
@@ -359,7 +447,7 @@ export async function skip(req: { sessionId: string; editId: string; why?: strin
     const posts = await load();
     const was = posts[key];
     if (was && was.status !== 'failed' && was.status !== 'skipped') throw new UserError('That Short is already sent to be posted.');
-    const next: Post = { key, channel, sessionId: req.sessionId, editId: req.editId, title: edit.title, status: 'skipped', platforms: [], updatedAt: new Date().toISOString() };
+    const next: Post = { key, channel, sessionId: req.sessionId, editId: req.editId, title: edit.title, status: 'skipped', platforms: [], ...(req.duplicate ? { duplicate: true } : {}), updatedAt: new Date().toISOString() };
     posts[key] = next;
     await save(posts);
     return { next, firstTime: !was };

@@ -27,6 +27,7 @@ interface Post {
   platforms: Platform[];
   at?: string;
   results?: Partial<Record<Platform, { ok: boolean; url?: string; error?: string }>>;
+  metrics?: Partial<Record<Platform, { views?: number }>>;
   error?: string;
 }
 interface Posting {
@@ -218,7 +219,8 @@ function PostActions({ post, open }: { post?: Post; open(kind: 'post' | 'skip'):
           if (r?.url)
             return (
               <a key={p} className="pill" href={r.url} target="_blank" rel="noreferrer">
-                {NAMES[p]} ↗
+                {NAMES[p]}
+                {post.metrics?.[p]?.views !== undefined ? ` · ${post.metrics[p]!.views!.toLocaleString()} views` : ''} ↗
               </a>
             );
           if (r && !r.ok)

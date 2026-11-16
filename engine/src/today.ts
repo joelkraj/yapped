@@ -3,7 +3,7 @@ import path from 'node:path';
 import { listChannels, sessionInfo } from './channels.js';
 import { projectsDir } from './config.js';
 import { listDecks } from './game/decks.js';
-import { listPosts } from './posting.js';
+import { listPosts, viewsOf, type Post } from './posting.js';
 import { productionOf } from './produce.js';
 import { SESSION, listShorts } from './shorts.js';
 
@@ -36,6 +36,40 @@ export interface TodayChannel {
   nextPostAt: string | null;
   /** Why posting cannot work yet, or ''. */
   postingProblem: string;
+  results: Results;
+  picker: PickerScore;
+}
+
+/** How the last week's posts did. */
+export interface Results {
+  posts: number;
+  views: number;
+  best: { title: string; views: number } | null;
+}
+
+/** How often the creator agreed with the picker: of the Shorts it ranked first, and of the rest, how many were posted. */
+export interface PickerScore {
+  firstPicks: { posted: number; decided: number };
+  otherPicks: { posted: number; decided: number };
+}
+
+export function resultsOf(posts: Post[], now = Date.now()): Results {
+  const recent = posts.filter((p) => p.status === 'posted' && now - new Date(p.postedAt ?? p.updatedAt).getTime() < 7 * 86_400_000);
+  const best = recent.map((p) => ({ title: p.title, views: viewsOf(p) })).sort((a, b) => b.views - a.views)[0];
+  return { posts: recent.length, views: recent.reduce((sum, p) => sum + viewsOf(p), 0), best: best && best.views > 0 ? best : null };
+}
+
+/** Score the picker against Post and Skip. A Short skipped as a duplicate says nothing either way. */
+export function pickerScore(posts: Post[], rankOf: (key: string) => number | undefined): PickerScore {
+  const score: PickerScore = { firstPicks: { posted: 0, decided: 0 }, otherPicks: { posted: 0, decided: 0 } };
+  for (const post of posts) {
+    const rank = rankOf(post.key);
+    if (!rank || post.duplicate || post.status === 'failed') continue;
+    const bucket = rank === 1 ? score.firstPicks : score.otherPicks;
+    bucket.decided += 1;
+    if (post.status !== 'skipped') bucket.posted += 1;
+  }
+  return score;
 }
 
 const daysAgo = (iso: string, now: number) => Math.floor((now - new Date(iso).getTime()) / 86_400_000);
@@ -76,6 +110,8 @@ export async function today(key: string): Promise<{ channels: TodayChannel[] }> 
   );
   const channelOf = new Map(about.map((s) => [s.sessionId, s.channel]));
   const decided = new Set(posting.posts.map((p) => p.key));
+  const ranks = new Map<string, number>();
+  for (const s of about) for (const short of s.production?.shorts ?? []) ranks.set(`${s.sessionId}/${short.id}`, short.rank);
 
   return {
     channels: channels.map((channel) => {
@@ -102,6 +138,8 @@ export async function today(key: string): Promise<{ channels: TodayChannel[] }> 
         scheduled: scheduled.length,
         nextPostAt: scheduled[0]?.at ?? null,
         postingProblem: posting.channels.find((c) => c.id === channel.id)?.problem ?? '',
+        results: resultsOf(posting.posts.filter((p) => (p.channel ?? 'main') === channel.id)),
+        picker: pickerScore(posting.posts.filter((p) => (p.channel ?? 'main') === channel.id), (key) => ranks.get(key)),
       };
     }),
   };

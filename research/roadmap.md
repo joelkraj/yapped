@@ -65,7 +65,8 @@ Before any launch: a persona maker, so each customer has their own cohost, and w
 ## Phase 1 progress (2026-11-16)
 
 - Done: sessions are cut, rendered and ranked by themselves when a live session is saved (`engine/src/produce.ts`); Today screen on the phone; ranked review queue; Post and Skip through Upload-Post; channels; model spend per edit.
-- Left: views coming back from each platform; measuring the picker against what gets posted (recall@3); a first real post once the Upload-Post key is in.
+- Done since: views, likes, comments and shares come back for each post (every 3 hours for 3 days, then daily for a month), and Today shows the week's views and how often the creator posted the picker's first picks.
+- Left: a first real post once the Upload-Post key is in, which also confirms how Upload-Post reports links and numbers; using views, not just Post and Skip, to teach the picker and to choose what to record.
 
 ## Rules that stay
 

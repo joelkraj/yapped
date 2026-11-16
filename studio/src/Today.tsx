@@ -12,7 +12,11 @@ interface TodayChannel {
   scheduled: number;
   nextPostAt: string | null;
   postingProblem: string;
+  results: { posts: number; views: number; best: { title: string; views: number } | null };
+  picker: { firstPicks: { posted: number; decided: number }; otherPicks: { posted: number; decided: number } };
 }
+
+const big = (n: number) => n.toLocaleString();
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
@@ -88,6 +92,22 @@ export function TodaySheet({ close, play, review }: { close(): void; play(deckId
             )}
             <p className="today-note">{c.scheduled ? `${c.scheduled} scheduled. Next goes out ${when(c.nextPostAt!)}.` : 'Nothing scheduled.'}</p>
             {c.postingProblem && <p className="today-note bad">Posting is off: {c.postingProblem}</p>}
+
+            {(c.results.posts > 0 || c.picker.firstPicks.decided > 0) && <h2>How it is going</h2>}
+            {c.results.posts > 0 && (
+              <div className="today-row">
+                <strong>
+                  {big(c.results.views)} views on {c.results.posts} post{c.results.posts === 1 ? '' : 's'} this week
+                </strong>
+                <span>{c.results.best ? `Best: ${c.results.best.title} (${big(c.results.best.views)})` : 'No numbers back yet'}</span>
+              </div>
+            )}
+            {c.picker.firstPicks.decided > 0 && (
+              <p className="today-note">
+                You posted {c.picker.firstPicks.posted} of the picker's {c.picker.firstPicks.decided} first picks
+                {c.picker.otherPicks.decided > 0 ? `, and ${c.picker.otherPicks.posted} of its ${c.picker.otherPicks.decided} others` : ''}.
+              </p>
+            )}
           </section>
         ))}
       </div>
