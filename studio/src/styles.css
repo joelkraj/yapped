@@ -183,6 +183,20 @@ main { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16
 .phone .pill.rec { background: #d92c2ccc; }
 .phone .pill.game-pick { justify-self: center; }
 .phone .round { width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; border: 0; background: #0009; color: #fff; font-size: 20px; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+/* Finished Shorts, watched the way a viewer meets them: one per screen, swipe for the next. */
+.shorts { position: absolute; inset: 0; z-index: 20; background: #000; }
+.shorts-bar { position: absolute; z-index: 2; top: 0; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: max(12px, env(safe-area-inset-top)) 12px 24px; background: linear-gradient(#000a, #0000); pointer-events: none; }
+.shorts-bar > * { pointer-events: auto; }
+.phone .pill.on { background: #fff; color: #111; }
+.shorts-feed { position: absolute; inset: 0; overflow-y: auto; scroll-snap-type: y mandatory; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.shorts-feed::-webkit-scrollbar { display: none; }
+.short { position: relative; height: 100%; scroll-snap-align: start; scroll-snap-stop: always; display: grid; place-items: center; }
+.short video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+.short-info { position: absolute; left: 0; right: 0; bottom: 0; display: grid; gap: 4px; padding: 48px 16px max(20px, env(safe-area-inset-bottom)); background: linear-gradient(#0000, #000b); pointer-events: none; }
+.short-info strong { font-size: 16px; }
+.short-info span { font-size: 12px; opacity: 0.75; }
+.short-paused { position: absolute; display: grid; place-items: center; width: 72px; height: 72px; border-radius: 50%; background: #0008; font-size: 30px; pointer-events: none; }
+.shorts-empty { position: absolute; inset: 0; display: grid; place-content: center; padding: 32px; text-align: center; opacity: 0.8; }
 .phone .toast { margin: 0; padding: 8px 12px; border-radius: 10px; background: #000a; font-size: 13px; }
 .phone .toast.bad { background: #b3261ecc; }
 .hud { display: grid; gap: 6px; }

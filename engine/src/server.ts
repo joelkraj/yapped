@@ -14,6 +14,7 @@ import { writeDeck, type DeckRequest } from './game/deck-writer.js';
 import { liveModels } from './live/cohost.js';
 import { createSession, finishSession, getSession, openTrack } from './project.js';
 import { handleLiveSocket } from './live/socket.js';
+import { checkMediaLink, listShorts, sendMedia } from './shorts.js';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -57,6 +58,14 @@ export function startEngine(port: number): Promise<Engine> {
     try {
       if (url.pathname === '/api/health') return sendJson(res, 200, { ok: true });
 
+      // Finished videos, for a <video> element: it cannot send the token, so the link is signed with it instead.
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/media/')) {
+        const refused = guard.refuse(req);
+        const file = refused ? null : checkMediaLink(guard.token, url);
+        if (!file) return sendJson(res, 403, { error: refused ?? 'This video link is wrong or out of date. Reload the list.' });
+        return await sendMedia(req, res, file);
+      }
+
       // Only the studio may use the engine. The studio's own files are public; the token is open to its page;
       // everything else under /api also needs the token.
       const isApi = url.pathname.startsWith('/api/');
@@ -88,6 +97,7 @@ export function startEngine(port: number): Promise<Engine> {
         return sendJson(res, 200, await writeDeck(await readJson<DeckRequest>(req)));
       }
       if (req.method === 'GET' && url.pathname === '/api/live/models') return sendJson(res, 200, liveModels());
+      if (req.method === 'GET' && url.pathname === '/api/shorts') return sendJson(res, 200, await listShorts(guard.token));
 
       if (req.method === 'POST' && url.pathname === '/api/sessions') {
         const session = await createSession();

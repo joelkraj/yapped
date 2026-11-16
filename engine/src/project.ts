@@ -150,7 +150,10 @@ export async function finishSession(session: Session, req: FinishRequest): Promi
   await writeWavHeader(mic.file, mic.bytes, mic.sampleRate);
 
   const camFinal = path.join(session.dir, 'tracks', `creator-cam.${cam.ext}`);
-  const remuxArgs = ['-i', cam.file, '-c', 'copy'];
+  // Safari's recorder now and then writes one frame with an absurd length (82 days, in one phone session).
+  // Left alone, ffmpeg drops everything after that frame and then fails, so the session never got a
+  // timeline. The threshold keeps the later frames, and the filter zeroes any length over ten seconds.
+  const remuxArgs = ['-dts_error_threshold', '1000000000', '-i', cam.file, '-c', 'copy', '-bsf:v', "setts=duration='if(gt(DURATION*TB,10),0,DURATION)'"];
   if (cam.ext === 'mp4') remuxArgs.push('-movflags', '+faststart');
   await ffmpeg([...remuxArgs, camFinal]);
   await fsp.rm(cam.file);

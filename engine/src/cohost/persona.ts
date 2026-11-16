@@ -97,6 +97,14 @@ function examplesByMoment(persona: Persona, game?: string): Map<string, string[]
 }
 
 /**
+ * The running bits with the creator (who built whom, human versus AI, admitting it). These come up
+ * every game, so an example line for them is said word for word every game: in one phone session it
+ * gave "You built something smarter than you. Bold." exactly as written. They are described in
+ * HOLDING_GROUND instead, and the words are left to the moment.
+ */
+const BITS = /built you|admit it|human versus ai/i;
+
+/**
  * One example per moment, chosen fresh for each session. Showing the model
  * the same lines every time is how it ends up repeating them word for word;
  * a different handful each game keeps the sound and loses the script.
@@ -106,7 +114,7 @@ function examplesByMoment(persona: Persona, game?: string): Map<string, string[]
  * voice model said those tags out loud ("Stuck." "Letting go.").
  */
 function pickExamples(persona: Persona, game?: string): string[] {
-  return [...examplesByMoment(persona, game).entries()].map(([moment, lines]) => {
+  return [...examplesByMoment(persona, game).entries()].filter(([moment]) => !BITS.test(moment)).map(([moment, lines]) => {
     const line = pickOne(lines).replace(/^\[[^\]]+\]\s*/, '');
     const when = moment.replace(/\s*\([^)]*\)$/, '');
     return when ? `When ${when}: "${line}"` : `"${line}"`;

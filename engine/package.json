@@ -25,7 +25,8 @@
     "session-score": "tsx scripts/session-score.ts",
     "voice-audition": "tsx scripts/voice-audition.ts",
     "hear-test": "tsx scripts/hear-test.ts",
-    "format-test": "tsx scripts/format-test.ts"
+    "format-test": "tsx scripts/format-test.ts",
+    "recover-session": "tsx scripts/recover-session.ts"
   },
   "dependencies": {
     "@fal-ai/client": "^1.10.1",

@@ -21,6 +21,8 @@ const NEXT_ROUND_GAP_ARGUING = 9000;
 const NEXT_ROUND_AT_LATEST = 120_000;
 /** The creator has said something and the cohost has not answered. It normally answers within a second. */
 const COHOST_OWES_AFTER = 4000;
+/** ...and when what they said was a slip or a dig at the cohost, it should not even take that long. */
+const MOMENT_OWED_AFTER = 1500;
 /** The cohost asked and the creator is thinking. After this long it needles them, once... */
 const NEEDLE_AFTER = 16_000;
 /** ...and once more this much later, and then leaves them alone. */
@@ -353,7 +355,7 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
     } else if (by === 'creator') {
       feelings.feel('anger', 'lost', quick ? 0.5 : 0.35);
       if (set.recentLines().some((line) => /\bluck/i.test(line))) blamedLuck = true;
-      beat = `They got it: they are ${dealt.creator.name}. They win the round. Tell them yes in one word, then ONE sore line in your own words. Your excuse this time, and not one you have used before: ${excuses[(history.length - 1) % excuses.length]}.${blamedLuck ? ' You have already called it luck this game, so luck is spent: no "lucky", no "luck".' : ''} The card on your head was ${dealt.cohost.name}, and you never worked it out.${score.creator >= 2 && score.cohost === 0 ? ' You have not won a round yet and it is eating you: want the next one badly, and put something on it.' : ''}`;
+      beat = `They got it: they are ${dealt.creator.name}. They win the round. Tell them yes in one word, then ONE sore line in your own words. The idea behind your excuse this time, which you put in your own words and never in these: ${excuses[(history.length - 1) % excuses.length]}.${blamedLuck ? ' You have already called it luck this game, so luck is spent: no "lucky", no "luck".' : ''} The card on your head was ${dealt.cohost.name}, and you never worked it out.${score.creator >= 2 && score.cohost === 0 ? ' You have not won a round yet and it is eating you: want the next one badly, and put something on it.' : ''}`;
     } else {
       beat = `The round was skipped. They were ${dealt.creator.name} and you were ${dealt.cohost.name}. One short line about it: you were about to get yours.`;
     }
@@ -431,6 +433,7 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       '- YOU DO NOT MAKE UP YOUR OWN QUESTIONS. Their card is the one thing in front of you, so any question you invent drifts towards it and tells them what they are. Every turn starts with my_next_question: call it before you speak, telling it what they answered to your last question. It hands you the question to ask. Keep what it asks and say it in your own plain words, the way you would say it on a couch. Never say a question of your own while you wait for it.',
       '- When it hands you a guess instead of a question, say the guess as a question, sounding completely sure, and stop.',
       '- The question is handed to you; how you say it is yours. When their last answer surprised you or hurt, react to it first: "No? What do you mean, no. Fine. Do I fly?"',
+      '- When they answer YOUR question, that answer is news about your own card: react to what it means for you (pleased, thrown, suspicious) before anything else. Never just acknowledge it and wave them on like a helper.',
       '- Now and then accuse them of lying to you, when their answers do not add up.',
       'GUESSING:',
       '- The name on their card is the one name you can never be. Never guess it.',
@@ -699,10 +702,15 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
         // Someone is talking, or only just stopped.
       } else if (last.by === 'creator') {
         // They said something and the cohost has not answered. This is the one wait that is short.
-        if (prodded === 0 && quiet >= COHOST_OWES_AFTER * pace) {
+        // A slip or a dig from them gets a reaction fast: in the recorded games the moment passed in silence.
+        const moment = !last.asked && momentIn(last.text) && !reacted.has(last.text);
+        if (prodded === 0 && quiet >= (moment ? MOMENT_OWED_AFTER : COHOST_OWES_AFTER) * pace) {
           prodded = 1;
+          if (moment) reacted.add(last.text);
           set.cue(
-            argues(last.text)
+            moment
+              ? `They said: "${last.text.slice(0, 140)}" and you let it go by. That is the best part of the game: jump on it now, in character, and push it further, in a line. No question from you yet. ${ANCHOR}`
+              : argues(last.text)
               ? `They said: "${last.text.slice(0, 140)}" and you have not answered. They are arguing with you. Argue back, with your real reason, in a sentence or two. Do not ask your question yet. ${ANCHOR}`
               : `They said: "${last.text.slice(0, 140)}" and you have not answered. Answer it now${last.asked ? ' in a word or two' : ''}, then ask your next question about your own card. ${ANCHOR}`,
             true,

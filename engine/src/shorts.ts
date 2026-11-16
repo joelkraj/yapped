@@ -1,0 +1,169 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import type http from 'node:http';
+import path from 'node:path';
+import { projectsDir } from './config.js';
+
+/**
+ * The finished videos, for watching on the phone.
+ *
+ * A <video> element cannot send the engine's token or a phone's device secret, so the list (which does need
+ * them) hands out links signed with the engine's token instead. A link names one file, stops working after
+ * a few hours, and stops working when the engine restarts, since the token changes then.
+ */
+
+export interface ShortVideo {
+  sessionId: string;
+  /** The edit's id, or 'preview' for a session's full preview. */
+  id: string;
+  title: string;
+  kind: 'short' | 'preview';
+  layout: string;
+  bytes: number;
+  /** When the file was rendered, ISO. */
+  madeAt: string;
+  url: string;
+}
+
+const LINK_HOURS = 6;
+const SESSION = /^[a-zA-Z0-9_-]{1,80}$/;
+const PART = /^[a-zA-Z0-9_.-]{1,120}$/;
+
+const sign = (key: string, file: string, expires: number) => createHmac('sha256', key).update(`${file}|${expires}`).digest('base64url');
+
+/** A link to one file inside a session's folder, good for a few hours. */
+export function mediaLink(key: string, sessionId: string, rel: string, now = Date.now()): string {
+  const file = `${sessionId}/${rel}`;
+  const expires = Math.floor(now / 1000) + LINK_HOURS * 3600;
+  return `/media/${file}?${new URLSearchParams({ e: String(expires), s: sign(key, file, expires) })}`;
+}
+
+/** The file a signed media link points to, or null if the link is bad, forged or out of date. */
+export function checkMediaLink(key: string, url: URL, now = Date.now()): string | null {
+  const file = decodeURIComponent(url.pathname.replace(/^\/media\//, ''));
+  const parts = file.split('/');
+  if (parts.length < 2 || parts.length > 4 || !SESSION.test(parts[0]!) || !parts.slice(1).every((p) => PART.test(p) && p !== '..' && p !== '.')) return null;
+  if (!file.endsWith('.mp4')) return null;
+  const expires = Number(url.searchParams.get('e'));
+  if (!Number.isFinite(expires) || expires * 1000 < now) return null;
+  const given = Buffer.from(url.searchParams.get('s') ?? '');
+  const wanted = Buffer.from(sign(key, file, expires));
+  if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) return null;
+  const full = path.resolve(projectsDir, ...parts);
+  return full.startsWith(path.resolve(projectsDir) + path.sep) ? full : null;
+}
+
+async function stat(file: string) {
+  try {
+    const s = await fsp.stat(file);
+    return s.isFile() && s.size > 0 ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Every rendered Short and session preview, newest first, each with a signed link. */
+export async function listShorts(key: string): Promise<ShortVideo[]> {
+  const out: ShortVideo[] = [];
+  let sessions: string[] = [];
+  try {
+    sessions = (await fsp.readdir(projectsDir)).filter((name) => SESSION.test(name) && !name.startsWith('_'));
+  } catch {
+    return out;
+  }
+  for (const sessionId of sessions) {
+    const dir = path.join(projectsDir, sessionId);
+    const editsDir = path.join(dir, 'edits');
+    let edits: string[] = [];
+    try {
+      edits = (await fsp.readdir(editsDir)).filter((name) => name.endsWith('.json'));
+    } catch {
+      // A session with no edits yet.
+    }
+    for (const name of edits) {
+      const id = name.slice(0, -5);
+      if (!PART.test(id)) continue;
+      let edit: { title?: string; layout?: string } = {};
+      try {
+        edit = JSON.parse(await fsp.readFile(path.join(editsDir, name), 'utf8')) as typeof edit;
+      } catch {
+        continue;
+      }
+      // The render is named after the layout; take the newest one if the edit was rendered in more than one.
+      const renders = (
+        await Promise.all(
+          ['speaker', 'vertical'].map(async (layout) => {
+            const s = await stat(path.join(editsDir, id, `${layout}.mp4`));
+            return s ? { layout, s } : null;
+          }),
+        )
+      ).filter((r) => r !== null);
+      const render = renders.sort((a, b) => b.s.mtimeMs - a.s.mtimeMs)[0];
+      if (!render) continue;
+      out.push({
+        sessionId,
+        id,
+        title: edit.title?.trim() || id.replace(/-/g, ' '),
+        kind: 'short',
+        layout: render.layout,
+        bytes: render.s.size,
+        madeAt: render.s.mtime.toISOString(),
+        url: mediaLink(key, sessionId, `edits/${id}/${render.layout}.mp4`),
+      });
+    }
+    const preview = await stat(path.join(dir, 'preview.mp4'));
+    if (preview) {
+      out.push({
+        sessionId,
+        id: 'preview',
+        title: `Full session, ${sessionId.slice(0, 10)} ${sessionId.slice(11, 16).replace('-', ':')}`,
+        kind: 'preview',
+        layout: 'preview',
+        bytes: preview.size,
+        madeAt: preview.mtime.toISOString(),
+        url: mediaLink(key, sessionId, 'preview.mp4'),
+      });
+    }
+  }
+  return out.sort((a, b) => b.madeAt.localeCompare(a.madeAt));
+}
+
+/** Send a video file, honouring Range requests: Safari will not play a video without them. */
+export async function sendMedia(req: http.IncomingMessage, res: http.ServerResponse, file: string) {
+  const s = await stat(file);
+  if (!s) {
+    res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found');
+    return;
+  }
+  const headers: http.OutgoingHttpHeaders = {
+    'content-type': 'video/mp4',
+    'accept-ranges': 'bytes',
+    'cache-control': 'private, max-age=3600',
+    'x-content-type-options': 'nosniff',
+  };
+  const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
+  if (range && (range[1] || range[2])) {
+    let start: number;
+    let end: number;
+    if (range[1]) {
+      start = Number(range[1]);
+      end = range[2] ? Math.min(Number(range[2]), s.size - 1) : s.size - 1;
+    } else {
+      // "bytes=-500" is the last 500 bytes.
+      start = Math.max(0, s.size - Number(range[2]));
+      end = s.size - 1;
+    }
+    if (start > end || start >= s.size) {
+      res.writeHead(416, { 'content-range': `bytes */${s.size}` }).end();
+      return;
+    }
+    res.writeHead(206, { ...headers, 'content-range': `bytes ${start}-${end}/${s.size}`, 'content-length': end - start + 1 });
+    if (req.method === 'HEAD') return void res.end();
+    fs.createReadStream(file, { start, end }).pipe(res);
+    return;
+  }
+  res.writeHead(200, { ...headers, 'content-length': s.size });
+  if (req.method === 'HEAD') return void res.end();
+  fs.createReadStream(file).pipe(res);
+}

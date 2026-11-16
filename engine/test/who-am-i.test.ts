@@ -510,3 +510,15 @@ test('"I made you" is a moment, not a turn', async () => {
   creatorSays('Humans one, AI zero. I made you, remember.');
   assert.match(move('my_next_question', { their_answer: 'none' }).result!, /pulling rank/);
 });
+
+test('a slip the cohost lets go by is cued back to it within two seconds, not four', () => {
+  const { creatorSays, quiet, wait, cues } = play();
+  quiet.ms = 0;
+  wait(1000);
+  const before = cues.length;
+  creatorSays('Oh shit, I messed up.');
+  quiet.ms = 1600;
+  wait(1600);
+  const cued = cues.slice(before).map((c) => c.text).join('\n');
+  assert.match(cued, /jump on it/);
+});

@@ -31,7 +31,7 @@ export interface SavedRecording {
  * creator's mic and the cohost's voice, each placed by its timeline offset.
  * It is a quick check that everything lines up, not an edit.
  */
-async function writePreview(dir: string, timeline: Timeline): Promise<string | null> {
+export async function writePreview(dir: string, timeline: Timeline): Promise<string | null> {
   const cam = timeline.tracks.find((track) => track.id === 'creator-cam');
   const voices = timeline.tracks.filter((track) => track.kind === 'audio');
   if (!cam || voices.length === 0) return null;
