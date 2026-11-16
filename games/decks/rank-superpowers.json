@@ -1,0 +1,78 @@
+{
+  "id": "rank-superpowers",
+  "title": "Blind ranking: superpowers",
+  "format": "blind-ranking",
+  "topic": "superpowers, best to worst",
+  "slots": 5,
+  "items": [
+    {
+      "id": "flying",
+      "name": "Flying",
+      "blurb": "Up, up and away.",
+      "aliases": [
+        "Flight"
+      ]
+    },
+    {
+      "id": "invisibility",
+      "name": "Invisibility",
+      "blurb": "Nobody can see you.",
+      "aliases": [
+        "Being invisible"
+      ]
+    },
+    {
+      "id": "reading-minds",
+      "name": "Reading minds",
+      "blurb": "Everyone's thoughts, all the time.",
+      "aliases": [
+        "Mind reading",
+        "Telepathy"
+      ]
+    },
+    {
+      "id": "super-strength",
+      "name": "Super strength",
+      "blurb": "Lift a bus."
+    },
+    {
+      "id": "teleporting",
+      "name": "Teleporting",
+      "blurb": "Anywhere, instantly.",
+      "aliases": [
+        "Teleportation"
+      ]
+    },
+    {
+      "id": "talking-to-fish",
+      "name": "Talking to fish",
+      "blurb": "Only fish."
+    },
+    {
+      "id": "time-travel",
+      "name": "Time travel",
+      "blurb": "Backwards and forwards."
+    },
+    {
+      "id": "shape-shifting",
+      "name": "Shape-shifting",
+      "blurb": "Become anyone or anything.",
+      "aliases": [
+        "Shapeshifting"
+      ]
+    },
+    {
+      "id": "super-speed",
+      "name": "Super speed",
+      "blurb": "Faster than a car."
+    },
+    {
+      "id": "glowing-in-the-dark",
+      "name": "Glowing in the dark",
+      "blurb": "You cannot turn it off.",
+      "aliases": [
+        "Glow in the dark"
+      ]
+    }
+  ]
+}

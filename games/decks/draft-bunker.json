@@ -1,0 +1,94 @@
+{
+  "id": "draft-bunker",
+  "title": "Build your doomsday bunker",
+  "format": "blind-auction",
+  "goal": "the bunker you would actually survive the end of the world in",
+  "budget": 20,
+  "slots": 4,
+  "itemsPerGame": 8,
+  "style": "draft",
+  "items": [
+    {
+      "id": "a-ten-year-food-supply",
+      "name": "A ten-year food supply",
+      "blurb": "Canned everything, enough for a decade.",
+      "aliases": [
+        "The food supply"
+      ]
+    },
+    {
+      "id": "a-water-purifier",
+      "name": "A water purifier",
+      "blurb": "Clean water forever."
+    },
+    {
+      "id": "a-doctor",
+      "name": "A doctor",
+      "blurb": "A real one, with a full kit.",
+      "aliases": [
+        "The doctor"
+      ]
+    },
+    {
+      "id": "a-generator",
+      "name": "A generator",
+      "blurb": "Power, as long as the fuel lasts."
+    },
+    {
+      "id": "an-indoor-basketball-court",
+      "name": "An indoor basketball court",
+      "blurb": "Full size. No ball included.",
+      "aliases": [
+        "Basketball court"
+      ]
+    },
+    {
+      "id": "a-golden-retriever",
+      "name": "A golden retriever",
+      "blurb": "Loyal. Eats a lot.",
+      "aliases": [
+        "The dog"
+      ]
+    },
+    {
+      "id": "a-flamethrower",
+      "name": "A flamethrower",
+      "blurb": "Loud, hot, short on fuel."
+    },
+    {
+      "id": "a-home-cinema",
+      "name": "A home cinema",
+      "blurb": "Every movie ever made, no popcorn.",
+      "aliases": [
+        "Movie theater",
+        "The cinema"
+      ]
+    },
+    {
+      "id": "a-hot-tub",
+      "name": "A hot tub",
+      "blurb": "Uses most of the water."
+    },
+    {
+      "id": "a-guy-who-knows-karate",
+      "name": "A guy who knows karate",
+      "blurb": "Says he does, anyway.",
+      "aliases": [
+        "Karate guy"
+      ]
+    },
+    {
+      "id": "wi-fi",
+      "name": "Wi-Fi",
+      "blurb": "Works. Nobody else is online.",
+      "aliases": [
+        "Wifi"
+      ]
+    },
+    {
+      "id": "a-vending-machine",
+      "name": "A vending machine",
+      "blurb": "Stocked once. Takes exact change."
+    }
+  ]
+}

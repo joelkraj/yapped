@@ -334,6 +334,8 @@ export interface GameItem {
   blurb?: string;
   /** Other ways the name gets said or heard ("Spidey"), for games where saying the name is the move. */
   aliases?: string[];
+  /** The number itself, in games where the secret is a number: 42000 for a card that reads "$42k". */
+  value?: number;
 }
 
 /** A prepared auction: its settings and the sealed list of items. */
@@ -348,6 +350,14 @@ export interface AuctionDeck {
   slots: number;
   /** How many of the items are dealt into one game. All of them when left out. */
   itemsPerGame?: number;
+  /**
+   * 'lineup' (the default): slots are a guide, and leftovers are shared out. 'draft': slots are a hard
+   * limit. A full board is done and the other player gets what is left for nothing; a player who is out
+   * of money with slots still empty takes whatever the other one decides to keep or dump on them.
+   */
+  style?: 'lineup' | 'draft';
+  /** Neither player is told the goal until the end. The viewers see it the whole time. */
+  secret?: boolean;
   items: GameItem[];
 }
 
@@ -368,8 +378,41 @@ export interface WhoAmIDeck {
   items: GameItem[];
 }
 
+/**
+ * A prepared duel of secrets. Each player is handed a secret that the other has to name.
+ * - 'scale-battle': the secret is a thing ("pho"). You name things, and the other rates each from 0 to
+ *   100 for how close it is to their secret.
+ * - 'guess-number': the secret is a number (an age, a salary). You ask what life is like at that number,
+ *   then close in on it.
+ */
+export interface DuelDeck {
+  id: string;
+  title: string;
+  format: 'scale-battle' | 'guess-number';
+  /** What every secret is, in the singular: "food", "age", "salary". */
+  noun: string;
+  /** How many rounds make a game. Two when left out. */
+  rounds?: number;
+  /** Guess the Number only: questions about life at that number ("What car would you drive on this salary?"). */
+  questions?: string[];
+  items: GameItem[];
+}
+
+/** A prepared blind ranking: things read out one at a time, each locked into a rank before the next is known. */
+export interface RankingDeck {
+  id: string;
+  title: string;
+  format: 'blind-ranking';
+  /** What is being ranked and which way, as it is said: "fast food chains, best to worst". */
+  topic: string;
+  /** How many ranks there are, and so how many items are dealt. Five when left out. */
+  slots?: number;
+  items: GameItem[];
+}
+
 /** A prepared game: the format, its settings and the sealed list of items. */
-export type Deck = AuctionDeck | WhoAmIDeck;
+export type Deck = AuctionDeck | WhoAmIDeck | DuelDeck | RankingDeck;
+export type GameFormat = Deck['format'];
 
 type Summary<D> = D extends Deck ? Omit<D, 'items'> & { itemCount: number } : never;
 /** What the studio may know about a deck before it is played: never the items. */
@@ -384,8 +427,15 @@ export interface AuctionPlayer {
 export interface AuctionState {
   format: 'blind-auction';
   title: string;
+  /** What the lineup is for. Empty while it is still a secret from the players. */
   goal: string;
-  phase: 'intro' | 'bidding' | 'sold' | 'finished';
+  /** The goal is being kept from both players until the end. */
+  secret: boolean;
+  style: 'lineup' | 'draft';
+  /** 'choosing': one player is out of money, and the other is deciding whether to keep the item or dump it on them. */
+  phase: 'intro' | 'bidding' | 'choosing' | 'sold' | 'finished';
+  /** Who is deciding, while the phase is 'choosing'. */
+  chooser: Player | null;
   /** 1-based number of the item on the block; 0 before the first reveal. */
   itemNumber: number;
   itemCount: number;
@@ -425,12 +475,58 @@ export interface WhoAmIState {
   lastResult: { winner: Player | null; cards: Record<Player, GameItem> } | null;
 }
 
-export type GameState = AuctionState | WhoAmIState;
+/** A duel of secrets (Guessing Scale Battle, Guess the Number): each player knows their own and is after the other's. */
+export interface DuelState {
+  format: 'scale-battle' | 'guess-number';
+  title: string;
+  noun: string;
+  phase: 'intro' | 'guessing' | 'solved' | 'finished';
+  /** 1-based; 0 before the first secrets are dealt. */
+  round: number;
+  rounds: number;
+  /**
+   * Each player's secret. The creator sees their own, because they have to answer for it. The cohost's
+   * is null until the round is over. The recording keeps both, for the edit.
+   */
+  secrets: Record<Player, GameItem | null>;
+  /**
+   * What each player has tried on the other this round, oldest first. In the scale battle it is a thing
+   * they named and the 0 to 100 it was given; in Guess the Number it is a number they guessed.
+   */
+  tries: Record<Player, { text: string; score: number | null }[]>;
+  /** Rounds won. */
+  score: Record<Player, number>;
+  /** How the last round ended. A null winner means it was skipped. */
+  lastResult: { winner: Player | null; secrets: Record<Player, GameItem> } | null;
+}
+
+/** Blind ranking: both players rank the same items on their own boards, one at a time, with no take-backs. */
+export interface RankingState {
+  format: 'blind-ranking';
+  title: string;
+  topic: string;
+  phase: 'intro' | 'placing' | 'placed' | 'finished';
+  /** 1-based number of the item being placed; 0 before the first. */
+  itemNumber: number;
+  itemCount: number;
+  current: GameItem | null;
+  /** Each player's board, rank 1 first. Null is an open rank. */
+  boards: Record<Player, (GameItem | null)[]>;
+  /** The rank each player gave the current item, 1-based. Null until they have placed it. */
+  placed: Record<Player, number | null>;
+}
+
+export type GameState = AuctionState | WhoAmIState | DuelState | RankingState;
 
 /** The creator taking the controls: every game move can also be made by hand. */
 export type GameAction =
   /** Who Am I: this player named their card, and the producer missed it. */
   | { kind: 'got-it'; by: Player }
+  /** Blind ranking: lock the current item into this rank (1-based). */
+  | { kind: 'place'; rank: number }
+  /** A draft where the cohost is out of money: keep the item, or dump it on the cohost. */
+  | { kind: 'keep' }
+  | { kind: 'give' }
   | { kind: 'bid'; amount: number }
   /** Stop bidding and let the cohost have the item at its bid. */
   | { kind: 'let-go' }

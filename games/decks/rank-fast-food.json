@@ -1,0 +1,81 @@
+{
+  "id": "rank-fast-food",
+  "title": "Blind ranking: fast food chains",
+  "format": "blind-ranking",
+  "topic": "fast food chains, best to worst",
+  "slots": 5,
+  "items": [
+    {
+      "id": "mcdonald-s",
+      "name": "McDonald's",
+      "blurb": "The golden arches.",
+      "aliases": [
+        "McDonalds",
+        "Mickey Ds"
+      ]
+    },
+    {
+      "id": "chick-fil-a",
+      "name": "Chick-fil-A",
+      "blurb": "Chicken sandwiches, closed Sundays.",
+      "aliases": [
+        "Chick fil A"
+      ]
+    },
+    {
+      "id": "taco-bell",
+      "name": "Taco Bell",
+      "blurb": "Tacos, more or less."
+    },
+    {
+      "id": "subway",
+      "name": "Subway",
+      "blurb": "Sandwiches by the foot."
+    },
+    {
+      "id": "wendy-s",
+      "name": "Wendy's",
+      "blurb": "Square burgers.",
+      "aliases": [
+        "Wendys"
+      ]
+    },
+    {
+      "id": "burger-king",
+      "name": "Burger King",
+      "blurb": "Home of the Whopper.",
+      "aliases": [
+        "BK"
+      ]
+    },
+    {
+      "id": "kfc",
+      "name": "KFC",
+      "blurb": "Fried chicken in a bucket.",
+      "aliases": [
+        "Kentucky Fried Chicken"
+      ]
+    },
+    {
+      "id": "five-guys",
+      "name": "Five Guys",
+      "blurb": "Burgers and too many fries."
+    },
+    {
+      "id": "arby-s",
+      "name": "Arby's",
+      "blurb": "Roast beef.",
+      "aliases": [
+        "Arbys"
+      ]
+    },
+    {
+      "id": "domino-s",
+      "name": "Domino's",
+      "blurb": "Pizza, delivered.",
+      "aliases": [
+        "Dominos"
+      ]
+    }
+  ]
+}

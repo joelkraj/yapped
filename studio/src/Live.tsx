@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AuctionState, CaptureReport, DeckSummary, GameAction, GameState, LabConfig, LiveEvent, LiveModelInfo, Persona, Player, WhoAmIState } from '@yapped/shared';
+import type { AuctionState, CaptureReport, DeckSummary, DuelState, GameAction, GameState, LabConfig, LiveEvent, LiveModelInfo, Persona, Player, RankingState, WhoAmIState } from '@yapped/shared';
 import { LIVE_VOICES } from '@yapped/shared';
 import { engineFetch } from './engine';
 import { startCapture, type CaptureHandle } from './capture';
@@ -43,6 +43,32 @@ function useSaved(key: string, fallback: string): [string, (value: string) => vo
   ];
 }
 
+/** The formats a new game can be written in. 'mystery' is the auction draft with its category kept from both players. */
+const NEW_GAMES: { id: string; label: string; hint: string }[] = [
+  { id: 'mystery', label: 'Mystery draft (secret category)', hint: 'Theme (optional): leave it empty for a surprise' },
+  { id: 'blind-auction', label: 'Auction draft', hint: 'Theme: doomsday bunker, NBA starting five…' },
+  { id: 'blind-ranking', label: 'Blind ranking', hint: 'Theme: fast food, Marvel villains…' },
+  { id: 'who-am-i', label: 'Who am I', hint: 'Theme: basketball players, Disney characters…' },
+  { id: 'scale-battle', label: 'Guessing scale battle', hint: 'Theme: food, animals, NFL players…' },
+  { id: 'guess-number', label: 'Guess the number', hint: 'Theme: age, salary, price of a house…' },
+];
+
+/** How a deck reads in the game picker. A secret deck arrives with nothing in it to give away. */
+function deckLabel(d: DeckSummary): string {
+  switch (d.format) {
+    case 'who-am-i':
+      return `Who am I: ${d.title} (${d.rounds ?? 3} rounds)`;
+    case 'scale-battle':
+      return `Scale battle: ${d.noun} (${d.rounds ?? 2} rounds)`;
+    case 'guess-number':
+      return `Guess the number: ${d.noun} (${d.rounds ?? 2} rounds)`;
+    case 'blind-ranking':
+      return `Blind ranking: ${d.topic} (${d.slots ?? 5} ranks)`;
+    case 'blind-auction':
+      return d.secret ? `${d.title} (secret category, $${d.budget} each)` : `${d.style === 'draft' ? 'Draft' : 'Blind auction'}: ${d.title} ($${d.budget} each, ${d.itemsPerGame ?? d.itemCount} items)`;
+  }
+}
+
 export function Live() {
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [decks, setDecks] = useState<DeckSummary[]>([]);
@@ -59,6 +85,9 @@ export function Live() {
   const [savedPace, savePace] = useSaved('producerPace', '50');
   const [voice, setVoice] = useSaved('liveVoice', '');
   const [reads, setReads] = useSaved('whoReads', 'reader');
+  const [newGame, setNewGame] = useSaved('newGame', 'mystery');
+  const [theme, setTheme] = useState('');
+  const [writing, setWriting] = useState(false);
   const [record, setRecord] = useSaved('recordSession', 'on');
   const [creatorName, setCreatorName] = useSaved('creatorName', '');
   const [model, setModel] = useSaved('liveModelV2', 'gemini');
@@ -100,6 +129,29 @@ export function Live() {
   };
   const handle = useRef<LiveHandle | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
+
+  /** Have the engine write a new deck for a format and a theme, and pick it. Only its settings come back: the items stay sealed. */
+  const writeGame = async () => {
+    setWriting(true);
+    setError('');
+    try {
+      const secret = newGame === 'mystery';
+      const res = await engineFetch('/api/games/decks', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ format: secret ? 'blind-auction' : newGame, theme, secret }),
+      });
+      const body = (await res.json()) as DeckSummary & { error?: string };
+      if (!res.ok) throw new Error(body.error ?? 'Could not write the game.');
+      setDecks((all) => [...all, body]);
+      setDeckId(body.id);
+      setTheme('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setWriting(false);
+    }
+  };
 
   useEffect(() => {
     Promise.all([engineFetch('/api/lab/config').then((r) => r.json()), engineFetch('/api/games/decks').then((r) => r.json()), engineFetch('/api/live/models').then((r) => r.json())])
@@ -280,11 +332,42 @@ export function Live() {
               <option value="">No game, just talk</option>
               {decks.map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.format === 'who-am-i' ? `Who am I: ${d.title} (${d.rounds ?? 3} rounds)` : `Blind auction: ${d.title} ($${d.budget} each, ${d.itemsPerGame ?? d.itemCount} items)`}
+                  {deckLabel(d)}
                 </option>
               ))}
             </select>
           </label>
+          <div className="field" style={{ gridColumn: '1 / -1' }}>
+            <span>Or make a new game: pick a format and give it a theme. The items stay sealed, so you play it as blind as {cohostName} does.</span>
+            <form
+              className="row"
+              style={{ marginTop: 0 }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                void writeGame();
+              }}
+            >
+              <select value={newGame} onChange={(e) => setNewGame(e.target.value)} disabled={status !== 'idle' || writing} aria-label="Format of the new game">
+                {NEW_GAMES.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                className="say"
+                value={theme}
+                maxLength={60}
+                onChange={(e) => setTheme(e.target.value)}
+                disabled={status !== 'idle' || writing}
+                placeholder={NEW_GAMES.find((g) => g.id === newGame)?.hint}
+                aria-label="Theme of the new game"
+              />
+              <button type="submit" className="ghost" disabled={status !== 'idle' || writing || (newGame !== 'mystery' && !theme.trim())}>
+                {writing ? 'Writing the game…' : 'Make the game'}
+              </button>
+            </form>
+          </div>
           <label className="field">
             <span>Who reads the items</span>
             <select value={reads} onChange={(e) => setReads(e.target.value)} disabled={status !== 'idle' || decks.find((d) => d.id === deckId)?.format !== 'blind-auction'}>
@@ -447,6 +530,8 @@ export function Live() {
 
       {game?.format === 'blind-auction' && <AuctionBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
       {game?.format === 'who-am-i' && <WhoAmIBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
+      {(game?.format === 'scale-battle' || game?.format === 'guess-number') && <DuelBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
+      {game?.format === 'blind-ranking' && <RankingBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
 
       {(status !== 'idle' || lines.length > 0) && (
         <section className="panel">
@@ -498,9 +583,15 @@ function AuctionBoard({ game, cohostName, live, act }: { game: AuctionState; coh
     phase === 'intro'
       ? 'First item coming up…'
       : phase === 'finished'
-        ? 'Auction over. Whose lineup wins?'
-        : phase === 'sold' && lastResult
-          ? `${lastResult.winner === 'creator' ? 'Yours' : `${cohostName}'s`} for $${lastResult.price}`
+        ? game.secret
+          ? `The category was: ${game.goal}`
+          : 'Auction over. Whose lineup wins?'
+        : phase === 'choosing'
+          ? game.chooser === 'creator'
+            ? `${cohostName} is out of money. Keep it, or dump it on them?`
+            : `You are out of money. ${cohostName} decides who gets it.`
+          : phase === 'sold' && lastResult
+            ? `${lastResult.winner === 'creator' ? 'Yours' : `${cohostName}'s`} for ${lastResult.price ? `$${lastResult.price}` : 'nothing'}`
           : phase === 'sold'
             ? 'No takers. Set aside.'
             : highBid
@@ -516,6 +607,7 @@ function AuctionBoard({ game, cohostName, live, act }: { game: AuctionState; coh
           {game.unsold.length > 0 && ` · ${game.unsold.length} set aside`}
         </span>
       </header>
+      {game.secret && phase !== 'finished' && <p className="muted">The category is a secret from both of you until the end. The viewers will see it the whole time, so say your guesses out loud.</p>}
 
       <div className={`block ${phase}`}>
         <div className="item-name">{current?.name ?? (phase === 'finished' ? 'Final lineups' : '?')}</div>
@@ -548,6 +640,16 @@ function AuctionBoard({ game, cohostName, live, act }: { game: AuctionState; coh
         <button type="button" className="ghost" disabled={!bidding || highBid?.by !== 'cohost'} onClick={() => act({ kind: 'let-go' })}>
           Let it go
         </button>
+        {game.style === 'draft' && (
+          <>
+            <button type="button" className="ghost" disabled={!live || phase !== 'choosing' || game.chooser !== 'creator'} onClick={() => act({ kind: 'keep' })}>
+              Keep it
+            </button>
+            <button type="button" className="ghost" disabled={!live || phase !== 'choosing' || game.chooser !== 'creator'} onClick={() => act({ kind: 'give' })}>
+              Give it to {cohostName}
+            </button>
+          </>
+        )}
         <span className="muted">Producer controls:</span>
         <button type="button" className="ghost" disabled={!bidding || !highBid} onClick={() => act({ kind: 'undo' })}>
           Undo last bid
@@ -648,6 +750,150 @@ function WhoAmIBoard({ game, cohostName, live, act }: { game: WhoAmIState; cohos
         <button type="button" className="ghost" disabled={!live || phase === 'finished'} onClick={() => act({ kind: 'next' })}>
           {phase === 'asking' ? 'Skip this round' : 'Deal the cards'}
         </button>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * A duel of secrets as the creator sees it: their own secret (they have to answer for it), a blank where
+ * the cohost's is, and what each of them has tried so far.
+ */
+function DuelBoard({ game, cohostName, live, act }: { game: DuelState; cohostName: string; live: boolean; act: (action: GameAction) => void }) {
+  const { phase, secrets, lastResult } = game;
+  const scale = game.format === 'scale-battle';
+  const guessing = live && phase === 'guessing';
+  const over = phase === 'solved' || phase === 'finished';
+  const headline =
+    phase === 'intro'
+      ? 'Secrets coming up…'
+      : phase === 'guessing'
+        ? scale
+          ? `Name a ${game.noun}; ${cohostName} rates it 0 to 100 against its secret. Rate what it names against yours. First to name the other's wins.`
+          : `Ask what life is like at ${cohostName}'s ${game.noun}, then close in. First to say the other's exact number wins.`
+        : lastResult?.winner
+          ? `${lastResult.winner === 'creator' ? 'You' : cohostName} got it${phase === 'finished' ? '. Game over.' : ''}`
+          : `Round skipped${phase === 'finished' ? '. Game over.' : ''}`;
+  const sides: { who: Player; label: string; name: string; tried: string }[] = [
+    { who: 'creator', label: `Your secret ${game.noun}`, name: secrets.creator?.name ?? '?', tried: 'You tried' },
+    { who: 'cohost', label: `${cohostName}'s secret ${game.noun}`, name: secrets.cohost?.name ?? '?', tried: `${cohostName} tried` },
+  ];
+
+  return (
+    <section className="panel board">
+      <header className="board-top">
+        <h2>{game.title}</h2>
+        <span className="muted">{game.round > 0 ? `Round ${game.round} of ${game.rounds}` : `${game.rounds} rounds`}</span>
+      </header>
+
+      <div className="heads">
+        {sides.map(({ who, label, name }) => (
+          <div key={who} className={`block ${over && lastResult?.winner === who ? 'sold' : phase === 'guessing' ? 'bidding' : ''}`}>
+            <div className="muted">{label}</div>
+            <div className="item-name">{name}</div>
+            <div className="headline">{game.score[who]} won</div>
+          </div>
+        ))}
+      </div>
+      <p className="headline" style={{ textAlign: 'center' }}>
+        {headline}
+      </p>
+
+      <div className="lineups">
+        {sides.map(({ who, tried }) => (
+          <div key={who} className="lineup">
+            <div className="lineup-top">
+              <strong>{tried}</strong>
+              <span className="muted">{game.tries[who].length}</span>
+            </div>
+            <ol>
+              {game.tries[who].length === 0 && <li className="empty">Nothing yet</li>}
+              {game.tries[who].map((entry, i) => (
+                <li key={i}>
+                  <span>{entry.text}</span>
+                  <span className="muted">{entry.score === null ? (scale ? '…' : 'no') : entry.score}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        ))}
+      </div>
+
+      <div className="row">
+        <span className="muted">Producer controls (if a guess was missed):</span>
+        <button type="button" className="ghost" disabled={!guessing} onClick={() => act({ kind: 'got-it', by: 'creator' })}>
+          I got theirs
+        </button>
+        <button type="button" className="ghost" disabled={!guessing} onClick={() => act({ kind: 'got-it', by: 'cohost' })}>
+          {cohostName} got mine
+        </button>
+        <button type="button" className="ghost" disabled={!live || phase === 'finished'} onClick={() => act({ kind: 'next' })}>
+          {phase === 'guessing' ? 'Skip this round' : 'Next round'}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** A blind ranking as the creator sees it: the item being placed, a button for each open rank, and both boards. */
+function RankingBoard({ game, cohostName, live, act }: { game: RankingState; cohostName: string; live: boolean; act: (action: GameAction) => void }) {
+  const { phase, current, boards, placed } = game;
+  const names: Record<Player, string> = { creator: 'You', cohost: cohostName };
+  const canPlace = live && phase === 'placing' && placed.creator === null;
+  const headline =
+    phase === 'intro'
+      ? 'First one coming up…'
+      : phase === 'finished'
+        ? 'Both boards are locked. Whose list is right?'
+        : phase === 'placed'
+          ? `You: ${placed.creator} · ${cohostName}: ${placed.cohost}`
+          : placed.creator !== null
+            ? `Locked in at ${placed.creator}. Waiting on ${cohostName}.`
+            : `Say a rank, or press one. It can never move.${placed.cohost !== null ? ` ${cohostName} has it at ${placed.cohost}.` : ''}`;
+
+  return (
+    <section className="panel board">
+      <header className="board-top">
+        <h2>{game.title}</h2>
+        <span className="muted">{game.itemNumber > 0 ? `${game.itemNumber} of ${game.itemCount}` : `${game.itemCount} to rank, sealed`}</span>
+      </header>
+
+      <div className={`block ${phase === 'placing' ? 'bidding' : phase === 'placed' ? 'sold' : ''}`}>
+        <div className="item-name">{current?.name ?? (phase === 'finished' ? 'Final rankings' : '?')}</div>
+        {current?.blurb && <div className="muted">{current.blurb}</div>}
+        <div className="headline">{headline}</div>
+      </div>
+
+      <div className="row">
+        {boards.creator.map((slot, i) => (
+          <button key={i} type="button" disabled={!canPlace || slot !== null} onClick={() => act({ kind: 'place', rank: i + 1 })}>
+            {i + 1}
+          </button>
+        ))}
+        <span className="muted">Producer controls:</span>
+        <button type="button" className="ghost" disabled={!live || phase === 'finished' || placed.creator === null} onClick={() => act({ kind: 'undo' })}>
+          Undo my rank
+        </button>
+        <button type="button" className="ghost" disabled={!live || phase === 'finished'} onClick={() => act({ kind: 'next' })}>
+          Next one
+        </button>
+      </div>
+
+      <div className="lineups">
+        {(['creator', 'cohost'] as const).map((p) => (
+          <div key={p} className="lineup">
+            <div className="lineup-top">
+              <strong>{names[p]}</strong>
+            </div>
+            <ol>
+              {boards[p].map((slot, i) => (
+                <li key={i} className={slot ? '' : 'empty'}>
+                  <span>{slot?.name ?? 'Open'}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        ))}
       </div>
     </section>
   );

@@ -1,6 +1,8 @@
 import type { Deck, GameAction, GameState } from '@yapped/shared';
 import type { CohostTool } from '../live/grok-voice.js';
 import { createBlindAuction } from './blind-auction.js';
+import { createBlindRanking } from './blind-ranking.js';
+import { createDuel } from './secret-duel.js';
 import { createWhoAmI } from './who-am-i.js';
 
 /**
@@ -86,5 +88,10 @@ export function createGame(deck: Deck, set: Set, cohostName: string, remembered:
       return createBlindAuction(deck, set, cohostName, remembered, options);
     case 'who-am-i':
       return createWhoAmI(deck, set, remembered);
+    case 'scale-battle':
+    case 'guess-number':
+      return createDuel(deck, set, remembered);
+    case 'blind-ranking':
+      return createBlindRanking(deck, set, remembered);
   }
 }

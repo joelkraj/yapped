@@ -23,7 +23,8 @@
     "record-test": "tsx scripts/record-test.ts",
     "session-score": "tsx scripts/session-score.ts",
     "voice-audition": "tsx scripts/voice-audition.ts",
-    "hear-test": "tsx scripts/hear-test.ts"
+    "hear-test": "tsx scripts/hear-test.ts",
+    "format-test": "tsx scripts/format-test.ts"
   },
   "dependencies": {
     "@fal-ai/client": "^1.10.1",

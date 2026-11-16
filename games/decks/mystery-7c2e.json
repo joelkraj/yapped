@@ -1,0 +1,101 @@
+{
+  "id": "mystery-7c2e",
+  "title": "Mystery $20 draft",
+  "format": "blind-auction",
+  "goal": "people to be stuck in a lift with for twelve hours",
+  "budget": 20,
+  "slots": 4,
+  "itemsPerGame": 8,
+  "style": "draft",
+  "secret": true,
+  "items": [
+    {
+      "id": "gordon-ramsay",
+      "name": "Gordon Ramsay",
+      "blurb": "Chef who shouts at everyone.",
+      "aliases": [
+        "Ramsay"
+      ]
+    },
+    {
+      "id": "the-rock",
+      "name": "The Rock",
+      "blurb": "Huge, charming wrestler turned actor.",
+      "aliases": [
+        "Dwayne Johnson"
+      ]
+    },
+    {
+      "id": "a-mime",
+      "name": "A mime",
+      "blurb": "Silent. Will not stop performing."
+    },
+    {
+      "id": "shrek",
+      "name": "Shrek",
+      "blurb": "Ogre. Lives in a swamp. Eats onions."
+    },
+    {
+      "id": "a-lift-repairman",
+      "name": "A lift repairman",
+      "blurb": "Fixes lifts for a living.",
+      "aliases": [
+        "Elevator repairman",
+        "The repairman"
+      ]
+    },
+    {
+      "id": "snoop-dogg",
+      "name": "Snoop Dogg",
+      "blurb": "Rapper. Extremely relaxed.",
+      "aliases": [
+        "Snoop"
+      ]
+    },
+    {
+      "id": "a-newborn-baby",
+      "name": "A newborn baby",
+      "blurb": "Cries. Needs changing.",
+      "aliases": [
+        "The baby"
+      ]
+    },
+    {
+      "id": "bear-grylls",
+      "name": "Bear Grylls",
+      "blurb": "Survival expert who drinks anything."
+    },
+    {
+      "id": "a-stand-up-comedian",
+      "name": "A stand-up comedian",
+      "blurb": "Trying out new material on you.",
+      "aliases": [
+        "The comedian"
+      ]
+    },
+    {
+      "id": "your-ex",
+      "name": "Your ex",
+      "blurb": "It ended badly.",
+      "aliases": [
+        "My ex"
+      ]
+    },
+    {
+      "id": "a-pizza-delivery-guy",
+      "name": "A pizza delivery guy",
+      "blurb": "Carrying three large pizzas.",
+      "aliases": [
+        "Pizza guy"
+      ]
+    },
+    {
+      "id": "a-bagpipe-player",
+      "name": "A bagpipe player",
+      "blurb": "Brought the bagpipes.",
+      "aliases": [
+        "The bagpiper"
+      ]
+    }
+  ]
+}

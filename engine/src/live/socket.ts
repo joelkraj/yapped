@@ -264,7 +264,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         onTrace: (what) => log({ type: 'trace', what }),
         onToolCall: (name, args) => game?.onCohostMove(name, args) ?? { ok: false, reason: 'No game is running.' },
       },
-      { tools: game?.tools, voice, instantPlayback: url.searchParams.get('playback') === 'instant', game: deckUsed?.format },
+      { tools: game?.tools, voice, instantPlayback: url.searchParams.get('playback') === 'instant', game: deckUsed?.format === 'blind-auction' && deckUsed.secret ? 'mystery-draft' : deckUsed?.format },
     );
     if (ws.readyState !== ws.OPEN) end();
   } catch (err) {

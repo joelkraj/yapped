@@ -1,0 +1,363 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import type { AuctionDeck, AuctionState, Deck, DuelDeck, DuelState, RankingDeck, RankingState } from '@yapped/shared';
+import { spokenRank } from '../src/game/blind-ranking.js';
+import { assemble } from '../src/game/deck-writer.js';
+import { check, decksDir, summarise } from '../src/game/decks.js';
+import { createGame, type Set } from '../src/game/game.js';
+import { exactGuess } from '../src/game/secret-duel.js';
+import { numbersIn, spokenValue } from '../src/game/spoken.js';
+
+// The games read the clock, so the tests own it: time only moves when a test says so.
+const realNow = Date.now;
+let ahead = 0;
+Date.now = () => realNow() + ahead;
+
+/** A game on a silent set, with the opening line said and the first item or round under way. */
+function play<S>(deck: Deck) {
+  const said: string[] = [];
+  const read: string[] = [];
+  const cues: { text: string; respond: boolean }[] = [];
+  const lines = ['Ready to lose?'];
+  const set: Set = {
+    announce: (text) => said.push(text),
+    read: (text) => (read.push(text), 0),
+    sound: () => undefined,
+    cue: (text, respond) => cues.push({ text, respond: !!respond }),
+    publish: () => undefined,
+    recentLines: () => lines,
+    interject: (text) => cues.push({ text, respond: true }),
+    creatorTalkingFor: () => 0,
+    quietFor: () => 60_000,
+    pace: () => 1,
+    judgeBid: async () => null,
+  };
+  const game = createGame(deck, set, 'Gremlin');
+  game.start();
+  ahead += 3000;
+  game.tick();
+  const wait = (ms: number) => {
+    ahead += ms;
+    game.tick();
+  };
+  // A line the creator begins a moment after whatever was just read out.
+  const creatorSays = (text: string) => {
+    ahead += 50;
+    game.onCreatorSaid(text, Date.now());
+  };
+  const move = (name: string, args: Record<string, unknown> = {}) => game.onCohostMove(name, args) as { ok: boolean; result?: string; reason?: string };
+  return { game, state: () => game.state() as S, log: () => game.logEntry() as Record<string, any>, said, read, cues, lines, wait, creatorSays, move };
+}
+
+const things = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `item-${i}`, name: `Item ${String.fromCharCode(65 + i)}` }));
+
+// ---------- The draft ----------
+
+const draft = (extra: Partial<AuctionDeck> = {}): AuctionDeck => ({ id: 'test-draft', title: 'Test draft', format: 'blind-auction', goal: 'the best test lineup', budget: 20, slots: 2, style: 'draft', items: things(6), ...extra });
+
+test('in a draft, a full board is done and the other player gets what is left for nothing', () => {
+  const { game, state, wait } = play<AuctionState>(draft());
+  // The creator buys the first two items and fills their board.
+  for (let i = 0; i < 2; i++) {
+    game.onAction({ kind: 'bid', amount: 1 });
+    game.onAction({ kind: 'sold' });
+    wait(20_000);
+  }
+  assert.equal(state().players.creator.lineup.length, 2);
+  assert.equal(state().phase, 'finished', 'with one board full there is nothing left to bid on');
+  assert.equal(state().players.cohost.lineup.length, 2, 'the cohost is handed enough to fill its board, and no more');
+  assert.ok(state().players.cohost.lineup.every((slot) => slot.price === 0));
+});
+
+test('in a draft, a full board cannot bid', () => {
+  const { game, state, move } = play<AuctionState>(draft({ slots: 1, items: things(4) }));
+  assert.equal(move('place_bid', { amount: 2 }).ok, true);
+  game.onAction({ kind: 'sold' });
+  assert.equal(state().players.cohost.lineup.length, 1);
+  assert.equal(state().phase, 'sold');
+});
+
+test('in a draft, a broke player takes what the other decides to keep or dump on them', () => {
+  const { game, state, wait, creatorSays, cues } = play<AuctionState>(draft({ slots: 3, items: things(6) }));
+  // The cohost spends everything on the first item.
+  game.onCohostMove('place_bid', { amount: 20 });
+  assert.equal(state().players.cohost.budget, 0);
+  wait(20_000);
+  assert.equal(state().phase, 'choosing');
+  assert.equal(state().chooser, 'creator');
+  assert.match(cues.at(-1)!.text, /THEY decide/);
+  creatorSays('Nah, you can have it.');
+  assert.equal(state().players.cohost.lineup.length, 2, 'dumped on the cohost');
+  wait(20_000);
+  assert.equal(state().phase, 'choosing');
+  creatorSays("I'm keeping that one.");
+  assert.equal(state().players.creator.lineup.length, 1);
+  assert.equal(state().players.creator.budget, 20, 'kept for nothing');
+});
+
+test('when the creator is broke, the cohost decides with keep_it and give_it', () => {
+  const { game, state, wait, move } = play<AuctionState>(draft({ slots: 3, items: things(6) }));
+  game.onAction({ kind: 'bid', amount: 20 });
+  wait(20_000);
+  assert.equal(state().chooser, 'cohost');
+  assert.equal(move('creator_chose', { choice: 'keep' }).ok, true);
+  assert.equal(state().phase, 'choosing', 'the creator cannot decide for the cohost');
+  assert.equal(move('give_it').ok, true);
+  assert.equal(state().players.creator.lineup.length, 2);
+  wait(20_000);
+  assert.equal(move('keep_it').ok, true);
+  assert.equal(state().players.cohost.lineup.length, 1);
+});
+
+test('a secret category is kept from the studio and the cohost until the reveal, and is in the recording throughout', () => {
+  const { game, state, log, wait, read, cues } = play<AuctionState>(draft({ secret: true, goal: 'role models' }));
+  assert.equal(state().secret, true);
+  assert.equal(state().goal, '');
+  assert.doesNotMatch(state().title, /role models/i);
+  assert.doesNotMatch(game.rules, /role models/i);
+  assert.match(game.rules, /CATEGORY IS A SECRET/);
+  assert.equal(log().category, 'role models', 'the viewer is shown it from the start');
+  assert.ok(cues.every((cue) => !/role models/i.test(cue.text)));
+  for (let i = 0; i < 12 && state().phase !== 'finished'; i++) {
+    if (state().phase === 'bidding') game.onAction({ kind: 'bid', amount: 1 });
+    wait(20_000);
+  }
+  assert.equal(state().phase, 'finished');
+  assert.equal(state().goal, 'role models');
+  assert.equal(read.at(-1), 'The category was: role models.');
+  assert.ok(game.lines.includes(read.at(-1)!), 'the reveal is recorded beforehand like every other line');
+  assert.match(cues.at(-1)!.text, /It was: role models/);
+});
+
+test('the old lineup style is unchanged: slots are only a guide', () => {
+  const { game, state, wait } = play<AuctionState>(draft({ style: undefined, slots: 1, items: things(4) }));
+  for (let i = 0; i < 3; i++) {
+    game.onAction({ kind: 'bid', amount: 1 });
+    game.onAction({ kind: 'sold' });
+    wait(20_000);
+  }
+  assert.equal(state().players.creator.lineup.length, 3);
+});
+
+// ---------- Guessing Scale Battle ----------
+
+const foods: DuelDeck = {
+  id: 'test-scale',
+  title: 'Scale test',
+  format: 'scale-battle',
+  noun: 'food',
+  rounds: 2,
+  items: [
+    { id: 'pho', name: 'Pho' },
+    { id: 'sushi', name: 'Sushi' },
+    { id: 'hot-dog', name: 'A hot dog', aliases: ['Hot dog', 'Hotdog'] },
+    { id: 'pizza', name: 'Pizza' },
+  ],
+};
+/** A food in the deck that is neither player's secret this round. */
+const neither = (secrets: { creator: string; cohost: string }) => foods.items.find((item) => item.name !== secrets.creator && item.name !== secrets.cohost)!.name;
+
+test('in the scale battle each player is shown their own secret and never the other one', () => {
+  const { state, log, cues } = play<DuelState>(foods);
+  const { creator, cohost } = log().secrets as { creator: string; cohost: string };
+  assert.equal(state().phase, 'guessing');
+  assert.equal(state().secrets.creator?.name, creator, 'the creator has to answer for their own');
+  assert.equal(state().secrets.cohost, null);
+  const dealt = cues.at(-1)!.text;
+  assert.ok(dealt.includes(`YOUR secret food this round is: ${cohost}`));
+  assert.ok(!dealt.includes(creator), 'the cohost is never told the creator\'s secret');
+});
+
+test('the creator naming the cohost\'s secret wins the round, and the cohost is told', () => {
+  const { state, log, creatorSays, cues, wait } = play<DuelState>(foods);
+  const { cohost } = log().secrets;
+  creatorSays(`Okay. ${cohost.replace(/^A /, '')}?`);
+  assert.equal(state().phase, 'solved');
+  assert.equal(state().score.creator, 1);
+  assert.equal(state().secrets.cohost?.name, cohost, 'both secrets are out once the round is over');
+  wait(3000);
+  assert.match(cues.at(-1)!.text, /They said your secret/);
+});
+
+test('rating what the creator named is recorded, and reporting the secret itself ends the round', () => {
+  const a = play<DuelState>(foods);
+  const wrong = neither(a.log().secrets);
+  assert.match(a.move('rate_theirs', { thing: wrong, score: 35 }).result!, /got 35/);
+  assert.deepEqual(a.state().tries.creator, [{ text: wrong, score: 35 }]);
+  const b = play<DuelState>(foods);
+  assert.match(b.move('rate_theirs', { thing: b.log().secrets.cohost, score: 100 }).result!, /That is your secret/);
+  assert.equal(b.state().score.creator, 1);
+});
+
+test('the cohost\'s try takes the number the creator gives it, and the right one wins when they answer', () => {
+  const { state, log, creatorSays, move, cues } = play<DuelState>(foods);
+  const secrets = log().secrets as { creator: string; cohost: string };
+  const wrong = neither(secrets);
+  assert.equal(move('i_named', { thing: wrong }).ok, true);
+  creatorSays('Uh, that is like a forty. Forty-five.');
+  assert.deepEqual(state().tries.cohost, [{ text: wrong, score: 45 }]);
+  assert.match(move('i_named', { thing: wrong }).result!, /already tried/);
+  assert.equal(move('i_named', { thing: secrets.cohost }).ok, false, 'it may not name its own secret');
+  assert.equal(move('i_named', { thing: secrets.creator }).ok, true);
+  assert.equal(state().phase, 'guessing', 'the moment belongs to the creator: nothing happens until they answer');
+  creatorSays('Oh come on. A hundred.');
+  assert.equal(state().score.cohost, 1);
+  assert.match(cues.at(-1)!.text, /You got it/);
+});
+
+test('a try the creator never answers is asked about once, and a right one is settled by the producer', () => {
+  const { state, log, move, wait, cues } = play<DuelState>(foods);
+  const secrets = log().secrets as { creator: string; cohost: string };
+  move('i_named', { thing: neither(secrets) });
+  wait(8000);
+  assert.match(cues.at(-1)!.text, /have not rated/);
+  move('i_named', { thing: secrets.creator });
+  wait(8000);
+  wait(8000);
+  assert.equal(state().score.cohost, 1);
+});
+
+// ---------- Guess the Number ----------
+
+const ages: DuelDeck = { id: 'test-number', title: 'Guess the age', format: 'guess-number', noun: 'age', rounds: 1, questions: ['What is your bedtime at this age?'], items: [{ id: 'a', name: '12', value: 12 }, { id: 'b', name: '125', value: 125 }] };
+
+test('an exact guess is told apart from a question about a range', () => {
+  assert.equal(exactGuess('Are you forty-two?'), 42);
+  assert.equal(exactGuess('Okay. Is it 150k?'), 150_000);
+  assert.equal(exactGuess("I'm going with a hundred and twenty-five."), 125);
+  assert.equal(exactGuess('Twelve?'), 12);
+  assert.equal(exactGuess('Are you over fifty?'), null);
+  assert.equal(exactGuess('Are you between 40 and 50?'), null);
+  assert.equal(exactGuess('Are you older than twelve?'), null);
+  assert.equal(exactGuess('Twelve.'), null, 'a bare number that is not asked is an answer, not a guess');
+  assert.equal(exactGuess('What car would you drive?'), null);
+});
+
+test('amounts of any size are read the way they are said', () => {
+  assert.equal(spokenValue('$42k'), 42_000);
+  assert.equal(spokenValue('forty-two thousand dollars'), 42_000);
+  assert.equal(spokenValue('150,000'), 150_000);
+  assert.equal(spokenValue('2 million'), 2_000_000);
+  assert.equal(spokenValue('a hundred and fifty grand'), 150_000);
+  assert.equal(spokenValue('125 years old'), 125);
+  assert.equal(spokenValue('a nice car'), null);
+  assert.deepEqual(numbersIn('Uh, thirty. No, forty-five.'), [30, 45]);
+});
+
+test('in Guess the Number a range question does not win, and the exact number does', () => {
+  const { state, log, creatorSays } = play<DuelState>(ages);
+  const mine = Number(log().secrets.cohost);
+  creatorSays(`Are you over ${mine}?`);
+  creatorSays(`Are you under ${mine + 1}?`);
+  assert.equal(state().phase, 'guessing');
+  creatorSays(`Are you ${mine}?`);
+  assert.equal(state().phase, 'finished');
+  assert.equal(state().score.creator, 1);
+});
+
+test('the cohost reports the creator\'s exact guesses, and makes its own', () => {
+  const { state, log, move, creatorSays, game } = play<DuelState>(ages);
+  const secrets = { creator: Number(log().secrets.creator), cohost: Number(log().secrets.cohost) };
+  assert.match(game.rules, /bedtime/, 'the deck\'s questions reach the cohost');
+  assert.match(move('creator_guessed', { number: 77 }).result!, /not your number/);
+  assert.deepEqual(state().tries.creator, [{ text: '77', score: null }]);
+  assert.equal(move('guess_their_number', { number: secrets.cohost }).ok, false, 'it may not guess its own number');
+  assert.equal(move('guess_their_number', { number: 50 }).ok, true);
+  creatorSays('No.');
+  assert.equal(state().phase, 'guessing');
+  assert.equal(move('guess_their_number', { number: secrets.creator }).ok, true);
+  creatorSays('Yeah. Yeah, I am.');
+  assert.equal(state().score.cohost, 1);
+});
+
+// ---------- Blind ranking ----------
+
+const ranking: RankingDeck = { id: 'test-rank', title: 'Blind ranking: tests', format: 'blind-ranking', topic: 'tests, best to worst', slots: 3, items: things(5) };
+
+test('a spoken rank is read, and talk with a number in it is not', () => {
+  assert.equal(spokenRank('Number three.', 5), 3);
+  assert.equal(spokenRank("I'm putting him at two.", 5), 2);
+  assert.equal(spokenRank('That goes at like four.', 5), 4);
+  assert.equal(spokenRank('Easy. One.', 5), 1);
+  assert.equal(spokenRank('Dead last.', 5), 5);
+  assert.equal(spokenRank("That's my number one.", 5), 1);
+  assert.equal(spokenRank('Second. No, third.', 5), 3);
+  assert.equal(spokenRank('Should I put him at one?', 5), null);
+  assert.equal(spokenRank("I'm not putting that at two.", 5), null);
+  assert.equal(spokenRank("It's one of the best ones on here.", 5), null);
+  assert.equal(spokenRank('That one is trash.', 5), null);
+  assert.equal(spokenRank('Number nine.', 5), null, 'there is no rank nine on a board of five');
+});
+
+test('each item is locked in by both players before the next is read, and nothing moves', () => {
+  const { game, state, creatorSays, move, wait, read, said, cues } = play<RankingState>(ranking);
+  assert.equal(state().phase, 'placing');
+  assert.equal(state().itemNumber, 1);
+  const first = state().current!.name;
+  creatorSays('Number two.');
+  assert.equal(state().boards.creator[1]?.name, first);
+  assert.equal(state().phase, 'placing', 'the cohost has not placed yet');
+  assert.match(cues.at(-1)!.text, /They locked/);
+  assert.equal(move('place_item', { rank: 1 }).ok, true);
+  assert.equal(state().phase, 'placed');
+  wait(20_000);
+  assert.equal(state().itemNumber, 2);
+  // The second item: the cohost commits first, and a taken rank is refused for both.
+  assert.equal(move('place_item', { rank: 1 }).ok, false);
+  assert.equal(move('place_item', { rank: 3 }).ok, true);
+  assert.equal(move('place_item', { rank: 2 }).ok, false, 'once placed, it cannot be placed again');
+  creatorSays('Number two.');
+  assert.match(said.at(-1)!, /Rank 2 already has/);
+  assert.equal(move('creator_placed', { rank: 1 }).ok, true);
+  assert.equal(state().boards.creator[0]?.name, state().current!.name);
+  wait(20_000);
+  game.onAction({ kind: 'place', rank: 3 });
+  move('place_item', { rank: 2 });
+  wait(20_000);
+  assert.equal(state().phase, 'finished');
+  assert.ok(state().boards.creator.every(Boolean) && state().boards.cohost.every(Boolean));
+  assert.equal(read.length, 3);
+  for (const line of read) assert.ok(game.lines.includes(line));
+});
+
+test('a misheard rank can be taken back off the creator\'s board', () => {
+  const { game, state, creatorSays } = play<RankingState>(ranking);
+  creatorSays('Number one.');
+  game.onAction({ kind: 'undo' });
+  assert.deepEqual(state().boards.creator, [null, null, null]);
+  assert.equal(state().placed.creator, null);
+  game.onAction({ kind: 'place', rank: 3 });
+  assert.equal(state().placed.creator, 3);
+});
+
+// ---------- Decks ----------
+
+test('every deck in the repo is valid', () => {
+  for (const file of fs.readdirSync(decksDir).filter((f) => f.endsWith('.json'))) {
+    const deck = JSON.parse(fs.readFileSync(path.join(decksDir, file), 'utf8')) as Deck;
+    assert.equal(check(deck, file).id, file.slice(0, -5));
+  }
+});
+
+test('a secret deck gives nothing away in the list the studio sees', () => {
+  const summary = summarise(draft({ id: 'mystery-ab12', secret: true, goal: 'role models', title: 'Mystery $20 draft' }));
+  assert.doesNotMatch(JSON.stringify(summary), /role models/);
+  assert.ok(!('items' in summary));
+});
+
+test('the writer\'s reply becomes a deck with the fixed settings for its format', () => {
+  const reply = (body: object) => `Here you go:\n${JSON.stringify(body)}`;
+  const ten = Array.from({ length: 10 }, (_, i) => ({ name: `Thing ${i}`, blurb: 'A thing.', aliases: i === 0 ? ['The first thing'] : [] }));
+  const mystery = assemble({ format: 'blind-auction', secret: true }, reply({ goal: 'role models', items: ten }), 'mystery-ab12') as AuctionDeck;
+  assert.deepEqual([mystery.budget, mystery.slots, mystery.itemsPerGame, mystery.style, mystery.secret], [20, 4, 8, 'draft', true]);
+  assert.equal(mystery.items[0]!.id, 'thing-0');
+  assert.deepEqual(mystery.items[0]!.aliases, ['The first thing']);
+  const numbers = assemble({ format: 'guess-number', theme: 'age' }, reply({ noun: 'age', questions: ['Bedtime?'], items: [4, 12, 42, 125].map((n) => ({ name: String(n), value: n })) }), 'number-age-ab12') as DuelDeck;
+  assert.deepEqual(numbers.items.map((item) => item.value), [4, 12, 42, 125]);
+  const rank = assemble({ format: 'blind-ranking', theme: 'cereal' }, reply({ topic: 'cereals, best to worst', items: ten }), 'rank-cereal-ab12') as RankingDeck;
+  assert.equal(rank.title, 'Blind ranking: Cereals');
+  assert.throws(() => assemble({ format: 'who-am-i', theme: 'x' }, reply({ noun: 'x', items: ten.slice(0, 2) }), 'who-x-ab12'), /too few/);
+  assert.throws(() => assemble({ format: 'who-am-i', theme: 'x' }, 'Sorry, I cannot.', 'who-x-ab12'), /wrong shape/);
+});

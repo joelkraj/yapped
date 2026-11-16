@@ -10,6 +10,7 @@ import { createGuard } from './guard.js';
 import { readJson, sendJson, UserError } from './http-util.js';
 import { handleLab } from './lab/routes.js';
 import { listDecks } from './game/decks.js';
+import { writeDeck, type DeckRequest } from './game/deck-writer.js';
 import { liveModels } from './live/cohost.js';
 import { createSession, finishSession, getSession, openTrack } from './project.js';
 import { handleLiveSocket } from './live/socket.js';
@@ -71,6 +72,11 @@ export function startEngine(port: number): Promise<Engine> {
         return sendJson(res, 429, { error: 'Too many requests in the last minute. Wait a moment and try again.' });
       }
       if (req.method === 'GET' && url.pathname === '/api/games/decks') return sendJson(res, 200, await listDecks());
+      // Writing a deck is a paid call to a language model.
+      if (req.method === 'POST' && url.pathname === '/api/games/decks') {
+        if (guard.tooMany('decks', 10)) return sendJson(res, 429, { error: 'Too many decks in the last minute. Wait a moment and try again.' });
+        return sendJson(res, 200, await writeDeck(await readJson<DeckRequest>(req)));
+      }
       if (req.method === 'GET' && url.pathname === '/api/live/models') return sendJson(res, 200, liveModels());
 
       if (req.method === 'POST' && url.pathname === '/api/sessions') {

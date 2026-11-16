@@ -1,0 +1,59 @@
+{
+  "id": "number-age",
+  "title": "Guess the age",
+  "format": "guess-number",
+  "noun": "age",
+  "rounds": 2,
+  "questions": [
+    "How many five-year-olds could you beat in a fight at this age?",
+    "Would you expect to have hair at this age?",
+    "What is your bedtime at this age?",
+    "Could you get into a nightclub at this age?",
+    "What would you do with a thousand dollars at this age?",
+    "How fast can you run a mile at this age?",
+    "What do you get for your birthday at this age?",
+    "Who is your best friend at this age?"
+  ],
+  "items": [
+    {
+      "id": "n-4",
+      "name": "4",
+      "value": 4
+    },
+    {
+      "id": "n-12",
+      "name": "12",
+      "value": 12
+    },
+    {
+      "id": "n-17",
+      "name": "17",
+      "value": 17
+    },
+    {
+      "id": "n-29",
+      "name": "29",
+      "value": 29
+    },
+    {
+      "id": "n-42",
+      "name": "42",
+      "value": 42
+    },
+    {
+      "id": "n-68",
+      "name": "68",
+      "value": 68
+    },
+    {
+      "id": "n-99",
+      "name": "99",
+      "value": 99
+    },
+    {
+      "id": "n-125",
+      "name": "125",
+      "value": 125
+    }
+  ]
+}

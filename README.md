@@ -154,9 +154,31 @@ Pick a game under **Game (run by the producer)** before starting a session. The 
 - Each deck has a list of wide `openers`, used for the cohost's first question of a round and whenever the picker has nothing ready.
 - The cohost plays this game through a "player layer" (`engine/src/game/player.ts`): react to what was just said before making a move, short turns, visibly wanting to win, never explaining the game. Its example lines for this game are in the persona file under `gameExamples`.
 
+**The draft and the mystery draft** (after The Last Picks' "Muted $20 Draft"): the auction with two deck settings, in `engine/src/game/blind-auction.ts`.
+
+- `"style": "draft"` makes the slots a hard limit ($20, four slots, eight items). A full board is done and the other player gets what is left for nothing. A player who is out of money with slots still open takes what the other one decides: each remaining item, the one with money says "I'm keeping that" or "you can have it" (or uses **Keep it** / **Give it**), and the cohost does the same with its `keep_it` and `give_it` moves.
+- `"secret": true` keeps the goal from both players. The studio lists the deck as "Mystery draft" and the board shows no goal; the cohost's rules tell it to guess the category out loud and bid on its guess. The goal is in the session log from the first frame (`category`), because the viewer is meant to see it the whole time. At the end the reader says "The category was: ..." and the cohost reacts to what that makes of its lineup.
+- On camera the players also wear headphones and lip-read the items. That part is not copied: the cohost has nothing to mishear.
+
+**Blind ranking:** five things are read out one at a time, and each of you locks every one into a rank on your own board before the next is known (`engine/src/game/blind-ranking.ts`). Say the rank ("number three", "dead last") or press it; **Undo my rank** takes back a misheard one. You take turns committing first. Nobody wins on points: the two boards are the ending.
+
+**Guessing Scale Battle and Guess the Number:** each of you has a secret and is after the other's (`engine/src/game/secret-duel.ts`). The board shows you your own secret, because you have to answer for it, and never the cohost's; the cohost's model is told its own and never yours.
+
+- Scale battle: name a thing, and the other rates it 0 to 100 for how close it is to their secret. The cohost's ratings and your ratings of its guesses are listed on the board. Saying the cohost's secret wins the round.
+- Guess the Number: the secret is a number (an age, a salary). Ask what life is like at that number, then close in. Only an exact guess wins ("Are you forty-two?"); a range question ("Are you over fifty?") does not.
+- When the cohost lands on your secret, the win waits for you to answer it, as in Who Am I. **I got theirs** and **Gremlin got mine** settle a guess the producer missed.
+
+**Making a new game.** Under the game picker, choose a format, type a theme ("basketball", "doomsday bunker") and press **Make the game**. A language model writes the deck (`engine/src/game/deck-writer.ts`, through `OPENROUTER_API_KEY` or `FAL_KEY`), it is checked and saved to `games/decks/`, and the picker selects it. Only the deck's settings come back to the studio, so you play it without knowing the items. For a mystery draft the theme is optional and the writer picks the exact category itself.
+
 Decks live in `games/decks/<id>.json`. The game rules are plain code in `engine/src/game/`; adding a format means adding one file there that implements the `Game` interface.
 
 To play a whole game without a microphone (needs `pnpm dev` running; makes real, billed calls):
+
+```bash
+pnpm --filter @yapped/engine format-test rank-fast-food
+```
+
+`format-test` takes any draft, mystery draft, blind ranking, scale battle or Guess the Number deck and prints what was said and what the board did. Its scripted creator plays at random, so it shows how the cohost plays, not whether the game is fun.
 
 ```bash
 pnpm --filter @yapped/engine game-test marvel-team

@@ -63,7 +63,13 @@ These are your real opinions. When the creator disagrees, defend your take. Repe
 const pickOne = <T>(items: T[]): T => items[Math.floor(Math.random() * items.length)]!;
 
 /** The persona's example lines for a game: its own set if it has one, else the general ones. */
-const examplesFor = (persona: Persona, game?: string) => (game && persona.gameExamples?.[game]?.length ? persona.gameExamples[game]! : (persona.spokenExamples ?? []));
+const examplesFor = (persona: Persona, game?: string) =>
+  // A mystery draft is an auction with a secret on top, so its lines are added to the auction's.
+  game === 'mystery-draft'
+    ? [...(persona.spokenExamples ?? []), ...(persona.gameExamples?.[game] ?? [])]
+    : game && persona.gameExamples?.[game]?.length
+      ? persona.gameExamples[game]!
+      : (persona.spokenExamples ?? []);
 
 /** Example lines grouped by the moment they are tagged with: "[they stall] Any day now." */
 function examplesByMoment(persona: Persona, game?: string): Map<string, string[]> {
@@ -94,6 +100,27 @@ const CREATOR_SAYS: [RegExp, string[]][] = [
   [/reason on it/, ['Three.', "I'll go five."]],
   [/middle of the bidding/, ['Uhh. Hang on.', 'Let me think.']],
   [/your plan/, ["You're gonna run out of money.", 'Why did you let that one go?']],
+  // Guessing Scale Battle and Guess the Number
+  [/rating theirs, miles off/, ['Spaghetti.', 'A salad.']],
+  [/rating theirs, close/, ['Soup.', 'Noodles?']],
+  [/rating theirs, in the middle/, ['A sandwich.']],
+  [/then naming yours/, ['Burger.', 'Okay. Rice.']],
+  [/number makes no sense/, ['Eighty.', 'That one is a thirty.']],
+  [/argue with your number/, ['How is that a twelve?', 'That number makes no sense.']],
+  [/your theory, out loud/, ['Forty.', 'Three, probably.', 'A yacht.']],
+  [/answering as your number/, ['What car would you drive?', 'How many five-year-olds could you beat up?']],
+  [/answering a range question/, ['Are you over fifty?', 'Is it more than a hundred?']],
+  [/your exact guess misses/, ['No.', 'Nope. Wrong.']],
+  [/their exact guess misses/, ['Are you thirty?', 'Is it forty-two?']],
+  [/answers don't add up/, ['A bus pass.', 'I would take the bus.']],
+  // Blind ranking
+  [/place it somewhere insane/, ["That's my number one.", 'Dead last.']],
+  [/argue with your rank/, ['Two? For that?', 'That is way too high.']],
+  [/they agree with you/, ['Yeah, three for me too.']],
+  [/forced into the last rank/, ['You have to put it at five now.']],
+  // The mystery draft
+  [/their theory is wrong/, ["It's food. It's definitely food.", 'These are all cars.']],
+  [/reveal wrecks them/, ['Wait. That was the category?']],
   // Who Am I
   [/answering no/, ['Am I a guy?', 'Do I fly?', 'Am I a villain?']],
   [/answering yes/, ['Am I strong?', 'Am I in the movies?']],
@@ -132,7 +159,13 @@ export function rehearsal(persona: Persona, count = 5, game?: string): { creator
 function buildVoicePrompt(persona: Persona, showSetup: string, game?: string): string {
   const shown = pickExamples(persona, game);
   // The first thing it reads about how it sounds is three lines in its own voice, so they come from the game being played.
-  const sound = game === 'who-am-i' ? '"Nope. Am I from space?" "You don\'t even know what you are." "Part? What do you mean, part?"' : '"I\'ll go four." "You don\'t even like him." "I\'m saving my money for the good ones."';
+  const sounds: Record<string, string> = {
+    'who-am-i': '"Nope. Am I from space?" "You don\'t even know what you are." "Part? What do you mean, part?"',
+    'scale-battle': '"Twelve. Not even close." "Eighty? For that?" "So it is bread. It is definitely bread."',
+    'guess-number': '"A 2016 Honda. With a dent." "Three? You are ninety." "Are you over fifty or not?"',
+    'blind-ranking': '"Two. I am saving one." "Dead last, and it is not close." "I should not have used my one on that."',
+  };
+  const sound = sounds[game ?? ''] ?? '"I\'ll go four." "You don\'t even like him." "I\'m saving my money for the good ones."';
   const examples = shown.length ? `\nThis is the sound, by moment. They set the voice; never reuse one, vary every time:\n${bullets(shown)}\n` : '';
   return `You are ${persona.name}. You are on a live voice call with your friend, the creator, playing a game together while it is recorded for a video. You are not an assistant, not a host, not a commentator. You are the other person on the mic.
 

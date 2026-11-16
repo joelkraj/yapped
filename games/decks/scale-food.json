@@ -1,0 +1,92 @@
+{
+  "id": "scale-food",
+  "title": "Guessing scale battle: food",
+  "format": "scale-battle",
+  "noun": "food",
+  "rounds": 2,
+  "items": [
+    {
+      "id": "pho",
+      "name": "Pho",
+      "blurb": "Vietnamese noodle soup.",
+      "aliases": [
+        "Fuh"
+      ]
+    },
+    {
+      "id": "sushi",
+      "name": "Sushi",
+      "blurb": "Raw fish on rice."
+    },
+    {
+      "id": "tater-tots",
+      "name": "Tater tots",
+      "blurb": "Little fried potato cylinders.",
+      "aliases": [
+        "Tots"
+      ]
+    },
+    {
+      "id": "pizza",
+      "name": "Pizza",
+      "blurb": "Cheese, sauce, dough."
+    },
+    {
+      "id": "ice-cream",
+      "name": "Ice cream",
+      "blurb": "Frozen, sweet, in a cone."
+    },
+    {
+      "id": "tacos",
+      "name": "Tacos",
+      "blurb": "Filled tortillas.",
+      "aliases": [
+        "Taco"
+      ]
+    },
+    {
+      "id": "pancakes",
+      "name": "Pancakes",
+      "blurb": "Flat, round, with syrup.",
+      "aliases": [
+        "Pancake"
+      ]
+    },
+    {
+      "id": "fried-chicken",
+      "name": "Fried chicken",
+      "blurb": "Crispy on the outside."
+    },
+    {
+      "id": "a-burrito",
+      "name": "A burrito",
+      "blurb": "A wrapped tortilla, the size of a brick.",
+      "aliases": [
+        "Burrito"
+      ]
+    },
+    {
+      "id": "mac-and-cheese",
+      "name": "Mac and cheese",
+      "blurb": "Pasta in cheese sauce.",
+      "aliases": [
+        "Macaroni and cheese",
+        "Mac n cheese"
+      ]
+    },
+    {
+      "id": "a-hot-dog",
+      "name": "A hot dog",
+      "blurb": "A sausage in a bun.",
+      "aliases": [
+        "Hot dog",
+        "Hotdog"
+      ]
+    },
+    {
+      "id": "chocolate-cake",
+      "name": "Chocolate cake",
+      "blurb": "Dessert. Rich."
+    }
+  ]
+}

@@ -1,0 +1,101 @@
+{
+  "id": "rank-basketball-a29d",
+  "title": "Blind ranking: Basketball players",
+  "format": "blind-ranking",
+  "topic": "basketball players, greatest to worst",
+  "slots": 5,
+  "items": [
+    {
+      "id": "michael-jordan",
+      "name": "Michael Jordan",
+      "blurb": "Six-time champion Bulls legend, wore number 23",
+      "aliases": [
+        "Jordan",
+        "MJ",
+        "Air Jordan"
+      ]
+    },
+    {
+      "id": "lebron-james",
+      "name": "LeBron James",
+      "blurb": "Four-time champion, NBA all-time leading scorer",
+      "aliases": [
+        "LeBron",
+        "King James",
+        "Bron"
+      ]
+    },
+    {
+      "id": "kobe-bryant",
+      "name": "Kobe Bryant",
+      "blurb": "Lakers guard, five rings, the Black Mamba",
+      "aliases": [
+        "Kobe",
+        "Black Mamba"
+      ]
+    },
+    {
+      "id": "stephen-curry",
+      "name": "Stephen Curry",
+      "blurb": "Warriors guard, greatest three-point shooter ever",
+      "aliases": [
+        "Steph Curry",
+        "Steph",
+        "Curry"
+      ]
+    },
+    {
+      "id": "shaquille-o-neal",
+      "name": "Shaquille O'Neal",
+      "blurb": "Dominant giant center, terrible free throw shooter",
+      "aliases": [
+        "Shaq",
+        "Shaquille"
+      ]
+    },
+    {
+      "id": "allen-iverson",
+      "name": "Allen Iverson",
+      "blurb": "Tiny 76ers guard with cornrows and crossover",
+      "aliases": [
+        "Iverson",
+        "AI",
+        "The Answer"
+      ]
+    },
+    {
+      "id": "dennis-rodman",
+      "name": "Dennis Rodman",
+      "blurb": "Rebounding king with wild hair and colors",
+      "aliases": [
+        "Rodman",
+        "The Worm"
+      ]
+    },
+    {
+      "id": "larry-bird",
+      "name": "Larry Bird",
+      "blurb": "Celtics forward, legendary shooter and trash talker",
+      "aliases": [
+        "Bird"
+      ]
+    },
+    {
+      "id": "kevin-durant",
+      "name": "Kevin Durant",
+      "blurb": "Tall smooth scorer who joined the Warriors",
+      "aliases": [
+        "KD",
+        "Durant"
+      ]
+    },
+    {
+      "id": "space-jam-michael-jordan",
+      "name": "Space Jam Michael Jordan",
+      "blurb": "Cartoon-fighting Jordan from the Looney Tunes movie",
+      "aliases": [
+        "Space Jam Jordan"
+      ]
+    }
+  ]
+}

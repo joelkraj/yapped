@@ -1,0 +1,59 @@
+{
+  "id": "number-salary",
+  "title": "Guess the salary",
+  "format": "guess-number",
+  "noun": "salary",
+  "rounds": 2,
+  "questions": [
+    "What car would you drive on this salary?",
+    "Where do you go on holiday on this salary?",
+    "What do you order at a restaurant on this salary?",
+    "Would someone date you for this salary?",
+    "If you smuggled this much money through an airport, how long would you get?",
+    "What does your flat look like on this salary?",
+    "What do you do when the bill comes on this salary?",
+    "Who do you owe money to on this salary?"
+  ],
+  "items": [
+    {
+      "id": "n-5",
+      "name": "$5",
+      "value": 5
+    },
+    {
+      "id": "n-900",
+      "name": "$900",
+      "value": 900
+    },
+    {
+      "id": "n-18k",
+      "name": "$18k",
+      "value": 18000
+    },
+    {
+      "id": "n-42k",
+      "name": "$42k",
+      "value": 42000
+    },
+    {
+      "id": "n-90k",
+      "name": "$90k",
+      "value": 90000
+    },
+    {
+      "id": "n-150k",
+      "name": "$150k",
+      "value": 150000
+    },
+    {
+      "id": "n-2-million",
+      "name": "$2 million",
+      "value": 2000000
+    },
+    {
+      "id": "n-40-million",
+      "name": "$40 million",
+      "value": 40000000
+    }
+  ]
+}

@@ -4,26 +4,44 @@ import type { Deck, DeckSummary } from '@yapped/shared';
 import { repoRoot } from '../config.js';
 import { UserError } from '../http-util.js';
 
-const decksDir = path.join(repoRoot, 'games', 'decks');
+export const decksDir = path.join(repoRoot, 'games', 'decks');
 const DECK_ID = /^[a-z0-9][a-z0-9-]{0,40}$/;
 
-function check(deck: Deck, file: string): Deck {
+/** Throws a UserError naming what is wrong with a deck; returns it when nothing is. */
+export function check(deck: Deck, file: string): Deck {
   const whole = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n > 0;
-  if (deck.format === 'who-am-i') {
-    if (!DECK_ID.test(deck.id ?? '') || !deck.title || !deck.noun) throw new UserError(`${file}: a Who Am I deck needs an id, a title and a noun ("Marvel character").`);
-    if (deck.rounds !== undefined && !whole(deck.rounds)) throw new UserError(`${file}: rounds must be a whole number above zero.`);
-    if (!Array.isArray(deck.items) || deck.items.length < 2 || !deck.items.every((item) => item?.id && item?.name)) {
-      throw new UserError(`${file}: a Who Am I deck needs at least two cards, each with an id and a name.`);
-    }
-    return deck;
+  const items = (least: number) => Array.isArray(deck.items) && deck.items.length >= least && deck.items.every((item) => item?.id && item?.name);
+  if (!DECK_ID.test(deck.id ?? '') || !deck.title) throw new UserError(`${file}: a deck needs an id (lower-case letters, digits and dashes) and a title.`);
+  switch (deck.format) {
+    case 'who-am-i':
+      if (!deck.noun) throw new UserError(`${file}: a Who Am I deck needs a noun ("Marvel character").`);
+      if (deck.rounds !== undefined && !whole(deck.rounds)) throw new UserError(`${file}: rounds must be a whole number above zero.`);
+      if (!items(2)) throw new UserError(`${file}: a Who Am I deck needs at least two cards, each with an id and a name.`);
+      return deck;
+    case 'scale-battle':
+    case 'guess-number':
+      if (!deck.noun) throw new UserError(`${file}: this deck needs a noun for what the secrets are ("food", "age").`);
+      if (deck.rounds !== undefined && !whole(deck.rounds)) throw new UserError(`${file}: rounds must be a whole number above zero.`);
+      if (!items(2)) throw new UserError(`${file}: this deck needs at least two secrets, each with an id and a name.`);
+      if (deck.format === 'guess-number') {
+        if (!deck.items.every((item) => typeof item.value === 'number' && Number.isFinite(item.value))) throw new UserError(`${file}: every secret in a Guess the Number deck needs a value (the number itself).`);
+        if (new Set(deck.items.map((item) => item.value)).size !== deck.items.length) throw new UserError(`${file}: two secrets have the same value.`);
+      }
+      return deck;
+    case 'blind-ranking':
+      if (!deck.topic) throw new UserError(`${file}: a blind ranking needs a topic ("fast food chains, best to worst").`);
+      if (deck.slots !== undefined && (!whole(deck.slots) || deck.slots < 2 || deck.slots > 10)) throw new UserError(`${file}: slots must be a whole number from 2 to 10.`);
+      if (!items(deck.slots ?? 5)) throw new UserError(`${file}: a blind ranking needs at least as many items as ranks, each with an id and a name.`);
+      return deck;
+    case 'blind-auction':
+      if (!deck.goal) throw new UserError(`${file}: an auction deck needs a goal.`);
+      if (!whole(deck.budget) || !whole(deck.slots)) throw new UserError(`${file}: budget and slots must be whole numbers above zero.`);
+      if (deck.style !== undefined && deck.style !== 'lineup' && deck.style !== 'draft') throw new UserError(`${file}: style is "lineup" or "draft".`);
+      if (!items(deck.slots)) throw new UserError(`${file}: a deck needs at least as many items as slots, each with an id and a name.`);
+      return deck;
+    default:
+      throw new UserError(`${file}: unknown game format "${(deck as { format?: string }).format}".`);
   }
-  if (deck.format !== 'blind-auction') throw new UserError(`${file}: unknown game format "${(deck as { format?: string }).format}".`);
-  if (!DECK_ID.test(deck.id ?? '') || !deck.title || !deck.goal) throw new UserError(`${file}: a deck needs an id, a title and a goal.`);
-  if (!whole(deck.budget) || !whole(deck.slots)) throw new UserError(`${file}: budget and slots must be whole numbers above zero.`);
-  if (!Array.isArray(deck.items) || deck.items.length < deck.slots || !deck.items.every((item) => item?.id && item?.name)) {
-    throw new UserError(`${file}: a deck needs at least as many items as slots, each with an id and a name.`);
-  }
-  return deck;
 }
 
 export async function getDeck(id: string): Promise<Deck> {
@@ -37,14 +55,18 @@ export async function getDeck(id: string): Promise<Deck> {
   }
 }
 
-/** Decks as the studio may see them: settings only, never the items. */
+/**
+ * A deck as the studio may see it: settings only, never the items. A deck whose category is a secret
+ * also loses its title and goal, because the creator is one of the two people it is being kept from.
+ */
+export function summarise(deck: Deck): DeckSummary {
+  const { items, ...summary } = deck;
+  const shown = deck.format === 'blind-auction' && deck.secret ? { ...summary, title: `Mystery draft ${deck.id.split('-').at(-1)}`, goal: '' } : summary;
+  return { ...shown, itemCount: items.length } as DeckSummary;
+}
+
 export async function listDecks(): Promise<DeckSummary[]> {
   const files = (await fsp.readdir(decksDir).catch(() => [] as string[])).filter((f) => f.endsWith('.json'));
   const decks = await Promise.all(files.map((f) => getDeck(f.slice(0, -5)).catch(() => null)));
-  return decks
-    .filter((deck): deck is Deck => deck !== null)
-    .map((deck) => {
-      const { items, ...summary } = deck;
-      return { ...summary, itemCount: items.length } as DeckSummary;
-    });
+  return decks.filter((deck): deck is Deck => deck !== null).map(summarise);
 }

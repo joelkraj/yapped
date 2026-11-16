@@ -143,3 +143,29 @@ export function readSpokenMove(said: string): SpokenMove {
   const shortPass = sentences.some((sentence) => /\bpass\b/.test(sentence) && sentence.split(/\s+/).length <= 4);
   return shortPass || LET_GO_PATTERN.test(text) ? { kind: 'let-go' } : null;
 }
+
+/** Every plain number from 0 to 999 in a spoken line, in the order said: "Uh, thirty. No, forty-five." -> [30, 45]. */
+export function numbersIn(said: string): number[] {
+  const text = said.toLowerCase().replace(/,/g, '');
+  const out: number[] = [];
+  for (const match of text.matchAll(new RegExp(`\\b(${NUMBER})\\b`, 'g'))) {
+    // "a hundred" is a number; the "one" in "that one" is not, but it cannot be told apart here, so callers decide what a stray small number means.
+    const value = toNumber(match[1]!);
+    if (value !== null) out.push(value);
+  }
+  return out;
+}
+
+/**
+ * One amount of any size, the way people say ages, salaries and prices: "42", "$42k", "forty-two thousand",
+ * "150,000", "1.5 million", "a hundred and fifty grand". Null when the text is not exactly one amount.
+ */
+export function spokenValue(said: string): number | null {
+  const text = said.toLowerCase().replace(/[,$]/g, '').replace(/\b(?:dollars?|bucks?|years?(?: old)?|a year)\b/g, '').trim().replace(/[.?!]+$/, '').trim();
+  const match = new RegExp(`^(\\d+(?:\\.\\d+)?|${NUMBER})\\s*(k|thousand|grand|m|mil|million|billion)?$`).exec(text);
+  if (!match) return null;
+  const base = /^\d/.test(match[1]!) ? Number(match[1]) : toNumber(match[1]!);
+  if (base === null || !Number.isFinite(base)) return null;
+  const scale = !match[2] ? 1 : /^(k|thousand|grand)$/.test(match[2]) ? 1e3 : match[2] === 'billion' ? 1e9 : 1e6;
+  return Math.round(base * scale);
+}

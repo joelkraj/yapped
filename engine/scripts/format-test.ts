@@ -1,0 +1,153 @@
+// Plays a short game of any of the newer formats (the draft and mystery draft, blind ranking, the
+// guessing scale battle, Guess the Number) against the real cohost without a microphone, and prints
+// what was said and what the board did, so the cohost's play can be read back.
+//
+// The scripted creator is deliberately simple: it places, bids, rates and asks at random. It is there to
+// give the cohost something to play against, not to play well.
+// Needs the engine running (pnpm dev) and the voice model's key. Makes real, billed calls.
+// Usage: pnpm --filter @yapped/engine format-test <deckId>
+//   YAPPED_TEST_MODEL=gemini|grok   YAPPED_TEST_PACE=1..100 (default 50)
+import WebSocket from 'ws';
+import type { GameAction, GameState, LiveCommand, LiveEvent } from '@yapped/shared';
+import { defaultPort } from '../src/config.js';
+import { getDeck } from '../src/game/decks.js';
+import { engineToken } from './engine-token.js';
+
+const deck = await getDeck(process.argv[2] ?? 'rank-fast-food');
+const ws = new WebSocket(
+  `ws://127.0.0.1:${defaultPort}/ws/live?${new URLSearchParams({ persona: 'gremlin', deck: deck.id, pace: process.env.YAPPED_TEST_PACE ?? '50', memory: 'off', model: process.env.YAPPED_TEST_MODEL ?? 'gemini', token: await engineToken(defaultPort) })}`,
+);
+const t0 = Date.now();
+const log = (s: string) => console.log(`${((Date.now() - t0) / 1000).toFixed(1).padStart(6)} s  ${s}`);
+const send = (command: LiveCommand) => ws.send(JSON.stringify(command));
+const say = (line: string) => {
+  log(`YOU: ${line}`);
+  send({ type: 'text', text: line });
+};
+const act = (action: GameAction) => {
+  log(`  (by hand: ${JSON.stringify(action)})`);
+  send({ type: 'game', action });
+};
+const pick = <T>(items: T[]): T => items[Math.floor(Math.random() * items.length)]!;
+
+let state: GameState | null = null;
+let cohostLine = '';
+let cohostTalking = false;
+let turns = 0; // the scripted creator's lines this round or item
+let key = ''; // which round or item the count belongs to
+let finished!: () => void;
+const done = new Promise<void>((resolve) => (finished = resolve));
+const problems: string[] = [];
+const lines: string[] = [];
+
+const FOODS = ['Spaghetti', 'A salad', 'Soup', 'A sandwich', 'Rice', 'Curry', 'A burger', 'Cereal', 'Steak', 'Dumplings', 'Waffles', 'Nachos'];
+const ARGUE = ['No way. That is way too high.', 'You are out of your mind.', 'Explain that. Right now.', 'That makes no sense and you know it.'];
+
+/** What the scripted creator does when the board changes. */
+function onBoard(before: GameState | null) {
+  const s = state!;
+  const now = s.format === 'blind-auction' || s.format === 'blind-ranking' ? `${s.itemNumber}` : `${s.round}`;
+  if (now !== key) (key = now), (turns = 0);
+  if (s.format === 'blind-ranking') {
+    if (s.phase === 'placing' && s.placed.creator === null && (s.itemNumber % 2 === 1 || s.placed.cohost !== null) && turns === 0) {
+      turns = 1;
+      const open = s.boards.creator.flatMap((slot, i) => (slot ? [] : [i + 1]));
+      setTimeout(() => state?.format === 'blind-ranking' && state.phase === 'placing' && state.placed.creator === null && say(pick([`Number ${pick(open)}.`, `I'm putting that at ${pick(open)}.`])), 3500);
+    } else if (s.phase === 'placed' && before?.phase === 'placing' && Math.abs((s.placed.creator ?? 0) - (s.placed.cohost ?? 0)) >= 2) {
+      setTimeout(() => say(pick(ARGUE)), 5000);
+    }
+  } else if (s.format === 'blind-auction') {
+    if (s.phase === 'bidding' && !s.highBid && turns === 0 && (before?.format !== 'blind-auction' || before.itemNumber !== s.itemNumber)) {
+      const item = s.itemNumber;
+      setTimeout(() => {
+        if (state?.format !== 'blind-auction' || state.itemNumber !== item || state.phase !== 'bidding' || state.highBid) return;
+        turns += 1;
+        say(s.secret && item === 2 ? "It's weapons. These are all weapons. Three." : pick(['Two.', "I'll go three.", 'One dollar.']));
+      }, 6000);
+    } else if (s.phase === 'bidding' && s.highBid?.by === 'cohost' && before?.format === 'blind-auction' && before.highBid?.amount !== s.highBid.amount) {
+      const { amount } = s.highBid;
+      setTimeout(() => {
+        if (state?.format !== 'blind-auction' || state.highBid?.by !== 'cohost' || state.highBid.amount !== amount) return;
+        turns += 1;
+        say(amount < 6 && turns < 4 && s.players.creator.budget > amount ? `${amount + 1}.` : `Take it for ${amount}.`);
+      }, 2500);
+    } else if (s.phase === 'choosing' && s.chooser === 'creator' && turns === 0) {
+      turns = 1;
+      setTimeout(() => say(pick(["I'm keeping that one.", 'Nah, you can have it.'])), 4000);
+    }
+  } else if (s.format === 'scale-battle' || s.format === 'guess-number') {
+    if (s.phase === 'guessing' && before?.phase !== 'guessing' && s.round % 2 === 1) {
+      setTimeout(() => say(s.format === 'scale-battle' ? `${pick(FOODS)}.` : pick(deck.format === 'guess-number' ? (deck.questions ?? ['What do you do for fun?']) : ['?'])), 4000);
+    }
+  }
+  if (s.phase === 'finished' && before?.phase !== 'finished') setTimeout(finished, 14_000);
+}
+
+/** What the scripted creator says back to a line of the cohost's. */
+function onCohostLine(line: string) {
+  const s = state;
+  if (!s || (s.format !== 'scale-battle' && s.format !== 'guess-number') || s.phase !== 'guessing') return;
+  const mine = s.secrets.creator!;
+  const round = s.round;
+  setTimeout(() => {
+    if (state !== s && (state?.format !== s.format || state.phase !== 'guessing' || state.round !== round)) return;
+    if (cohostTalking) return;
+    turns += 1;
+    // A round that has gone on long enough is skipped, so the test ends.
+    if (turns > 7) return act({ kind: 'next' });
+    if (s.format === 'scale-battle') {
+      const named = new RegExp(`\\b${mine.name.replace(/^(a|an|the) /i, '')}\\b`, 'i').test(line);
+      say(named ? 'Ugh. A hundred.' : `${pick([5, 10, 20, 35, 50, 65, 80])}. ${turns === 3 ? 'And your last number made no sense, by the way. ' : ''}${pick(FOODS)}.`);
+    } else {
+      const guess = line.match(/\b(\d[\d,]*)\b/)?.[1]?.replace(/,/g, '');
+      const right = guess !== undefined && Number(guess) === mine.value && !/\b(over|under|more|less|older|younger|than|between)\b/i.test(line);
+      if (right) return say('Yes. Fine. Yes.');
+      const answer = line.trim().endsWith('?') ? pick(['Probably a bike. ', 'I would be asleep by eight. ', 'No. ', 'Yes. ', 'Honestly, nothing. ']) : '';
+      say(`${answer}${turns < 4 ? pick(deck.format === 'guess-number' ? (deck.questions ?? []) : ['?']) : turns < 6 ? pick(['Are you over fifty?', 'Are you under a thousand?']) : `Are you ${pick([7, 30, 60, 100])}?`}`);
+    }
+  }, 2500 + Math.random() * 2500);
+}
+
+ws.on('message', (data: Buffer, isBinary: boolean) => {
+  if (isBinary) return;
+  const ev = JSON.parse(data.toString()) as LiveEvent;
+  if (ev.type === 'cohost-start') cohostTalking = true;
+  if (ev.type === 'cohost-text') cohostLine += ev.delta;
+  else if (ev.type === 'cohost-done') {
+    const line = cohostLine.trim();
+    cohostLine = '';
+    cohostTalking = false;
+    if (!line) return;
+    log(`GREMLIN: ${line}`);
+    lines.push(line);
+    onCohostLine(line);
+  } else if (ev.type === 'reader' || ev.type === 'producer') log(`${ev.type.toUpperCase()}: ${ev.text}`);
+  else if (ev.type === 'error') {
+    problems.push(ev.message);
+    finished();
+  } else if (ev.type === 'game') {
+    const before = state;
+    state = ev.state;
+    const s = state;
+    if (s.format === 'blind-ranking') log(`  board [${s.phase}] ${s.current?.name ?? '-'} | you: ${s.boards.creator.map((slot) => slot?.name ?? '_').join(' / ')} | gremlin: ${s.boards.cohost.map((slot) => slot?.name ?? '_').join(' / ')}`);
+    else if (s.format === 'blind-auction') log(`  board [${s.phase}] ${s.current?.name ?? '-'} high=${s.highBid ? `${s.highBid.by} $${s.highBid.amount}` : '-'} | you $${s.players.creator.budget}: ${s.players.creator.lineup.map((l) => `${l.item.name} ${l.price}`).join(', ')} | gremlin $${s.players.cohost.budget}: ${s.players.cohost.lineup.map((l) => `${l.item.name} ${l.price}`).join(', ')}${s.goal ? ` | goal: ${s.goal}` : ''}`);
+    else if (s.format !== 'who-am-i') log(`  board [${s.phase}] round ${s.round} | yours: ${s.secrets.creator?.name ?? '?'} | gremlin's: ${s.secrets.cohost?.name ?? '?'} | you tried: ${s.tries.creator.map((t) => `${t.text}=${t.score ?? '-'}`).join(', ')} | gremlin tried: ${s.tries.cohost.map((t) => `${t.text}=${t.score ?? '-'}`).join(', ')} | ${s.score.creator}-${s.score.cohost}`);
+    onBoard(before);
+  }
+});
+ws.on('close', () => {
+  if (state?.phase !== 'finished') problems.push('the engine closed the session early');
+  finished();
+});
+await new Promise((resolve, reject) => {
+  ws.once('open', resolve);
+  ws.once('error', reject);
+});
+const completed = await Promise.race([done.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), Number(process.env.YAPPED_TEST_MAX_MS) || 300_000))]);
+ws.close();
+
+const words = lines.map((line) => line.split(/\s+/).length);
+const last = state as GameState | null;
+console.log(`\n${deck.id}: ${completed && last?.phase === 'finished' ? 'played to the end' : `stopped in phase ${last?.phase ?? 'none'}`}. Gremlin said ${lines.length} lines, ${words.length ? (words.reduce((a, b) => a + b, 0) / words.length).toFixed(1) : 0} words on average, longest ${Math.max(0, ...words)}.`);
+if (problems.length) console.log(`Problems:\n${problems.map((p) => `- ${p}`).join('\n')}`);
+process.exit(problems.length || !completed ? 1 : 0);

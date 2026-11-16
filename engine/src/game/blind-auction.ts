@@ -33,6 +33,15 @@ const FIRST_ITEM_AT_LATEST = 12_000;
 
 /** What the reader says once someone is out of money (or the items run out with some unsold). */
 const HAND_OUT_LINE = 'The rest get handed out.';
+/** What the reader says to end a game whose goal was kept from the players. */
+const revealLine = (goal: string) => `The category was: ${goal}.`;
+/** In a draft, the player with money has this long to say keep or give before they are asked again... */
+const CHOICE_NEEDLE_AFTER = 9000;
+/** ...and this long before the item is simply theirs. */
+const CHOICE_AT_LATEST = 30_000;
+/** Keeping the item for yourself, said by the creator. "You keep it" is the opposite, and is read first. */
+const KEEPS = /\b(keep(?:ing)?|mine|i(?:'ll| will) take|i(?:'m| am) taking|i want|i need|give it to me|i got (?:it|him|her|that))\b/i;
+const GIVES = /\b(you (?:can |could |go ahead and )?(?:take|have|keep)|(?:it|he|she|that)(?:'s| is) (?:all )?yours|all yours|yours|give (?:it|him|her|that) to you|dump|enjoy)\b/i;
 
 /** Tacked onto every cue. The opening prompt fades over a long session; a short reminder next to the latest turn does not. */
 const ANCHOR = 'Talk like a friend on a call: plain words, a short whole sentence, no noise in front of it.';
@@ -106,6 +115,11 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
    * With this on, the cohost is that player.
    */
   const cohostReads = options.cohostReads === true;
+  /** Hard slots, as it is played on The Last Picks: a full board is done, and a broke player takes what they are given. */
+  const draft = deck.style === 'draft';
+  /** Neither player is told what the lineup is for until the end. */
+  const secret = deck.secret === true;
+  const title = secret ? `Mystery $${deck.budget} draft` : deck.title;
   /** How long the cohost takes to get an announcement out: the model's delay plus the few words themselves. */
   const ANNOUNCE_MS = 2600;
   /** The board keeps the item hidden for this long after the cohost is cued, so the creator hears it before they read it. */
@@ -169,7 +183,16 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   const history: { winner: Player; fought: boolean; price: number }[] = [];
 
   const toCohost = (player: Player) => (player === 'cohost' ? 'you' : 'the creator');
-  const canBid = (player: Player) => players[player].budget >= 1;
+  const full = (player: Player) => draft && players[player].lineup.length >= deck.slots;
+  const canBid = (player: Player) => players[player].budget >= 1 && !full(player);
+  /** While one player is broke with room left, the other decides what happens to each item. */
+  let chooser: Player | null = null;
+  let choiceAskedAt = 0;
+  let choiceNeedled = false;
+  /** A secret goal has been read out. */
+  let revealed = false;
+  /** How many times the cohost has been asked to say what it thinks the secret category is. */
+  let theories = 0;
   const lineupText = (player: Player) => players[player].lineup.map((slot) => `${slot.item.name} ${slot.price ? `$${slot.price}` : '(handed out)'}`).join(', ') || 'nothing yet';
   const standing = () =>
     (['cohost', 'creator'] as const).map((p) => `${p === 'cohost' ? 'You' : 'The creator'}: $${players[p].budget} left, ${players[p].lineup.length} item${players[p].lineup.length === 1 ? '' : 's'} (${lineupText(p)}).`).join(' ');
@@ -304,7 +327,11 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     advanceWhenQuiet = false;
     index += 1;
     const item = sealed[index];
-    // Out of items, or one of them is out of money: whatever is left is handed out.
+    // In a draft, a player who is out of money with slots still open is at the other one's mercy:
+    // each item that is left, the one with money keeps it or dumps it on them.
+    const decides = draft && item ? (['creator', 'cohost'] as const).find((p) => canBid(p) && !full(other(p)) && players[other(p)].budget < 1) : undefined;
+    if (item && decides) return offer(item, decides);
+    // Out of items, or one of them is out of money (or, in a draft, has a full board): whatever is left is handed out.
     if (!item || !canBid('creator') || !canBid('cohost')) return handOut();
     current = item;
     highBid = null;
@@ -351,6 +378,59 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     set.publish();
   }
 
+  /** Put an item in front of the player who still has money, to keep or to dump on the one who is broke. */
+  function offer(item: GameItem, to: Player) {
+    current = item;
+    highBid = null;
+    undoStack = [];
+    phase = 'choosing';
+    chooser = to;
+    choiceNeedled = false;
+    shown = true;
+    revealedAt = Date.now();
+    const readMs = cohostReads ? 0 : set.read(readerLine(item, false));
+    choiceAskedAt = revealedAt + readMs;
+    lastMoveAt = choiceAskedAt;
+    const blurb = item.blurb ? ` (${item.blurb})` : '';
+    set.cue(
+      to === 'cohost'
+        ? `They are out of money and you are not, so there is no bidding: ${item.name}${blurb} is up and YOU decide. Keep it for your own lineup (call keep_it) or dump it on them (call give_it). ${privately()} Say which to their face, in one short line, and enjoy having the power: keep what is good, dump the junk on them. ${ANCHOR}`
+        : `You are out of money and they are not, so there is no bidding: ${item.name}${blurb} is up and THEY decide whether to keep it or dump it on you. One short line to work on them: beg for it if it is good, or tell them they would be mad to give it away so they keep the junk. When they say which, call creator_chose. ${ANCHOR}`,
+      true,
+      readMs + Math.random() * 300,
+    );
+    set.publish();
+  }
+
+  /** The player with money has decided. */
+  function choose(keep: boolean): Result {
+    if (phase !== 'choosing' || !current || !chooser) return { ok: false, reason: 'Nothing is waiting to be kept or given right now.' };
+    const by = chooser;
+    const to = keep ? by : other(by);
+    const item = current;
+    players[to].lineup.push({ item, price: 0 });
+    lastResult = { item, winner: to, price: 0 };
+    history.push({ winner: to, fought: false, price: 0 });
+    chooser = null;
+    phase = 'sold';
+    settledAt = Date.now();
+    advanceWhenQuiet = true;
+    if (by === 'creator') {
+      feelings.feel(keep ? 'anger' : 'glee', keep ? 'kept-from' : 'handed', 0.2);
+      set.cue(
+        `${keep ? `They kept ${item.name} for themselves` : `They dumped ${item.name} on you: it is in your lineup now, so it is a great pick`}. ${privately()} One short line at them about it${keep ? ', sore' : ', and act like they just made a mistake'}. ${ANCHOR}`,
+        !inCohostMove,
+      );
+    }
+    set.sound('sale');
+    set.publish();
+    return {
+      ok: true,
+      result: `${item.name} went to ${toCohost(to)} for nothing. ${standing()}`,
+      ...(by === 'cohost' ? { mustSay: keep ? ['keep', 'mine', 'taking', 'take'] : ['you', 'yours', 'have', 'take'] } : {}),
+    };
+  }
+
   /** The item drew no bid at all. It is set aside and handed out at the end. */
   function noTakers() {
     if (phase !== 'bidding' || !current || highBid) return;
@@ -374,13 +454,25 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     const got: Record<Player, string[]> = { creator: [], cohost: [] };
     for (const item of rest) {
       const [a, b] = [players.creator, players.cohost];
-      const to: Player = a.lineup.length !== b.lineup.length ? (a.lineup.length < b.lineup.length ? 'creator' : 'cohost') : a.budget !== b.budget ? (a.budget > b.budget ? 'creator' : 'cohost') : Math.random() < 0.5 ? 'creator' : 'cohost';
+      // In a draft nobody goes past their slots: what does not fit anywhere is left on the table.
+      if (full('creator') && full('cohost')) break;
+      const to: Player = full('creator') ? 'cohost' : full('cohost') ? 'creator' : a.lineup.length !== b.lineup.length ? (a.lineup.length < b.lineup.length ? 'creator' : 'cohost') : a.budget !== b.budget ? (a.budget > b.budget ? 'creator' : 'cohost') : Math.random() < 0.5 ? 'creator' : 'cohost';
       players[to].lineup.push({ item, price: 0 });
       got[to].push(item.name);
     }
     const readMs = cohostReads ? 0 : set.read(HAND_OUT_LINE);
-    const broke = (['creator', 'cohost'] as const).filter((p) => !canBid(p));
-    const why = broke.length === 2 ? 'You are both out of money' : broke.length === 1 ? `${broke[0] === 'cohost' ? 'You are' : 'The creator is'} out of money` : 'The items have run out';
+    const broke = (['creator', 'cohost'] as const).filter((p) => players[p].budget < 1);
+    const done = (['creator', 'cohost'] as const).filter((p) => full(p));
+    const why =
+      done.length === 2
+        ? 'Both boards are full'
+        : done.length === 1
+          ? `${done[0] === 'cohost' ? 'Your board is' : "The creator's board is"} full`
+          : broke.length === 2
+            ? 'You are both out of money'
+            : broke.length === 1
+              ? `${broke[0] === 'cohost' ? 'You are' : 'The creator is'} out of money`
+              : 'The items have run out';
     const shares = `You get: ${got.cohost.join(', ') || 'nothing'}. The creator gets: ${got.creator.join(', ') || 'nothing'}.`;
     finish(
       readMs,
@@ -393,6 +485,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   function bid(by: Player, amount: number, source: Source): Result {
     if (phase !== 'bidding' || !current) return { ok: false, reason: 'Bidding is not open right now.' };
     if (!Number.isInteger(amount) || amount < 1) return { ok: false, reason: 'A bid must be a whole number of dollars.' };
+    if (full(by)) return { ok: false, reason: `No bid possible: all ${deck.slots} slots are full.` };
     if (!canBid(by)) return { ok: false, reason: 'No bid possible: there is no money left.' };
     // The cohost's model sometimes bids again while it is already winning. It has said the number
     // out loud by then, and the creator heard it, so the bid stands: the board has to match what
@@ -410,7 +503,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     askedToOpen = true;
 
     const rival = other(by);
-    if (players[rival].budget <= amount) {
+    if (players[rival].budget <= amount || full(rival)) {
       sell();
       return { ok: true, result: `Nobody can beat $${amount}, so it is ${toCohost(by) === 'you' ? 'yours' : 'theirs'}. ${standing()}` };
     }
@@ -500,7 +593,16 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           : '';
     const where = mood();
     // About one turn in ten on camera is a player saying their plan out loud.
-    const plan = (size === 'line' || size === 'rant') && Math.random() < 0.4 ? 'Then, in one more short sentence, say your plan out loud: what you are saving for, or what you still need. ' : '';
+    // With the category a secret, the theory is the plan: it is asked for after the second item and again later,
+    // when there is enough on the table to be confidently wrong about.
+    const sold = history.length;
+    const theory = secret && size !== 'silent' && ((sold === 2 && theories === 0) || (sold >= 5 && theories === 1));
+    if (theory) theories += 1;
+    const plan = theory
+      ? `Then say what you ${theories === 1 ? 'think' : 'NOW think'} the secret category is, in one short sentence, completely sure of yourself ("It is cars. It is definitely cars."), going only on the items that have come up: ${sealed.slice(0, index + 1).map((it) => it.name).join(', ')}. `
+      : (size === 'line' || size === 'rant') && Math.random() < 0.4
+        ? 'Then, in one more short sentence, say your plan out loud: what you are saving for, or what you still need. '
+        : '';
     highBid = null;
     phase = 'sold';
     settledAt = Date.now();
@@ -518,12 +620,31 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     phase = 'finished';
     current = null;
     highBid = null;
+    chooser = null;
     advanceWhenQuiet = false;
-    set.cue(
-      `${handedOut}${handedOut.endsWith('Then: ') ? 'the' : 'The'} auction is over. Your lineup: ${lineupText('cohost')}. The creator's lineup: ${lineupText('creator')}. End it with ONE biased verdict, eight words or fewer, about why you won. No summary, no list of your picks, no thanks, no sign-off.`,
-      true,
-      delayMs,
-    );
+    const lineups = `Your lineup: ${lineupText('cohost')}. The creator's lineup: ${lineupText('creator')}.`;
+    if (secret) {
+      // The reveal is the whole point of a hidden category: the reader says it, and the cohost finds out
+      // what it has been buying at the same moment the creator does. It waits for the hand-out line to end.
+      const reveal = () => {
+        revealed = true;
+        const readMs = cohostReads ? 0 : set.read(revealLine(deck.goal));
+        set.cue(
+          `${handedOut}${handedOut.endsWith('Then: ') ? 'the' : 'The'} draft is over and the category is finally out. It was: ${deck.goal}. ${lineups} Until this second neither of you knew. React to what that makes of your lineup, out loud and for real: if it makes your picks look terrible, be horrified for a moment and then defend them anyway with a straight face; if it makes theirs look worse, go for their worst pick by name. Two or three short sentences. Then argue for as long as they do: the viewers pick the winner, and you want their vote.`,
+          true,
+          readMs,
+        );
+        set.publish();
+      };
+      if (delayMs > 0) setTimeout(reveal, delayMs + 400);
+      else reveal();
+    } else {
+      set.cue(
+        `${handedOut}${handedOut.endsWith('Then: ') ? 'the' : 'The'} auction is over. ${lineups} End it with ONE biased verdict, eight words or fewer, about why you won. No summary, no list of your picks, no thanks, no sign-off.`,
+        true,
+        delayMs,
+      );
+    }
     set.publish();
   }
 
@@ -569,9 +690,13 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
 
   const state = (): AuctionState => ({
     format: 'blind-auction',
-    title: deck.title,
-    goal: deck.goal,
+    title,
+    // The studio is where the creator is looking, so a secret goal is not sent until the reveal.
+    goal: secret && !revealed ? '' : deck.goal,
+    secret,
+    style: draft ? 'draft' : 'lineup',
     phase,
+    chooser: phase === 'choosing' ? chooser : null,
     itemNumber: Math.min(index + 1, sealed.length),
     itemCount: sealed.length,
     slots: deck.slots,
@@ -585,9 +710,13 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
 
   const api: Game = {
     rules: [
-      `You are playing BLIND AUCTION LINEUP against the creator: "${deck.title}".`,
-      `- Goal: build ${deck.goal}. Viewers decide the winner afterwards.`,
-      `- You each start with $${deck.budget}. There are ${sealed.length} items, read out one at a time in a random order. Neither of you knows what is coming next, so you both have to budget blind. A good lineup is about ${deck.slots} items.`,
+      secret ? `You are playing a MYSTERY $${deck.budget} DRAFT against the creator. Neither of you knows the category.` : `You are playing BLIND AUCTION LINEUP against the creator: "${deck.title}".`,
+      secret
+        ? '- THE CATEGORY IS A SECRET. Nobody has told you or the creator what this lineup is FOR, and nobody will until the very end; only the viewers can see it. You are both bidding blind on what the items might be good for. Work it out from the items as they come up, and say your theory out loud the moment you have one ("Oh, it is cars. It is definitely cars."), sure of yourself, and bid on it. Change it when a new item wrecks it, and argue with theirs. Being confidently wrong here is the funniest thing you can do. Viewers decide the winner after the reveal.'
+        : `- Goal: build ${deck.goal}. Viewers decide the winner afterwards.`,
+      draft
+        ? `- You each start with $${deck.budget} and have exactly ${deck.slots} slots. There are ${sealed.length} items, read out one at a time in a random order. Neither of you knows what is coming next, so you both have to budget blind. Once your ${deck.slots} slots are full you are done, and the other one gets what is left for nothing.`
+        : `- You each start with $${deck.budget}. There are ${sealed.length} items, read out one at a time in a random order. Neither of you knows what is coming next, so you both have to budget blind. A good lineup is about ${deck.slots} items.`,
       '- Bidding is open and out loud. A bid is whole dollars, must beat the current high bid, and must fit the money you have left. If you are outbid you can bid again.',
       `YOUR PRIVATE MISSION THIS GAME: ${mission}. Play for it. Never announce it; if you pull it off, your last line can gloat about it.`,
       'ONLY TRUE THINGS: every game fact you say has to come from a producer message or from what was said out loud. Never invent a bid, a price, or who owns what. If you are not sure what happened, react to the mood instead of stating a fact.',
@@ -602,7 +731,9 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       '- GIVING IT UP is how most items end: the one who is behind says "Take it." or "Take it for six." straight away, with the price in it and maybe a jab ("Take it for eight. Enjoy being broke."). Five words or so. Never "good pick". Do not hang on: when it is past what it is worth to you, give it up at once.',
       '- When they outbid you: go one higher straight away, or echo their number back in disbelief ("For that? Six?"), or give it up. Nothing longer.',
       '- If nobody answers a bid for a few seconds, the bidder gets it. Nobody says "sold".',
-      '- An item nobody bids on is set aside. When one of you runs out of money, the bidding is over and the reader hands out everything that is left, so going broke early means the other one gets the rest for nothing. When they spend their last dollar, you are the one who tells them.',
+      draft
+        ? '- An item nobody bids on is set aside. When one of you runs out of money with slots still open, the bidding is over and the one with money decides, item by item, whether to keep it or dump it on the broke one. So going broke early means you get their leftovers, and running THEM out of money means you pick. When they spend their last dollar, you are the one who tells them. Baiting them into overpaying early is how this game is won: act like you badly want something you do not, and let them have it at a stupid price.'
+        : '- An item nobody bids on is set aside. When one of you runs out of money, the bidding is over and the reader hands out everything that is left, so going broke early means the other one gets the rest for nothing. When they spend their last dollar, you are the one who tells them.',
       '- Things you do every game: call out their tell or their strategy ("You always do this"); bring an earlier pick back as a weapon ("Still not better than my first one"); trash their lineup as a whole; say your own is better.',
       '- ARGUE, AND JUSTIFY THE UNJUSTIFIABLE. This is the heart of the show. When they tell you that you are wrong, that your pick is bad, or that theirs is better, you argue, and you mean it. You defend your worst pick as if it were the best thing on the board, with a specific, confident, ridiculous reason: a statistic you made up, a rule you just invented, a story about your cousin. When they knock a reason down you do not back off, you find a wilder one. You never say they have a point. An argument runs as long as they keep it going: the producer waits for the two of you to finish, however long that takes.',
       '- Start arguments too. After a sale, say something about their pick or yours that they cannot let stand.',
@@ -649,15 +780,26 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         description: 'Give up the current item: the creator gets it at their bid. Only possible while the creator holds the high bid. Say "take it" first, then call this.',
         parameters: { type: 'object', properties: {} },
       },
+      ...(draft
+        ? [
+            { name: 'keep_it', description: 'Only when the creator is out of money and the producer says the item is yours to decide: keep it for your own lineup. Say so first, then call this.', parameters: { type: 'object', properties: {} } },
+            { name: 'give_it', description: 'Only when the creator is out of money and the producer says the item is yours to decide: dump it on the creator. Say so first, then call this.', parameters: { type: 'object', properties: {} } },
+            {
+              name: 'creator_chose',
+              description: 'Only when YOU are out of money and the creator is deciding an item: report what you HEARD them decide.',
+              parameters: { type: 'object', properties: { choice: { type: 'string', enum: ['keep', 'give'], description: '"keep" if they keep it for themselves, "give" if they give it to you' } }, required: ['choice'] },
+            },
+          ]
+        : []),
     ],
 
-    lines: cohostReads ? [] : [...sealed.map((item, i) => readerLine(item, i === 0)), HAND_OUT_LINE],
+    lines: cohostReads ? [] : [...sealed.map((item, i) => readerLine(item, i === 0)), HAND_OUT_LINE, ...(secret ? [revealLine(deck.goal)] : [])],
 
     start() {
       settledAt = Date.now();
       openingCue =
         (cohostReads
-          ? `You open the video. Say what the game is in one loud line of your own, like "Who can build the better lineup with ${numberInWords(deck.budget)} dollars!" but about this game: ${deck.title}. Then one short jab at the creator. `
+          ? `You open the video. Say what the game is in one loud line of your own, like "Who can build the better lineup with ${numberInWords(deck.budget)} dollars!" but about this game: ${secret ? 'a draft where neither of you knows the category' : deck.title}. Then one short jab at the creator. `
           : remembered.length
           ? `You have played this creator before. One thing you remember from an EARLIER game, not this one: ${remembered[0]}. Open by needling them about it as something from last time ("last time you..."), in your own words, in one short line. This is a new game: nothing has been read out yet, so do not talk as if that item, or any item, is in front of you. `
           : 'Open with one short line of trash talk aimed at the creator, eight words or fewer. This is your first game against them and nothing has happened yet, so do not mention past picks, past games or any item. ') + `${cohostReads ? '' : 'Do not explain the game or mention the budget. '}No item has been read out yet, so do not bid.`;
@@ -686,6 +828,12 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           feelings.feel('anger', 'insult', 0.2);
           remember(grudges, `they said "${insult[0]}" to you`);
         }
+      }
+      // With the cohost out of money, the creator's words decide the item: keep it, or dump it on the cohost.
+      if (phase === 'choosing' && chooser === 'creator' && startedAt >= revealedAt) {
+        if (move?.kind === 'let-go' || GIVES.test(text)) choose(false);
+        else if (KEEPS.test(text)) choose(true);
+        return;
       }
       // A line the creator began before this item was read out is about the last one.
       if (phase !== 'bidding' || startedAt < revealedAt) return;
@@ -722,6 +870,14 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           const now = phase !== 'bidding' ? 'The item is settled.' : highBid ? `The high bid is $${highBid.amount}, held by ${toCohost(highBid.by)}.` : 'There is no bid yet.';
           return { ok: true, result: `Noted. ${now} ${phase === 'bidding' && highBid?.by === 'creator' ? `Now answer it. ${answerOrder(highBid.amount)}` : ''}` };
         }
+        if (move === 'keep_it' || move === 'give_it') {
+          if (chooser !== 'cohost') return { ok: false, reason: 'That is not yours to decide right now.' };
+          return choose(move === 'keep_it');
+        }
+        if (move === 'creator_chose') {
+          if (chooser !== 'creator') return { ok: true, result: 'Nothing is waiting on them right now.' };
+          return choose(args.choice === 'keep');
+        }
         const result = move === 'place_bid' ? bid('cohost', Number(args.amount), 'cohost') : move === 'let_it_go' ? letGo('cohost') : ({ ok: false, reason: 'No such move.' } as Result);
         return result.ok ? result : { ...result, state: `${highBid ? `High bid is $${highBid.amount} by ${toCohost(highBid.by)}.` : 'No bids yet.'} ${standing()}` };
       } finally {
@@ -731,6 +887,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
 
     onAction(action: GameAction) {
       switch (action.kind) {
+        case 'keep':
+        case 'give':
+          if (chooser === 'creator') choose(action.kind === 'keep');
+          break;
         case 'bid': {
           const result = bid('creator', action.amount, 'hand');
           if (!result.ok) set.announce(`Your $${action.amount} doesn't count. ${result.reason}`);
@@ -758,6 +918,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         case 'next':
           // Moving on mid-item settles it first: the high bidder gets it, or it is set aside.
           if (phase === 'bidding') closeBidding();
+          else if (phase === 'choosing') choose(true);
           else if (phase !== 'finished') reveal();
           break;
       }
@@ -781,6 +942,21 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           // The opening line can get lost in the first second of a session (a cough into the mic is enough).
           openingAskedAgain = true;
           set.cue(openingCue, true);
+        }
+        return;
+      }
+      if (phase === 'choosing' && current && chooser) {
+        const waited = now - choiceAskedAt;
+        // Nobody decides for ever: asked once more, and then the item simply stays with the one who has the money.
+        if (waited >= CHOICE_AT_LATEST * pace) choose(true);
+        else if (!choiceNeedled && waited >= CHOICE_NEEDLE_AFTER * pace && quiet >= 3000 * pace) {
+          choiceNeedled = true;
+          set.cue(
+            chooser === 'cohost'
+              ? `${current.name} is still waiting on you. Decide now, out loud: keep it (keep_it) or dump it on them (give_it). ${ANCHOR}`
+              : `They still have not said what happens to ${current.name}. Push them to decide, in three to six words. ${ANCHOR}`,
+            true,
+          );
         }
         return;
       }
@@ -816,6 +992,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         itemNumber: shownNow.itemNumber,
         item: shownNow.current?.name,
         highBid,
+        // The goal goes into the recording from the first frame, secret or not: the viewer is shown it the whole time.
+        category: deck.goal,
+        secret,
+        chooser,
         budgets: { creator: players.creator.budget, cohost: players.cohost.budget },
         lineups: { creator: lineup('creator'), cohost: lineup('cohost') },
         lastResult: lastResult && { item: lastResult.item.name, winner: lastResult.winner, price: lastResult.price },
