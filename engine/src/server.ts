@@ -19,6 +19,7 @@ import { picturePath } from './game/pictures.js';
 import { approve, draftCaptions, listPosts, skip, type PostRequest } from './posting.js';
 import { channelProblems, listChannels, saveChannel, type Channel } from './channels.js';
 import { listPersonas } from './cohost/persona.js';
+import { makingOf, repaintLook, startArt, startMaking } from './cohost/maker.js';
 import { produceLater, productionOf, resumeProductions } from './produce.js';
 import { today } from './today.js';
 
@@ -104,6 +105,18 @@ export function startEngine(port: number): Promise<Engine> {
       }
       if (req.method === 'GET' && url.pathname === '/api/live/models') return sendJson(res, 200, liveModels());
       if (req.method === 'GET' && url.pathname === '/api/shorts') return sendJson(res, 200, await listShorts(guard.token));
+      // Making a new cohost: its personality and one picture first, then (on a yes) the rest of its art.
+      if (req.method === 'POST' && url.pathname === '/api/personas/make') {
+        if (guard.tooMany('maker', 4)) return sendJson(res, 429, { error: 'Too many cohosts started in the last minute. Wait a moment.' });
+        return sendJson(res, 200, await startMaking(String((await readJson<{ description?: string }>(req)).description ?? '')));
+      }
+      const maker = url.pathname.match(/^\/api\/personas\/make\/([a-z0-9-]{1,40})(?:\/(look|art))?$/);
+      if (maker && req.method === 'GET' && !maker[2]) return sendJson(res, 200, (await makingOf(maker[1]!)) ?? { status: 'none' });
+      if (maker && req.method === 'POST' && maker[2]) {
+        // Each of these is paid calls to an image model.
+        if (guard.tooMany('maker-art', 6)) return sendJson(res, 429, { error: 'Too much art asked for in the last minute. Wait a moment.' });
+        return sendJson(res, 200, await (maker[2] === 'look' ? repaintLook(maker[1]!) : startArt(maker[1]!)));
+      }
       if (req.method === 'GET' && url.pathname === '/api/today') return sendJson(res, 200, await today(guard.token));
       if (req.method === 'GET' && url.pathname === '/api/channels') {
         const personas = (await listPersonas()).map((p) => p.id);
@@ -146,7 +159,7 @@ export function startEngine(port: number): Promise<Engine> {
         return void fs.createReadStream(file).pipe(res);
       }
       // A cohost's art for the studio: its pose pictures and its den. Nothing else in personas/ is served.
-      const art = url.pathname.match(/^\/api\/art\/([a-z0-9-]{1,40})\/((?:[a-z]+-(?:open|closed|blink))|den)\.png$/);
+      const art = url.pathname.match(/^\/api\/art\/([a-z0-9-]{1,40})\/((?:[a-z]+-(?:open|closed|blink))|den|look)\.png$/);
       if (req.method === 'GET' && art) {
         const folder = art[2] === 'den' ? `${art[1]}-den` : `${art[1]}-avatar`;
         const file = path.join(repoRoot, 'personas', folder, `${art[2]}.png`);

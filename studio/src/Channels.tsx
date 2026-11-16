@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Persona } from '@yapped/shared';
 import { engineFetch } from './engine';
+import { MakerSheet } from './Maker';
 
 export interface Channel {
   id: string;
@@ -30,6 +31,9 @@ export function ChannelForm({ channel, personas, formats, done }: { channel: Cha
   const [plays, setPlays] = useState<string[]>(channel?.formats ?? []);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
+  const [makingCohost, setMakingCohost] = useState(false);
+  // Cohosts made while this form is open, which the list it was given does not have yet.
+  const [made, setMade] = useState<{ id: string; name: string }[]>([]);
   const flip = (list: string[], item: string) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
 
   const save = async () => {
@@ -51,6 +55,19 @@ export function ChannelForm({ channel, personas, formats, done }: { channel: Cha
     }
   };
 
+  if (makingCohost)
+    return (
+      <MakerSheet
+        done={(id) => {
+          setMakingCohost(false);
+          if (id) {
+            setMade((list) => [...list, { id, name: id }]);
+            setPersona(id);
+          }
+        }}
+      />
+    );
+
   return (
     <div className="sheet-back" onClick={() => !busy && done(null)}>
       <div className="sheet today" onClick={(e) => e.stopPropagation()}>
@@ -63,13 +80,17 @@ export function ChannelForm({ channel, personas, formats, done }: { channel: Cha
         <label className="field">
           <span>Cohost</span>
           <select value={persona} onChange={(e) => setPersona(e.target.value)}>
-            {personas.map((p) => (
+            {[...personas, ...made.filter((m) => !personas.some((p) => p.id === m.id))].map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
               </option>
             ))}
           </select>
         </label>
+        <button className="today-row" onClick={() => setMakingCohost(true)}>
+          <strong>Make a new cohost</strong>
+          <span>Describe it, and its personality, voice and art are made for you</span>
+        </button>
         <label className="field">
           <span>Your name on this channel</span>
           <input value={creator} maxLength={24} onChange={(e) => setCreator(e.target.value)} placeholder="Joel" />

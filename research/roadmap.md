@@ -71,7 +71,8 @@ Before any launch: a persona maker, so each customer has their own cohost, and w
 ## Phase 2 progress (2026-11-16)
 
 - Done: channels can be added and edited from the phone (name, cohost, the games it plays, Upload-Post profile, where and when it posts); "main" always exists and owns older sessions; Today shows every channel; picking something to record under a channel switches to that channel and its cohost; each channel has its own review queue, posting times and taste.
-- Left: a persona maker (voice, personality, art), since a second channel needs its own cohost and only Gremlin has art; a first real session and post on a second channel.
+- Done since: a cohost maker (`engine/src/cohost/maker.ts`). From a description it writes the personality, picks voices, paints one picture to approve, then paints seven moods (mouth shut, mouth open, blink) and a room with the chalkboard in the usual place. Art is painted by GPT Image 2.5 Sunburst through fal, or Gemini. First real one: Squawkbeard.
+- Left: a first real session and post on a second channel; hearing a made cohost's voice before choosing it.
 
 ## Rules that stay
 

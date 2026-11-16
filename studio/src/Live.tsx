@@ -358,6 +358,15 @@ export function Live() {
           setChannelId(channel.id);
           setChannelName(many ? channel.name : '');
           if (personas.some((p) => p.id === channel.persona)) setPersonaId(channel.persona);
+          // A cohost made since the page opened: fetch the list again to find it.
+          else
+            void engineFetch('/api/lab/config')
+              .then((r) => r.json())
+              .then((config: { personas: Persona[] }) => {
+                setPersonas(config.personas);
+                if (config.personas.some((p) => p.id === channel.persona)) setPersonaId(channel.persona);
+              })
+              .catch(() => undefined);
         }}
         decks={decks}
         deckId={deckId}
