@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { Caption, Cut, EditDecision, Shot, SoundCue } from '@yapped/shared';
+import type { Caption, Cut, EditDecision, Player, Shot, SoundCue } from '@yapped/shared';
 import { ffmpeg } from '../ffmpeg.js';
 import { picturePath } from '../game/pictures.js';
 import { POP_SEC } from './autoedit.js';
@@ -15,6 +15,7 @@ const H = 1920;
 const FPS = 30;
 const ZOOM = 1.15;
 const CAPTION_Y = 1050;
+const CAPTION_Y_WITH_BOARD = 930;
 const STAMP = { x: 700, y: 1420, size: 260 };
 const AVATAR_BIG = 1180;
 const AVATAR_SMALL = 440;
@@ -29,10 +30,12 @@ const SHAKE = { px: 14, sec: 0.4, poses: ['outraged', 'shocked'] };
 
 /** A picture that pops up when a thing is named: its width once grown, and where its middle sits. */
 const POP_PICTURE = { size: 580, middleY: 680, growSec: 0.12 };
+/** Persistent game state lives below the faces and above the Shorts controls. */
+const GAME_BOARD = { top: 1110, bottom: 1715, pictureY: 1390, picture: 82 };
 
 // ASS colours are blue-green-red.
 const WHITE = '&HFFFFFF&';
-const COLOUR = { creator: '&HFFD03F&', cohost: '&H1F8AFF&', yes: '&H4BE03B&', no: '&H303BFF&', title: '&H3FD2FF&' };
+const COLOUR = { creator: '&HFFD03F&', cohost: '&H1F8AFF&', producer: '&H3FD2FF&', yes: '&H4BE03B&', no: '&H303BFF&', title: '&H3FD2FF&' };
 const SAYS_YES = /^(yes|yeah|yep|yup|correct)[.,!?]*$/i;
 const SAYS_NO = /^(no|nope|nah|wrong)[.,!?]*$/i;
 
@@ -52,17 +55,29 @@ function during(spans: { startSec: number; endSec: number }[]): string {
 }
 
 function captionText(cap: Caption, names: { creator: string; cohost: string }): string {
-  const words = cap.text
-    .replace(/[{}\\]/g, '')
-    .split(/\s+/)
-    .map((word) => (SAYS_YES.test(word) ? `{\\c${COLOUR.yes}}${word}{\\c${WHITE}}` : SAYS_NO.test(word) ? `{\\c${COLOUR.no}}${word}{\\c${WHITE}}` : word))
-    .join(' ');
+  const clean = (word: string) => word.replace(/[{}\\]/g, '');
+  const words = cap.words?.length
+    ? cap.words
+        .map((word, i, all) => {
+          const next = all[i + 1];
+          const until = next?.startSec ?? word.endSec + 0.08;
+          const centiseconds = Math.max(1, Math.round((until - word.startSec) * 100));
+          return `{\\k${centiseconds}}${clean(word.text)}`;
+        })
+        .join(' ')
+    : cap.text
+        .replace(/[{}\\]/g, '')
+        .split(/\s+/)
+        .map((word) => (SAYS_YES.test(word) ? `{\\c${COLOUR.yes}}${word}{\\c${WHITE}}` : SAYS_NO.test(word) ? `{\\c${COLOUR.no}}${word}{\\c${WHITE}}` : word))
+        .join(' ');
   const who = cap.speaker ?? 'creator';
-  return `{\\fs42\\c${COLOUR[who]}}${names[who].toUpperCase()}\\N{\\fs80\\c${WHITE}}${words}`;
+  const name = who === 'producer' ? 'PRODUCER' : names[who].toUpperCase();
+  return `{\\fs42\\c${COLOUR[who]}}${name}\\N{\\fs80\\c${WHITE}}${words}`;
 }
 
 function buildAss(edit: EditDecision, shots: Shot[], den = false): string {
   const names = edit.names ?? { creator: 'Me', cohost: 'Cohost' };
+  const hasBoard = (edit.boards?.length ?? 0) > 0;
   const pop = '\\fscx82\\fscy82\\t(0,80,\\fscx100\\fscy100)';
   const lines: string[] = [];
   const add = (start: number, end: number, style: string, text: string) => lines.push(`Dialogue: 0,${assTime(start)},${assTime(end)},${style},,0,0,0,,${text}`);
@@ -99,7 +114,37 @@ function buildAss(edit: EditDecision, shots: Shot[], den = false): string {
     }
   }
 
-  for (const cap of captionsOnOutputClock(edit.captions, edit.cuts)) add(cap.startSec, cap.endSec, 'Cap', `{\\pos(${W / 2},${CAPTION_Y})${pop}}${captionText(cap, names)}`);
+  for (const cap of captionsOnOutputClock(edit.captions, edit.cuts)) add(cap.startSec, cap.endSec, 'Cap', `{\\pos(${W / 2},${hasBoard ? CAPTION_Y_WITH_BOARD : CAPTION_Y})${pop}}${captionText(cap, names)}`);
+
+  // A fixed, format-aware board: the camera can cut underneath it without making the viewer rebuild state.
+  const short = (text: string, limit = 18) => {
+    const clean = text.replace(/[{}\\]/g, '').trim();
+    return clean.length <= limit ? clean : `${clean.slice(0, limit - 1).trimEnd()}…`;
+  };
+  const xFor = (player: Player, index: number, count: number) => {
+    const width = 450;
+    const start = player === 'creator' ? 42 : 588;
+    return start + (count <= 1 ? (width - GAME_BOARD.picture) / 2 : (index * (width - GAME_BOARD.picture)) / Math.max(1, count - 1)) + GAME_BOARD.picture / 2;
+  };
+  for (const board of captionsOnOutputClock(edit.boards ?? [], edit.cuts)) {
+    add(board.startSec, board.endSec, 'BoardTitle', `{\\pos(${W / 2},${GAME_BOARD.top + 34})}${short(board.title.toUpperCase(), 36)}`);
+    if (board.progress) add(board.startSec, board.endSec, 'BoardSmall', `{\\an9\\pos(1035,${GAME_BOARD.top + 32})}${short(board.progress.toUpperCase(), 20)}`);
+    if (board.center) {
+      const meta = board.center.meta ? `  ${short(board.center.meta.toUpperCase(), 26)}` : '';
+      add(board.startSec, board.endSec, 'BoardCenter', `{\\pos(${W / 2},${GAME_BOARD.top + 105})}${short(board.center.label.toUpperCase(), 26)}${meta}`);
+    }
+    for (const player of ['creator', 'cohost'] as Player[]) {
+      const side = board.sides[player];
+      const x = player === 'creator' ? 270 : 810;
+      add(board.startSec, board.endSec, player === 'creator' ? 'BoardCreator' : 'BoardCohost', `{\\pos(${x},${GAME_BOARD.top + 180})}${short(side.name.toUpperCase(), 16)}${side.stat ? `\\N{\\fs30\\c${WHITE}}${short(side.stat.toUpperCase(), 22)}` : ''}`);
+      side.slots.slice(0, 5).forEach((slot, i, shown) => {
+        const sx = xFor(player, i, shown.length);
+        const label = slot.label === 'OPEN' ? 'OPEN' : short(slot.label.toUpperCase(), 14);
+        add(board.startSec, board.endSec, slot.label === 'OPEN' ? 'BoardOpen' : 'BoardSlot', `{\\pos(${sx},${GAME_BOARD.pictureY + 112})}${slot.meta ? `{\\fs25\\c${COLOUR[player]}}${short(slot.meta.toUpperCase(), 9)}\\N` : ''}{\\fs24\\c${WHITE}}${label}`);
+      });
+    }
+    if (board.footer) add(board.startSec, board.endSec, 'BoardFooter', `{\\pos(${W / 2},${GAME_BOARD.bottom - 38})}${short(board.footer.toUpperCase(), 44)}`);
+  }
 
   for (const stamp of edit.stamps ?? []) {
     const at = onOutput(stamp.atSec, edit.cuts);
@@ -107,7 +152,7 @@ function buildAss(edit: EditDecision, shots: Shot[], den = false): string {
     // Drawn as shapes on a 100-unit square, so no machine needs a font with a tick in it.
     const shape = stamp.kind === 'yes' ? 'm 0 58 l 14 44 36 64 86 6 100 20 38 92' : 'm 14 0 l 50 36 86 0 100 14 64 50 100 86 86 100 50 64 14 100 0 86 36 50 0 14';
     const scale = (share: number) => Math.round(STAMP.size * share);
-    add(at, at + 1, 'Stamp', `{\\pos(${STAMP.x},${STAMP.y})\\c${COLOUR[stamp.kind]}\\fscx${scale(0.4)}\\fscy${scale(0.4)}\\t(0,110,\\fscx${scale(1.18)}\\fscy${scale(1.18)})\\t(110,200,\\fscx${scale(1)}\\fscy${scale(1)})\\p1}${shape}{\\p0}`);
+    add(at, at + 1, 'Stamp', `{\\pos(${STAMP.x},${hasBoard ? 1030 : STAMP.y})\\c${COLOUR[stamp.kind]}\\fscx${scale(0.4)}\\fscy${scale(0.4)}\\t(0,110,\\fscx${scale(1.18)}\\fscy${scale(1.18)})\\t(110,200,\\fscx${scale(1)}\\fscy${scale(1)})\\p1}${shape}{\\p0}`);
   }
 
   if (edit.hook) {
@@ -126,12 +171,20 @@ function buildAss(edit: EditDecision, shots: Shot[], den = false): string {
     '',
     '[V4+ Styles]',
     style,
-    'Style: Cap,Arial Black,80,&H00FFFFFF,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,8,2,5,70,70,60,1',
+    'Style: Cap,Arial Black,80,&H00FFFFFF,&H003FD2FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,8,2,5,70,70,60,1',
     // A white box with black words: reads as a card.
     'Style: Card,Arial Black,50,&H00000000,&H000000FF,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,0,0,3,14,0,8,60,60,60,1',
     `Style: Title,Arial Black,112,&H003FD2FF,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,9,3,5,50,50,60,1`,
     // Chalk on the den's board: soft white, a faint smudge instead of a hard outline.
     'Style: Chalk,Comic Sans MS,60,&H20F4F4F4,&H000000FF,&H60303030,&H00000000,-1,0,0,0,100,100,2,0,1,2,0,5,0,0,0,1',
+    'Style: BoardTitle,Arial Black,43,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,1,8,0,0,0,1',
+    'Style: BoardSmall,Arial Black,27,&H00C0C0C0,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,3,0,8,0,0,0,1',
+    'Style: BoardCenter,Arial Black,34,&H003FD2FF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,1,8,0,0,0,1',
+    `Style: BoardCreator,Arial Black,38,&H00${COLOUR.creator.slice(2)},&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,1,8,0,0,0,1`,
+    `Style: BoardCohost,Arial Black,38,&H00${COLOUR.cohost.slice(2)},&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,1,8,0,0,0,1`,
+    'Style: BoardSlot,Arial Black,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,3,0,8,0,0,0,1',
+    'Style: BoardOpen,Arial Black,24,&H00888888,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,8,0,0,0,1',
+    'Style: BoardFooter,Arial Black,34,&H003FD2FF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,1,5,0,0,0,1',
     `Style: Stamp,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,10,3,5,0,0,0,1`,
     '',
     '[Events]',
@@ -147,6 +200,9 @@ const SOUNDS: Record<SoundCue['name'], string[]> = {
   buzzer: ['-f', 'lavfi', '-i', 'sine=f=98:d=0.38', '-f', 'lavfi', '-i', 'sine=f=147:d=0.38', '-filter_complex', 'amix=inputs=2:normalize=0,volume=8,asoftclip=type=hard,volume=0.45,afade=t=out:st=0.3:d=0.08'],
   pop: ['-f', 'lavfi', '-i', "aevalsrc='sin(2*PI*t*(900-4000*t))*exp(-30*t)':d=0.12:s=48000", '-af', 'volume=1.2'],
   win: ['-f', 'lavfi', '-i', "aevalsrc='0.5*sin(2*PI*t*(1047*lt(t,0.1)+1319*between(t,0.1,0.2)+1568*between(t,0.2,0.3)+2093*gte(t,0.3)))*exp(-3.5*max(t-0.3,0))':d=1:s=48000"],
+  bid: ['-f', 'lavfi', '-i', "aevalsrc='0.35*sin(2*PI*t*880)*exp(-45*t)':d=0.09:s=48000"],
+  lock: ['-f', 'lavfi', '-i', "aevalsrc='0.45*(sin(2*PI*t*420)+0.5*sin(2*PI*t*840))*exp(-34*t)':d=0.16:s=48000"],
+  sale: ['-f', 'lavfi', '-i', "aevalsrc='0.35*sin(2*PI*t*(1047*lt(t,0.11)+1568*between(t,0.11,0.23)+2093*gte(t,0.23)))*exp(-5*max(t-0.2,0))':d=0.55:s=48000"],
 };
 
 async function soundFiles(dir: string): Promise<Record<SoundCue['name'], string>> {
@@ -179,6 +235,7 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
   const shots = edit.shots ?? [];
   const den = path.join(path.dirname(opts.avatarDir), path.basename(opts.avatarDir).replace(/-avatar$/, '-den'), 'den.png');
   const hasDen = fs.existsSync(den);
+  const hasBoard = (edit.boards?.length ?? 0) > 0;
   await fsp.writeFile(path.join(outDir, 'speaker.ass'), buildAss(edit, shots, hasDen));
   const motion = await writeAvatarFrames({
     dir: opts.avatarDir,
@@ -221,7 +278,7 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
   const shake = (px: number) => angry.map((change) => `${px}*sin(t*95)*between(t,${change.atSec.toFixed(3)},${(change.atSec + SHAKE.sec).toFixed(3)})`).join('+') || '0';
   graph.push(`[a1]scale=w='${AVATAR_BIG}*(1+${punch})':h=-1:eval=frame[abig]`);
   graph.push(`[a2]scale=${AVATAR_SMALL}:${AVATAR_SMALL}[asmall]`);
-  graph.push(`[cr][asmall]overlay=x='6+${shake(8)}':y='${H - AVATAR_SMALL - 190}+5*sin(2*PI*t/2.8)-(${hop(12)})':eof_action=repeat[creator]`);
+  graph.push(`[cr][asmall]overlay=x='6+${shake(8)}':y='${hasBoard ? 610 : H - AVATAR_SMALL - 190}+5*sin(2*PI*t/2.8)-(${hop(12)})':eof_action=repeat[creator]`);
 
   // With card pictures at the top, the cohost's avatar moves down to make room for them.
   const carded = (edit.labels ?? []).some((label) => label.creatorPicture || label.cohostPicture);
@@ -238,7 +295,7 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
   // Grown by a punch, it grows from its middle; a hop lifts it.
   graph.push(`[bg][abig]overlay=x='(W-w)/2+${shake(SHAKE.px)}':y='${avatarY}-(h-${AVATAR_BIG})/2+8*sin(2*PI*t/2.8)-(${hop(HOP.px)})':eof_action=repeat:shortest=0[co]`);
   graph.push('[c3]scale=330:586,pad=342:598:6:6:white[inset]');
-  graph.push(`[co][inset]overlay=x=24:y=${H - 598 - 150}:eof_action=repeat[cohost]`);
+  graph.push(`[co][inset]overlay=x=24:y=${hasBoard ? 500 : H - 598 - 150}:eof_action=repeat[cohost]`);
 
   const cohostShots = captionsOnOutputClock(shots.filter((shot) => shot.on === 'cohost'), edit.cuts);
   graph.push(`[creator][cohost]overlay=enable='${during(cohostShots)}':shortest=1[shots]`);
@@ -255,6 +312,11 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
     graph.push(`[${layer}][${input}]overlay=${place}${enable ? `:enable='${enable}'` : ''}:eof_action=pass[${out}]`);
     layer = out;
   };
+  if (hasBoard) {
+    const spans = captionsOnOutputClock((edit.boards ?? []).map(({ startSec, endSec }) => ({ startSec, endSec })), edit.cuts);
+    graph.push(`color=c=0x101018@0.86:s=${W - 40}x${GAME_BOARD.bottom - GAME_BOARD.top}:r=${FPS}:d=${total.toFixed(3)},format=rgba[gamebg]`);
+    overlay('gamebg', `x=20:y=${GAME_BOARD.top}`, during(spans));
+  }
   const cardSpans = new Map<string, { startSec: number; endSec: number }[]>();
   for (const shot of shots) {
     for (const label of edit.labels ?? []) {
@@ -276,6 +338,31 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
       .map((span) => ({ ...span, startSec: Math.max(span.startSec, hookUntil) }))
       .filter((span) => span.endSec > span.startSec);
     overlay(`card${input}`, `x=${(W - CARD_PICTURE.size) / 2}:y=${CARD_PICTURE.y}`, `(${during(shown)})*not(${during(popSpans)})`);
+  }
+  // The board owns item thumbnails by slot. A picture stays in exactly the same place through camera cuts.
+  const boardPictures = new Map<string, { picture: string; player: Player; index: number; spans: { startSec: number; endSec: number }[] }>();
+  for (const board of edit.boards ?? []) {
+    for (const player of ['creator', 'cohost'] as Player[]) {
+      board.sides[player].slots.slice(0, 5).forEach((slot, index) => {
+        if (!slot.picture) return;
+        const key = `${player}|${index}|${slot.picture}`;
+        const found = boardPictures.get(key) ?? { picture: slot.picture, player, index, spans: [] };
+        found.spans.push({ startSec: board.startSec, endSec: board.endSec });
+        boardPictures.set(key, found);
+      });
+    }
+  }
+  for (const { picture, player, index, spans } of boardPictures.values()) {
+    const file = picturePath(picture);
+    if (!file || !fs.existsSync(file)) continue;
+    inputs.push('-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', file);
+    const input = next++;
+    const inner = GAME_BOARD.picture - 8;
+    const count = Math.max(1, ...(edit.boards ?? []).map((board) => board.sides[player].slots.slice(0, 5).length));
+    const sideStart = player === 'creator' ? 42 : 588;
+    const x = sideStart + (count <= 1 ? (450 - GAME_BOARD.picture) / 2 : (index * (450 - GAME_BOARD.picture)) / (count - 1));
+    graph.push(`[${input}:v]format=rgba,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${GAME_BOARD.picture}:${GAME_BOARD.picture}:4:4:white[bp${input}]`);
+    overlay(`bp${input}`, `x=${x.toFixed(1)}:y=${GAME_BOARD.pictureY}`, during(captionsOnOutputClock(spans, edit.cuts)));
   }
   for (const pop of edit.pops ?? []) {
     const at = onOutput(pop.atSec, edit.cuts);

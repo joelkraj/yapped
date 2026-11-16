@@ -363,7 +363,7 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
     const ending = lastRound
       ? `That was the last round. ${scoreline()} After your reaction, end the game with ONE biased verdict on the whole thing, eight words or fewer. No summary, no thanks, no sign-off.`
       : `${scoreline()} They can see the score, so do not say it. New cards are coming, but not while you two are still talking: if they want to argue about that round, argue it properly, from what is actually true of those characters or games, with your real reasons. Both cards are out now, so you can say the names. Do not ask a question until the new cards are on. Nobody presses anything and nobody deals by hand: the cards come when either of you says \"deal the cards\" or \"next round\", or when you both go quiet. So when the argument is done, or they ask for the cards, say \"Next round.\" Never tell THEM to deal or to press a button.`;
-    set.sound('sale');
+    set.sound('win');
     set.publish();
     return `${beat} ${ending} ${feeling.text ? `${feeling.text} ` : ''}${ANCHOR}`;
   }
@@ -747,8 +747,11 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       // The recording keeps both cards, so the edit can put on screen what the players cannot see.
       return {
         format: 'who-am-i',
+        title: deck.title,
+        noun: deck.noun,
         phase,
         round,
+        rounds,
         cards: cards && { creator: cards.creator.name, cohost: cards.cohost.name },
         questions: { ...questions },
         score: { ...score },

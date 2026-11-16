@@ -13,7 +13,97 @@ const PICKER_MODEL = process.env.YAPPED_MOMENT_MODEL ?? 'anthropic/claude-sonnet
 /** A cut the second reader scores below this, out of ten, is not made. */
 const WORTH_POSTING = 6.5;
 
-type Speaker = 'creator' | 'cohost';
+type Speaker = Word['speaker'];
+
+type PickerGameEvent = SessionEvent & {
+  format?: string;
+  item?: string;
+  budgets?: unknown;
+  lineups?: unknown;
+  boards?: unknown;
+  placed?: unknown;
+  secrets?: unknown;
+  lastResult?: { winner?: unknown; item?: unknown } | null;
+};
+
+export type PickerGameBeatKind = 'auction-sale' | 'ranking-lock' | 'round-win' | 'round-reveal' | 'legacy-result';
+
+/** One game-result sound, translated into what it meant in that format. */
+export interface PickerGameBeat {
+  t: number;
+  kind: PickerGameBeatKind;
+  text: string;
+  /** Only a real round win is evidence for the picker's "round won here" signal. */
+  roundWon: boolean;
+}
+
+/**
+ * Old recordings used one cash-register sound for every kind of committed game beat. Recover the
+ * meaning from the latest full game state. Auction logs historically omitted `format`, so their
+ * budgets/lineups are also treated as a format marker.
+ */
+function gameFormat(event: PickerGameEvent | null): string | null {
+  if (!event) return null;
+  if (typeof event.format === 'string') return event.format;
+  if (event.budgets || event.lineups) return 'blind-auction';
+  if (event.boards || event.placed) return 'blind-ranking';
+  if (event.cards) return 'who-am-i';
+  return null;
+}
+
+function isGameState(event: PickerGameEvent): boolean {
+  return event.type === 'game' && (typeof event.phase === 'string' || gameFormat(event) !== null);
+}
+
+/** Classify semantic result sounds, plus the overloaded `sale` used by historical logs. */
+export function pickerGameBeats(events: SessionEvent[]): PickerGameBeat[] {
+  const all = events as PickerGameEvent[];
+  const beats: PickerGameBeat[] = [];
+  let state: PickerGameEvent | null = null;
+
+  for (let i = 0; i < all.length; i++) {
+    const event = all[i]!;
+    if (isGameState(event)) state = event;
+    if (event.type !== 'sound' || (event.name !== 'sale' && event.name !== 'lock' && event.name !== 'win')) continue;
+
+    // Games publish their settled state immediately after the sound. It adds the winner/item detail,
+    // while the state before the sound remains the source of the format for sparse historical logs.
+    const after = all.slice(i + 1).find((candidate) => isGameState(candidate) && candidate.t - event.t <= 1) ?? null;
+    const format = gameFormat(state) ?? gameFormat(after);
+    const settled = after && (!format || gameFormat(after) === format) ? after : null;
+    const item = typeof settled?.lastResult?.item === 'string' ? settled.lastResult.item : typeof state?.item === 'string' ? state.item : null;
+
+    // New logs name these result sounds by meaning, so they remain useful even if their surrounding
+    // game state is sparse. The format checks below keep old `sale`-only recordings working.
+    if (event.name === 'lock' || (event.name === 'sale' && (format === 'blind-ranking' || (!format && state?.phase === 'placing')))) {
+      beats.push({ t: event.t, kind: 'ranking-lock', text: `--- ${item ?? 'the current item'} was locked into both rankings ---`, roundWon: false });
+      continue;
+    }
+
+    const roundGame = format === 'who-am-i' || format === 'scale-battle' || format === 'guess-number' || (!format && (state?.phase === 'asking' || state?.phase === 'guessing'));
+    if (event.name === 'win' || (event.name === 'sale' && roundGame)) {
+      const hasWinner = settled?.lastResult && Object.prototype.hasOwnProperty.call(settled.lastResult, 'winner');
+      if (hasWinner && settled!.lastResult!.winner == null) {
+        const hidden = format === 'who-am-i' ? 'cards' : format === 'guess-number' ? 'numbers' : 'secrets';
+        beats.push({ t: event.t, kind: 'round-reveal', text: `--- the round ended with no winner; the ${hidden} were revealed ---`, roundWon: false });
+      } else {
+        const result = format === 'who-am-i' ? 'a card was guessed correctly' : format === 'guess-number' ? 'the exact number was guessed' : format === 'scale-battle' ? 'a secret was guessed correctly' : null;
+        beats.push({ t: event.t, kind: 'round-win', text: result ? `--- ${result}: the round is won ---` : '--- the round is won ---', roundWon: true });
+      }
+      continue;
+    }
+
+    if (format === 'blind-auction' || (!format && state?.phase === 'bidding')) {
+      beats.push({ t: event.t, kind: 'auction-sale', text: `--- ${item ? `${item} was sold` : 'an item was sold'} in the auction ---`, roundWon: false });
+      continue;
+    }
+
+    // A very old/sparse log may contain only the sound. Keep its former meaning so old projects still
+    // produce the same clips; new logs with state take one of the precise branches above.
+    beats.push({ t: event.t, kind: 'legacy-result', text: '--- a card was guessed correctly: the round is won ---', roundWon: true });
+  }
+  return beats;
+}
 
 /** One sentence of the session: the smallest piece a Short can keep or drop. */
 export interface Unit {
@@ -54,7 +144,7 @@ export async function sessionUnits(projectDir: string, timeline: Timeline): Prom
     .map((line) => JSON.parse(line) as SessionEvent);
   const words = withCohostLines(await sessionWords(projectDir, timeline), events).filter((word) => !word.text.endsWith('-'));
   const units: Unit[] = [];
-  for (const speaker of ['creator', 'cohost'] as Speaker[]) {
+  for (const speaker of ['creator', 'cohost', 'producer'] as Speaker[]) {
     let open: Unit | null = null;
     let last: Word | null = null;
     for (const word of words.filter((each) => each.speaker === speaker)) {
@@ -142,7 +232,7 @@ export function verdictFor(edit: { title: string; captions: { text: string; spea
   const script: string[] = [];
   let last = '';
   for (const cap of edit.captions) {
-    const who = (cap.speaker === 'cohost' ? edit.names?.cohost : edit.names?.creator) ?? cap.speaker ?? '';
+    const who = (cap.speaker === 'cohost' ? edit.names?.cohost : cap.speaker === 'producer' ? 'Producer' : (edit.names?.creator ?? cap.speaker)) ?? '';
     if (who === last) script[script.length - 1] += ` ${cap.text}`;
     else script.push(`${who.toUpperCase()}: ${cap.text}`);
     last = who;
@@ -209,7 +299,7 @@ function beatsFor(units: Unit[], kept: number[], timeline: Timeline): Cut[] {
   return beats;
 }
 
-const PICK = `You are the editor of a YouTube Shorts channel. The footage is one recorded session of a party game between a creator and their AI cohost, who talk, play and argue. You are given the whole session as numbered sentences, with the game's own events between them. Find the Shorts in it.
+const PICK = `You are the editor of a YouTube Shorts channel. The footage is one recorded session of a party game between a creator and their AI cohost, who talk, play and argue, conducted by a brief off-camera producer voice. You are given the whole session as numbered sentences, with the game's own events between them. Find the Shorts in it.
 
 What a Short is. One self-contained piece of the session that a stranger scrolling past, with no context, understands in two seconds and watches to the end. The viewer sees both players' cards on screen the whole time, so they always know more than the players do: the fun is watching someone be confidently wrong, or get it.
 
@@ -226,6 +316,7 @@ How to cut one:
 - Then only what is needed, in order. Skip sentences freely: a dull exchange in the middle goes. But every answer kept has its question kept, every reaction has the thing it reacts to, and if a guess is in, its answer is in.
 - END on the strongest line: the punchline, the win, the last word of the argument. Stop there. Do not let it trail into a weaker line, a question nobody answers, or anyone asking for the next round.
 - Length follows the content. An argument is twenty to sixty seconds of talking. A whole round only if every exchange in it earns its place. Never pad.
+- PRODUCER lines reveal items and rulings. Keep one when the viewer needs it to understand what appears or changes on the board; do not attribute it to the cohost and do not keep routine producer lines that add no setup or payoff.
 
 Markers after a line come from the audio and the game, not from the words: "<Joel laughs right after>", "<said loud>", "<fast back-and-forth>", "<round won here>". A laugh marks the line BEFORE it as the one that landed. One marker alone means little (a loud line can just be a loud line). Where two or more agree, the line is marked HOT: that is very likely a real moment, and a Short that builds to a HOT line and ends on it is usually the best one in the session. Still judge by the words: a HOT line with nothing set up before it is not a Short.
 
@@ -277,27 +368,33 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
   if (!units.length) throw new Error('nobody says anything in this session');
   const llm = getLlm();
   if (!llm) throw new Error('Picking moments needs a language-model key (FAL_KEY or OPENROUTER_API_KEY) in the .env file.');
-  const who = (unit: Unit) => (unit.speaker === 'cohost' ? names.cohost : names.creator).toUpperCase();
+  const who = (unit: Unit) => (unit.speaker === 'cohost' ? names.cohost : unit.speaker === 'producer' ? 'Producer' : names.creator).toUpperCase();
 
   // The script the model reads: sentences in order, with what the game did in between.
   const notes: { t: number; text: string }[] = [];
+  const gameBeats = pickerGameBeats(events);
   let lastRound = 0;
   for (const event of events) {
     if (event.type === 'game' && event.phase === 'asking' && event.round && event.round !== lastRound && event.cards?.creator && event.cards.cohost) {
       lastRound = event.round;
       notes.push({ t: event.t, text: `--- round ${event.round} begins. On ${names.creator}'s head: ${event.cards.creator}. On ${names.cohost}'s head: ${event.cards.cohost}. Neither can see their own. ---` });
     }
-    if (event.type === 'sound' && event.name === 'sale') notes.push({ t: event.t, text: '--- a card was guessed correctly: the round is won ---' });
   }
+  notes.push(...gameBeats.map((beat) => ({ t: beat.t, text: beat.text })));
   // What the audio and the game say about each line, beyond its words.
-  const wins = events.filter((event) => event.type === 'sound' && event.name === 'sale').map((event) => event.t);
-  const signals = signalsFor(units, await trackLevels(projectDir, timeline), await sessionSounds(projectDir, timeline).catch(() => []), wins);
+  const wins = gameBeats.filter((beat) => beat.roundWon).map((beat) => beat.t);
+  // Producer lines share the cohost audio track today, but they are not part of the two-player energy
+  // comparison: a flat item reveal must not make the surrounding banter look fast or loud.
+  const players = units.filter((unit): unit is Unit & { speaker: 'creator' | 'cohost' } => unit.speaker !== 'producer');
+  const playerSignals = signalsFor(players, await trackLevels(projectDir, timeline), await sessionSounds(projectDir, timeline).catch(() => []), wins);
+  const byUnit = new Map<Unit, (typeof playerSignals)[number]>(players.map((unit, i) => [unit, playerSignals[i]!]));
+  const signals = units.map((unit) => byUnit.get(unit) ?? { laugh: false, loud: false, fast: false, won: false });
   const numbered = units.map((unit, i) => ({ t: unit.startSec, text: `[${i}] ${who(unit)}: ${unit.text}${i > 0 && unit.startSec < units[i - 1]!.endSec - 0.2 ? '  (talking over the line before)' : ''}${signalNote(signals[i]!, names.creator)}` }));
   const script = [...numbered, ...notes].sort((a, b) => a.t - b.t).map((entry) => entry.text);
 
   const first = await llm.complete(PICKER_MODEL, [
     { role: 'system', content: PICK + taste(channel) },
-    { role: 'user', content: `${names.creator} is the creator and ${names.cohost} is the AI cohost. Propose up to ${count + 1} Shorts.\n\n${script.join('\n')}` },
+    { role: 'user', content: `${names.creator} is the creator, ${names.cohost} is the AI cohost, and PRODUCER is the off-camera game conductor. Propose up to ${count + 1} Shorts.\n\n${script.join('\n')}` },
   ]);
   const proposed = parse<{ shorts?: { title?: string; stake?: string; why?: string; ranges?: [number, number][] }[] }>(first.text);
   if (!proposed) throw new Error(`the picker did not answer with JSON: ${first.text.slice(0, 200)}`);
@@ -347,5 +444,5 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
 /** A cut as the viewer hears it, for printing. */
 export async function scriptOf(projectDir: string, timeline: Timeline, moment: Moment, names: { creator: string; cohost: string }): Promise<string[]> {
   const { units } = await sessionUnits(projectDir, timeline);
-  return moment.units.map((i) => `${(units[i]!.speaker === 'cohost' ? names.cohost : names.creator).toUpperCase()}: ${units[i]!.text}`);
+  return moment.units.map((i) => `${(units[i]!.speaker === 'cohost' ? names.cohost : units[i]!.speaker === 'producer' ? 'Producer' : names.creator).toUpperCase()}: ${units[i]!.text}`);
 }

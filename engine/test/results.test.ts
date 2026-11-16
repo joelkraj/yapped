@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { measure, metricsDue, type Post } from '../src/posting.js';
+import { check, measure, metricsDue, type Post } from '../src/posting.js';
 import { pickerScore, resultsOf } from '../src/today.js';
 
 const settings = { apiKey: 'k', profile: 'yapped', platforms: ['tiktok', 'youtube'] as ('tiktok' | 'youtube')[], times: [] };
@@ -55,4 +55,25 @@ test('the picker is scored on first picks and the rest, and duplicates do not co
   ] as Post[];
   const ranks = new Map([['s/a', 1], ['s/b', 2], ['s/c', 3], ['t/a', 1], ['t/b', 2]]);
   assert.deepEqual(pickerScore(posts, (key) => ranks.get(key)), { firstPicks: { posted: 1, decided: 2 }, otherPicks: { posted: 1, decided: 2 } });
+});
+
+test('replies shaped like the real ones: a platform still working is left alone, and a private YouTube upload gets a link from its id', async () => {
+  const reply = (body: unknown) => (async () => new Response(JSON.stringify(body))) as unknown as typeof fetch;
+  const post = { key: 's/e', jobId: 'j', status: 'posting', platforms: ['tiktok', 'youtube'] } as Post;
+  const during = await check(
+    post,
+    settings,
+    reply({ request_id: 'theirs', status: 'processing', results: [{ platform: 'tiktok', status: 'processing', success: false }, { platform: 'youtube', status: 'completed', success: true, post_id: 'U0ZHUxJdesw', url: 'Post uploaded as Private. No public URL available.' }] }),
+  );
+  assert.equal(during.status, undefined);
+  assert.equal(during.requestId, 'theirs');
+  assert.deepEqual(during.results, { youtube: { ok: true, url: 'https://www.youtube.com/shorts/U0ZHUxJdesw' } });
+  // The finished reply names the id differently and gives TikTok no link; the YouTube link found earlier is kept.
+  const after = await check(
+    { ...post, results: during.results },
+    settings,
+    reply({ status: 'completed', results: [{ platform: 'youtube', success: true, platform_post_id: null, post_url: 'Post uploaded as Private. No public URL available.' }, { platform: 'tiktok', success: true, post_url: null }] }),
+  );
+  assert.equal(after.status, 'posted');
+  assert.deepEqual(after.results, { youtube: { ok: true, url: 'https://www.youtube.com/shorts/U0ZHUxJdesw' }, tiktok: { ok: true } });
 });

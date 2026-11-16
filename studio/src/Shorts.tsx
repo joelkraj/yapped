@@ -16,7 +16,7 @@ interface ShortVideo {
   score?: number;
 }
 
-type Platform = 'tiktok' | 'youtube' | 'instagram';
+type Platform = 'tiktok' | 'youtube' | 'instagram' | 'facebook';
 interface Captions {
   caption: string;
   youtubeTitle: string;
@@ -30,6 +30,7 @@ interface Post {
   results?: Partial<Record<Platform, { ok: boolean; url?: string; error?: string }>>;
   metrics?: Partial<Record<Platform, { views?: number }>>;
   error?: string;
+  test?: boolean;
 }
 interface Posting {
   problem: string;
@@ -37,7 +38,7 @@ interface Posting {
   nextSlot: string | null;
   posts: Post[];
 }
-const NAMES: Record<Platform, string> = { tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram' };
+const NAMES: Record<Platform, string> = { tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram', facebook: 'Facebook' };
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const res = await engineFetch(path, body === undefined ? undefined : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -211,7 +212,7 @@ export function ShortsFeed({ close, channel }: { close(): void; channel?: string
 function PostActions({ post, open }: { post?: Post; open(kind: 'post' | 'skip'): void }) {
   const stop = (e: React.MouseEvent) => e.stopPropagation();
   if (post && post.status !== 'failed' && post.status !== 'skipped') {
-    const label = post.status === 'scheduled' && post.at ? `Posts ${when(post.at)}` : post.status === 'posting' ? 'Posting…' : 'Posted';
+    const label = post.status === 'scheduled' && post.at ? `Posts ${when(post.at)}` : post.status === 'posting' ? 'Posting…' : post.test ? 'Private test' : 'Posted';
     return (
       <div className="short-post" onClick={stop}>
         <span className="pill on">{label}</span>
@@ -296,12 +297,12 @@ function PostSheet({ video, posting, done }: { video: ShortVideo; posting: Posti
         ) : (
           <>
             <label>
-              TikTok and Instagram caption
+              Caption (TikTok, Instagram, Facebook)
               <textarea rows={3} value={captions.caption} onChange={edit('caption')} />
             </label>
-            {platforms.includes('youtube') && (
+            {(platforms.includes('youtube') || platforms.includes('facebook')) && (
               <label>
-                YouTube title
+                Title (YouTube, Facebook)
                 <input value={captions.youtubeTitle} maxLength={100} onChange={edit('youtubeTitle')} />
               </label>
             )}

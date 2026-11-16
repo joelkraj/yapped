@@ -186,7 +186,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
           ? `You are ${numberInWords(apart)} places apart, so one of you is badly wrong, and it is them. Tell them why, with a real reason you fully believe, the more specific the better. They will argue, and that is the point.`
           : 'You are a place apart. One line on why yours is the right one.') +
       ` They can see both boards, so do not read them out. ${lastItem ? '' : 'Nothing happens until the two of you are done, so there is no hurry. The next one has not been read yet, so do not rank anything. '}${feeling.text ? `${feeling.text} ` : ''}${ANCHOR}`;
-    set.sound('sale');
+    set.sound('lock');
     set.publish();
     if (last === 'creator') {
       set.cue(told, !inCohostMove);
@@ -368,7 +368,17 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
 
     logEntry() {
       const names = (player: Player) => boards[player].map((slot) => slot?.name ?? null);
-      return { format: 'blind-ranking', phase, itemNumber: Math.min(index + 1, sealed.length), item: current?.name, placed: { ...placed }, boards: { creator: names('creator'), cohost: names('cohost') } };
+      return {
+        format: 'blind-ranking',
+        title: deck.title,
+        topic: deck.topic,
+        phase,
+        itemNumber: Math.min(index + 1, sealed.length),
+        itemCount: sealed.length,
+        item: current?.name,
+        placed: { ...placed },
+        boards: { creator: names('creator'), cohost: names('cohost') },
+      };
     },
 
     memories() {

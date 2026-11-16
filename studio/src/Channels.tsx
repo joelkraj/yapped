@@ -18,6 +18,7 @@ const PLATFORMS = [
   ['tiktok', 'TikTok'],
   ['youtube', 'YouTube'],
   ['instagram', 'Instagram'],
+  ['facebook', 'Facebook'],
 ] as const;
 
 /** Add a show, or change one: its name, its cohost, the games it plays, and where and when it posts. */

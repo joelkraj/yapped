@@ -123,20 +123,21 @@ export async function startLive(
     node.connect(player.destination);
     node.start();
   };
-  /** The cash register that marks a sale: two short bell notes, made here so no sound file is needed. */
-  const playSale = () => {
+  /** Each producer ruling has its own short audio signature, made here so no sound files are needed. */
+  const playGameSound = (name: Extract<LiveEvent, { type: 'sound' }>['name']) => {
     const at = player.currentTime + 0.02;
-    for (const [freq, delay] of [[1975, 0], [2637, 0.09]] as const) {
+    const notes: [number, number][] = name === 'sale' ? [[1975, 0], [2637, 0.09]] : name === 'lock' ? [[880, 0]] : [[1047, 0], [1319, 0.08], [1568, 0.16]];
+    for (const [freq, delay] of notes) {
       const tone = player.createOscillator();
       const level = player.createGain();
-      tone.type = 'triangle';
+      tone.type = name === 'lock' ? 'square' : 'triangle';
       tone.frequency.value = freq;
       level.gain.setValueAtTime(0.0001, at + delay);
-      level.gain.exponentialRampToValueAtTime(0.22, at + delay + 0.008);
-      level.gain.exponentialRampToValueAtTime(0.0001, at + delay + 0.45);
+      level.gain.exponentialRampToValueAtTime(name === 'lock' ? 0.12 : 0.22, at + delay + 0.008);
+      level.gain.exponentialRampToValueAtTime(0.0001, at + delay + (name === 'lock' ? 0.12 : 0.45));
       tone.connect(level).connect(player.destination);
       tone.start(at + delay);
-      tone.stop(at + delay + 0.5);
+      tone.stop(at + delay + (name === 'lock' ? 0.14 : 0.5));
     }
   };
 
@@ -188,7 +189,7 @@ export async function startLive(
       replyStart = null;
       currentReply = event.reply;
     } else if (event.type === 'reader') playReader(event.audio);
-    else if (event.type === 'sound') playSale();
+    else if (event.type === 'sound') playGameSound(event.name);
     else if (event.type === 'saved') onSaved?.(event);
     onEvent(event);
   };

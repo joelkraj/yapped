@@ -988,8 +988,13 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       const lineup = (who: Player) => players[who].lineup.map((slot) => ({ item: slot.item.name, price: slot.price }));
       const shownNow = state();
       return {
+        format: 'blind-auction',
+        title,
+        style: draft ? 'draft' : 'lineup',
         phase,
         itemNumber: shownNow.itemNumber,
+        itemCount: sealed.length,
+        slots: deck.slots,
         item: shownNow.current?.name,
         highBid,
         // The goal goes into the recording from the first frame, secret or not: the viewer is shown it the whole time.

@@ -22,8 +22,10 @@ import { PART, SESSION, renderOf } from './shorts.js';
  * Every Post and every Skip is also a verdict for the clip picker's taste file, so it learns what gets posted.
  */
 
-export type Platform = 'tiktok' | 'youtube' | 'instagram';
-export const PLATFORMS: Platform[] = ['tiktok', 'youtube', 'instagram'];
+export type Platform = 'tiktok' | 'youtube' | 'instagram' | 'facebook';
+export const PLATFORMS: Platform[] = ['tiktok', 'youtube', 'instagram', 'facebook'];
+/** Where a post can be kept to the creator's own eyes, for a test. */
+const CAN_BE_PRIVATE: Platform[] = ['tiktok', 'youtube'];
 
 export interface Captions {
   /** The caption on TikTok and Instagram, hashtags included. */
@@ -69,6 +71,8 @@ export interface Post {
   postedAt?: string;
   metrics?: Partial<Record<Platform, Metrics>>;
   metricsAt?: string;
+  /** A private post made to check that posting works: only the creator can see it, and it teaches nothing. */
+  test?: boolean;
   /** Skipped only because it repeats another Short: says nothing about the picker's taste. */
   duplicate?: boolean;
   updatedAt: string;
@@ -195,7 +199,7 @@ type Fetch = typeof fetch;
 
 /** Hand one Short to Upload-Post. Returns what to record about it. */
 export async function upload(
-  post: Pick<Post, 'key' | 'platforms' | 'captions' | 'at'>,
+  post: Pick<Post, 'key' | 'platforms' | 'captions' | 'at' | 'test'>,
   file: string,
   s: PostingSettings,
   doFetch: Fetch = fetch,
@@ -209,9 +213,14 @@ export async function upload(
   form.append('title', c.caption);
   form.append('youtube_title', c.youtubeTitle);
   form.append('youtube_description', c.youtubeDescription);
-  form.append('privacyStatus', 'public');
+  form.append('privacyStatus', post.test ? 'private' : 'public');
+  // A Facebook Page gets it as a Reel, with the same words as TikTok and Instagram.
+  form.append('facebook_media_type', 'REELS');
+  form.append('facebook_title', c.youtubeTitle);
+  form.append('facebook_description', c.caption);
   form.append('selfDeclaredMadeForKids', 'false');
-  if (s.tiktokPrivacy) form.append('privacy_level', s.tiktokPrivacy);
+  if (post.test) form.append('privacy_level', 'SELF_ONLY');
+  else if (s.tiktokPrivacy) form.append('privacy_level', s.tiktokPrivacy);
   // Our own id for the upload, so its results and numbers can be asked for later whatever kind of job it becomes.
   const requestId = randomUUID();
   form.append('request_id', requestId);
@@ -234,18 +243,48 @@ export async function upload(
     results?: Record<string, { success?: boolean; url?: string; post_url?: string; error?: string; message?: string }>;
   };
   if (!res.ok || body.success === false) return { status: 'failed', error: body.message ?? body.error ?? `Upload-Post said ${res.status}` };
-  if (body.job_id) return { status: 'scheduled', jobId: body.job_id, requestId: body.request_id ?? requestId };
+  // A background upload is given a job id too; only one with a time of its own is waiting for that time.
+  if (body.job_id) return { status: post.at ? 'scheduled' : 'posting', jobId: body.job_id, requestId: body.request_id ?? requestId };
   if (body.request_id) return { status: 'posting', requestId: body.request_id };
-  const results = readResults(Object.entries(body.results ?? {}).map(([platform, r]) => ({ platform, ...r })));
+  const results = readResults(Object.entries(body.results ?? {}).map(([platform, r]) => ({ ...r, platform })));
   return { status: Object.values(results).some((r) => !r?.ok) ? 'failed' : 'posted', results, requestId };
 }
 
-function readResults(list: { platform?: string; success?: boolean; url?: string; post_url?: string; error?: string; message?: string }[]) {
-  const results: Partial<Record<Platform, PlatformResult>> = {};
+interface PlatformReply {
+  platform?: string;
+  success?: boolean;
+  /** Per platform: queued, processing, completed, failed, retryable, skipped. */
+  status?: string;
+  url?: string;
+  post_url?: string;
+  post_id?: string;
+  /** The same id, as a finished upload and the history name it. */
+  platform_post_id?: string | string[] | null;
+  error?: string;
+  error_message?: string | null;
+  message?: string;
+}
+
+/** Where a post can be watched, if Upload-Post said. A private upload has no address, only a sentence saying so; YouTube's can be made from its id. */
+function linkOf(r: PlatformReply): string | undefined {
+  const given = [r.post_url, r.url].find((u) => u && /^https?:/.test(u));
+  if (given) return given;
+  const id = r.post_id ?? (typeof r.platform_post_id === 'string' ? r.platform_post_id : undefined);
+  return r.success && r.platform === 'youtube' && id && /^[\w-]{6,20}$/.test(id) ? `https://www.youtube.com/shorts/${id}` : undefined;
+}
+
+/**
+ * What Upload-Post says about each platform, added to what is already known. Platforms it is still
+ * working on are left alone, and a link already found is kept when a later reply leaves it out.
+ */
+function readResults(list: PlatformReply[], known: Partial<Record<Platform, PlatformResult>> = {}) {
+  const results = { ...known };
   for (const r of list) {
     if (!r.platform || !(PLATFORMS as string[]).includes(r.platform)) continue;
-    const url = r.post_url ?? r.url;
-    results[r.platform as Platform] = { ok: !!r.success, ...(url && /^https?:/.test(url) ? { url } : {}), ...(r.success ? {} : { error: r.error ?? r.message ?? 'failed' }) };
+    if (!r.success && ['queued', 'processing', 'retryable', 'pending'].includes(r.status ?? '')) continue;
+    const platform = r.platform as Platform;
+    const url = linkOf(r) ?? (r.success ? results[platform]?.url : undefined);
+    results[platform] = { ok: !!r.success, ...(url ? { url } : {}), ...(r.success ? {} : { error: r.error ?? r.error_message ?? r.message ?? 'failed' }) };
   }
   return results;
 }
@@ -255,13 +294,15 @@ export async function check(post: Post, s: PostingSettings, doFetch: Fetch = fet
   const query = post.jobId ? `job_id=${encodeURIComponent(post.jobId)}` : post.requestId ? `request_id=${encodeURIComponent(post.requestId)}` : '';
   if (!query) return {};
   const res = await doFetch(`${API}/uploadposts/status?${query}`, { headers: { Authorization: `Apikey ${s.apiKey}` } });
-  const body = (await res.json().catch(() => ({}))) as { status?: string; results?: { platform?: string; success?: boolean; message?: string; post_url?: string; url?: string }[] };
+  const body = (await res.json().catch(() => ({}))) as { status?: string; request_id?: string; results?: PlatformReply[] };
   const checkedAt = new Date().toISOString();
   if (!res.ok) return { checkedAt };
-  const results = readResults(body.results ?? []);
-  if (body.status === 'completed') return { checkedAt, results, postedAt: checkedAt, status: Object.values(results).some((r) => !r?.ok) ? 'failed' : 'posted' };
-  if (body.status === 'failed') return { checkedAt, results, status: 'failed', error: 'Upload-Post could not post it.' };
-  return { checkedAt, results };
+  // Upload-Post's own id for the upload is the one its numbers are filed under.
+  const ids = body.request_id ? { requestId: body.request_id } : {};
+  const results = readResults(body.results ?? [], post.results);
+  if (body.status === 'completed') return { checkedAt, ...ids, results, postedAt: checkedAt, status: Object.values(results).some((r) => !r?.ok) ? 'failed' : 'posted' };
+  if (body.status === 'failed') return { checkedAt, ...ids, results, status: 'failed', error: 'Upload-Post could not post it.' };
+  return { checkedAt, ...ids, results };
 }
 
 const HOUR = 3_600_000;
@@ -285,14 +326,9 @@ export async function measure(post: Post, s: PostingSettings, doFetch: Fetch = f
   // The history is filed under the id we gave the upload, and has what the status call may leave out.
   if (!requestId || post.platforms.some((p) => !results[p]?.url)) {
     const res = await doFetch(`${API}/uploadposts/history?external_id=${encodeURIComponent(post.key)}&limit=20`, { headers });
-    const body = (await res.json().catch(() => ({}))) as { history?: { platform?: string; success?: boolean; post_url?: string | null; request_id?: string; error_message?: string }[] };
-    for (const row of body.history ?? []) {
-      requestId ??= row.request_id;
-      if (!row.platform || !(PLATFORMS as string[]).includes(row.platform)) continue;
-      const platform = row.platform as Platform;
-      if (row.success && row.post_url && /^https?:/.test(row.post_url)) results[platform] = { ok: true, url: row.post_url };
-      else if (!results[platform]) results[platform] = row.success ? { ok: true } : { ok: false, error: row.error_message ?? 'failed' };
-    }
+    const body = (await res.json().catch(() => ({}))) as { history?: (PlatformReply & { request_id?: string })[] };
+    for (const row of body.history ?? []) requestId ??= row.request_id;
+    Object.assign(results, readResults(body.history ?? [], results));
     out.results = results;
     if (requestId) out.requestId = requestId;
   }
@@ -381,6 +417,8 @@ export interface PostRequest {
   platforms?: Platform[];
   /** Post straight away instead of at the next free time. */
   now?: boolean;
+  /** A private test: straight away, only where a post can be kept to the creator's own eyes. */
+  test?: boolean;
 }
 
 /** The creator approved a Short: send it to be posted, and remember that they wanted it. */
@@ -394,8 +432,8 @@ export async function approve(req: PostRequest, doFetch: Fetch = fetch): Promise
   if (!render) throw new UserError('That Short has not been rendered yet.');
   const c = req.captions;
   if (!c?.caption?.trim() || !c.youtubeTitle?.trim()) throw new UserError('A Short needs a caption and a YouTube title.');
-  const platforms = (req.platforms?.length ? req.platforms : s.platforms).filter((p) => s.platforms.includes(p));
-  if (!platforms.length) throw new UserError('Pick at least one place to post it.');
+  const platforms = (req.platforms?.length ? req.platforms : s.platforms).filter((p) => s.platforms.includes(p) && (!req.test || CAN_BE_PRIVATE.includes(p)));
+  if (!platforms.length) throw new UserError(req.test ? 'A private test needs TikTok or YouTube.' : 'Pick at least one place to post it.');
   const key = `${req.sessionId}/${req.editId}`;
 
   // Claim the Short and its time before the upload, so a second tap cannot post it twice.
@@ -403,7 +441,7 @@ export async function approve(req: PostRequest, doFetch: Fetch = fetch): Promise
     const posts = await load();
     const was = posts[key];
     if (was && was.status !== 'failed' && was.status !== 'skipped') throw new UserError(was.status === 'posted' ? 'That Short is already posted.' : 'That Short is already on its way.');
-    const at = req.now ? undefined : nextSlot(s.times, takenBy(posts, channel.id))?.toISOString();
+    const at = req.now || req.test ? undefined : nextSlot(s.times, takenBy(posts, channel.id))?.toISOString();
     const post: Post = {
       key,
       channel: channel.id,
@@ -412,6 +450,7 @@ export async function approve(req: PostRequest, doFetch: Fetch = fetch): Promise
       title: edit.title,
       status: 'posting',
       platforms,
+      ...(req.test ? { test: true } : {}),
       captions: { caption: c.caption.trim(), youtubeTitle: c.youtubeTitle.trim().slice(0, 100), youtubeDescription: (c.youtubeDescription ?? '').trim() },
       ...(at ? { at } : {}),
       updatedAt: new Date().toISOString(),
@@ -434,7 +473,7 @@ export async function approve(req: PostRequest, doFetch: Fetch = fetch): Promise
     await save(posts);
     return post;
   });
-  if (claimed.firstTime) await addVerdict(verdictFor(edit, true), channel.id).catch(() => undefined);
+  if (claimed.firstTime && !req.test) await addVerdict(verdictFor(edit, true), channel.id).catch(() => undefined);
   return done;
 }
 

@@ -47,7 +47,7 @@ function fromEnv(): Channel {
     shortsPerSession: Number(env('YAPPED_SHORTS_PER_SESSION')) || 4,
     posting: {
       profile: env('UPLOAD_POST_PROFILE'),
-      platforms: list(env('YAPPED_POST_PLATFORMS'), 'tiktok,youtube,instagram').map((p) => p.toLowerCase()),
+      platforms: list(env('YAPPED_POST_PLATFORMS'), 'tiktok,youtube,instagram,facebook').map((p) => p.toLowerCase()),
       times: list(env('YAPPED_POST_TIMES'), '12:00,17:00,20:00'),
       tiktokPrivacy: env('YAPPED_TIKTOK_PRIVACY'),
     },
@@ -90,7 +90,7 @@ export async function saveChannel(input: Partial<Channel> & { posting?: Partial<
   const times = (input.posting?.times ?? existing?.posting.times ?? []).map((t) => String(t).trim()).filter(Boolean);
   const wrong = times.find((t) => !TIME.test(t));
   if (wrong) throw new UserError(`"${wrong}" is not a time of day. Use the 24-hour form, like 17:00.`);
-  const platforms = (input.posting?.platforms ?? existing?.posting.platforms ?? []).map((p) => String(p).toLowerCase()).filter((p) => ['tiktok', 'youtube', 'instagram'].includes(p));
+  const platforms = (input.posting?.platforms ?? existing?.posting.platforms ?? []).map((p) => String(p).toLowerCase()).filter((p) => ['tiktok', 'youtube', 'instagram', 'facebook'].includes(p));
   const channel: Channel = {
     id,
     name,

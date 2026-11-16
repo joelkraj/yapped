@@ -10,7 +10,8 @@ export interface Word {
   text: string;
   startSec: number;
   endSec: number;
-  speaker: 'creator' | 'cohost';
+  /** `producer` is assigned in post from the timed reader events on the cohost voice track. */
+  speaker: 'creator' | 'cohost' | 'producer';
 }
 
 const MODEL = 'fal-ai/elevenlabs/speech-to-text';
@@ -48,7 +49,7 @@ export interface Sound {
   speaker: Word['speaker'];
 }
 
-async function trackWords(projectDir: string, track: TrackRef, speaker: Word['speaker'], key: string, sounds?: Sound[]): Promise<Word[]> {
+async function trackWords(projectDir: string, track: TrackRef, speaker: Exclude<Word['speaker'], 'producer'>, key: string, sounds?: Sound[]): Promise<Word[]> {
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'yapped-words-'));
   const out: Word[] = [];
   try {

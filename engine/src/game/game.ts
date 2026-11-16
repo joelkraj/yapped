@@ -19,7 +19,7 @@ export interface Set {
    */
   read(text: string): number;
   /** Play a sound effect in the studio. */
-  sound(name: 'sale'): void;
+  sound(name: 'sale' | 'lock' | 'win'): void;
   /** Tell the cohost something privately. With `respond`, cue it to speak. */
   cue(text: string, respond?: boolean, delayMs?: number): void;
   /** Have the cohost cut in right now, over the creator if they are talking. */

@@ -229,7 +229,7 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = []):
     const ending = lastRound
       ? `That was the last round. ${scoreline()} After your reaction, ${VERDICT.charAt(0).toLowerCase()}${VERDICT.slice(1)}`
       : `${scoreline()} They can see the score, so do not say it. New secrets are coming, but not while you two are still talking: if they want to argue about that round, argue it properly, with your real reasons${scale ? ', and defend every number you gave' : ''}. Both secrets are out now, so you can say them. Nobody presses anything: the next round comes when either of you says "next round", or when you both go quiet. Never tell THEM to deal or to press a button.`;
-    set.sound('sale');
+    set.sound('win');
     set.publish();
     return `${beat} ${ending} ${feeling.text ? `${feeling.text} ` : ''}${ANCHOR}`;
   }
@@ -565,8 +565,11 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = []):
       // The recording keeps both secrets, so the edit can put on screen what each player cannot see.
       return {
         format: deck.format,
+        title: deck.title,
+        noun: deck.noun,
         phase,
         round,
+        rounds,
         secrets: secrets && { creator: secrets.creator.name, cohost: secrets.cohost.name },
         tries: { creator: [...tries.creator], cohost: [...tries.cohost] },
         score: { ...score },

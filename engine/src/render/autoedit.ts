@@ -1,6 +1,6 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { Caption, Cut, Deck, EditDecision, GameItem, Label, PicturePop, PoseChange, Shot, SoundCue, Stamp, Timeline, TrackRef } from '@yapped/shared';
+import type { Caption, Cut, Deck, EditDecision, GameBoardFrame, GameBoardSlot, GameItem, Label, Persona, PicturePop, Player, PoseChange, Shot, SoundCue, Stamp, Timeline, TrackRef } from '@yapped/shared';
 import { getDeck } from '../game/decks.js';
 import { think } from '../game/think.js';
 import { loudness, posesIn } from './avatar.js';
@@ -20,7 +20,7 @@ const TAIL = 0.14;
 /** A silence longer than this is cut out. */
 const LONGEST_GAP = 0.35;
 /** The last frame is held this long, so the ending lands. */
-const FINAL_HOLD = 0.35;
+const FINAL_HOLD = 0.75;
 /** A shot of the cohost longer than this gets a look at the creator's face in the middle of it. */
 const REACTION_AFTER = 3.5;
 const REACTION_SEC = 0.9;
@@ -30,13 +30,14 @@ const WORDS_PER_CARD = 4;
 const YES = /^(yes|yeah|yep|yup)[.,!?]*$/i;
 const NO = /^(no|nope|nah)[.,!?]*$/i;
 
-type Speaker = 'creator' | 'cohost';
+type OnCameraSpeaker = 'creator' | 'cohost';
+type Speaker = OnCameraSpeaker | 'producer';
 interface Span {
   startSec: number;
   endSec: number;
 }
 interface Turn extends Span {
-  speaker: Speaker;
+  speaker: OnCameraSpeaker;
 }
 
 /** When someone is talking on a track, on the session clock. */
@@ -68,16 +69,52 @@ const clip = (span: Span, to: Span): Span | null => {
   return endSec - startSec > 0.05 ? { startSec, endSec } : null;
 };
 
+/** Remove off-camera reader audio from the cohost's speaking spans without losing speech either side. */
+function without(spans: Span[], masks: Span[]): Span[] {
+  let out = spans.map((span) => ({ ...span }));
+  for (const mask of masks) {
+    const next: Span[] = [];
+    for (const span of out) {
+      if (mask.endSec <= span.startSec || mask.startSec >= span.endSec) next.push(span);
+      else {
+        if (mask.startSec - span.startSec > 0.05) next.push({ startSec: span.startSec, endSec: mask.startSec });
+        if (span.endSec - mask.endSec > 0.05) next.push({ startSec: mask.endSec, endSec: span.endSec });
+      }
+    }
+    out = next;
+  }
+  return out;
+}
+
 export interface SessionEvent {
   t: number;
   type: string;
+  format?: string;
+  title?: string;
+  topic?: string;
+  noun?: string;
   phase?: string;
   round?: number;
-  cards?: Record<Speaker, string | null> | null;
-  score?: Record<Speaker, number> | null;
+  rounds?: number;
+  item?: string;
+  itemNumber?: number;
+  itemCount?: number;
+  slots?: number;
+  category?: string;
+  highBid?: { by: Player; amount: number } | null;
+  budgets?: Record<OnCameraSpeaker, number>;
+  lineups?: Record<OnCameraSpeaker, { item: string; price: number }[]>;
+  boards?: Record<OnCameraSpeaker, (string | null)[]>;
+  tries?: Record<OnCameraSpeaker, { text: string; score: number | null }[]>;
+  secrets?: Record<OnCameraSpeaker, string> | null;
+  questions?: Record<OnCameraSpeaker, number>;
+  cards?: Record<OnCameraSpeaker, string | null> | null;
+  score?: Record<OnCameraSpeaker, number> | null;
   name?: string;
   text?: string;
   durationSec?: number;
+  ms?: number;
+  lastResult?: Record<string, unknown> | null;
 }
 
 export interface BuildOptions {
@@ -99,7 +136,19 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
   const mic = timeline.tracks.find((track) => track.id === 'creator-mic');
   const voice = timeline.tracks.find((track) => track.id === 'cohost-voice');
   if (!mic || !voice) throw new Error('an edit needs the creator mic and the cohost voice');
-  const spoke: Record<Speaker, Span[]> = { creator: await talking(projectDir, mic), cohost: await talking(projectDir, voice) };
+  const events = (await fsp.readFile(path.join(projectDir, timeline.events ?? 'events/session.jsonl'), 'utf8'))
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as SessionEvent);
+  const readerSpans = events
+    .filter((event) => event.type === 'reader' && event.ms && event.ms > 0)
+    .map((event) => ({ startSec: Math.max(0, event.t - 0.08), endSec: event.t + event.ms! / 1000 + 0.12 }));
+  const spoke: Record<OnCameraSpeaker, Span[]> = {
+    creator: await talking(projectDir, mic),
+    // The reader shares the voice WAV, but it has no shot. Keeping it out of this lane makes the edit
+    // hold on (or anticipate) a player's reaction while the producer names the item.
+    cohost: without(await talking(projectDir, voice), readerSpans),
+  };
 
   // Cuts: everything said inside each beat, with the silences taken out.
   const cuts: Cut[] = [];
@@ -126,7 +175,7 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
 
   // Turns: who is talking, inside the cuts.
   const turns: Turn[] = [];
-  for (const speaker of ['creator', 'cohost'] as Speaker[]) {
+  for (const speaker of ['creator', 'cohost'] as OnCameraSpeaker[]) {
     for (const span of spoke[speaker]) {
       for (const cut of cuts) {
         const part = clip(span, cut);
@@ -145,7 +194,7 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
   for (const cut of cuts) {
     for (let t = cut.startSec; t < cut.endSec; t += STEP) {
       const active = turns.filter((turn) => t >= turn.startSec - LEAD && t < turn.endSec).at(-1);
-      const on: Speaker = active?.speaker ?? turns.find((turn) => turn.startSec >= t)?.speaker ?? shots.at(-1)?.on ?? 'creator';
+      const on: OnCameraSpeaker = active?.speaker ?? turns.find((turn) => turn.startSec >= t)?.speaker ?? shots.at(-1)?.on ?? 'creator';
       const last = shots.at(-1);
       const end = Math.min(cut.endSec, t + STEP);
       if (last && last.on === on && Math.abs(last.endSec - t) < 0.001) last.endSec = end;
@@ -171,19 +220,25 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
     } else withReactions.push(shot);
   }
 
-  // The game's own record: what was on the cards, and when a round was won.
-  const events = (await fsp.readFile(path.join(projectDir, timeline.events ?? 'events/session.jsonl'), 'utf8'))
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as SessionEvent);
+  // The game's own record: what was on the board, and when a round was won.
   const game = events.filter((event) => event.type === 'game');
-  const wins = events.filter((event) => event.type === 'sound' && event.name === 'sale').map((event) => event.t);
+  const stateAt = (at: number) => game.filter((event) => event.t <= at + 0.15).at(-1);
+  const outcomeEvents = events.filter((event) => event.type === 'sound' && ['sale', 'lock', 'win'].includes(event.name ?? ''));
+  const wins = outcomeEvents
+    .filter((event) => {
+      if (event.name === 'win') return true;
+      if (event.name !== 'sale') return false;
+      const state = stateAt(event.t);
+      return state?.format === 'who-am-i' || state?.format === 'scale-battle' || state?.format === 'guess-number' || !!state?.cards || !!state?.secrets;
+    })
+    .map((event) => event.t);
   const playing = (at: number) => {
-    const state = game.filter((event) => event.t <= at).at(-1);
-    return state?.phase === 'asking' || wins.some((won) => at >= won - 0.5 && at - won < 6);
+    const state = stateAt(at);
+    return ['asking', 'guessing'].includes(state?.phase ?? '') || wins.some((won) => at >= won - 0.5 && at - won < 6);
   };
   const items = await sessionItems(projectDir);
   const pictureOf = (name: string) => items.find((item) => formsOf(item).includes(norm(name)))?.picture || undefined;
+  const boards = gameBoardsFor(game, items, opts.names, timeline.durationSec);
   const labels: Label[] = [];
   for (const event of game) {
     if (!event.cards?.creator || !event.cards.cohost) continue;
@@ -198,13 +253,20 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
   // The viewer is shown the cards from the first frame, even if the Short opens before they were dealt.
   if (labels[0] && cuts[0]!.startSec < labels[0].startSec) labels[0].startSec = 0;
 
-  // Captions: a few words at a time, each card on screen from its first word to the next card.
+  // Captions: a few words at a time. Their word timings drive the active-word highlight in the renderer.
   const words = withCohostLines(await sessionWords(projectDir, timeline), events).filter((word) => kept(word.startSec) && !word.text.endsWith('-'));
   const captions: Caption[] = [];
-  for (const speaker of ['creator', 'cohost'] as Speaker[]) {
+  for (const speaker of ['creator', 'cohost', 'producer'] as Speaker[]) {
     let card: Word[] = [];
     const flush = () => {
-      if (card.length) captions.push({ startSec: card[0]!.startSec, endSec: card.at(-1)!.endSec + 0.12, text: card.map((word) => word.text).join(' '), speaker });
+      if (card.length)
+        captions.push({
+          startSec: card[0]!.startSec,
+          endSec: card.at(-1)!.endSec + 0.12,
+          text: card.map((word) => word.text).join(' '),
+          speaker,
+          words: card.map(({ text, startSec, endSec }) => ({ text, startSec, endSec })),
+        });
       card = [];
     };
     for (const word of words.filter((each) => each.speaker === speaker)) {
@@ -216,7 +278,7 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
   }
   captions.sort((a, b) => a.startSec - b.startSec);
   // A card stays up until the same speaker's next one, if that comes straight away.
-  for (const speaker of ['creator', 'cohost'] as Speaker[]) {
+  for (const speaker of ['creator', 'cohost', 'producer'] as Speaker[]) {
     const mine = captions.filter((cap) => cap.speaker === speaker);
     mine.forEach((cap, i) => {
       const next = mine[i + 1];
@@ -237,11 +299,37 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
     if (!kind) continue;
     stamps.push({ atSec: first.startSec, kind });
     const won = kind === 'yes' && wins.some((at) => first.startSec >= at - 0.5 && first.startSec - at < 6);
-    sounds.push({ atSec: first.startSec, name: won ? 'win' : kind === 'yes' ? 'ding' : 'buzzer' });
+    if (!won) sounds.push({ atSec: first.startSec, name: kind === 'yes' ? 'ding' : 'buzzer' });
   }
 
-  // Say a thing's name and its picture is on screen a moment later.
-  const pops = findPops(words, items);
+  // Every format gets its own result sound family; the old live log deliberately reuses `sale`.
+  for (const event of outcomeEvents) {
+    const state = stateAt(event.t);
+    if (event.name === 'win') sounds.push({ atSec: event.t, name: 'win' });
+    else if (event.name === 'lock') sounds.push({ atSec: event.t, name: 'lock' });
+    else if (state?.format === 'blind-auction' || state?.budgets) sounds.push({ atSec: event.t, name: 'sale' });
+    else if (state?.format === 'blind-ranking' || state?.boards) sounds.push({ atSec: event.t, name: 'lock' });
+    else if (wins.includes(event.t)) sounds.push({ atSec: event.t, name: 'win' });
+  }
+  // A bid is a state change, not dialogue. Give it a restrained tick so it reads even with captions off.
+  let priorBid = '';
+  for (const event of game) {
+    if (!(event.format === 'blind-auction' || event.budgets)) continue;
+    const bid = event.highBid ? `${event.item ?? ''}|${event.highBid.by}|${event.highBid.amount}` : '';
+    if (bid && bid !== priorBid) sounds.push({ atSec: event.t, name: 'bid' });
+    priorBid = bid;
+  }
+
+  // Auction and ranking reveals are deterministic game events. Other modes still pop a named thing.
+  const revealPops: PicturePop[] = [];
+  let lastReveal = '';
+  for (const event of game) {
+    if (!event.item || event.item === lastReveal) continue;
+    const picture = pictureOf(event.item);
+    if (picture) revealPops.push({ atSec: event.t, picture, name: event.item });
+    lastReveal = event.item;
+  }
+  const pops = revealPops.length ? revealPops : findPops(words, items);
   for (const pop of pops) sounds.push({ atSec: pop.atSec, name: 'pop' });
 
   // Punch in on the creator: on the guess that wins, and part of the way through anything long.
@@ -253,9 +341,9 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
     else if (length > ZOOM_AFTER) zooms.push({ startSec: shot.startSec + length * 0.45, endSec: shot.endSec });
   }
 
-  const poses = await choosePoses(turns, words, posesIn(opts.avatarDir), opts.names);
+  const poses = await choosePoses(turns, words, posesIn(opts.avatarDir), opts.names, await editorialCharacter(opts.avatarDir));
 
-  return { id: opts.id, title: opts.title, layout: 'speaker', cuts, captions, labels, poses, shots: withReactions, zooms, stamps, pops, sounds, hook: opts.hook, names: opts.names };
+  return { id: opts.id, title: opts.title, layout: 'speaker', cuts, captions, labels, boards, poses, shots: withReactions, zooms, stamps, pops, sounds, hook: opts.hook, names: opts.names };
 }
 
 /**
@@ -286,9 +374,18 @@ export function withCohostLines(words: Word[], events: SessionEvent[]): Word[] {
       }
     }
   }
-  // Anything it said that the record has no line for (the reader's voice shares its track) is kept as heard.
+  // Anything on the voice track without a reply record is still kept; reader events below disambiguate it.
   for (const word of heard) if (!used.has(word)) out.push(word);
-  return out.sort((a, b) => a.startSec - b.startSec);
+  const reader = events
+    .filter((event) => event.type === 'reader' && event.ms && event.ms > 0)
+    .map((event) => ({ startSec: event.t - 0.12, endSec: event.t + event.ms! / 1000 + 0.18 }));
+  return out
+    .map((word) =>
+      word.speaker === 'cohost' && reader.some((span) => word.startSec < span.endSec && word.endSec > span.startSec)
+        ? { ...word, speaker: 'producer' as const }
+        : word,
+    )
+    .sort((a, b) => a.startSec - b.startSec);
 }
 
 /**
@@ -296,7 +393,17 @@ export function withCohostLines(words: Word[], events: SessionEvent[]): Word[] {
  * looks while it listens to the creator's. A small model reads the exchange and picks; if it cannot be
  * reached, the cohost is smug when it talks and suspicious when it listens.
  */
-async function choosePoses(turns: Turn[], words: Word[], known: string[], names: { creator: string; cohost: string }): Promise<PoseChange[]> {
+async function editorialCharacter(avatarDir: string): Promise<string> {
+  const id = path.basename(avatarDir).replace(/-avatar$/, '');
+  try {
+    const persona = JSON.parse(await fsp.readFile(path.join(path.dirname(avatarDir), `${id}.json`), 'utf8')) as Persona;
+    return [persona.drive, ...persona.speakingStyle.slice(0, 3), ...persona.emotions.slice(0, 4)].filter(Boolean).join('; ');
+  } catch {
+    return 'a competitive cartoon cohost whose face follows the exchange';
+  }
+}
+
+async function choosePoses(turns: Turn[], words: Word[], known: string[], names: { creator: string; cohost: string }, character: string): Promise<PoseChange[]> {
   const said = turns.map((turn) => words.filter((word) => word.speaker === turn.speaker && word.startSec >= turn.startSec - 0.2 && word.startSec < turn.endSec).map((word) => word.text).join(' '));
   const fallback = (turn: Turn) => (turn.speaker === 'cohost' ? 'smug' : 'suspicious');
   const picked: (string | undefined)[] = [];
@@ -304,7 +411,7 @@ async function choosePoses(turns: Turn[], words: Word[], known: string[], names:
   for (let from = 0; from < turns.length; from += BATCH) {
     const lines = turns.slice(from, from + BATCH).map((turn, i) => `${from + i}. ${turn.speaker === 'cohost' ? names.cohost : names.creator}: ${said[from + i] || '(inaudible)'}`);
     const reply = await think(
-      `${names.cohost} is a cocky, petty, competitive cartoon character playing a game against ${names.creator} and arguing with them. For each numbered line, choose the face ${names.cohost} is pulling: while saying its own lines, and while LISTENING to ${names.creator}'s lines. The faces: ${known.join(', ')}. Use a range of them; the same face three lines running is dull. Reply with JSON only: an object mapping each line number to one face, like {"0":"smug","1":"shocked"}.`,
+      `${names.cohost}'s actual character is: ${character}. ${names.cohost} is playing a game against ${names.creator}. For each numbered line, choose the face ${names.cohost} is pulling: while saying its own lines, and while LISTENING to ${names.creator}'s lines. The faces: ${known.join(', ')}. Stay inside this character instead of assuming every cohost is smug or petty. Use a range of faces; the same face three lines running is dull. Reply with JSON only: an object mapping each line number to one face, like {"0":"smug","1":"shocked"}.`,
       lines.join('\n'),
       8000,
     );
@@ -326,6 +433,115 @@ const norm = (text: string) => text.toLowerCase().normalize('NFKD').replace(/[^a
 function formsOf(item: GameItem): string[] {
   const names = [item.name, ...(item.aliases ?? [])];
   return [...new Set(names.flatMap((name) => [norm(name), norm(name.replace(/^the\s+/i, ''))]))].filter((form) => form.length >= 3);
+}
+
+/** Turn the deterministic game log into the persistent board the finished Short carries across cuts. */
+export function gameBoardsFor(
+  events: SessionEvent[],
+  items: GameItem[],
+  names: { creator: string; cohost: string },
+  durationSec: number,
+): GameBoardFrame[] {
+  const pictureOf = (name: string) => items.find((item) => formsOf(item).includes(norm(name)))?.picture || undefined;
+  const owned = (name: string, meta?: string): GameBoardSlot => ({ label: name, picture: pictureOf(name), ...(meta ? { meta } : {}) });
+  const open = (meta?: string): GameBoardSlot => ({ label: 'OPEN', ...(meta ? { meta } : {}) });
+  const frameFor = (event: SessionEvent): GameBoardFrame | null => {
+    const format = event.format ?? (event.budgets || event.lineups ? 'blind-auction' : event.boards ? 'blind-ranking' : event.secrets && event.tries ? 'scale-battle' : '');
+    if (format === 'blind-auction') {
+      const lineup = (player: OnCameraSpeaker) => event.lineups?.[player] ?? [];
+      const capacity = Math.min(5, Math.max(event.slots ?? 0, lineup('creator').length, lineup('cohost').length));
+      const slots = (player: OnCameraSpeaker) => {
+        const filled = lineup(player).slice(0, 5).map((slot) => owned(slot.item, slot.price ? `$${slot.price}` : 'FREE'));
+        return [...filled, ...Array.from({ length: Math.max(0, capacity - filled.length) }, () => open())];
+      };
+      const result = (event.lastResult ?? null) as { item?: string; winner?: Player; price?: number } | null;
+      const center: GameBoardFrame['center'] = event.item
+        ? owned(
+            event.item,
+            event.highBid
+              ? `$${event.highBid.amount} • ${names[event.highBid.by].toUpperCase()}`
+              : event.phase === 'sold' && result?.winner
+                ? `${result.price ? `$${result.price}` : 'FREE'} • ${names[result.winner].toUpperCase()}`
+                : 'ON THE BLOCK',
+          )
+        : undefined;
+      if (center && event.highBid) center.owner = event.highBid.by;
+      const final = event.phase === 'finished';
+      return {
+        startSec: event.t,
+        endSec: durationSec,
+        mode: 'auction',
+        title: event.category || event.title || 'BLIND AUCTION',
+        progress: event.itemCount ? `ITEM ${Math.max(1, event.itemNumber ?? 1)} / ${event.itemCount}` : undefined,
+        center: final ? undefined : center,
+        sides: {
+          creator: { name: names.creator, stat: event.budgets ? `$${event.budgets.creator} LEFT` : undefined, slots: slots('creator') },
+          cohost: { name: names.cohost, stat: event.budgets ? `$${event.budgets.cohost} LEFT` : undefined, slots: slots('cohost') },
+        },
+        footer: final ? 'FINAL BUILDS • COMMENT WHO WON' : undefined,
+        final,
+      };
+    }
+    if (format === 'blind-ranking') {
+      const board = (player: OnCameraSpeaker) => event.boards?.[player] ?? [];
+      const slots = (player: OnCameraSpeaker) => board(player).map((name, i) => (name ? owned(name, `#${i + 1}`) : open(`#${i + 1}`)));
+      const filled = (player: OnCameraSpeaker) => board(player).filter(Boolean).length;
+      const final = event.phase === 'finished';
+      return {
+        startSec: event.t,
+        endSec: durationSec,
+        mode: 'ranking',
+        title: event.topic || event.title || 'BLIND RANKING',
+        progress: event.itemCount ? `PICK ${Math.max(1, event.itemNumber ?? 1)} / ${event.itemCount}` : undefined,
+        center: !final && event.item ? owned(event.item, 'LOCK IT IN') : undefined,
+        sides: {
+          creator: { name: names.creator, stat: `${filled('creator')} / ${board('creator').length || event.itemCount || 5} LOCKED`, slots: slots('creator') },
+          cohost: { name: names.cohost, stat: `${filled('cohost')} / ${board('cohost').length || event.itemCount || 5} LOCKED`, slots: slots('cohost') },
+        },
+        footer: final ? 'FINAL RANKINGS • WHICH LIST WINS?' : undefined,
+        final,
+      };
+    }
+    if (format === 'scale-battle' || format === 'guess-number') {
+      const attempts = (player: OnCameraSpeaker) => event.tries?.[player] ?? [];
+      const slots = (player: OnCameraSpeaker) => {
+        const secret = event.secrets?.[player];
+        return [secret ? owned(secret, 'SECRET') : open('SECRET'), ...attempts(player).slice(-4).map((try_) => ({ label: try_.text, meta: try_.score === null ? 'GUESS' : `${try_.score}` }))];
+      };
+      const final = event.phase === 'finished';
+      const score = event.score ?? { creator: 0, cohost: 0 };
+      return {
+        startSec: event.t,
+        endSec: durationSec,
+        mode: 'duel',
+        title: event.title || (format === 'scale-battle' ? `GUESS THE ${event.noun ?? 'SECRET'}` : `GUESS THE ${event.noun ?? 'NUMBER'}`),
+        progress: `ROUND ${Math.max(1, event.round ?? 1)}${event.rounds ? ` / ${event.rounds}` : ''}`,
+        center: { label: format === 'scale-battle' ? 'CLOSER = HOTTER' : 'EXACT NUMBER WINS' },
+        sides: {
+          creator: { name: names.creator, stat: `${score.creator ?? 0} PT • ${attempts('creator').length} TRIES`, slots: slots('creator') },
+          cohost: { name: names.cohost, stat: `${score.cohost ?? 0} PT • ${attempts('cohost').length} TRIES`, slots: slots('cohost') },
+        },
+        footer: final ? `FINAL SCORE ${score.creator ?? 0}–${score.cohost ?? 0}` : undefined,
+        final,
+      };
+    }
+    return null;
+  };
+
+  const frames: GameBoardFrame[] = [];
+  let key = '';
+  for (const event of events) {
+    const frame = frameFor(event);
+    if (!frame) continue;
+    const nextKey = JSON.stringify({ ...frame, startSec: 0, endSec: 0 });
+    if (nextKey === key) continue;
+    const previous = frames.at(-1);
+    if (previous) previous.endSec = event.t;
+    frames.push(frame);
+    key = nextKey;
+  }
+  if (frames[0]) frames[0].startSec = 0;
+  return frames.filter((frame) => frame.endSec - frame.startSec > 0.02);
 }
 
 /**

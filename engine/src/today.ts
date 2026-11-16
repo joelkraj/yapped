@@ -56,7 +56,7 @@ export interface PickerScore {
 }
 
 export function resultsOf(posts: Post[], now = Date.now()): Results {
-  const recent = posts.filter((p) => p.status === 'posted' && now - new Date(p.postedAt ?? p.updatedAt).getTime() < 7 * 86_400_000);
+  const recent = posts.filter((p) => p.status === 'posted' && !p.test && now - new Date(p.postedAt ?? p.updatedAt).getTime() < 7 * 86_400_000);
   const best = recent.map((p) => ({ title: p.title, views: viewsOf(p) })).sort((a, b) => b.views - a.views)[0];
   return { posts: recent.length, views: recent.reduce((sum, p) => sum + viewsOf(p), 0), best: best && best.views > 0 ? best : null };
 }
@@ -66,7 +66,7 @@ export function pickerScore(posts: Post[], rankOf: (key: string) => number | und
   const score: PickerScore = { firstPicks: { posted: 0, decided: 0 }, otherPicks: { posted: 0, decided: 0 } };
   for (const post of posts) {
     const rank = rankOf(post.key);
-    if (!rank || post.duplicate || post.status === 'failed') continue;
+    if (!rank || post.duplicate || post.test || post.status === 'failed') continue;
     const bucket = rank === 1 ? score.firstPicks : score.otherPicks;
     bucket.decided += 1;
     if (post.status !== 'skipped') bucket.posted += 1;

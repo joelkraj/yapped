@@ -109,7 +109,7 @@ test('the creator wins the round by saying their card, and both cards are then s
   assert.equal(state().score.creator, 1);
   assert.equal(state().cards.creator?.name, mine);
   assert.equal(state().lastResult?.winner, 'creator');
-  assert.deepEqual(sounds, ['sale']);
+  assert.deepEqual(sounds, ['win']);
 });
 
 test('when the creator gets it, the cohost is only corrected if it does not say so itself', () => {
@@ -165,7 +165,7 @@ test('the cohost guesses its own card, and the creator is the one who tells it y
   creatorSays('Yes! How?');
   assert.equal(state().phase, 'solved');
   assert.equal(state().score.cohost, 1);
-  assert.deepEqual(sounds, ['sale']);
+  assert.deepEqual(sounds, ['win']);
 });
 
 test('the cohost cannot guess the name it can see on the creator\'s head', () => {
