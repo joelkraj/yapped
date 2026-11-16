@@ -66,6 +66,10 @@ export interface PhoneProps {
   personas: Persona[];
   personaId: string;
   setPersonaId(id: string): void;
+  channelId: string;
+  /** The channel's name, when there is more than one to tell apart. */
+  channelName: string;
+  setChannel(channel: { id: string; name: string; persona: string }, many: boolean): void;
   decks: DeckSummary[];
   deckId: string;
   setDeckId(id: string): void;
@@ -118,6 +122,7 @@ export function PhoneLive(p: PhoneProps) {
   const video = useRef<HTMLVideoElement>(null);
   const [sheet, setSheet] = useState<'none' | 'settings' | 'shorts' | 'today'>('none');
   const [seconds, setSeconds] = useState(0);
+  const [reviewing, setReviewing] = useState('');
   const live = p.status === 'live';
   const busy = p.status !== 'idle';
 
@@ -151,7 +156,7 @@ export function PhoneLive(p: PhoneProps) {
       <div className="phone-top">
         <div className="phone-bar">
           <span className={live ? 'pill rec' : 'pill'}>
-            {p.status === 'idle' && (p.record === 'on' ? 'Ready' : 'Ready · not recording')}
+            {p.status === 'idle' && `${p.channelName ? `${p.channelName} · ` : ''}${p.record === 'on' ? 'Ready' : 'Not recording'}`}
             {p.status === 'connecting' && 'Connecting…'}
             {live && `${p.record === 'on' ? '● ' : ''}${clock(seconds)}`}
             {p.status === 'saving' && 'Saving…'}
@@ -216,11 +221,18 @@ export function PhoneLive(p: PhoneProps) {
         {p.status === 'idle' && <p className="hint">Headphones are best. Tap to start{deck ? ` ${deck.title}` : ''}.</p>}
       </div>
 
-      {sheet === 'shorts' && <ShortsFeed close={() => setSheet('today')} />}
+      {sheet === 'shorts' && <ShortsFeed close={() => setSheet('today')} channel={reviewing} />}
       {sheet === 'today' && (
         <TodaySheet
           close={() => setSheet('none')}
-          review={() => setSheet('shorts')}
+          personas={p.personas}
+          formats={[...new Set(p.decks.map((d) => d.format))]}
+          channelId={p.channelId}
+          pick={p.setChannel}
+          review={(channel) => {
+            setReviewing(channel);
+            setSheet('shorts');
+          }}
           play={(deckId) => {
             p.setDeckId(deckId);
             setSheet('none');

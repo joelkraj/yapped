@@ -3,13 +3,15 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { repoRoot } from './config.js';
 import { env } from './env.js';
+import { UserError } from './http-util.js';
 
 /**
  * A channel is one show: its cohost, its accounts, when it posts, and what it has learned about what
  * gets posted. Every session, Short, post and verdict belongs to one.
  *
- * Channels live in channels/<id>.json. With no files there is one channel, "main", made from the
- * settings in .env, so a single-channel setup needs no extra file.
+ * Channels live in channels/<id>.json. There is always a channel called "main", made from the settings
+ * in .env (a channels/main.json changes it), so a single-channel setup needs no file, and sessions
+ * recorded before channels existed have somewhere to belong.
  */
 export interface Channel {
   id: string;
@@ -20,6 +22,8 @@ export interface Channel {
   creator: string;
   /** How many Shorts to cut from each session. */
   shortsPerSession: number;
+  /** The kinds of game this show plays ("who-am-i"). Empty or missing means any. */
+  formats?: string[];
   posting: {
     /** The Upload-Post profile this channel's accounts are connected to. */
     profile?: string;
@@ -30,7 +34,7 @@ export interface Channel {
   };
 }
 
-export const channelsDir = path.join(repoRoot, 'channels');
+export const channelsDir = process.env.YAPPED_CHANNELS ?? path.join(repoRoot, 'channels');
 const ID = /^[a-z0-9-]{1,40}$/;
 const list = (value: string | undefined, fallback: string) => (value ?? fallback).split(',').map((s) => s.trim()).filter(Boolean);
 
@@ -53,19 +57,66 @@ function fromEnv(): Channel {
 export async function listChannels(): Promise<Channel[]> {
   const base = fromEnv();
   const files = (await fsp.readdir(channelsDir).catch(() => [])).filter((f) => f.endsWith('.json')).sort();
-  const channels: Channel[] = [];
+  const channels: Channel[] = [base];
   for (const file of files) {
     const id = file.slice(0, -5);
     if (!ID.test(id)) continue;
     try {
       const raw = JSON.parse(await fsp.readFile(path.join(channelsDir, file), 'utf8')) as Partial<Channel>;
       // Anything a channel file leaves out falls back to the .env settings.
-      channels.push({ ...base, ...raw, id, name: raw.name ?? id, posting: { ...base.posting, profile: undefined, ...raw.posting } });
+      if (id === 'main') channels[0] = { ...base, ...raw, id, posting: { ...base.posting, ...raw.posting } };
+      // Another channel never borrows main's accounts: with no profile of its own it cannot post.
+      else channels.push({ ...base, ...raw, id, name: raw.name ?? id, posting: { ...base.posting, profile: undefined, ...raw.posting } });
     } catch {
       // A broken channel file is skipped, not fatal.
     }
   }
-  return channels.length ? channels : [base];
+  return channels;
+}
+
+const TIME = /^([01]?\d|2[0-3]):[0-5]\d$/;
+const clean = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+
+/** Create a channel or change one. The id is made from the name the first time and never changes after. */
+export async function saveChannel(input: Partial<Channel> & { posting?: Partial<Channel['posting']> }, personas: string[]): Promise<Channel> {
+  const name = clean(input.name, 40);
+  if (!name) throw new UserError('A channel needs a name.');
+  const id = clean(input.id, 40) || name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  if (!ID.test(id)) throw new UserError('That name cannot be used for a channel. Use letters and numbers.');
+  const existing = (await listChannels()).find((c) => c.id === id);
+  if (!input.id && existing) throw new UserError(`There is already a channel called "${existing.name}".`);
+  const persona = clean(input.persona, 40) || existing?.persona || '';
+  if (!personas.includes(persona)) throw new UserError('Pick a cohost for this channel.');
+  const times = (input.posting?.times ?? existing?.posting.times ?? []).map((t) => String(t).trim()).filter(Boolean);
+  const wrong = times.find((t) => !TIME.test(t));
+  if (wrong) throw new UserError(`"${wrong}" is not a time of day. Use the 24-hour form, like 17:00.`);
+  const platforms = (input.posting?.platforms ?? existing?.posting.platforms ?? []).map((p) => String(p).toLowerCase()).filter((p) => ['tiktok', 'youtube', 'instagram'].includes(p));
+  const channel: Channel = {
+    id,
+    name,
+    persona,
+    creator: clean(input.creator, 24) || existing?.creator || 'Me',
+    shortsPerSession: Math.min(8, Math.max(1, Math.round(Number(input.shortsPerSession) || existing?.shortsPerSession || 4))),
+    formats: (input.formats ?? existing?.formats ?? []).map((f) => clean(f, 40)).filter(Boolean),
+    posting: {
+      profile: clean(input.posting?.profile, 80) || undefined,
+      platforms,
+      times: [...new Set(times)].sort(),
+      tiktokPrivacy: clean(input.posting?.tiktokPrivacy, 40) || existing?.posting.tiktokPrivacy,
+    },
+  };
+  await fsp.mkdir(channelsDir, { recursive: true });
+  await fsp.writeFile(path.join(channelsDir, `${id}.json`), JSON.stringify(channel, null, 2));
+  return channel;
+}
+
+/** What stops a channel from working end to end, in plain words. Empty when nothing does. */
+export function channelProblems(channel: Channel, personas: string[]): string[] {
+  const problems: string[] = [];
+  if (!personas.includes(channel.persona)) problems.push(`Its cohost, "${channel.persona}", does not exist.`);
+  else if (!fs.existsSync(path.join(repoRoot, 'personas', `${channel.persona}-avatar`))) problems.push('Its cohost has no art yet, so its Shorts cannot be made.');
+  if (!channel.posting.profile) problems.push('It has no Upload-Post profile, so it cannot post.');
+  return problems;
 }
 
 export async function getChannel(id?: string): Promise<Channel> {
@@ -84,7 +135,7 @@ export async function sessionInfo(projectDir: string): Promise<SessionInfo> {
   try {
     return JSON.parse(await fsp.readFile(path.join(projectDir, 'session.json'), 'utf8')) as SessionInfo;
   } catch {
-    return { channel: (await getChannel()).id };
+    return { channel: 'main' };
   }
 }
 

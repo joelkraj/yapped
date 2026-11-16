@@ -23,6 +23,8 @@ export interface RecordIdea {
 export interface TodayChannel {
   id: string;
   name: string;
+  /** The cohost's persona id. */
+  persona: string;
   record: RecordIdea[];
   /** Sessions being cut right now, or waiting to be. */
   editing: { sessionId: string; step: string }[];
@@ -126,7 +128,8 @@ export async function today(key: string): Promise<{ channels: TodayChannel[] }> 
       return {
         id: channel.id,
         name: channel.name,
-        record: recordIdeas(decks, lastPlayed),
+        persona: channel.persona,
+        record: recordIdeas(channel.formats?.length ? decks.filter((d) => channel.formats!.includes(d.format)) : decks, lastPlayed),
         editing: mine.filter((s) => s.production && (s.production.status === 'working' || s.production.status === 'waiting')).map((s) => ({ sessionId: s.sessionId, step: s.production!.step })),
         failed: mine
           .filter((s) => s.production?.status === 'failed')

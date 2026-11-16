@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
+import type { Persona } from '@yapped/shared';
+import { ChannelForm, type Channel } from './Channels';
 import { engineFetch } from './engine';
 
 interface TodayChannel {
   id: string;
   name: string;
+  persona: string;
   record: { deckId: string; title: string; format: string; reason: string }[];
   editing: { sessionId: string; step: string }[];
   failed: { sessionId: string; error: string }[];
@@ -24,7 +27,27 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday:
  * What to do when you sit down: what to record, what is being cut, and which Shorts want a yes.
  * Picking something to record sets the game and closes the sheet, ready for the shutter.
  */
-export function TodaySheet({ close, play, review }: { close(): void; play(deckId: string): void; review(): void }) {
+export function TodaySheet({
+  close,
+  play,
+  review,
+  pick,
+  channelId,
+  personas,
+  formats,
+}: {
+  close(): void;
+  play(deckId: string): void;
+  review(channel: string): void;
+  pick(channel: { id: string; name: string; persona: string }, many: boolean): void;
+  channelId: string;
+  personas: Persona[];
+  formats: string[];
+}) {
+  const [settings, setSettings] = useState<Channel[]>([]);
+  /** The channel being edited, 'new' for a new one, or null when the form is shut. */
+  const [editing, setEditing] = useState<Channel | 'new' | null>(null);
+  const [reload, setReload] = useState(0);
   const [channels, setChannels] = useState<TodayChannel[] | null>(null);
   const [problem, setProblem] = useState('');
 
@@ -39,12 +62,30 @@ export function TodaySheet({ close, play, review }: { close(): void; play(deckId
         })
         .catch((err: unknown) => setProblem(err instanceof Error ? err.message : String(err)));
     void load();
+    void engineFetch('/api/channels')
+      .then((r) => r.json())
+      .then((list: Channel[]) => Array.isArray(list) && setSettings(list))
+      .catch(() => undefined);
     // An edit in progress moves on by itself; keep the sheet in step with it.
     const timer = setInterval(() => void load(), 8000);
     return () => clearInterval(timer);
-  }, []);
+  }, [reload]);
 
   const retry = (sessionId: string) => void engineFetch(`/api/sessions/${sessionId}/produce`, { method: 'POST' });
+
+  if (editing)
+    return (
+      <ChannelForm
+        channel={editing === 'new' ? null : editing}
+        personas={personas}
+        formats={formats}
+        done={(saved) => {
+          setEditing(null);
+          if (saved) setReload((n) => n + 1);
+        }}
+      />
+    );
+  const many = (channels?.length ?? 0) > 1;
 
   return (
     <div className="sheet-back" onClick={close}>
@@ -54,11 +95,38 @@ export function TodaySheet({ close, play, review }: { close(): void; play(deckId
         {!channels && !problem && <p className="today-note">Loading…</p>}
         {channels?.map((c) => (
           <section key={c.id} className="today-channel">
-            {channels.length > 1 && <h1>{c.name}</h1>}
+            <div className="today-head">
+              <h1>{many ? c.name : 'Today'}</h1>
+              {many && c.id === channelId && <span className="pill on">Recording here</span>}
+              <button
+                className="pill"
+                onClick={() => {
+                  const found = settings.find((s) => s.id === c.id);
+                  if (found) setEditing(found);
+                }}
+              >
+                Edit
+              </button>
+            </div>
+            {settings
+              .find((s) => s.id === c.id)
+              ?.problems.filter((p) => !/Upload-Post/.test(p))
+              .map((p) => (
+                <p key={p} className="today-note bad">
+                  {p}
+                </p>
+              ))}
 
             <h2>Record next</h2>
             {c.record.map((idea) => (
-              <button key={idea.deckId} className="today-row" onClick={() => play(idea.deckId)}>
+              <button
+                key={idea.deckId}
+                className="today-row"
+                onClick={() => {
+                  pick(c, many);
+                  play(idea.deckId);
+                }}
+              >
                 <strong>{idea.title}</strong>
                 <span>{idea.reason}</span>
               </button>
@@ -81,7 +149,7 @@ export function TodaySheet({ close, play, review }: { close(): void; play(deckId
 
             <h2>To post</h2>
             {c.waiting > 0 ? (
-              <button className="today-row go" onClick={review}>
+              <button className="today-row go" onClick={() => review(c.id)}>
                 <strong>
                   Review {c.waiting} Short{c.waiting === 1 ? '' : 's'}
                 </strong>
@@ -110,6 +178,12 @@ export function TodaySheet({ close, play, review }: { close(): void; play(deckId
             )}
           </section>
         ))}
+        {channels && (
+          <button className="today-row" onClick={() => setEditing('new')}>
+            <strong>Add a channel</strong>
+            <span>Another show, with its own cohost, games and accounts</span>
+          </button>
+        )}
       </div>
     </div>
   );

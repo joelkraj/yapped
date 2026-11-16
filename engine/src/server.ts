@@ -17,7 +17,8 @@ import { handleLiveSocket } from './live/socket.js';
 import { checkMediaLink, listShorts, sendMedia } from './shorts.js';
 import { picturePath } from './game/pictures.js';
 import { approve, draftCaptions, listPosts, skip, type PostRequest } from './posting.js';
-import { listChannels } from './channels.js';
+import { channelProblems, listChannels, saveChannel, type Channel } from './channels.js';
+import { listPersonas } from './cohost/persona.js';
 import { produceLater, productionOf, resumeProductions } from './produce.js';
 import { today } from './today.js';
 
@@ -104,7 +105,15 @@ export function startEngine(port: number): Promise<Engine> {
       if (req.method === 'GET' && url.pathname === '/api/live/models') return sendJson(res, 200, liveModels());
       if (req.method === 'GET' && url.pathname === '/api/shorts') return sendJson(res, 200, await listShorts(guard.token));
       if (req.method === 'GET' && url.pathname === '/api/today') return sendJson(res, 200, await today(guard.token));
-      if (req.method === 'GET' && url.pathname === '/api/channels') return sendJson(res, 200, await listChannels());
+      if (req.method === 'GET' && url.pathname === '/api/channels') {
+        const personas = (await listPersonas()).map((p) => p.id);
+        return sendJson(res, 200, (await listChannels()).map((channel) => ({ ...channel, problems: channelProblems(channel, personas) })));
+      }
+      if (req.method === 'POST' && url.pathname === '/api/channels') {
+        const personas = (await listPersonas()).map((p) => p.id);
+        const channel = await saveChannel(await readJson<Partial<Channel>>(req), personas);
+        return sendJson(res, 200, { ...channel, problems: channelProblems(channel, personas) });
+      }
       // Cut a session's Shorts (again). It happens by itself when a live session is saved.
       const cut = url.pathname.match(/^\/api\/sessions\/([a-zA-Z0-9_-]{1,80})\/produce$/);
       if (cut && req.method === 'GET') return sendJson(res, 200, (await productionOf(cut[1]!)) ?? { status: 'none' });

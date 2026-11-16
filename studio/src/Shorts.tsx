@@ -11,6 +11,7 @@ interface ShortVideo {
   bytes: number;
   madeAt: string;
   url: string;
+  channel?: string;
   rank?: number;
   score?: number;
 }
@@ -51,7 +52,7 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: '
  * The finished Shorts, the way a viewer meets them: full screen, one at a time, swipe up for the next.
  * The one on screen plays from the start and loops; the rest are paused. Tap to pause, tap the speaker for sound.
  */
-export function ShortsFeed({ close }: { close(): void }) {
+export function ShortsFeed({ close, channel }: { close(): void; channel?: string }) {
   const [videos, setVideos] = useState<ShortVideo[] | null>(null);
   const [problem, setProblem] = useState('');
   const [showPreviews, setShowPreviews] = useState(false);
@@ -81,7 +82,7 @@ export function ShortsFeed({ close }: { close(): void }) {
     if (posting && !settled) setSettled(new Set(posting.posts.map((p) => p.key)));
   }, [posting, settled]);
   const shown = (videos ?? [])
-    .filter((v) => (showPreviews || v.kind === 'short') && (showAll || v.kind === 'preview' || !settled?.has(`${v.sessionId}/${v.id}`)))
+    .filter((v) => (!channel || (v.channel ?? 'main') === channel) && (showPreviews || v.kind === 'short') && (showAll || v.kind === 'preview' || !settled?.has(`${v.sessionId}/${v.id}`)))
     // Newest session first; inside it, the picker's best first.
     .sort((a, b) => (showAll ? 0 : b.sessionId.localeCompare(a.sessionId) || (a.rank ?? 99) - (b.rank ?? 99)));
   const closeSheet = () => {

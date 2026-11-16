@@ -24,6 +24,8 @@ export interface ShortVideo {
   /** When the file was rendered, ISO. */
   madeAt: string;
   url: string;
+  /** The channel its session was recorded for. */
+  channel: string;
   /** Where the picker put it among its session's Shorts (1 is best), and the score behind that. */
   rank?: number;
   score?: number;
@@ -98,6 +100,12 @@ export async function listShorts(key: string): Promise<ShortVideo[]> {
     } catch {
       // A session with no edits yet.
     }
+    let channel = 'main';
+    try {
+      channel = (JSON.parse(await fsp.readFile(path.join(dir, 'session.json'), 'utf8')) as { channel?: string }).channel ?? 'main';
+    } catch {
+      // Recorded before channels existed.
+    }
     // How the picker ranked this session's Shorts, if it was cut automatically.
     const ranks = new Map<string, { rank: number; score: number }>();
     try {
@@ -120,6 +128,7 @@ export async function listShorts(key: string): Promise<ShortVideo[]> {
       out.push({
         sessionId,
         id,
+        channel,
         title: edit.title?.trim() || id.replace(/-/g, ' '),
         kind: 'short',
         layout: render.layout,
@@ -134,6 +143,7 @@ export async function listShorts(key: string): Promise<ShortVideo[]> {
       out.push({
         sessionId,
         id: 'preview',
+        channel,
         title: `Full session, ${sessionId.slice(0, 10)} ${sessionId.slice(11, 16).replace('-', ':')}`,
         kind: 'preview',
         layout: 'preview',

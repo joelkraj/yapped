@@ -68,6 +68,11 @@ Before any launch: a persona maker, so each customer has their own cohost, and w
 - Done since: views, likes, comments and shares come back for each post (every 3 hours for 3 days, then daily for a month), and Today shows the week's views and how often the creator posted the picker's first picks.
 - Left: a first real post once the Upload-Post key is in, which also confirms how Upload-Post reports links and numbers; using views, not just Post and Skip, to teach the picker and to choose what to record.
 
+## Phase 2 progress (2026-11-16)
+
+- Done: channels can be added and edited from the phone (name, cohost, the games it plays, Upload-Post profile, where and when it posts); "main" always exists and owns older sessions; Today shows every channel; picking something to record under a channel switches to that channel and its cohost; each channel has its own review queue, posting times and taste.
+- Left: a persona maker (voice, personality, art), since a second channel needs its own cohost and only Gremlin has art; a first real session and post on a second channel.
+
 ## Rules that stay
 
 - Recording is the creator's.

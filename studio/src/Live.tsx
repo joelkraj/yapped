@@ -49,6 +49,9 @@ export function Live() {
   const [decks, setDecks] = useState<DeckSummary[]>([]);
   const [personaId, setPersonaId] = useState('');
   const [deckId, setDeckId] = useSaved('deckId', '');
+  // The show this session is for. Everything made from it lands on that channel.
+  const [channelId, setChannelId] = useSaved('channelId', 'main');
+  const [channelName, setChannelName] = useState('');
   const [setup, setSetup] = useState(DEFAULT_SETUP);
   const [status, setStatus] = useState<Status>('idle');
   const [error, setError] = useState('');
@@ -170,6 +173,17 @@ export function Live() {
         setModels(modelList);
         setPersonas(config.personas);
         setPersonaId((id) => id || config.personas[0]?.id || '');
+        // The channel picked last time brings its own cohost.
+        void engineFetch('/api/channels')
+          .then((r) => r.json())
+          .then((channels: { id: string; name: string; persona: string }[]) => {
+            const mine = channels.find((c) => c.id === channelId) ?? channels[0];
+            if (!mine) return;
+            if (mine.id !== channelId) setChannelId(mine.id);
+            if (channels.length > 1) setChannelName(mine.name);
+            if (config.personas.some((p: Persona) => p.id === mine.persona)) setPersonaId(mine.persona);
+          })
+          .catch(() => undefined);
         setDecks(deckList);
       })
       .catch(() => setError('Could not reach the engine. Is `pnpm dev` running?'));
@@ -278,7 +292,7 @@ export function Live() {
       setNote('No microphone available here, so this session is typed only. Allow the microphone for this page to talk.');
     }
     try {
-      handle.current = await startLive(personaId, setup, deck, { model: models.some((m) => m.id === model && m.ready) ? model : (models.find((m) => m.ready)?.id ?? 'grok'), voice: model === 'grok' ? voice : '', pace, name: creatorName, reads, recording: recordingInfo }, mic, onEvent, () => {
+      handle.current = await startLive(personaId, setup, deck, { model: models.some((m) => m.id === model && m.ready) ? model : (models.find((m) => m.ready)?.id ?? 'grok'), voice: model === 'grok' ? voice : '', pace, name: creatorName, reads, channel: channelId, recording: recordingInfo }, mic, onEvent, () => {
         handle.current = null;
         // If the session dropped while recording, still stop the camera and keep what was recorded.
         if (capture.current) void end();
@@ -338,6 +352,13 @@ export function Live() {
         personas={personas}
         personaId={personaId}
         setPersonaId={setPersonaId}
+        channelId={channelId}
+        channelName={channelName}
+        setChannel={(channel, many) => {
+          setChannelId(channel.id);
+          setChannelName(many ? channel.name : '');
+          if (personas.some((p) => p.id === channel.persona)) setPersonaId(channel.persona);
+        }}
         decks={decks}
         deckId={deckId}
         setDeckId={setDeckId}

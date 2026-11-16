@@ -1,0 +1,117 @@
+import { useState } from 'react';
+import type { Persona } from '@yapped/shared';
+import { engineFetch } from './engine';
+
+export interface Channel {
+  id: string;
+  name: string;
+  persona: string;
+  creator: string;
+  shortsPerSession: number;
+  formats?: string[];
+  posting: { profile?: string; platforms: string[]; times: string[] };
+  problems: string[];
+}
+
+const PLATFORMS = [
+  ['tiktok', 'TikTok'],
+  ['youtube', 'YouTube'],
+  ['instagram', 'Instagram'],
+] as const;
+
+/** Add a show, or change one: its name, its cohost, the games it plays, and where and when it posts. */
+export function ChannelForm({ channel, personas, formats, done }: { channel: Channel | null; personas: Persona[]; formats: string[]; done(saved: Channel | null): void }) {
+  const [name, setName] = useState(channel?.name ?? '');
+  const [persona, setPersona] = useState(channel?.persona ?? personas[0]?.id ?? '');
+  const [creator, setCreator] = useState(channel?.creator ?? '');
+  const [profile, setProfile] = useState(channel?.posting.profile ?? '');
+  const [times, setTimes] = useState((channel?.posting.times ?? ['12:00', '17:00', '20:00']).join(', '));
+  const [platforms, setPlatforms] = useState<string[]>(channel?.posting.platforms ?? PLATFORMS.map(([id]) => id));
+  const [plays, setPlays] = useState<string[]>(channel?.formats ?? []);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const flip = (list: string[], item: string) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
+
+  const save = async () => {
+    setBusy(true);
+    setProblem('');
+    try {
+      const res = await engineFetch('/api/channels', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: channel?.id, name, persona, creator, formats: plays, posting: { profile, platforms, times: times.split(',').map((t) => t.trim()).filter(Boolean) } }),
+      });
+      const body = (await res.json().catch(() => ({}))) as Channel & { error?: string };
+      if (!res.ok) throw new Error(body.error || `The engine said ${res.status}.`);
+      done(body);
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="sheet-back" onClick={() => !busy && done(null)}>
+      <div className="sheet today" onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-grip" />
+        <h2>{channel ? `Edit ${channel.name}` : 'New channel'}</h2>
+        <label className="field">
+          <span>Name</span>
+          <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder="Yapped Gaming" />
+        </label>
+        <label className="field">
+          <span>Cohost</span>
+          <select value={persona} onChange={(e) => setPersona(e.target.value)}>
+            {personas.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>Your name on this channel</span>
+          <input value={creator} maxLength={24} onChange={(e) => setCreator(e.target.value)} placeholder="Joel" />
+        </label>
+        <div className="field">
+          <span>Games it plays (none picked means any)</span>
+          <div className="post-row">
+            {formats.map((f) => (
+              <button key={f} className={plays.includes(f) ? 'pill on' : 'pill'} onClick={() => setPlays(flip(plays, f))}>
+                {f.replace(/-/g, ' ')}
+              </button>
+            ))}
+          </div>
+        </div>
+        <label className="field">
+          <span>Upload-Post profile its accounts are connected to</span>
+          <input value={profile} maxLength={80} onChange={(e) => setProfile(e.target.value)} autoCapitalize="none" />
+        </label>
+        <div className="field">
+          <span>Where it posts</span>
+          <div className="post-row">
+            {PLATFORMS.map(([id, label]) => (
+              <button key={id} className={platforms.includes(id) ? 'pill on' : 'pill'} onClick={() => setPlatforms(flip(platforms, id))}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <label className="field">
+          <span>Posting times, 24-hour, separated by commas</span>
+          <input value={times} onChange={(e) => setTimes(e.target.value)} inputMode="numeric" />
+        </label>
+        {problem && <p className="today-note bad">{problem}</p>}
+        <div className="post-row">
+          <button className="pill" disabled={busy} onClick={() => done(null)}>
+            Cancel
+          </button>
+          <button className="pill on" disabled={busy || !name.trim()} onClick={() => void save()}>
+            {busy ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
