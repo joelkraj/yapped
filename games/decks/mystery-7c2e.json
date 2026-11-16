@@ -15,7 +15,8 @@
       "blurb": "Chef who shouts at everyone.",
       "aliases": [
         "Ramsay"
-      ]
+      ],
+      "picture": ""
     },
     {
       "id": "the-rock",
@@ -23,17 +24,20 @@
       "blurb": "Huge, charming wrestler turned actor.",
       "aliases": [
         "Dwayne Johnson"
-      ]
+      ],
+      "picture": ""
     },
     {
       "id": "a-mime",
       "name": "A mime",
-      "blurb": "Silent. Will not stop performing."
+      "blurb": "Silent. Will not stop performing.",
+      "picture": "mystery-7c2e/a-mime.jpg"
     },
     {
       "id": "shrek",
       "name": "Shrek",
-      "blurb": "Ogre. Lives in a swamp. Eats onions."
+      "blurb": "Ogre. Lives in a swamp. Eats onions.",
+      "picture": "mystery-7c2e/shrek.jpg"
     },
     {
       "id": "a-lift-repairman",
@@ -42,7 +46,8 @@
       "aliases": [
         "Elevator repairman",
         "The repairman"
-      ]
+      ],
+      "picture": "mystery-7c2e/a-lift-repairman.jpg"
     },
     {
       "id": "snoop-dogg",
@@ -50,7 +55,8 @@
       "blurb": "Rapper. Extremely relaxed.",
       "aliases": [
         "Snoop"
-      ]
+      ],
+      "picture": "mystery-7c2e/snoop-dogg.jpg"
     },
     {
       "id": "a-newborn-baby",
@@ -58,12 +64,14 @@
       "blurb": "Cries. Needs changing.",
       "aliases": [
         "The baby"
-      ]
+      ],
+      "picture": ""
     },
     {
       "id": "bear-grylls",
       "name": "Bear Grylls",
-      "blurb": "Survival expert who drinks anything."
+      "blurb": "Survival expert who drinks anything.",
+      "picture": "mystery-7c2e/bear-grylls.jpg"
     },
     {
       "id": "a-stand-up-comedian",
@@ -71,7 +79,8 @@
       "blurb": "Trying out new material on you.",
       "aliases": [
         "The comedian"
-      ]
+      ],
+      "picture": "mystery-7c2e/a-stand-up-comedian.jpg"
     },
     {
       "id": "your-ex",
@@ -79,7 +88,8 @@
       "blurb": "It ended badly.",
       "aliases": [
         "My ex"
-      ]
+      ],
+      "picture": ""
     },
     {
       "id": "a-pizza-delivery-guy",
@@ -87,7 +97,8 @@
       "blurb": "Carrying three large pizzas.",
       "aliases": [
         "Pizza guy"
-      ]
+      ],
+      "picture": "mystery-7c2e/a-pizza-delivery-guy.jpg"
     },
     {
       "id": "a-bagpipe-player",
@@ -95,7 +106,9 @@
       "blurb": "Brought the bagpipes.",
       "aliases": [
         "The bagpiper"
-      ]
+      ],
+      "picture": "mystery-7c2e/a-bagpipe-player.jpg"
     }
-  ]
+  ],
+  "pictureWiki": null
 }

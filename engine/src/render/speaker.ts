@@ -3,6 +3,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Caption, Cut, EditDecision, Shot, SoundCue } from '@yapped/shared';
 import { ffmpeg } from '../ffmpeg.js';
+import { picturePath } from '../game/pictures.js';
+import { POP_SEC } from './autoedit.js';
 import { writeAvatarFrames } from './avatar.js';
 import { assTime, audioSegment, captionsOnOutputClock, type RenderOptions } from './render.js';
 
@@ -16,6 +18,17 @@ const CAPTION_Y = 1050;
 const STAMP = { x: 700, y: 1420, size: 260 };
 const AVATAR_BIG = 1180;
 const AVATAR_SMALL = 440;
+/** The picture of what is on the card, under the card's name. */
+const CARD_PICTURE = { size: 300, y: 228 };
+/** The cohost's den: where the chalkboard is, so the score can be written on it either side of the card. */
+const BOARD = { left: 317, right: 787, y: 345 };
+/** Body motion: how high a hop goes and how long it takes, how far a mood change punches in, how hard a shake is. */
+const HOP = { px: 22, sec: 0.18, minGap: 0.45 };
+const PUNCH = { grow: 0.08, sec: 0.16 };
+const SHAKE = { px: 14, sec: 0.4, poses: ['outraged', 'shocked'] };
+
+/** A picture that pops up when a thing is named: its width once grown, and where its middle sits. */
+const POP_PICTURE = { size: 580, middleY: 680, growSec: 0.12 };
 
 // ASS colours are blue-green-red.
 const WHITE = '&HFFFFFF&';
@@ -48,7 +61,7 @@ function captionText(cap: Caption, names: { creator: string; cohost: string }): 
   return `{\\fs42\\c${COLOUR[who]}}${names[who].toUpperCase()}\\N{\\fs80\\c${WHITE}}${words}`;
 }
 
-function buildAss(edit: EditDecision, shots: Shot[]): string {
+function buildAss(edit: EditDecision, shots: Shot[], den = false): string {
   const names = edit.names ?? { creator: 'Me', cohost: 'Cohost' };
   const pop = '\\fscx82\\fscy82\\t(0,80,\\fscx100\\fscy100)';
   const lines: string[] = [];
@@ -65,6 +78,26 @@ function buildAss(edit: EditDecision, shots: Shot[]): string {
     }
   }
   for (const tag of captionsOnOutputClock(tags, edit.cuts)) add(tag.startSec, tag.endSec, 'Card', `{\\pos(${W / 2},70)}${tag.text.replace(/[{}]/g, '').replace(/\r?\n/g, '\\N')}`);
+
+  // The score, chalked on the board in the cohost's den either side of its card, while the cohost has the frame.
+  if (den) {
+    const chalk: { startSec: number; endSec: number; text: string }[] = [];
+    for (const shot of shots.filter((each) => each.on === 'cohost')) {
+      for (const label of edit.labels ?? []) {
+        const startSec = Math.max(shot.startSec, label.startSec);
+        const endSec = Math.min(shot.endSec, label.endSec);
+        if (label.score && endSec - startSec > 0.05) chalk.push({ startSec, endSec, text: `${label.score.creator}|${label.score.cohost}` });
+      }
+    }
+    const hookUntil = edit.hook ? (edit.hook.sec ?? 2.5) : 0;
+    for (const span of captionsOnOutputClock(chalk, edit.cuts)) {
+      const start = Math.max(span.startSec, hookUntil);
+      if (span.endSec <= start) continue;
+      const [mine, theirs] = span.text.split('|');
+      add(start, span.endSec, 'Chalk', `{\\pos(${BOARD.left},${BOARD.y})}{\\fs40}${names.creator.toUpperCase()}\\N{\\fs130}${mine}`);
+      add(start, span.endSec, 'Chalk', `{\\pos(${BOARD.right},${BOARD.y})}{\\fs40}${names.cohost.toUpperCase()}\\N{\\fs130}${theirs}`);
+    }
+  }
 
   for (const cap of captionsOnOutputClock(edit.captions, edit.cuts)) add(cap.startSec, cap.endSec, 'Cap', `{\\pos(${W / 2},${CAPTION_Y})${pop}}${captionText(cap, names)}`);
 
@@ -97,6 +130,8 @@ function buildAss(edit: EditDecision, shots: Shot[]): string {
     // A white box with black words: reads as a card.
     'Style: Card,Arial Black,50,&H00000000,&H000000FF,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,0,0,3,14,0,8,60,60,60,1',
     `Style: Title,Arial Black,112,&H003FD2FF,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,9,3,5,50,50,60,1`,
+    // Chalk on the den's board: soft white, a faint smudge instead of a hard outline.
+    'Style: Chalk,Comic Sans MS,60,&H20F4F4F4,&H000000FF,&H60303030,&H00000000,-1,0,0,0,100,100,2,0,1,2,0,5,0,0,0,1',
     `Style: Stamp,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,10,3,5,0,0,0,1`,
     '',
     '[Events]',
@@ -142,8 +177,10 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
   const outDir = path.join(projectDir, 'edits', edit.id);
   await fsp.mkdir(outDir, { recursive: true });
   const shots = edit.shots ?? [];
-  await fsp.writeFile(path.join(outDir, 'speaker.ass'), buildAss(edit, shots));
-  const posed = await writeAvatarFrames({
+  const den = path.join(path.dirname(opts.avatarDir), path.basename(opts.avatarDir).replace(/-avatar$/, '-den'), 'den.png');
+  const hasDen = fs.existsSync(den);
+  await fsp.writeFile(path.join(outDir, 'speaker.ass'), buildAss(edit, shots, hasDen));
+  const motion = await writeAvatarFrames({
     dir: opts.avatarDir,
     voiceFile: path.join(projectDir, voice.file),
     voiceOffsetSec: voice.offsetSec,
@@ -152,7 +189,7 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
     fps: FPS,
     listFile: path.join(outDir, 'speaker.avatar.txt'),
   });
-  if (!posed) throw new Error(`no avatar art in ${opts.avatarDir}`);
+  if (!motion) throw new Error(`no avatar art in ${opts.avatarDir}`);
 
   const inputs = ['-i', path.join(projectDir, cam.file), '-i', path.join(projectDir, mic.file), '-i', path.join(projectDir, voice.file), '-f', 'concat', '-safe', '0', '-i', 'speaker.avatar.txt'];
   let next = 4;
@@ -176,19 +213,81 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
   graph.push(`[c2]scale=${zw}:${zh},crop=${W}:${H}:${(zw - W) / 2}:${Math.round((zh - H) * 0.55)}[cz]`);
   graph.push(`[c1][cz]overlay=enable='${during(captionsOnOutputClock(edit.zooms ?? [], edit.cuts))}'[cr]`);
   graph.push(`[3:v]fps=${FPS},format=rgba,split=2[a1][a2]`);
-  graph.push(`[a1]scale=${AVATAR_BIG}:${AVATAR_BIG}[abig]`);
+  // The body: a hop when a burst of speech starts, a punch in when the mood changes, a shake when it turns angry.
+  const hops = motion.hops.filter((at, i, all) => i === 0 || at - all[i - 1]! >= HOP.minGap);
+  const hop = (px: number) => hops.map((at) => `${px}*between(t,${at.toFixed(3)},${(at + HOP.sec).toFixed(3)})*sin(PI*(t-${at.toFixed(3)})/${HOP.sec})`).join('+') || '0';
+  const punch = motion.changes.map((change) => `${PUNCH.grow}*max(0,1-abs(t-${(change.atSec + PUNCH.sec / 2).toFixed(3)})/${PUNCH.sec / 2})`).join('+') || '0';
+  const angry = motion.changes.filter((change) => SHAKE.poses.includes(change.pose));
+  const shake = (px: number) => angry.map((change) => `${px}*sin(t*95)*between(t,${change.atSec.toFixed(3)},${(change.atSec + SHAKE.sec).toFixed(3)})`).join('+') || '0';
+  graph.push(`[a1]scale=w='${AVATAR_BIG}*(1+${punch})':h=-1:eval=frame[abig]`);
   graph.push(`[a2]scale=${AVATAR_SMALL}:${AVATAR_SMALL}[asmall]`);
-  graph.push(`[cr][asmall]overlay=x=6:y=${H - AVATAR_SMALL - 190}+5*sin(2*PI*t/2.8):eof_action=repeat[creator]`);
+  graph.push(`[cr][asmall]overlay=x='6+${shake(8)}':y='${H - AVATAR_SMALL - 190}+5*sin(2*PI*t/2.8)-(${hop(12)})':eof_action=repeat[creator]`);
+
+  // With card pictures at the top, the cohost's avatar moves down to make room for them.
+  const carded = (edit.labels ?? []).some((label) => label.creatorPicture || label.cohostPicture);
+  const avatarY = carded ? 430 : 230;
 
   // The cohost's shot: its avatar, big, with the creator in the corner.
-  graph.push(`gradients=s=${W}x${H}:r=${FPS}:c0=0x3b2a6b:c1=0x120c20:x0=${W / 2}:y0=760:x1=${W / 2}:y1=${H}:type=radial:speed=0[bg]`);
-  graph.push(`[bg][abig]overlay=x=${(W - AVATAR_BIG) / 2}:y=230+8*sin(2*PI*t/2.8):eof_action=repeat[co]`);
+  // In its den when there is one: the cohost sits in its chair, in front of its desk.
+  if (hasDen) {
+    inputs.push('-loop', '1', '-framerate', String(FPS), '-i', den);
+    graph.push(`[${next++}:v]scale=${W}:-2,crop=${W}:${H}:0:(ih-${H})/2,setsar=1,format=yuv420p[bg]`);
+  } else {
+    graph.push(`gradients=s=${W}x${H}:r=${FPS}:c0=0x3b2a6b:c1=0x120c20:x0=${W / 2}:y0=760:x1=${W / 2}:y1=${H}:type=radial:speed=0[bg]`);
+  }
+  // Grown by a punch, it grows from its middle; a hop lifts it.
+  graph.push(`[bg][abig]overlay=x='(W-w)/2+${shake(SHAKE.px)}':y='${avatarY}-(h-${AVATAR_BIG})/2+8*sin(2*PI*t/2.8)-(${hop(HOP.px)})':eof_action=repeat:shortest=0[co]`);
   graph.push('[c3]scale=330:586,pad=342:598:6:6:white[inset]');
   graph.push(`[co][inset]overlay=x=24:y=${H - 598 - 150}:eof_action=repeat[cohost]`);
 
   const cohostShots = captionsOnOutputClock(shots.filter((shot) => shot.on === 'cohost'), edit.cuts);
   graph.push(`[creator][cohost]overlay=enable='${during(cohostShots)}':shortest=1[shots]`);
-  graph.push('[shots]subtitles=speaker.ass[v]');
+  // Pictures: what is on each card, under its name, and a big one whenever a thing is named.
+  const total = edit.cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0);
+  const hookUntil = edit.hook ? (edit.hook.sec ?? 2.5) : 0;
+  const popSpans = (edit.pops ?? [])
+    .map((pop) => onOutput(pop.atSec, edit.cuts))
+    .filter((at): at is number => at !== null)
+    .map((at) => ({ startSec: at, endSec: at + POP_SEC }));
+  let layer = 'shots';
+  const overlay = (input: string, place: string, enable?: string) => {
+    const out = `p${graph.length}`;
+    graph.push(`[${layer}][${input}]overlay=${place}${enable ? `:enable='${enable}'` : ''}:eof_action=pass[${out}]`);
+    layer = out;
+  };
+  const cardSpans = new Map<string, { startSec: number; endSec: number }[]>();
+  for (const shot of shots) {
+    for (const label of edit.labels ?? []) {
+      const picture = shot.on === 'creator' ? label.creatorPicture : label.cohostPicture;
+      const startSec = Math.max(shot.startSec, label.startSec);
+      const endSec = Math.min(shot.endSec, label.endSec);
+      if (picture && endSec - startSec > 0.05) cardSpans.set(picture, [...(cardSpans.get(picture) ?? []), { startSec, endSec }]);
+    }
+  }
+  const inner = CARD_PICTURE.size - 16;
+  for (const [picture, spans] of cardSpans) {
+    const file = picturePath(picture);
+    if (!file || !fs.existsSync(file)) continue;
+    inputs.push('-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', file);
+    const input = next++;
+    graph.push(`[${input}:v]format=rgba,scale=${inner}:${inner},pad=${CARD_PICTURE.size}:${CARD_PICTURE.size}:8:8:white[card${input}]`);
+    // Not under the opening title, and not while a big picture is up: the card seems to grow into it.
+    const shown = captionsOnOutputClock(spans, edit.cuts)
+      .map((span) => ({ ...span, startSec: Math.max(span.startSec, hookUntil) }))
+      .filter((span) => span.endSec > span.startSec);
+    overlay(`card${input}`, `x=${(W - CARD_PICTURE.size) / 2}:y=${CARD_PICTURE.y}`, `(${during(shown)})*not(${during(popSpans)})`);
+  }
+  for (const pop of edit.pops ?? []) {
+    const at = onOutput(pop.atSec, edit.cuts);
+    const file = picturePath(pop.picture);
+    if (at === null || !file || !fs.existsSync(file)) continue;
+    inputs.push('-loop', '1', '-framerate', String(FPS), '-t', String(POP_SEC), '-i', file);
+    const input = next++;
+    const grow = `${POP_PICTURE.size}*min(1\,0.55+0.45*t/${POP_PICTURE.growSec})`;
+    graph.push(`[${input}:v]format=rgba,pad=iw+24:ih+24:12:12:white,scale=w='${grow}':h=-1:eval=frame,setpts=PTS+${at.toFixed(3)}/TB[pop${input}]`);
+    overlay(`pop${input}`, `x=(W-w)/2:y=${POP_PICTURE.middleY}-h/2`);
+  }
+  graph.push(`[${layer}]subtitles=speaker.ass[v]`);
 
   // Sound effects, each at its moment in the finished video.
   const files = await soundFiles(opts.soundDir);

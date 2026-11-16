@@ -3,6 +3,8 @@ import type { AuctionState, CaptureReport, DeckSummary, DuelState, GameAction, G
 import { LIVE_VOICES } from '@yapped/shared';
 import type { SavedRecording } from './live-session';
 import { ShortsFeed } from './Shorts';
+import { Picture } from './Picture';
+import { DenWindow } from './Den';
 
 /** Whether the studio is on a phone: a narrow screen worked by touch. The full studio can be asked for instead. */
 export function usePhone(): [boolean, (full: boolean) => void] {
@@ -187,7 +189,7 @@ export function PhoneLive(p: PhoneProps) {
       <div className="phone-bottom">
         {busy && (
           <div className="phone-talk">
-            <img className={talking ? 'face talking' : 'face'} src="/icon-192.png" alt="" />
+            <DenWindow personaId={p.personaId} talking={talking} game={p.game} />
             <div className="said">
               {cohostLine && (
                 <p>
@@ -370,10 +372,12 @@ function WhoAmIHud({ game, cohostName }: { game: WhoAmIState; cohostName: string
     <div className="hud">
       <div className="hud-row">
         <div className={over && won === 'cohost' ? 'card won' : 'card'}>
+          <Picture item={game.cards.cohost} />
           <span>{cohostName} is</span>
           <strong>{game.cards.cohost?.name ?? '?'}</strong>
         </div>
         <div className={over && won === 'creator' ? 'card won' : 'card'}>
+          <Picture item={game.cards.creator} />
           <span>You are</span>
           <strong>{game.cards.creator?.name ?? '?'}</strong>
         </div>
@@ -422,6 +426,7 @@ function AuctionHud({ game, cohostName }: { game: AuctionState; cohostName: stri
     <div className="hud">
       <div className="hud-row">
         <div className="card wide">
+          <Picture item={current} />
           <span>
             {game.itemNumber > 0 ? `Item ${game.itemNumber}/${game.itemCount}` : game.title} · {headline}
           </span>
@@ -435,7 +440,10 @@ function AuctionHud({ game, cohostName }: { game: AuctionState; cohostName: stri
               <span>{who === 'creator' ? 'You' : cohostName}</span>
               <ol>
                 {game.players[who].lineup.map((slot) => (
-                  <li key={slot.item.id}>{slot.item.name}</li>
+                  <li key={slot.item.id}>
+                    <Picture item={slot.item} small />
+                    {slot.item.name}
+                  </li>
                 ))}
               </ol>
             </div>
@@ -499,10 +507,12 @@ function DuelHud({ game, cohostName }: { game: DuelState; cohostName: string }) 
     <div className="hud">
       <div className="hud-row">
         <div className={over && won === 'creator' ? 'card won' : 'card'}>
+          <Picture item={game.secrets.creator} />
           <span>Your secret {game.noun}</span>
           <strong>{game.secrets.creator?.name ?? '?'}</strong>
         </div>
         <div className={over && won === 'cohost' ? 'card won' : 'card'}>
+          <Picture item={game.secrets.cohost} />
           <span>
             {cohostName}'s {game.noun}
           </span>
@@ -555,6 +565,7 @@ function RankingHud({ game, cohostName }: { game: RankingState; cohostName: stri
     <div className="hud">
       <div className="hud-row">
         <div className="card wide">
+          <Picture item={current} />
           <span>
             {game.itemNumber > 0 ? `${game.itemNumber}/${game.itemCount}` : game.title} · {headline}
           </span>
@@ -568,6 +579,7 @@ function RankingHud({ game, cohostName }: { game: RankingState; cohostName: stri
             <ol>
               {game.boards[who].map((slot, i) => (
                 <li key={i} className={slot ? '' : 'open'}>
+                  <Picture item={slot} small />
                   {slot?.name ?? '—'}
                 </li>
               ))}

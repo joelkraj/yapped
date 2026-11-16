@@ -26,6 +26,9 @@
     "voice-audition": "tsx scripts/voice-audition.ts",
     "hear-test": "tsx scripts/hear-test.ts",
     "format-test": "tsx scripts/format-test.ts",
+    "deck-pictures": "tsx scripts/deck-pictures.ts",
+    "make-art": "tsx scripts/make-art.ts",
+    "rebuild-edit": "tsx scripts/rebuild-edit.ts",
     "recover-session": "tsx scripts/recover-session.ts"
   },
   "dependencies": {

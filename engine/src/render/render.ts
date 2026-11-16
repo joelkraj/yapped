@@ -156,7 +156,7 @@ export async function renderShort(opts: RenderOptions): Promise<string> {
   }
   let posed = false;
   if (opts.avatarDir && voice) {
-    posed = await writeAvatarFrames({
+    posed = !!(await writeAvatarFrames({
       dir: opts.avatarDir,
       voiceFile: path.join(projectDir, voice.file),
       voiceOffsetSec: voice.offsetSec,
@@ -164,7 +164,7 @@ export async function renderShort(opts: RenderOptions): Promise<string> {
       poses: edit.poses ?? [],
       fps: FPS,
       listFile: path.join(outDir, `${shape}.avatar.txt`),
-    });
+    }));
   }
   if (posed) {
     inputs.push('-f', 'concat', '-safe', '0', '-i', `${shape}.avatar.txt`);

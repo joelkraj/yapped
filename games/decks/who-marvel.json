@@ -3,6 +3,7 @@
   "title": "Guess your Marvel character",
   "format": "who-am-i",
   "noun": "Marvel character",
+  "pictureWiki": "marvelcinematicuniverse",
   "rounds": 3,
   "openers": [
     "Am I a guy?",
@@ -20,7 +21,8 @@
     {
       "id": "thor",
       "name": "Thor",
-      "blurb": "God of thunder, with the hammer."
+      "blurb": "God of thunder, with the hammer.",
+      "picture": "who-marvel/thor.jpg"
     },
     {
       "id": "hulk",
@@ -30,7 +32,8 @@
         "The Hulk",
         "Bruce Banner",
         "Incredible Hulk"
-      ]
+      ],
+      "picture": "who-marvel/hulk.jpg"
     },
     {
       "id": "iron-man",
@@ -38,7 +41,8 @@
       "blurb": "Tony Stark in a flying suit of armour.",
       "aliases": [
         "Tony Stark"
-      ]
+      ],
+      "picture": "who-marvel/iron-man.jpg"
     },
     {
       "id": "spider-man",
@@ -47,7 +51,8 @@
       "aliases": [
         "Peter Parker",
         "Spidey"
-      ]
+      ],
+      "picture": "who-marvel/spider-man.jpg"
     },
     {
       "id": "captain-america",
@@ -56,7 +61,8 @@
       "aliases": [
         "Steve Rogers",
         "Cap"
-      ]
+      ],
+      "picture": "who-marvel/captain-america.jpg"
     },
     {
       "id": "black-widow",
@@ -64,7 +70,8 @@
       "blurb": "Natasha Romanoff. Spy, no powers.",
       "aliases": [
         "Natasha Romanoff"
-      ]
+      ],
+      "picture": "who-marvel/black-widow.jpg"
     },
     {
       "id": "hawkeye",
@@ -73,7 +80,8 @@
       "aliases": [
         "Clint Barton",
         "Hawk Eye"
-      ]
+      ],
+      "picture": "who-marvel/hawkeye.jpg"
     },
     {
       "id": "scarlet-witch",
@@ -82,7 +90,8 @@
       "aliases": [
         "Wanda",
         "Wanda Maximoff"
-      ]
+      ],
+      "picture": "who-marvel/scarlet-witch.jpg"
     },
     {
       "id": "doctor-strange",
@@ -91,7 +100,8 @@
       "aliases": [
         "Dr Strange",
         "Stephen Strange"
-      ]
+      ],
+      "picture": "who-marvel/doctor-strange.jpg"
     },
     {
       "id": "black-panther",
@@ -99,17 +109,20 @@
       "blurb": "T'Challa, king of Wakanda.",
       "aliases": [
         "T Challa"
-      ]
+      ],
+      "picture": "who-marvel/black-panther.jpg"
     },
     {
       "id": "thanos",
       "name": "Thanos",
-      "blurb": "Purple titan, the gauntlet, the snap. Villain."
+      "blurb": "Purple titan, the gauntlet, the snap. Villain.",
+      "picture": "who-marvel/thanos.jpg"
     },
     {
       "id": "loki",
       "name": "Loki",
-      "blurb": "Thor's brother. God of mischief."
+      "blurb": "Thor's brother. God of mischief.",
+      "picture": "who-marvel/loki.jpg"
     },
     {
       "id": "wolverine",
@@ -117,7 +130,8 @@
       "blurb": "Logan. Claws, heals from anything. X-Men.",
       "aliases": [
         "Logan"
-      ]
+      ],
+      "picture": "who-marvel/wolverine.jpg"
     },
     {
       "id": "deadpool",
@@ -126,12 +140,14 @@
       "aliases": [
         "Wade Wilson",
         "Dead Pool"
-      ]
+      ],
+      "picture": "who-marvel/deadpool.jpg"
     },
     {
       "id": "groot",
       "name": "Groot",
-      "blurb": "A walking tree who says three words. Guardians of the Galaxy."
+      "blurb": "A walking tree who says three words. Guardians of the Galaxy.",
+      "picture": "who-marvel/groot.jpg"
     },
     {
       "id": "rocket-raccoon",
@@ -139,7 +155,8 @@
       "blurb": "A talking raccoon with guns. Guardians of the Galaxy.",
       "aliases": [
         "Rocket"
-      ]
+      ],
+      "picture": "who-marvel/rocket-raccoon.jpg"
     },
     {
       "id": "ant-man",
@@ -147,12 +164,14 @@
       "blurb": "Scott Lang. Shrinks and grows.",
       "aliases": [
         "Scott Lang"
-      ]
+      ],
+      "picture": "who-marvel/ant-man.jpg"
     },
     {
       "id": "venom",
       "name": "Venom",
-      "blurb": "Black alien symbiote. Spider-Man villain, sometimes anti-hero."
+      "blurb": "Black alien symbiote. Spider-Man villain, sometimes anti-hero.",
+      "picture": "who-marvel/venom.jpg"
     },
     {
       "id": "star-lord",
@@ -161,7 +180,8 @@
       "aliases": [
         "Peter Quill",
         "Starlord"
-      ]
+      ],
+      "picture": "who-marvel/star-lord.jpg"
     },
     {
       "id": "captain-marvel",
@@ -169,7 +189,9 @@
       "blurb": "Carol Danvers. Flies, shoots energy.",
       "aliases": [
         "Carol Danvers"
-      ]
+      ],
+      "picture": "who-marvel/captain-marvel.jpg"
     }
-  ]
+  ],
+  "wiki": null
 }

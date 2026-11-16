@@ -12,7 +12,8 @@
       "aliases": [
         "McDonalds",
         "Mickey Ds"
-      ]
+      ],
+      "picture": "rank-fast-food/mcdonald-s.jpg"
     },
     {
       "id": "chick-fil-a",
@@ -20,17 +21,20 @@
       "blurb": "Chicken sandwiches, closed Sundays.",
       "aliases": [
         "Chick fil A"
-      ]
+      ],
+      "picture": "rank-fast-food/chick-fil-a.jpg"
     },
     {
       "id": "taco-bell",
       "name": "Taco Bell",
-      "blurb": "Tacos, more or less."
+      "blurb": "Tacos, more or less.",
+      "picture": "rank-fast-food/taco-bell.jpg"
     },
     {
       "id": "subway",
       "name": "Subway",
-      "blurb": "Sandwiches by the foot."
+      "blurb": "Sandwiches by the foot.",
+      "picture": "rank-fast-food/subway.jpg"
     },
     {
       "id": "wendy-s",
@@ -38,7 +42,8 @@
       "blurb": "Square burgers.",
       "aliases": [
         "Wendys"
-      ]
+      ],
+      "picture": "rank-fast-food/wendy-s.jpg"
     },
     {
       "id": "burger-king",
@@ -46,7 +51,8 @@
       "blurb": "Home of the Whopper.",
       "aliases": [
         "BK"
-      ]
+      ],
+      "picture": "rank-fast-food/burger-king.jpg"
     },
     {
       "id": "kfc",
@@ -54,12 +60,14 @@
       "blurb": "Fried chicken in a bucket.",
       "aliases": [
         "Kentucky Fried Chicken"
-      ]
+      ],
+      "picture": "rank-fast-food/kfc.jpg"
     },
     {
       "id": "five-guys",
       "name": "Five Guys",
-      "blurb": "Burgers and too many fries."
+      "blurb": "Burgers and too many fries.",
+      "picture": "rank-fast-food/five-guys.jpg"
     },
     {
       "id": "arby-s",
@@ -67,7 +75,8 @@
       "blurb": "Roast beef.",
       "aliases": [
         "Arbys"
-      ]
+      ],
+      "picture": "rank-fast-food/arby-s.jpg"
     },
     {
       "id": "domino-s",
@@ -75,7 +84,9 @@
       "blurb": "Pizza, delivered.",
       "aliases": [
         "Dominos"
-      ]
+      ],
+      "picture": "rank-fast-food/domino-s.jpg"
     }
-  ]
+  ],
+  "pictureWiki": "logos"
 }

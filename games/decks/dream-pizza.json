@@ -7,15 +7,56 @@
   "slots": 4,
   "itemsPerGame": 8,
   "items": [
-    { "id": "pepperoni", "name": "Pepperoni" },
-    { "id": "pineapple", "name": "Pineapple" },
-    { "id": "mushrooms", "name": "Mushrooms" },
-    { "id": "extra-cheese", "name": "Extra cheese" },
-    { "id": "anchovies", "name": "Anchovies" },
-    { "id": "sausage", "name": "Italian sausage" },
-    { "id": "jalapenos", "name": "Jalapeños" },
-    { "id": "olives", "name": "Black olives" },
-    { "id": "bacon", "name": "Bacon" },
-    { "id": "hot-honey", "name": "Hot honey" }
-  ]
+    {
+      "id": "pepperoni",
+      "name": "Pepperoni",
+      "picture": "dream-pizza/pepperoni.jpg"
+    },
+    {
+      "id": "pineapple",
+      "name": "Pineapple",
+      "picture": "dream-pizza/pineapple.jpg"
+    },
+    {
+      "id": "mushrooms",
+      "name": "Mushrooms",
+      "picture": ""
+    },
+    {
+      "id": "extra-cheese",
+      "name": "Extra cheese",
+      "picture": ""
+    },
+    {
+      "id": "anchovies",
+      "name": "Anchovies",
+      "picture": "dream-pizza/anchovies.jpg"
+    },
+    {
+      "id": "sausage",
+      "name": "Italian sausage",
+      "picture": "dream-pizza/sausage.jpg"
+    },
+    {
+      "id": "jalapenos",
+      "name": "Jalapeños",
+      "picture": "dream-pizza/jalapenos.jpg"
+    },
+    {
+      "id": "olives",
+      "name": "Black olives",
+      "picture": ""
+    },
+    {
+      "id": "bacon",
+      "name": "Bacon",
+      "picture": ""
+    },
+    {
+      "id": "hot-honey",
+      "name": "Hot honey",
+      "picture": ""
+    }
+  ],
+  "pictureWiki": null
 }

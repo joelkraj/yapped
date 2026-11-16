@@ -20,7 +20,8 @@
     {
       "id": "minecraft",
       "name": "Minecraft",
-      "blurb": "Blocks, mining, building, survival. 2011."
+      "blurb": "Blocks, mining, building, survival. 2011.",
+      "picture": "who-games/minecraft.jpg"
     },
     {
       "id": "fortnite",
@@ -28,7 +29,8 @@
       "blurb": "Battle royale with building and skins. 2017.",
       "aliases": [
         "Fort Nite"
-      ]
+      ],
+      "picture": "who-games/fortnite.jpg"
     },
     {
       "id": "grand-theft-auto-v",
@@ -40,12 +42,14 @@
         "GTA V",
         "Grand Theft Auto",
         "Grand Theft Auto 5"
-      ]
+      ],
+      "picture": "who-games/grand-theft-auto-v.jpg"
     },
     {
       "id": "among-us",
       "name": "Among Us",
-      "blurb": "Crewmates and impostors on a spaceship. 2018."
+      "blurb": "Crewmates and impostors on a spaceship. 2018.",
+      "picture": "who-games/among-us.jpg"
     },
     {
       "id": "call-of-duty",
@@ -53,7 +57,8 @@
       "blurb": "Military first-person shooter series.",
       "aliases": [
         "COD"
-      ]
+      ],
+      "picture": "who-games/call-of-duty.jpg"
     },
     {
       "id": "fifa",
@@ -62,12 +67,14 @@
       "aliases": [
         "EA FC",
         "EA Sports FC"
-      ]
+      ],
+      "picture": "who-games/fifa.jpg"
     },
     {
       "id": "roblox",
       "name": "Roblox",
-      "blurb": "A platform of user-made games, blocky avatars."
+      "blurb": "A platform of user-made games, blocky avatars.",
+      "picture": "who-games/roblox.jpg"
     },
     {
       "id": "the-legend-of-zelda",
@@ -76,7 +83,8 @@
       "aliases": [
         "Zelda",
         "Legend of Zelda"
-      ]
+      ],
+      "picture": "who-games/the-legend-of-zelda.jpg"
     },
     {
       "id": "super-mario",
@@ -85,7 +93,8 @@
       "aliases": [
         "Mario",
         "Super Mario Bros"
-      ]
+      ],
+      "picture": "who-games/super-mario.jpg"
     },
     {
       "id": "pokemon",
@@ -93,12 +102,14 @@
       "blurb": "Catch and battle creatures. Nintendo handheld series.",
       "aliases": [
         "Pokémon"
-      ]
+      ],
+      "picture": "who-games/pokemon.jpg"
     },
     {
       "id": "tetris",
       "name": "Tetris",
-      "blurb": "Falling blocks puzzle. 1980s."
+      "blurb": "Falling blocks puzzle. 1980s.",
+      "picture": "who-games/tetris.jpg"
     },
     {
       "id": "skyrim",
@@ -107,12 +118,14 @@
       "aliases": [
         "The Elder Scrolls",
         "Elder Scrolls"
-      ]
+      ],
+      "picture": "who-games/skyrim.jpg"
     },
     {
       "id": "rocket-league",
       "name": "Rocket League",
-      "blurb": "Football with rocket cars."
+      "blurb": "Football with rocket cars.",
+      "picture": "who-games/rocket-league.jpg"
     },
     {
       "id": "mario-kart",
@@ -120,7 +133,8 @@
       "blurb": "Nintendo kart racing with items.",
       "aliases": [
         "Mariokart"
-      ]
+      ],
+      "picture": "who-games/mario-kart.jpg"
     },
     {
       "id": "pac-man",
@@ -128,7 +142,8 @@
       "blurb": "Arcade maze game with ghosts. 1980.",
       "aliases": [
         "Pacman"
-      ]
+      ],
+      "picture": "who-games/pac-man.jpg"
     },
     {
       "id": "the-sims",
@@ -136,12 +151,14 @@
       "blurb": "Life simulation: build a house, run people's lives.",
       "aliases": [
         "Sims"
-      ]
+      ],
+      "picture": "who-games/the-sims.jpg"
     },
     {
       "id": "elden-ring",
       "name": "Elden Ring",
-      "blurb": "Very hard open-world fantasy RPG. 2022."
+      "blurb": "Very hard open-world fantasy RPG. 2022.",
+      "picture": "who-games/elden-ring.jpg"
     },
     {
       "id": "overwatch",
@@ -149,7 +166,8 @@
       "blurb": "Team hero shooter.",
       "aliases": [
         "Overwatch 2"
-      ]
+      ],
+      "picture": "who-games/overwatch.jpg"
     },
     {
       "id": "league-of-legends",
@@ -157,12 +175,15 @@
       "blurb": "Five-a-side online battle arena.",
       "aliases": [
         "League"
-      ]
+      ],
+      "picture": "who-games/league-of-legends.jpg"
     },
     {
       "id": "wii-sports",
       "name": "Wii Sports",
-      "blurb": "Motion-controlled tennis, bowling, boxing. 2006."
+      "blurb": "Motion-controlled tennis, bowling, boxing. 2006.",
+      "picture": "who-games/wii-sports.jpg"
     }
-  ]
+  ],
+  "pictureWiki": null
 }

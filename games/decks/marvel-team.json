@@ -10,52 +10,63 @@
     {
       "id": "scarlet-witch",
       "name": "Scarlet Witch",
-      "blurb": "Reality-warping chaos magic."
+      "blurb": "Reality-warping chaos magic.",
+      "picture": "marvel-team/scarlet-witch.jpg"
     },
     {
       "id": "thor",
       "name": "Thor",
-      "blurb": "God of thunder, with the hammer."
+      "blurb": "God of thunder, with the hammer.",
+      "picture": "marvel-team/thor.jpg"
     },
     {
       "id": "hulk",
       "name": "Hulk",
-      "blurb": "The angrier he gets, the stronger he gets."
+      "blurb": "The angrier he gets, the stronger he gets.",
+      "picture": "marvel-team/hulk.jpg"
     },
     {
       "id": "iron-man",
       "name": "Iron Man",
-      "blurb": "Genius in a flying suit of armour."
+      "blurb": "Genius in a flying suit of armour.",
+      "picture": "marvel-team/iron-man.jpg"
     },
     {
       "id": "doctor-strange",
       "name": "Doctor Strange",
-      "blurb": "Sorcerer who bends time and space."
+      "blurb": "Sorcerer who bends time and space.",
+      "picture": "marvel-team/doctor-strange.jpg"
     },
     {
       "id": "spider-man",
       "name": "Spider-Man",
-      "blurb": "Strong, fast, and warned of danger before it lands."
+      "blurb": "Strong, fast, and warned of danger before it lands.",
+      "picture": "marvel-team/spider-man.jpg"
     },
     {
       "id": "captain-america",
       "name": "Captain America",
-      "blurb": "Super-soldier with the shield."
+      "blurb": "Super-soldier with the shield.",
+      "picture": "marvel-team/captain-america.jpg"
     },
     {
       "id": "black-panther",
       "name": "Black Panther",
-      "blurb": "King of Wakanda in a vibranium suit."
+      "blurb": "King of Wakanda in a vibranium suit.",
+      "picture": "marvel-team/black-panther.jpg"
     },
     {
       "id": "hawkeye",
       "name": "Hawkeye",
-      "blurb": "A very good archer."
+      "blurb": "A very good archer.",
+      "picture": "marvel-team/hawkeye.jpg"
     },
     {
       "id": "black-widow",
       "name": "Black Widow",
-      "blurb": "Master spy and fighter, no powers."
+      "blurb": "Master spy and fighter, no powers.",
+      "picture": "marvel-team/black-widow.jpg"
     }
-  ]
+  ],
+  "pictureWiki": "marvel"
 }

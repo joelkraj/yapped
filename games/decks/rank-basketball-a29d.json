@@ -13,7 +13,8 @@
         "Jordan",
         "MJ",
         "Air Jordan"
-      ]
+      ],
+      "picture": ""
     },
     {
       "id": "lebron-james",
@@ -23,7 +24,8 @@
         "LeBron",
         "King James",
         "Bron"
-      ]
+      ],
+      "picture": "rank-basketball-a29d/lebron-james.jpg"
     },
     {
       "id": "kobe-bryant",
@@ -32,7 +34,8 @@
       "aliases": [
         "Kobe",
         "Black Mamba"
-      ]
+      ],
+      "picture": "rank-basketball-a29d/kobe-bryant.jpg"
     },
     {
       "id": "stephen-curry",
@@ -42,7 +45,8 @@
         "Steph Curry",
         "Steph",
         "Curry"
-      ]
+      ],
+      "picture": "rank-basketball-a29d/stephen-curry.jpg"
     },
     {
       "id": "shaquille-o-neal",
@@ -51,7 +55,8 @@
       "aliases": [
         "Shaq",
         "Shaquille"
-      ]
+      ],
+      "picture": "rank-basketball-a29d/shaquille-o-neal.jpg"
     },
     {
       "id": "allen-iverson",
@@ -61,7 +66,8 @@
         "Iverson",
         "AI",
         "The Answer"
-      ]
+      ],
+      "picture": "rank-basketball-a29d/allen-iverson.jpg"
     },
     {
       "id": "dennis-rodman",
@@ -70,7 +76,8 @@
       "aliases": [
         "Rodman",
         "The Worm"
-      ]
+      ],
+      "picture": "rank-basketball-a29d/dennis-rodman.jpg"
     },
     {
       "id": "larry-bird",
@@ -78,7 +85,8 @@
       "blurb": "Celtics forward, legendary shooter and trash talker",
       "aliases": [
         "Bird"
-      ]
+      ],
+      "picture": "rank-basketball-a29d/larry-bird.jpg"
     },
     {
       "id": "kevin-durant",
@@ -87,7 +95,8 @@
       "aliases": [
         "KD",
         "Durant"
-      ]
+      ],
+      "picture": "rank-basketball-a29d/kevin-durant.jpg"
     },
     {
       "id": "space-jam-michael-jordan",
@@ -95,7 +104,9 @@
       "blurb": "Cartoon-fighting Jordan from the Looney Tunes movie",
       "aliases": [
         "Space Jam Jordan"
-      ]
+      ],
+      "picture": "rank-basketball-a29d/space-jam-michael-jordan.jpg"
     }
-  ]
+  ],
+  "pictureWiki": null
 }

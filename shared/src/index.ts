@@ -48,6 +48,19 @@ export interface Label {
   creator?: string;
   /** Shown in the cohost's panel. */
   cohost?: string;
+  /** Pictures of what is on each card, as `<deck>/<item>.jpg` under games/decks/pictures. */
+  creatorPicture?: string;
+  cohostPicture?: string;
+  /** The game's score at this point, chalked on the board in the cohost's den. */
+  score?: { creator: number; cohost: number };
+}
+
+/** A picture that pops up big the moment a thing is named, the way the big game channels do it. */
+export interface PicturePop {
+  atSec: number;
+  /** `<deck>/<item>.jpg` under games/decks/pictures. */
+  picture: string;
+  name: string;
 }
 
 /** The cohost's avatar changes pose at this moment of the session and holds it until the next change. */
@@ -94,6 +107,7 @@ export interface EditDecision {
   /** Speaker layout: stretches where the creator's shot punches in. */
   zooms?: Cut[];
   stamps?: Stamp[];
+  pops?: PicturePop[];
   sounds?: SoundCue[];
   /** Big words over the first seconds of the video: the game, and what is at stake. */
   hook?: { text: string; sub?: string; sec?: number };
@@ -336,6 +350,11 @@ export interface GameItem {
   aliases?: string[];
   /** The number itself, in games where the secret is a number: 42000 for a card that reads "$42k". */
   value?: number;
+  /**
+   * Its picture, as `<deck id>/<item id>.jpg` under games/decks/pictures. An empty string means one was
+   * looked for and nothing good enough was found.
+   */
+  picture?: string;
 }
 
 /** A prepared auction: its settings and the sealed list of items. */

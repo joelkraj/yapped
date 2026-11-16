@@ -5,6 +5,7 @@ import type { Deck, DeckSummary, GameFormat, GameItem } from '@yapped/shared';
 import { UserError } from '../http-util.js';
 import { getLlm } from '../llm/llm.js';
 import { check, decksDir, summarise } from './decks.js';
+import { addPictures } from './pictures.js';
 
 /** Writing a deck is a one-off job where the quality of the list is the whole point, so it gets a strong model. */
 const MODEL = 'anthropic/claude-sonnet-5.5';
@@ -200,6 +201,8 @@ export async function writeDeck(req: DeckRequest): Promise<DeckSummary> {
       const deck = assemble(request, result.text, id);
       await fsp.mkdir(decksDir, { recursive: true });
       await fsp.writeFile(path.join(decksDir, `${id}.json`), `${JSON.stringify(deck, null, 2)}\n`);
+      // Pictures are a nice-to-have: a deck that cannot get them still plays, with names on the cards.
+      await addPictures(deck).catch((err) => console.error('[decks] pictures failed:', err instanceof Error ? err.message : err));
       return summarise(deck);
     } catch (err) {
       problem = err;

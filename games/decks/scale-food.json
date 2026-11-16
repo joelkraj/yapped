@@ -11,12 +11,14 @@
       "blurb": "Vietnamese noodle soup.",
       "aliases": [
         "Fuh"
-      ]
+      ],
+      "picture": "scale-food/pho.jpg"
     },
     {
       "id": "sushi",
       "name": "Sushi",
-      "blurb": "Raw fish on rice."
+      "blurb": "Raw fish on rice.",
+      "picture": "scale-food/sushi.jpg"
     },
     {
       "id": "tater-tots",
@@ -24,17 +26,20 @@
       "blurb": "Little fried potato cylinders.",
       "aliases": [
         "Tots"
-      ]
+      ],
+      "picture": "scale-food/tater-tots.jpg"
     },
     {
       "id": "pizza",
       "name": "Pizza",
-      "blurb": "Cheese, sauce, dough."
+      "blurb": "Cheese, sauce, dough.",
+      "picture": "scale-food/pizza.jpg"
     },
     {
       "id": "ice-cream",
       "name": "Ice cream",
-      "blurb": "Frozen, sweet, in a cone."
+      "blurb": "Frozen, sweet, in a cone.",
+      "picture": "scale-food/ice-cream.jpg"
     },
     {
       "id": "tacos",
@@ -42,7 +47,8 @@
       "blurb": "Filled tortillas.",
       "aliases": [
         "Taco"
-      ]
+      ],
+      "picture": ""
     },
     {
       "id": "pancakes",
@@ -50,12 +56,14 @@
       "blurb": "Flat, round, with syrup.",
       "aliases": [
         "Pancake"
-      ]
+      ],
+      "picture": "scale-food/pancakes.jpg"
     },
     {
       "id": "fried-chicken",
       "name": "Fried chicken",
-      "blurb": "Crispy on the outside."
+      "blurb": "Crispy on the outside.",
+      "picture": "scale-food/fried-chicken.jpg"
     },
     {
       "id": "a-burrito",
@@ -63,7 +71,8 @@
       "blurb": "A wrapped tortilla, the size of a brick.",
       "aliases": [
         "Burrito"
-      ]
+      ],
+      "picture": "scale-food/a-burrito.jpg"
     },
     {
       "id": "mac-and-cheese",
@@ -72,7 +81,8 @@
       "aliases": [
         "Macaroni and cheese",
         "Mac n cheese"
-      ]
+      ],
+      "picture": "scale-food/mac-and-cheese.jpg"
     },
     {
       "id": "a-hot-dog",
@@ -81,12 +91,15 @@
       "aliases": [
         "Hot dog",
         "Hotdog"
-      ]
+      ],
+      "picture": "scale-food/a-hot-dog.jpg"
     },
     {
       "id": "chocolate-cake",
       "name": "Chocolate cake",
-      "blurb": "Dessert. Rich."
+      "blurb": "Dessert. Rich.",
+      "picture": ""
     }
-  ]
+  ],
+  "pictureWiki": null
 }

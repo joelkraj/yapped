@@ -16,7 +16,8 @@
       "aliases": [
         "Katana",
         "The sword"
-      ]
+      ],
+      "picture": "mystery-b94d/a-samurai-sword.jpg"
     },
     {
       "id": "a-bottle-of-wine",
@@ -24,7 +25,8 @@
       "blurb": "A decent red.",
       "aliases": [
         "Wine"
-      ]
+      ],
+      "picture": "mystery-b94d/a-bottle-of-wine.jpg"
     },
     {
       "id": "a-pet-tiger",
@@ -32,7 +34,8 @@
       "blurb": "Fully grown. Mostly tame.",
       "aliases": [
         "The tiger"
-      ]
+      ],
+      "picture": "mystery-b94d/a-pet-tiger.jpg"
     },
     {
       "id": "a-bunch-of-flowers",
@@ -40,7 +43,8 @@
       "blurb": "Fresh, from a real florist.",
       "aliases": [
         "Flowers"
-      ]
+      ],
+      "picture": "mystery-b94d/a-bunch-of-flowers.jpg"
     },
     {
       "id": "a-lamborghini",
@@ -48,7 +52,8 @@
       "blurb": "Bright orange. Very loud.",
       "aliases": [
         "Lambo"
-      ]
+      ],
+      "picture": "mystery-b94d/a-lamborghini.jpg"
     },
     {
       "id": "a-homemade-lasagne",
@@ -56,12 +61,14 @@
       "blurb": "Still warm.",
       "aliases": [
         "Lasagna"
-      ]
+      ],
+      "picture": ""
     },
     {
       "id": "a-fog-machine",
       "name": "A fog machine",
-      "blurb": "Fills a room in seconds."
+      "blurb": "Fills a room in seconds.",
+      "picture": ""
     },
     {
       "id": "a-firm-handshake",
@@ -69,12 +76,14 @@
       "blurb": "Practised.",
       "aliases": [
         "The handshake"
-      ]
+      ],
+      "picture": "mystery-b94d/a-firm-handshake.jpg"
     },
     {
       "id": "a-megaphone",
       "name": "A megaphone",
-      "blurb": "Makes everything you say louder."
+      "blurb": "Makes everything you say louder.",
+      "picture": "mystery-b94d/a-megaphone.jpg"
     },
     {
       "id": "your-childhood-teddy-bear",
@@ -83,7 +92,8 @@
       "aliases": [
         "Teddy bear",
         "The teddy"
-      ]
+      ],
+      "picture": "mystery-b94d/your-childhood-teddy-bear.jpg"
     },
     {
       "id": "a-box-of-fireworks",
@@ -91,12 +101,15 @@
       "blurb": "Professional grade.",
       "aliases": [
         "Fireworks"
-      ]
+      ],
+      "picture": "mystery-b94d/a-box-of-fireworks.jpg"
     },
     {
       "id": "a-clean-shirt",
       "name": "A clean shirt",
-      "blurb": "Ironed and everything."
+      "blurb": "Ironed and everything.",
+      "picture": "mystery-b94d/a-clean-shirt.jpg"
     }
-  ]
+  ],
+  "pictureWiki": null
 }

@@ -11,7 +11,8 @@
       "blurb": "Up, up and away.",
       "aliases": [
         "Flight"
-      ]
+      ],
+      "picture": "rank-superpowers/flying.jpg"
     },
     {
       "id": "invisibility",
@@ -19,7 +20,8 @@
       "blurb": "Nobody can see you.",
       "aliases": [
         "Being invisible"
-      ]
+      ],
+      "picture": "rank-superpowers/invisibility.jpg"
     },
     {
       "id": "reading-minds",
@@ -28,12 +30,14 @@
       "aliases": [
         "Mind reading",
         "Telepathy"
-      ]
+      ],
+      "picture": "rank-superpowers/reading-minds.jpg"
     },
     {
       "id": "super-strength",
       "name": "Super strength",
-      "blurb": "Lift a bus."
+      "blurb": "Lift a bus.",
+      "picture": "rank-superpowers/super-strength.jpg"
     },
     {
       "id": "teleporting",
@@ -41,17 +45,20 @@
       "blurb": "Anywhere, instantly.",
       "aliases": [
         "Teleportation"
-      ]
+      ],
+      "picture": "rank-superpowers/teleporting.jpg"
     },
     {
       "id": "talking-to-fish",
       "name": "Talking to fish",
-      "blurb": "Only fish."
+      "blurb": "Only fish.",
+      "picture": ""
     },
     {
       "id": "time-travel",
       "name": "Time travel",
-      "blurb": "Backwards and forwards."
+      "blurb": "Backwards and forwards.",
+      "picture": "rank-superpowers/time-travel.jpg"
     },
     {
       "id": "shape-shifting",
@@ -59,12 +66,14 @@
       "blurb": "Become anyone or anything.",
       "aliases": [
         "Shapeshifting"
-      ]
+      ],
+      "picture": "rank-superpowers/shape-shifting.jpg"
     },
     {
       "id": "super-speed",
       "name": "Super speed",
-      "blurb": "Faster than a car."
+      "blurb": "Faster than a car.",
+      "picture": "rank-superpowers/super-speed.jpg"
     },
     {
       "id": "glowing-in-the-dark",
@@ -72,7 +81,9 @@
       "blurb": "You cannot turn it off.",
       "aliases": [
         "Glow in the dark"
-      ]
+      ],
+      "picture": "rank-superpowers/glowing-in-the-dark.jpg"
     }
-  ]
+  ],
+  "pictureWiki": "powerlisting"
 }

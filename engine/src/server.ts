@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { WebSocketServer, type RawData } from 'ws';
 import type { CaptureReport, FinishRequest } from '@yapped/shared';
 import './env.js';
-import { studioDist } from './config.js';
+import { repoRoot, studioDist } from './config.js';
 import { createGuard } from './guard.js';
 import { readJson, sendJson, UserError } from './http-util.js';
 import { handleLab } from './lab/routes.js';
@@ -15,6 +15,7 @@ import { liveModels } from './live/cohost.js';
 import { createSession, finishSession, getSession, openTrack } from './project.js';
 import { handleLiveSocket } from './live/socket.js';
 import { checkMediaLink, listShorts, sendMedia } from './shorts.js';
+import { picturePath } from './game/pictures.js';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -98,6 +99,23 @@ export function startEngine(port: number): Promise<Engine> {
       }
       if (req.method === 'GET' && url.pathname === '/api/live/models') return sendJson(res, 200, liveModels());
       if (req.method === 'GET' && url.pathname === '/api/shorts') return sendJson(res, 200, await listShorts(guard.token));
+      // The picture of a game item, for the studio's cards.
+      const picture = url.pathname.match(/^\/api\/pictures\/(.+)$/);
+      if (req.method === 'GET' && picture) {
+        const file = picturePath(decodeURIComponent(picture[1]!));
+        if (!file || !fs.existsSync(file)) return sendJson(res, 404, { error: 'no such picture' });
+        res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' });
+        return void fs.createReadStream(file).pipe(res);
+      }
+      // A cohost's art for the studio: its pose pictures and its den. Nothing else in personas/ is served.
+      const art = url.pathname.match(/^\/api\/art\/([a-z0-9-]{1,40})\/((?:[a-z]+-(?:open|closed|blink))|den)\.png$/);
+      if (req.method === 'GET' && art) {
+        const folder = art[2] === 'den' ? `${art[1]}-den` : `${art[1]}-avatar`;
+        const file = path.join(repoRoot, 'personas', folder, `${art[2]}.png`);
+        if (!fs.existsSync(file)) return sendJson(res, 404, { error: 'no such art' });
+        res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' });
+        return void fs.createReadStream(file).pipe(res);
+      }
 
       if (req.method === 'POST' && url.pathname === '/api/sessions') {
         const session = await createSession();

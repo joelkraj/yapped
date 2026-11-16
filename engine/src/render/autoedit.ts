@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { Caption, Cut, EditDecision, Label, PoseChange, Shot, SoundCue, Stamp, Timeline, TrackRef } from '@yapped/shared';
+import type { Caption, Cut, Deck, EditDecision, GameItem, Label, PicturePop, PoseChange, Shot, SoundCue, Stamp, Timeline, TrackRef } from '@yapped/shared';
+import { getDeck } from '../game/decks.js';
 import { think } from '../game/think.js';
 import { loudness, posesIn } from './avatar.js';
 import { sessionWords, type Word } from './words.js';
@@ -73,6 +74,7 @@ export interface SessionEvent {
   phase?: string;
   round?: number;
   cards?: Record<Speaker, string | null> | null;
+  score?: Record<Speaker, number> | null;
   name?: string;
   text?: string;
   durationSec?: number;
@@ -180,15 +182,18 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
     const state = game.filter((event) => event.t <= at).at(-1);
     return state?.phase === 'asking' || wins.some((won) => at >= won - 0.5 && at - won < 6);
   };
+  const items = await sessionItems(projectDir);
+  const pictureOf = (name: string) => items.find((item) => formsOf(item).includes(norm(name)))?.picture || undefined;
   const labels: Label[] = [];
   for (const event of game) {
     if (!event.cards?.creator || !event.cards.cohost) continue;
     const last = labels.at(-1);
     const creator = `${opts.names.creator.toUpperCase()}'S CARD\n${event.cards.creator.toUpperCase()}`;
     const cohost = `${opts.names.cohost.toUpperCase()}'S CARD\n${event.cards.cohost.toUpperCase()}`;
-    if (last && last.creator === creator && last.cohost === cohost) continue;
+    const score = event.score ? { creator: event.score.creator ?? 0, cohost: event.score.cohost ?? 0 } : undefined;
+    if (last && last.creator === creator && last.cohost === cohost && last.score?.creator === score?.creator && last.score?.cohost === score?.cohost) continue;
     if (last) last.endSec = event.t;
-    labels.push({ startSec: event.t, endSec: timeline.durationSec, creator, cohost });
+    labels.push({ startSec: event.t, endSec: timeline.durationSec, creator, cohost, creatorPicture: pictureOf(event.cards.creator), cohostPicture: pictureOf(event.cards.cohost), score });
   }
   // The viewer is shown the cards from the first frame, even if the Short opens before they were dealt.
   if (labels[0] && cuts[0]!.startSec < labels[0].startSec) labels[0].startSec = 0;
@@ -235,6 +240,10 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
     sounds.push({ atSec: first.startSec, name: won ? 'win' : kind === 'yes' ? 'ding' : 'buzzer' });
   }
 
+  // Say a thing's name and its picture is on screen a moment later.
+  const pops = findPops(words, items);
+  for (const pop of pops) sounds.push({ atSec: pop.atSec, name: 'pop' });
+
   // Punch in on the creator: on the guess that wins, and part of the way through anything long.
   const zooms: Cut[] = [];
   for (const shot of withReactions.filter((each) => each.on === 'creator')) {
@@ -246,7 +255,7 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
 
   const poses = await choosePoses(turns, words, posesIn(opts.avatarDir), opts.names);
 
-  return { id: opts.id, title: opts.title, layout: 'speaker', cuts, captions, labels, poses, shots: withReactions, zooms, stamps, sounds, hook: opts.hook, names: opts.names };
+  return { id: opts.id, title: opts.title, layout: 'speaker', cuts, captions, labels, poses, shots: withReactions, zooms, stamps, pops, sounds, hook: opts.hook, names: opts.names };
 }
 
 /**
@@ -308,4 +317,60 @@ async function choosePoses(turns: Turn[], words: Word[], known: string[], names:
     }
   }
   return turns.map((turn, i) => ({ atSec: Math.max(0, turn.startSec - LEAD), pose: picked[i] ?? fallback(turn) }));
+}
+
+/** A name as it is matched against what was said: lower case, letters and digits only. "Spider-Man!" is "spiderman". */
+const norm = (text: string) => text.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
+
+/** Every way an item's name can be heard, normalised. */
+function formsOf(item: GameItem): string[] {
+  const names = [item.name, ...(item.aliases ?? [])];
+  return [...new Set(names.flatMap((name) => [norm(name), norm(name.replace(/^the\s+/i, ''))]))].filter((form) => form.length >= 3);
+}
+
+/**
+ * The items of the deck this session played that have pictures. The deck is read as it is now, not as
+ * it was saved with the session, so pictures found after the game still count.
+ */
+export async function sessionItems(projectDir: string): Promise<GameItem[]> {
+  const files = await fsp.readdir(path.join(projectDir, 'deck')).catch(() => [] as string[]);
+  const items: GameItem[] = [];
+  for (const file of files.filter((name) => name.endsWith('.json'))) {
+    const deck = await getDeck(file.slice(0, -5)).catch(async () => JSON.parse(await fsp.readFile(path.join(projectDir, 'deck', file), 'utf8')) as Deck);
+    items.push(...deck.items.filter((item) => item.picture));
+  }
+  return items;
+}
+
+/** How long a picture pop is on screen, and how close two can come. */
+export const POP_SEC = 1.3;
+const POP_GAP = 1.0;
+/** The same thing named again this soon does not pop again. */
+const POP_AGAIN_AFTER = 8;
+
+/** A picture for every item named in these words, at the moment its name starts. */
+export function findPops(words: Word[], items: GameItem[]): PicturePop[] {
+  const forms = items.flatMap((item) => formsOf(item).map((form) => ({ form, item })));
+  const pops: PicturePop[] = [];
+  const sorted = [...words].sort((a, b) => a.startSec - b.startSec);
+  for (let i = 0; i < sorted.length; i++) {
+    // The longest run of up to four words that is a name: "Captain America" before "Captain".
+    let match: { item: GameItem; length: number } | null = null;
+    let joined = '';
+    for (let n = 1; n <= 4 && i + n <= sorted.length; n++) {
+      const next = sorted[i + n - 1]!;
+      if (next.speaker !== sorted[i]!.speaker) break;
+      joined += norm(next.text);
+      const hit = forms.find((entry) => entry.form === joined);
+      if (hit) match = { item: hit.item, length: n };
+    }
+    if (!match) continue;
+    const at = sorted[i]!.startSec;
+    const found = match.item;
+    const last = pops.at(-1);
+    const sameRecently = pops.some((pop) => pop.picture === found.picture && at - pop.atSec < POP_AGAIN_AFTER);
+    if ((!last || at - last.atSec >= POP_GAP) && !sameRecently) pops.push({ atSec: at, picture: found.picture!, name: found.name });
+    i += match.length - 1;
+  }
+  return pops;
 }

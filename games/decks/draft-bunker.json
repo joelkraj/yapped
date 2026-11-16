@@ -14,12 +14,14 @@
       "blurb": "Canned everything, enough for a decade.",
       "aliases": [
         "The food supply"
-      ]
+      ],
+      "picture": ""
     },
     {
       "id": "a-water-purifier",
       "name": "A water purifier",
-      "blurb": "Clean water forever."
+      "blurb": "Clean water forever.",
+      "picture": "draft-bunker/a-water-purifier.jpg"
     },
     {
       "id": "a-doctor",
@@ -27,12 +29,14 @@
       "blurb": "A real one, with a full kit.",
       "aliases": [
         "The doctor"
-      ]
+      ],
+      "picture": "draft-bunker/a-doctor.jpg"
     },
     {
       "id": "a-generator",
       "name": "A generator",
-      "blurb": "Power, as long as the fuel lasts."
+      "blurb": "Power, as long as the fuel lasts.",
+      "picture": "draft-bunker/a-generator.jpg"
     },
     {
       "id": "an-indoor-basketball-court",
@@ -40,7 +44,8 @@
       "blurb": "Full size. No ball included.",
       "aliases": [
         "Basketball court"
-      ]
+      ],
+      "picture": "draft-bunker/an-indoor-basketball-court.jpg"
     },
     {
       "id": "a-golden-retriever",
@@ -48,12 +53,14 @@
       "blurb": "Loyal. Eats a lot.",
       "aliases": [
         "The dog"
-      ]
+      ],
+      "picture": "draft-bunker/a-golden-retriever.jpg"
     },
     {
       "id": "a-flamethrower",
       "name": "A flamethrower",
-      "blurb": "Loud, hot, short on fuel."
+      "blurb": "Loud, hot, short on fuel.",
+      "picture": "draft-bunker/a-flamethrower.jpg"
     },
     {
       "id": "a-home-cinema",
@@ -62,12 +69,14 @@
       "aliases": [
         "Movie theater",
         "The cinema"
-      ]
+      ],
+      "picture": "draft-bunker/a-home-cinema.jpg"
     },
     {
       "id": "a-hot-tub",
       "name": "A hot tub",
-      "blurb": "Uses most of the water."
+      "blurb": "Uses most of the water.",
+      "picture": ""
     },
     {
       "id": "a-guy-who-knows-karate",
@@ -75,7 +84,8 @@
       "blurb": "Says he does, anyway.",
       "aliases": [
         "Karate guy"
-      ]
+      ],
+      "picture": ""
     },
     {
       "id": "wi-fi",
@@ -83,12 +93,15 @@
       "blurb": "Works. Nobody else is online.",
       "aliases": [
         "Wifi"
-      ]
+      ],
+      "picture": "draft-bunker/wi-fi.jpg"
     },
     {
       "id": "a-vending-machine",
       "name": "A vending machine",
-      "blurb": "Stocked once. Takes exact change."
+      "blurb": "Stocked once. Takes exact change.",
+      "picture": "draft-bunker/a-vending-machine.jpg"
     }
-  ]
+  ],
+  "pictureWiki": null
 }

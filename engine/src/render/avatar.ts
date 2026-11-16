@@ -10,6 +10,11 @@ export const DEFAULT_POSE = 'smug';
 const MOUTH_OPENS_AT = 0.035;
 /** The longest the mouth stays open without closing, so held vowels still look like talking. */
 const LONGEST_OPEN_FRAMES = 4;
+/** A burst of speech after this much quiet makes the body hop. */
+const HOP_AFTER_QUIET_SEC = 0.3;
+/** Blinks: how long the eyes stay shut, and the gap between blinks (a range, so it does not look mechanical). */
+const BLINK_FRAMES = 3;
+const BLINK_GAP_SEC: [number, number] = [2.2, 5.5];
 
 /** The poses there is art for: `<pose>-closed.png` and `<pose>-open.png` in the avatar folder. */
 export function posesIn(dir: string): string[] {
@@ -71,6 +76,14 @@ export interface AvatarOptions {
   listFile: string;
 }
 
+/** When the body should move, on the finished video's clock. */
+export interface AvatarMotion {
+  /** A burst of speech starts: the body hops. */
+  hops: number[];
+  /** The pose changes: the body punches in, and shakes if the new pose is angry. */
+  changes: { atSec: number; pose: string }[];
+}
+
 /**
  * Work out which picture of the cohost is on screen for every frame of the finished video, and write
  * it as a list ffmpeg can read as a video.
@@ -79,30 +92,57 @@ export interface AvatarOptions {
  * mouth comes from the cohost's own voice: open while it is loud, closed while it is not, and never
  * open for long without a blink shut, which is what makes two mouth shapes read as talking.
  *
- * Returns false when there is no art to show.
+ * Blinks need `<pose>-blink.png` (mouth shut, eyes shut). They happen every few seconds while the
+ * mouth is shut, at the same moments in every render of the same edit.
+ *
+ * Returns when the body should move, or null when there is no art to show.
  */
-export async function writeAvatarFrames(opts: AvatarOptions): Promise<boolean> {
+export async function writeAvatarFrames(opts: AvatarOptions): Promise<AvatarMotion | null> {
   const known = posesIn(opts.dir);
-  if (!known.length) return false;
+  if (!known.length) return null;
+  const blinks = new Set(known.filter((pose) => fs.existsSync(path.join(opts.dir, `${pose}-blink.png`))));
   const fallback = known.includes(DEFAULT_POSE) ? DEFAULT_POSE : known[0]!;
   const window = 1 / opts.fps;
   const loud = await loudness(opts.voiceFile, window);
   const changes = [...opts.poses].sort((a, b) => a.atSec - b.atSec);
 
   const frames: string[] = [];
+  const motion: AvatarMotion = { hops: [], changes: [] };
   let open = 0;
+  let quiet = HOP_AFTER_QUIET_SEC;
+  let lastPose = '';
+  // A fixed seed, so the blinks land in the same places every time this edit is rendered.
+  let seed = 7;
+  const random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  const gap = () => Math.round((BLINK_GAP_SEC[0] + random() * (BLINK_GAP_SEC[1] - BLINK_GAP_SEC[0])) * opts.fps);
+  let untilBlink = gap();
+  let blinking = 0;
   for (const cut of opts.cuts) {
     const count = Math.round((cut.endSec - cut.startSec) * opts.fps);
     for (let i = 0; i < count; i++) {
       const t = cut.startSec + i * window;
+      const out = frames.length * window;
       const wanted = changes.filter((change) => change.atSec <= t).at(-1)?.pose ?? fallback;
       const pose = known.includes(wanted) ? wanted : fallback;
+      if (pose !== lastPose) {
+        if (lastPose) motion.changes.push({ atSec: out, pose });
+        lastPose = pose;
+      }
       const level = loud[Math.floor((t - opts.voiceOffsetSec) / window)] ?? 0;
-      open = level >= MOUTH_OPENS_AT && open < LONGEST_OPEN_FRAMES ? open + 1 : 0;
-      frames.push(`${pose}-${open > 0 ? 'open' : 'closed'}.png`);
+      const loudNow = level >= MOUTH_OPENS_AT;
+      if (loudNow && quiet >= HOP_AFTER_QUIET_SEC) motion.hops.push(out);
+      quiet = loudNow ? 0 : quiet + window;
+      open = loudNow && open < LONGEST_OPEN_FRAMES ? open + 1 : 0;
+      if (blinking === 0 && --untilBlink <= 0) {
+        blinking = BLINK_FRAMES;
+        untilBlink = gap();
+      }
+      const eyesShut = blinking > 0 && open === 0 && blinks.has(pose);
+      if (blinking > 0) blinking -= 1;
+      frames.push(`${pose}-${eyesShut ? 'blink' : open > 0 ? 'open' : 'closed'}.png`);
     }
   }
-  if (!frames.length) return false;
+  if (!frames.length) return null;
 
   // Runs of the same picture become one entry. The concat reader wants the last file named twice.
   const lines: string[] = ['ffconcat version 1.0'];
@@ -117,5 +157,5 @@ export async function writeAvatarFrames(opts: AvatarOptions): Promise<boolean> {
   }
   lines.push(quoted(frames.at(-1)!));
   await fsp.writeFile(opts.listFile, `${lines.join('\n')}\n`);
-  return true;
+  return motion;
 }
