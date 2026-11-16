@@ -67,7 +67,7 @@ const clip = (span: Span, to: Span): Span | null => {
   return endSec - startSec > 0.05 ? { startSec, endSec } : null;
 };
 
-interface GameEvent {
+export interface SessionEvent {
   t: number;
   type: string;
   phase?: string;
@@ -173,7 +173,7 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
   const events = (await fsp.readFile(path.join(projectDir, timeline.events ?? 'events/session.jsonl'), 'utf8'))
     .split('\n')
     .filter(Boolean)
-    .map((line) => JSON.parse(line) as GameEvent);
+    .map((line) => JSON.parse(line) as SessionEvent);
   const game = events.filter((event) => event.type === 'game');
   const wins = events.filter((event) => event.type === 'sound' && event.name === 'sale').map((event) => event.t);
   const playing = (at: number) => {
@@ -257,7 +257,7 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
  * words a line has, the record's spelling is used with the transcription's timing. Where they do not,
  * the record's words are spread across the time the line took.
  */
-function withCohostLines(words: Word[], events: GameEvent[]): Word[] {
+export function withCohostLines(words: Word[], events: SessionEvent[]): Word[] {
   const out = words.filter((word) => word.speaker === 'creator');
   const heard = words.filter((word) => word.speaker === 'cohost');
   const used = new Set<Word>();

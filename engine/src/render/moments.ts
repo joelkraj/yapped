@@ -1,0 +1,297 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import type { Cut, Timeline } from '@yapped/shared';
+import { repoRoot } from '../config.js';
+import { getLlm } from '../llm/llm.js';
+import { withCohostLines, type SessionEvent } from './autoedit.js';
+import { sessionWords, type Word } from './words.js';
+
+/** The model that reads a whole session and chooses what goes in a Short. It is asked a few times per session, so it can be a good one. */
+const PICKER_MODEL = process.env.YAPPED_MOMENT_MODEL ?? 'anthropic/claude-sonnet-5.5';
+/** A cut the second reader scores below this, out of ten, is not made. */
+const WORTH_POSTING = 6.5;
+
+type Speaker = 'creator' | 'cohost';
+
+/** One sentence of the session: the smallest piece a Short can keep or drop. */
+export interface Unit {
+  speaker: Speaker;
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+/** A Short the picker proposes. */
+export interface Moment {
+  id: string;
+  title: string;
+  /** A few words under the game's name in the opening title: what is at stake. */
+  stake: string;
+  why: string;
+  /** What the second reader made of it: marks out of ten, and what it changed. */
+  review?: { hook: number; payoff: number; clarity: number; conflict: number; note: string };
+  /** The sentences it is made of, by number, after repairs. */
+  units: number[];
+  beats: Cut[];
+}
+
+const FILLER = /^(?:(?:um+|uh+|er+|hm+|oh|so|and|like|okay|ok|all right|alright|well|i mean|you know)\b[\s,.…-]*)+$/i;
+const BARE_ANSWER = /^(?:yes|yeah|yep|yup|no|nope|nah|kind of|sort of|sometimes|part|wrong|correct|wrong guess)[\s,.!…-]*(?:uh+|um+)?[\s,.!…-]*$/i;
+const HOUSEKEEPING = /\b(deal|new cards|next round|put the cards|press the button|click the|round (?:two|three|four|five))\b/i;
+const asks = (unit: Unit) => /\?["']?$/.test(unit.text.trim());
+
+/** The session as numbered sentences, in the order they were said. */
+export async function sessionUnits(projectDir: string, timeline: Timeline): Promise<{ units: Unit[]; events: SessionEvent[] }> {
+  const events = (await fsp.readFile(path.join(projectDir, timeline.events ?? 'events/session.jsonl'), 'utf8'))
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as SessionEvent);
+  const words = withCohostLines(await sessionWords(projectDir, timeline), events).filter((word) => !word.text.endsWith('-'));
+  const units: Unit[] = [];
+  for (const speaker of ['creator', 'cohost'] as Speaker[]) {
+    let open: Unit | null = null;
+    let last: Word | null = null;
+    for (const word of words.filter((each) => each.speaker === speaker)) {
+      if (open && last && word.startSec - last.endSec < 0.9 && !/[.?!…]["']?$/.test(last.text)) {
+        open.text += ` ${word.text}`;
+        open.endSec = word.endSec;
+      } else {
+        open = { speaker, startSec: word.startSec, endSec: word.endSec, text: word.text };
+        units.push(open);
+      }
+      last = word;
+    }
+  }
+  return { units: units.sort((a, b) => a.startSec - b.startSec), events };
+}
+
+/**
+ * Make a chosen set of sentences hold together, by rule. A model choosing lines makes the same few
+ * mistakes however it is asked: it keeps a question and drops the answer, keeps a reaction and drops
+ * what it reacts to, leaves "um" in, and ends on someone asking for the next round.
+ */
+export function repair(units: Unit[], chosen: number[]): number[] {
+  const keep = new Set(chosen.filter((i) => i >= 0 && i < units.length));
+  const other = (i: number, step: 1 | -1, within: number): number => {
+    for (let j = i + step; j >= 0 && j < units.length; j += step) {
+      const gap = step === 1 ? units[j]!.startSec - units[i]!.endSec : units[i]!.startSec - units[j]!.endSec;
+      if (gap > within) break;
+      if (units[j]!.speaker !== units[i]!.speaker && !FILLER.test(units[j]!.text)) return j;
+    }
+    return -1;
+  };
+  for (const i of [...keep]) if (FILLER.test(units[i]!.text)) keep.delete(i);
+  // A question keeps its answer, and an answer keeps its question.
+  for (const i of [...keep].sort((a, b) => a - b)) {
+    if (asks(units[i]!)) {
+      const answer = other(i, 1, 10);
+      if (answer >= 0) keep.add(answer);
+    }
+    if (BARE_ANSWER.test(units[i]!.text)) {
+      const question = other(i, -1, 12);
+      if (question >= 0 && asks(units[question]!)) keep.add(question);
+      else if (question < 0 || !keep.has(question)) keep.delete(i);
+    }
+  }
+  const ordered = () => [...keep].sort((a, b) => a - b);
+  // A reply keeps what it replies to. Thinning one side of an argument leaves the other talking to
+  // itself: where a kept line was said straight after the other speaker, their last sentence stays.
+  for (const i of ordered().slice(1)) {
+    const before = units[i - 1];
+    if (!before || before.speaker === units[i]!.speaker || keep.has(i - 1)) continue;
+    if (units[i]!.startSec - before.endSec < 6 && !FILLER.test(before.text) && !HOUSEKEEPING.test(before.text)) keep.add(i - 1);
+  }
+  // It opens on something being asked or claimed, never on the tail of an earlier exchange.
+  while (keep.size && BARE_ANSWER.test(units[ordered()[0]!]!.text) && !keep.has(other(ordered()[0]!, -1, 12))) keep.delete(ordered()[0]!);
+  // It does not end on housekeeping, or on a question nobody answers.
+  for (let guard = 0; guard < 6 && keep.size; guard++) {
+    const last = ordered().at(-1)!;
+    if (HOUSEKEEPING.test(units[last]!.text) || FILLER.test(units[last]!.text) || (asks(units[last]!) && other(last, 1, 10) < 0)) keep.delete(last);
+    else break;
+  }
+  return ordered();
+}
+
+/** Where the creator's verdicts on earlier cuts are kept: one per line, newest last. */
+export const tasteFile = path.join(repoRoot, 'editing', 'taste.jsonl');
+
+export interface Verdict {
+  good: boolean;
+  why: string;
+  title: string;
+  script: string[];
+}
+
+/** What the creator thought of earlier cuts, as something the picker can learn their taste from. */
+function taste(): string {
+  if (!fs.existsSync(tasteFile)) return '';
+  const verdicts = fs
+    .readFileSync(tasteFile, 'utf8')
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Verdict)
+    .slice(-10);
+  if (!verdicts.length) return '';
+  const NL = String.fromCharCode(10);
+  const shown = verdicts.map((verdict) => [`${verdict.good ? 'POSTED' : 'REJECTED'}: "${verdict.title}"${verdict.why ? `. The creator said: ${verdict.why}` : ''}`, ...verdict.script.slice(0, 14).map((line) => `  ${line}`)].join(NL));
+  return [
+    '',
+    '',
+    'The creator has judged earlier cuts from this show. Their taste outranks every rule above: find more like the ones they posted, and do not repeat what they rejected.',
+    shown.join(NL + NL),
+  ].join(NL);
+}
+
+/** The stretches of the session a set of sentences covers. Sentences said back to back become one stretch. */
+function beatsFor(units: Unit[], kept: number[], timeline: Timeline): Cut[] {
+  const beats: Cut[] = [];
+  for (const i of kept) {
+    const unit = units[i]!;
+    // Never reach into a neighbour that was dropped: the same speaker's next sentence can start almost at once.
+    const before = units.slice(0, i).filter((each) => each.speaker === unit.speaker).at(-1);
+    const after = units.slice(i + 1).find((each) => each.speaker === unit.speaker);
+    const startSec = Math.max(0, unit.startSec - 0.15, before ? before.endSec + 0.02 : 0);
+    const endSec = Math.min(timeline.durationSec, unit.endSec + 0.2, after ? Math.max(unit.endSec, after.startSec - 0.02) : Infinity);
+    const open = beats.at(-1);
+    if (open && startSec - open.endSec < 0.5) open.endSec = Math.max(open.endSec, endSec);
+    else beats.push({ startSec, endSec });
+  }
+  return beats;
+}
+
+const PICK = `You are the editor of a YouTube Shorts channel. The footage is one recorded session of a party game between a creator and their AI cohost, who talk, play and argue. You are given the whole session as numbered sentences, with the game's own events between them. Find the Shorts in it.
+
+What a Short is. One self-contained piece of the session that a stranger scrolling past, with no context, understands in two seconds and watches to the end. The viewer sees both players' cards on screen the whole time, so they always know more than the players do: the fun is watching someone be confidently wrong, or get it.
+
+What makes people watch to the end and send it to someone (this is what you are selecting for):
+- CONFLICT WITH A SIDE TO TAKE. A real disagreement where each of them gives reasons and neither backs down, about something the viewer has an opinion on ("can Thanos fly"). The viewer picks a side and wants to see who folds. This is the strongest material there is.
+- A PAYOFF THAT WAS SET UP. A wrong answer earlier that comes back; a boast followed by a loss; a guess that lands. The setup and the payoff must both be in the cut.
+- THE AI BEING A CHARACTER. The cohost being petty, stubborn, caught out, sore about losing, or wrong and certain. The creator calling it out.
+- A LINE PEOPLE WOULD QUOTE. If the best line of the session is in it, it is probably a Short.
+What does not travel: a round that simply goes question, answer, question, answer and ends; the creator ranting with nothing coming back; anything about the software or the buttons unless it is clearly a joke that lands; swearing for its own sake.
+
+How to cut one:
+- OPEN on the line that sets up the conflict or the round: a question, a claim, a guess. Never a greeting, an explanation, filler, or an answer to something the viewer did not hear.
+- If the argument or the payoff is about something said earlier (an answer given two minutes before), that earlier question and answer is the opening of the Short, however far back it is. Reach back for it.
+- Then only what is needed, in order. Skip sentences freely: a dull exchange in the middle goes. But every answer kept has its question kept, every reaction has the thing it reacts to, and if a guess is in, its answer is in.
+- END on the strongest line: the punchline, the win, the last word of the argument. Stop there. Do not let it trail into a weaker line, a question nobody answers, or anyone asking for the next round.
+- Length follows the content. An argument is twenty to sixty seconds of talking. A whole round only if every exchange in it earns its place. Never pad.
+
+Propose the candidates you would genuinely post, best first, at most the number asked for. Fewer is fine; none is fine. They must not overlap.
+
+Reply with JSON only:
+{"shorts":[{"title":"under 60 characters, written the way a Shorts title is","stake":"two to four words for the opening title card, e.g. Human vs AI","why":"one sentence: what the viewer gets out of it","ranges":[[first sentence number, last sentence number], ...]}]}
+A range is a run of consecutive sentence numbers, both ends included. One sentence is [n, n].`;
+
+const REVIEW = `You are the second editor. Below is a Short exactly as the viewer will hear it: only these sentences, in this order, with nothing before or after. Under it is the whole session, numbered.
+
+Read the cut cold, the way a stranger scrolling past meets it. Two things to know first. The viewer sees both players' cards on screen for the whole video, so they always know who each player is. And jumps in time are normal in a Short: skipping from an early question to the end of the round is fine. A jump is only a fault if a kept line refers to something the viewer was not shown.
+
+Mark it out of ten:
+- hook: does the first line pull a stranger in within two seconds?
+- payoff: does it end on its strongest line?
+- clarity: can a stranger follow every line?
+- conflict: is there something to take a side on, or a character worth watching?
+
+You may make three kinds of change, and no others:
+- end_at: the number of the sentence the Short should END on, if a stronger ending comes earlier than where it ends now. Everything after it goes. Use null to leave the ending alone.
+- setup: one run of sentences from EARLIER in the session to open the Short with, if what they argue about or pay off was set up there (for example the question and answer an argument is about). Give [first, last]. Use null if nothing is missing.
+- drop: runs of sentences inside the cut that are a whole exchange adding nothing (a dull question with its answer, a repeat). Never drop one side of an exchange. Usually this is empty.
+Say "post": false only if no change could make it worth posting.
+
+Reply with JSON only:
+{"hook":0,"payoff":0,"clarity":0,"conflict":0,"end_at":null,"setup":null,"drop":[],"post":true,"note":"one sentence: the weakest thing about this cut"}`;
+
+function parse<T>(text: string): T | null {
+  const json = text.match(/\{[\s\S]*\}/)?.[0];
+  if (!json) return null;
+  try {
+    return JSON.parse(json) as T;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Find the Shorts in a session, best first.
+ *
+ * Three steps. A model reads the whole session, sentence by sentence, and proposes cuts. Each cut is
+ * repaired by rule so its exchanges are whole. Then the model is shown each cut on its own, the way a
+ * viewer meets it, marks it, and may take sentences out or put neighbours back. Cuts it marks low are
+ * dropped.
+ */
+export async function pickMoments(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }, count: number): Promise<Moment[]> {
+  const { units, events } = await sessionUnits(projectDir, timeline);
+  if (!units.length) throw new Error('nobody says anything in this session');
+  const llm = getLlm();
+  if (!llm) throw new Error('Picking moments needs a language-model key (FAL_KEY or OPENROUTER_API_KEY) in the .env file.');
+  const who = (unit: Unit) => (unit.speaker === 'cohost' ? names.cohost : names.creator).toUpperCase();
+
+  // The script the model reads: sentences in order, with what the game did in between.
+  const notes: { t: number; text: string }[] = [];
+  let lastRound = 0;
+  for (const event of events) {
+    if (event.type === 'game' && event.phase === 'asking' && event.round && event.round !== lastRound && event.cards?.creator && event.cards.cohost) {
+      lastRound = event.round;
+      notes.push({ t: event.t, text: `--- round ${event.round} begins. On ${names.creator}'s head: ${event.cards.creator}. On ${names.cohost}'s head: ${event.cards.cohost}. Neither can see their own. ---` });
+    }
+    if (event.type === 'sound' && event.name === 'sale') notes.push({ t: event.t, text: '--- a card was guessed correctly: the round is won ---' });
+  }
+  const numbered = units.map((unit, i) => ({ t: unit.startSec, text: `[${i}] ${who(unit)}: ${unit.text}${i > 0 && unit.startSec < units[i - 1]!.endSec - 0.2 ? '  (talking over the line before)' : ''}` }));
+  const script = [...numbered, ...notes].sort((a, b) => a.t - b.t).map((entry) => entry.text);
+
+  const first = await llm.complete(PICKER_MODEL, [
+    { role: 'system', content: PICK + taste() },
+    { role: 'user', content: `${names.creator} is the creator and ${names.cohost} is the AI cohost. Propose up to ${count + 1} Shorts.\n\n${script.join('\n')}` },
+  ]);
+  const proposed = parse<{ shorts?: { title?: string; stake?: string; why?: string; ranges?: [number, number][] }[] }>(first.text);
+  if (!proposed) throw new Error(`the picker did not answer with JSON: ${first.text.slice(0, 200)}`);
+
+  const moments: Moment[] = [];
+  for (const short of proposed.shorts ?? []) {
+    const chosen: number[] = [];
+    for (const [from, to] of short.ranges ?? []) for (let i = Math.min(from, to); i <= Math.max(from, to); i++) chosen.push(i);
+    let kept = repair(units, chosen);
+    if (kept.length < 2) continue;
+
+    // Read back cold, by a reader that sees only the cut and its surroundings.
+    const around = script;
+    const reviewed = await llm.complete(PICKER_MODEL, [
+      { role: 'system', content: REVIEW },
+      { role: 'user', content: `THE CUT ("${short.title ?? ''}")\n${kept.map((i) => `[${i}] ${who(units[i]!)}: ${units[i]!.text}`).join('\n')}\n\nTHE WHOLE SESSION\n${around.join('\n')}` },
+    ]);
+    const verdict = parse<{ hook?: number; payoff?: number; clarity?: number; conflict?: number; end_at?: number | null; setup?: [number, number] | null; drop?: [number, number][]; post?: boolean; note?: string }>(reviewed.text);
+    let review: Moment['review'];
+    if (verdict) {
+      const next = new Set(kept);
+      if (typeof verdict.end_at === 'number' && next.has(verdict.end_at)) for (const i of kept) if (i > verdict.end_at) next.delete(i);
+      for (const [from, to] of verdict.drop ?? []) for (let i = Math.min(from, to); i <= Math.max(from, to); i++) next.delete(i);
+      // A setup is a short run from before the cut, not a second Short stapled on.
+      if (verdict.setup && verdict.setup[1] < kept[0]! && verdict.setup[1] - verdict.setup[0] < 8) for (let i = verdict.setup[0]; i <= verdict.setup[1]; i++) next.add(i);
+      kept = repair(units, [...next]);
+      review = { hook: verdict.hook ?? 0, payoff: verdict.payoff ?? 0, clarity: verdict.clarity ?? 0, conflict: verdict.conflict ?? 0, note: verdict.note ?? '' };
+      const mark = (review.hook + review.payoff + review.clarity + review.conflict) / 4;
+      if ((verdict.post === false && mark < WORTH_POSTING) || kept.length < 2) {
+        console.log(`   dropped "${short.title}": ${mark.toFixed(1)}/10. ${review.note}`);
+        continue;
+      }
+    }
+    // Two cuts never share a sentence: the better one, which came first, keeps it.
+    if (moments.some((moment) => moment.units.some((i) => kept.includes(i)))) continue;
+
+    const title = (short.title ?? 'Untitled').slice(0, 80);
+    let id = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40).replace(/-$/, '') || `short-${moments.length + 1}`;
+    while (moments.some((moment) => moment.id === id) || fs.existsSync(path.join(projectDir, 'edits', `${id}.json`))) id = `${id}-${moments.length + 2}`;
+    moments.push({ id, title, stake: (short.stake ?? '').slice(0, 30), why: short.why ?? '', review, units: kept, beats: beatsFor(units, kept, timeline) });
+  }
+  // The order is the first reader's, who saw the whole session. The second reader's marks are shown, not
+  // ranked on: marking the same cut twice gives different numbers.
+  return moments.slice(0, count);
+}
+
+/** A cut as the viewer hears it, for printing. */
+export async function scriptOf(projectDir: string, timeline: Timeline, moment: Moment, names: { creator: string; cohost: string }): Promise<string[]> {
+  const { units } = await sessionUnits(projectDir, timeline);
+  return moment.units.map((i) => `${(units[i]!.speaker === 'cohost' ? names.cohost : names.creator).toUpperCase()}: ${units[i]!.text}`);
+}

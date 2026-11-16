@@ -158,3 +158,67 @@ input.bid { flex: 0 0 110px; min-width: 0; }
   .entries { grid-template-columns: 1fr !important; }
   .variant { grid-template-columns: 1fr; }
 }
+
+/* On a phone: room for the notch and the home bar, controls big enough for a thumb, and no zoom when a field is tapped. */
+main { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); padding-bottom: max(64px, env(safe-area-inset-bottom)); }
+@media (max-width: 720px) {
+  main { padding-top: max(16px, env(safe-area-inset-top)); }
+  h1 { font-size: 22px; }
+  button, select, input, textarea { font-size: 16px; min-height: 44px; }
+  .panel { padding: 14px; }
+  .recording { width: 100%; }
+  .item-name { font-size: 26px; }
+}
+
+/* The studio on a phone: the camera fills the screen and everything else floats on it. */
+.phone { position: fixed; inset: 0; background: #000; color: #fff; overflow: hidden; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.phone-cam { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.phone-cam.mirrored { transform: scaleX(-1); }
+.phone-nocam { position: absolute; inset: 0; display: grid; place-content: center; gap: 16px; padding: 32px; text-align: center; background: #0f1115; }
+.phone-top { position: absolute; top: 0; left: 0; right: 0; padding: max(12px, env(safe-area-inset-top)) 12px 28px; display: grid; gap: 8px; background: linear-gradient(#000a, #0000); }
+.phone-bottom { position: absolute; bottom: 0; left: 0; right: 0; padding: 40px 12px max(18px, env(safe-area-inset-bottom)); display: grid; gap: 12px; justify-items: center; background: linear-gradient(#0000, #000b); }
+.phone-bar { display: flex; align-items: center; justify-content: space-between; }
+.phone-bar-right { display: flex; gap: 8px; }
+.phone .pill { display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 18px; border: 0; background: #0009; color: #fff; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.phone .pill.rec { background: #d92c2ccc; }
+.phone .pill.game-pick { justify-self: center; }
+.phone .round { width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; border: 0; background: #0009; color: #fff; font-size: 20px; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.phone .toast { margin: 0; padding: 8px 12px; border-radius: 10px; background: #000a; font-size: 13px; }
+.phone .toast.bad { background: #b3261ecc; }
+.hud { display: grid; gap: 6px; }
+.hud-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.hud .card { display: grid; gap: 2px; padding: 8px 12px; border-radius: 12px; background: #fff; color: #111; min-width: 0; }
+.hud .card.wide { grid-column: 1 / -1; }
+.hud .card.won { background: #3be04b; }
+.hud .card span { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.65; }
+.hud .card strong { font-size: 22px; line-height: 1.1; overflow-wrap: anywhere; }
+.hud .card.list { padding: 6px 10px; }
+.hud .card.list ol { margin: 2px 0 0; padding-left: 18px; font-size: 13px; font-weight: 700; line-height: 1.3; }
+.hud .card.list li { overflow-wrap: anywhere; }
+.hud .card.list li.open { opacity: 0.35; }
+.chips button:disabled { opacity: 0.35; }
+.sheet .field button { min-height: 44px; }
+.hud-line { margin: 0; text-align: center; font-size: 13px; font-weight: 600; text-shadow: 0 1px 3px #000; }
+.phone-talk { display: flex; align-items: flex-end; gap: 10px; width: 100%; }
+.phone-talk .face { width: 64px; height: 64px; border-radius: 50%; border: 3px solid #fff3; flex: none; transition: transform 0.12s, border-color 0.12s; }
+.phone-talk .face.talking { border-color: #ff8a1f; transform: scale(1.1); }
+.phone-talk .said { display: grid; gap: 4px; min-width: 0; }
+.phone-talk p { margin: 0; padding: 8px 12px; border-radius: 14px; background: #000a; font-size: 16px; line-height: 1.25; }
+.phone-talk p strong { color: #ff8a1f; margin-right: 4px; }
+.phone-talk p.mine { background: #0006; font-size: 14px; opacity: 0.9; }
+.chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.chips button { min-height: 44px; padding: 0 16px; border-radius: 22px; border: 0; background: #fffe; color: #111; font-size: 15px; font-weight: 700; }
+.chips button.strong { background: #ff8a1f; color: #000; }
+.phone-shutter { display: grid; place-items: center; }
+.shutter { width: 76px; height: 76px; min-height: 76px; padding: 0; border-radius: 50%; border: 5px solid #fff; background: #e23636; box-shadow: 0 2px 12px #0008; }
+.shutter:disabled { opacity: 0.45; }
+.shutter.on { background: #0000; position: relative; }
+.shutter.on::after { content: ''; position: absolute; inset: 20px; border-radius: 6px; background: #e23636; }
+.phone .hint { margin: 0; font-size: 13px; opacity: 0.85; text-shadow: 0 1px 3px #000; }
+.sheet-back { position: absolute; inset: 0; background: #0008; display: flex; align-items: flex-end; z-index: 5; }
+.sheet { width: 100%; max-height: 82%; overflow-y: auto; padding: 8px 18px max(20px, env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; background: var(--panel); color: var(--text); display: grid; gap: 10px; -webkit-user-select: auto; user-select: auto; }
+.sheet h2 { margin: 10px 0 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.sheet-grip { justify-self: center; width: 40px; height: 4px; border-radius: 2px; background: var(--line); }
+.sheet .field select, .sheet .field input, .sheet .field textarea { width: 100%; }
+.sheet .slider { max-width: none; margin-top: 4px; }
+.sheet input[type='range'] { width: 100%; }

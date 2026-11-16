@@ -13,7 +13,7 @@ const H = 1920;
 const FPS = 30;
 const ZOOM = 1.15;
 const CAPTION_Y = 1050;
-const STAMP = { x: 700, y: 1420, size: 300 };
+const STAMP = { x: 700, y: 1420, size: 260 };
 const AVATAR_BIG = 1180;
 const AVATAR_SMALL = 440;
 
@@ -71,8 +71,10 @@ function buildAss(edit: EditDecision, shots: Shot[]): string {
   for (const stamp of edit.stamps ?? []) {
     const at = onOutput(stamp.atSec, edit.cuts);
     if (at === null) continue;
-    const mark = stamp.kind === 'yes' ? '✔' : '✘';
-    add(at, at + 1, 'Stamp', `{\\pos(${STAMP.x},${STAMP.y})\\c${COLOUR[stamp.kind]}\\fscx40\\fscy40\\t(0,110,\\fscx118\\fscy118)\\t(110,200,\\fscx100\\fscy100)}${mark}`);
+    // Drawn as shapes on a 100-unit square, so no machine needs a font with a tick in it.
+    const shape = stamp.kind === 'yes' ? 'm 0 58 l 14 44 36 64 86 6 100 20 38 92' : 'm 14 0 l 50 36 86 0 100 14 64 50 100 86 86 100 50 64 14 100 0 86 36 50 0 14';
+    const scale = (share: number) => Math.round(STAMP.size * share);
+    add(at, at + 1, 'Stamp', `{\\pos(${STAMP.x},${STAMP.y})\\c${COLOUR[stamp.kind]}\\fscx${scale(0.4)}\\fscy${scale(0.4)}\\t(0,110,\\fscx${scale(1.18)}\\fscy${scale(1.18)})\\t(110,200,\\fscx${scale(1)}\\fscy${scale(1)})\\p1}${shape}{\\p0}`);
   }
 
   if (edit.hook) {
@@ -95,7 +97,7 @@ function buildAss(edit: EditDecision, shots: Shot[]): string {
     // A white box with black words: reads as a card.
     'Style: Card,Arial Black,50,&H00000000,&H000000FF,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,0,0,3,14,0,8,60,60,60,1',
     `Style: Title,Arial Black,112,&H003FD2FF,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,9,3,5,50,50,60,1`,
-    `Style: Stamp,Segoe UI Symbol,${STAMP.size},&H00FFFFFF,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,10,3,5,0,0,0,1`,
+    `Style: Stamp,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,10,3,5,0,0,0,1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -214,6 +216,8 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
       '-map', '[v]', '-map', '[aout]',
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', String(FPS),
       '-c:a', 'aac', '-b:a', '192k',
+      // The picture must not outlast the sound: a layer that never ends would otherwise hold the last frame.
+      '-t', edit.cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0).toFixed(3),
       '-movflags', '+faststart',
       outFile,
     ],

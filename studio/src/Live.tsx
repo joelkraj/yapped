@@ -4,6 +4,7 @@ import { LIVE_VOICES } from '@yapped/shared';
 import { engineFetch } from './engine';
 import { startCapture, type CaptureHandle } from './capture';
 import { DEFAULT_TALK_OVER_EASE, startLive, type LiveHandle, type SavedRecording } from './live-session';
+import { NEW_GAMES, PhoneLive, deckLabel, usePhone } from './Phone';
 
 type Line = { who: 'you' | 'cohost' | 'producer' | 'reader'; text: string; open: boolean; latencyMs?: number | null };
 type Status = 'idle' | 'connecting' | 'live' | 'saving';
@@ -43,37 +44,11 @@ function useSaved(key: string, fallback: string): [string, (value: string) => vo
   ];
 }
 
-/** The formats a new game can be written in. 'mystery' is the auction draft with its category kept from both players. */
-const NEW_GAMES: { id: string; label: string; hint: string }[] = [
-  { id: 'mystery', label: 'Mystery draft (secret category)', hint: 'Theme (optional): leave it empty for a surprise' },
-  { id: 'blind-auction', label: 'Auction draft', hint: 'Theme: doomsday bunker, NBA starting five…' },
-  { id: 'blind-ranking', label: 'Blind ranking', hint: 'Theme: fast food, Marvel villains…' },
-  { id: 'who-am-i', label: 'Who am I', hint: 'Theme: basketball players, Disney characters…' },
-  { id: 'scale-battle', label: 'Guessing scale battle', hint: 'Theme: food, animals, NFL players…' },
-  { id: 'guess-number', label: 'Guess the number', hint: 'Theme: age, salary, price of a house…' },
-];
-
-/** How a deck reads in the game picker. A secret deck arrives with nothing in it to give away. */
-function deckLabel(d: DeckSummary): string {
-  switch (d.format) {
-    case 'who-am-i':
-      return `Who am I: ${d.title} (${d.rounds ?? 3} rounds)`;
-    case 'scale-battle':
-      return `Scale battle: ${d.noun} (${d.rounds ?? 2} rounds)`;
-    case 'guess-number':
-      return `Guess the number: ${d.noun} (${d.rounds ?? 2} rounds)`;
-    case 'blind-ranking':
-      return `Blind ranking: ${d.topic} (${d.slots ?? 5} ranks)`;
-    case 'blind-auction':
-      return d.secret ? `${d.title} (secret category, $${d.budget} each)` : `${d.style === 'draft' ? 'Draft' : 'Blind auction'}: ${d.title} ($${d.budget} each, ${d.itemsPerGame ?? d.itemCount} items)`;
-  }
-}
-
 export function Live() {
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [decks, setDecks] = useState<DeckSummary[]>([]);
   const [personaId, setPersonaId] = useState('');
-  const [deckId, setDeckId] = useState('');
+  const [deckId, setDeckId] = useSaved('deckId', '');
   const [setup, setSetup] = useState(DEFAULT_SETUP);
   const [status, setStatus] = useState<Status>('idle');
   const [error, setError] = useState('');
@@ -111,6 +86,8 @@ export function Live() {
   const unnamed = devices.length > 0 && devices.every((d) => !d.label);
   // A saved choice that is no longer plugged in falls back to the system default.
   const pick = (id: string, list: MediaDeviceInfo[]) => (id && list.some((d) => d.deviceId === id) ? { deviceId: { exact: id } } : {});
+  /** With no camera chosen, a phone uses the one that faces you. A desktop ignores this. */
+  const facing = (id: string, list: MediaDeviceInfo[]) => (id && list.some((d) => d.deviceId === id) ? {} : { facingMode: 'user' });
   const [recordNote, setRecordNote] = useState('');
   const [recording, setRecording] = useState(false);
   const [result, setResult] = useState<{ report: CaptureReport | null; saved: SavedRecording | null } | null>(null);
@@ -152,6 +129,40 @@ export function Live() {
       setWriting(false);
     }
   };
+  // On a phone the camera and mic are opened once, for the viewfinder, and that one stream is what
+  // gets recorded and what the cohost hears. A phone gives a page one camera and one mic at a time:
+  // asking again, as the desktop studio does to get a raw mic and an echo-cancelled one, can silence
+  // the stream that was open first.
+  const [phone, setFullStudio] = usePhone();
+  const [stage, setStage] = useState<MediaStream | null>(null);
+  const [stageProblem, setStageProblem] = useState('');
+  const [facingMode, setFacingMode] = useSaved('phoneCamera', 'user');
+  const stageRef = useRef<MediaStream | null>(null);
+  const openStage = async (mode = facingMode) => {
+    stageRef.current?.getTracks().forEach((t) => t.stop());
+    stageRef.current = null;
+    setStage(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: mode, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      stageRef.current = stream;
+      setStage(stream);
+      setStageProblem('');
+    } catch (err) {
+      setStageProblem(err instanceof DOMException && err.name === 'NotAllowedError' ? 'Camera and microphone access was refused. Allow it in Settings, then try again.' : 'Could not open the camera and microphone.');
+    }
+  };
+  useEffect(() => {
+    if (!phone) return;
+    void openStage();
+    return () => {
+      stageRef.current?.getTracks().forEach((t) => t.stop());
+      stageRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phone]);
 
   useEffect(() => {
     Promise.all([engineFetch('/api/lab/config').then((r) => r.json()), engineFetch('/api/games/decks').then((r) => r.json()), engineFetch('/api/live/models').then((r) => r.json())])
@@ -217,7 +228,8 @@ export function Live() {
     capture.current = null;
     setStatus('saving');
     const [report, saved] = await Promise.all([cap.stop().catch(() => null), live ? live.finish() : Promise.resolve(null)]);
-    camera.current?.getTracks().forEach((t) => t.stop());
+    // On a phone the camera stays open for the viewfinder.
+    if (camera.current !== stageRef.current) camera.current?.getTracks().forEach((t) => t.stop());
     camera.current = null;
     setRecording(false);
     setResult({ report, saved });
@@ -239,15 +251,17 @@ export function Live() {
     if (record === 'on') {
       try {
         // The recorded mic is the raw signal; the cohost gets its own echo-cancelled feed below.
-        camera.current = await navigator.mediaDevices.getUserMedia({
-          video: { ...pick(cameraId, cameras), width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
-          audio: { ...pick(micId, mics), echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-        });
+        camera.current =
+          stageRef.current ??
+          (await navigator.mediaDevices.getUserMedia({
+            video: { ...pick(cameraId, cameras), ...facing(cameraId, cameras), width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+            audio: { ...pick(micId, mics), echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+          }));
         capture.current = await startCapture(camera.current);
         recordingInfo = { sessionId: capture.current.sessionId, startedAtEpochMs: capture.current.startedAtEpochMs };
         setRecording(true);
       } catch (err) {
-        camera.current?.getTracks().forEach((t) => t.stop());
+        if (camera.current !== stageRef.current) camera.current?.getTracks().forEach((t) => t.stop());
         camera.current = null;
         capture.current = null;
         const why = err instanceof DOMException ? 'no camera and microphone available here' : err instanceof Error ? err.message : 'unknown problem';
@@ -257,10 +271,11 @@ export function Live() {
     let mic: MediaStream | null = null;
     try {
       // Echo cancellation is on here so the cohost does not hear itself through speakers.
-      mic = await navigator.mediaDevices.getUserMedia({ audio: { ...pick(micId, mics), echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      const staged = stageRef.current?.getAudioTracks()[0];
+      mic = staged ? new MediaStream([staged.clone()]) : await navigator.mediaDevices.getUserMedia({ audio: { ...pick(micId, mics), echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       void loadDevices(false); // now that access is granted, the devices have names
     } catch {
-      setNote('No microphone available here, so this session is typed only. Open the page in Chrome and allow the mic to talk.');
+      setNote('No microphone available here, so this session is typed only. Allow the microphone for this page to talk.');
     }
     try {
       handle.current = await startLive(personaId, setup, deck, { model: models.some((m) => m.id === model && m.ready) ? model : (models.find((m) => m.ready)?.id ?? 'grok'), voice: model === 'grok' ? voice : '', pace, name: creatorName, reads, recording: recordingInfo }, mic, onEvent, () => {
@@ -270,7 +285,7 @@ export function Live() {
         else setStatus((s) => (s === 'saving' ? s : 'idle'));
       });
       handle.current.setTalkOverEase(ease);
-      if (mic && !handle.current.micOn) setNote('This browser cannot read raw microphone audio, so this session is typed only. Use Chrome on desktop.');
+      if (mic && !handle.current.micOn) setNote('This browser cannot read the microphone, so this session is typed only.');
     } catch (err) {
       mic?.getTracks().forEach((t) => t.stop());
       setError(err instanceof Error ? err.message : 'Could not start the session.');
@@ -309,6 +324,63 @@ export function Live() {
   const persona = personas.find((p) => p.id === personaId);
   const cohostName = persona?.name ?? 'Cohost';
   const speaker = { you: 'You', cohost: cohostName, producer: 'Producer', reader: 'Reader' };
+
+  if (phone)
+    return (
+      <PhoneLive
+        status={status}
+        error={error}
+        notes={[recordNote, note].filter(Boolean)}
+        lines={lines}
+        game={game}
+        cohostName={cohostName}
+        persona={persona}
+        personas={personas}
+        personaId={personaId}
+        setPersonaId={setPersonaId}
+        decks={decks}
+        deckId={deckId}
+        setDeckId={setDeckId}
+        models={models}
+        model={model}
+        setModel={setModel}
+        voice={voice}
+        setVoice={setVoice}
+        reads={reads}
+        setReads={setReads}
+        record={record}
+        setRecord={setRecord}
+        creatorName={creatorName}
+        setCreatorName={setCreatorName}
+        setup={setup}
+        setSetup={setSetup}
+        ease={ease}
+        changeEase={changeEase}
+        pace={pace}
+        changePace={changePace}
+        start={() => void start()}
+        end={() => void end()}
+        act={(action) => handle.current?.sendGame(action)}
+        result={result}
+        clearResult={() => setResult(null)}
+        stage={stage}
+        stageProblem={stageProblem}
+        openStage={() => void openStage()}
+        flip={() => {
+          const next = facingMode === 'user' ? 'environment' : 'user';
+          setFacingMode(next);
+          void openStage(next);
+        }}
+        mirrored={facingMode === 'user'}
+        openFullStudio={() => setFullStudio(true)}
+        newGame={newGame}
+        setNewGame={setNewGame}
+        theme={theme}
+        setTheme={setTheme}
+        writing={writing}
+        writeGame={() => void writeGame()}
+      />
+    );
 
   return (
     <div className="lab">

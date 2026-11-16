@@ -1,5 +1,6 @@
 import type { CaptureReport, ClockSample, FinishRequest } from '@yapped/shared';
 import { engineFetch, engineSocketUrl } from './engine';
+import { micReader, type MicFrame as AudioFrame } from './mic';
 
 const CAM_FORMATS: { mime: string; ext: 'mp4' | 'webm' }[] = [
   { mime: 'video/mp4;codecs=avc1.640028,mp4a.40.2', ext: 'mp4' },
@@ -8,18 +9,6 @@ const CAM_FORMATS: { mime: string; ext: 'mp4' | 'webm' }[] = [
   { mime: 'video/webm', ext: 'webm' },
 ];
 
-// Chrome's reader for raw frames from a media track. Not in the standard DOM types yet.
-interface AudioFrame {
-  readonly sampleRate: number;
-  readonly numberOfFrames: number;
-  /** Capture time in microseconds. */
-  readonly timestamp: number;
-  copyTo(dest: Float32Array, options: { planeIndex: number; format: 'f32-planar' }): void;
-  close(): void;
-}
-declare const MediaStreamTrackProcessor:
-  | (new (init: { track: MediaStreamTrack }) => { readable: ReadableStream<AudioFrame> })
-  | undefined;
 
 const BLOCK_SAMPLES = 4800;
 /** A jump in capture timestamps bigger than this is treated as lost audio. */
@@ -64,9 +53,6 @@ export async function startCapture(stream: MediaStream): Promise<CaptureHandle> 
   if (!audioTrack || stream.getVideoTracks().length === 0) {
     throw new Error('Capture needs both a camera and a microphone');
   }
-  if (typeof MediaStreamTrackProcessor === 'undefined') {
-    throw new Error('This browser cannot read raw microphone audio. Use Chrome on desktop.');
-  }
   const format = CAM_FORMATS.find((f) => MediaRecorder.isTypeSupported(f.mime));
   if (!format) throw new Error('This browser cannot record video in a supported format');
 
@@ -76,9 +62,9 @@ export async function startCapture(stream: MediaStream): Promise<CaptureHandle> 
 
   // Read on a clone so stopping the reader never ends the track the camera recorder uses.
   const micTrack = audioTrack.clone();
-  const reader = new MediaStreamTrackProcessor({ track: micTrack }).readable.getReader();
+  const reader = await micReader(micTrack);
   const first = await reader.read();
-  if (first.done) throw new Error('The microphone produced no audio');
+  if (first.done || !first.value) throw new Error('The microphone produced no audio');
   const sampleRate = first.value.sampleRate;
 
   const [camSocket, micSocket] = await Promise.all([
@@ -139,7 +125,7 @@ export async function startCapture(stream: MediaStream): Promise<CaptureHandle> 
   const pump = (async () => {
     for (;;) {
       const next = await reader.read();
-      if (next.done) break;
+      if (next.done || !next.value) break;
       writeFrame(next.value);
     }
   })();

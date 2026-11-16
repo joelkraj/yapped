@@ -2,7 +2,7 @@
 
 An AI cohost and producer that makes content with you, then edits the session into Shorts. See [PLAN.md](PLAN.md) for the design and build plan.
 
-This repo has the foundations and risk tests from milestone 0, the personality lab from milestone 1 (built, persona still being tuned), live spoken conversation from milestone 2, a producer-run game from milestone 3 (Blind Auction Lineup), and the recording half of milestone 4: a live session is saved as camera, mic, cohost voice and timed events on one timeline. A recorded session can be cut into a Short from the command line (see Making a Short): you choose the stretches to use and the rest is worked out. The avatar exists in the edit only, not live, and nothing picks the moments for you yet.
+This repo has the foundations and risk tests from milestone 0, the personality lab from milestone 1 (built, persona still being tuned), live spoken conversation from milestone 2, a producer-run game from milestone 3 (Blind Auction Lineup), and the recording half of milestone 4: a live session is saved as camera, mic, cohost voice and timed events on one timeline. A recorded session can be cut into a Short from the command line (see Making a Short): one command reads the session, picks the moments worth posting and renders them. The avatar exists in the edit only, not live.
 
 ## Layout
 
@@ -32,7 +32,7 @@ If you serve the studio from another address, list it in `YAPPED_ALLOWED_ORIGINS
 
 - Node 22+ and pnpm 10+
 - FFmpeg and ffprobe on your PATH
-- Google Chrome
+- Google Chrome on a computer, or Safari on an iPhone (see Recording from an iPhone)
 
 ## Setup
 
@@ -191,10 +191,33 @@ pnpm --filter @yapped/engine who-test who-marvel
 ## Making a Short
 
 ```bash
+pnpm shorts latest --creator Joel
+```
+
+That reads the most recent session (or give it a session folder instead of `latest`), picks up to three moments (`--count`), prints each one as the viewer will hear it, and renders it to `projects/<session>/edits/<id>/speaker.mp4`. Add `--no-render` to only see what it would cut.
+
+How the moments are picked (`engine/src/render/moments.ts`):
+
+1. **A first reader** is given the whole session as numbered sentences, with the game's events between them, and proposes cuts, best first. It is told what travels (an argument with a side to take, a payoff that was set up, the cohost being a character, a line people would quote) and how to cut one: open on the line that sets it up, reach back for the earlier answer an argument is about, skip freely, end on the strongest line.
+2. **Rules repair each cut.** A question keeps its answer and an answer its question; a reply keeps the line it replies to, so neither side of an argument is thinned out; "um" on its own goes; it cannot open on the tail of an earlier exchange or end on someone asking for the next round.
+3. **A second reader** sees only the cut, the way a stranger meets it, and marks it for hook, payoff, clarity and conflict. It may end the cut earlier, add a setup from earlier in the session, or drop a whole dull exchange, and nothing else. Its marks are printed but not ranked on: marking the same cut twice gives different numbers.
+
+Teach it your taste. After watching a cut:
+
+```bash
+pnpm shorts rate projects/<session> <edit id> good "the argument is the whole thing"
+pnpm shorts rate projects/<session> <edit id> bad "opens too slow, nothing happens until the guess"
+```
+
+Each verdict is kept in `editing/taste.jsonl` with the cut's script, and the last ten are shown to the first reader as outranking its rules.
+
+To choose the stretches yourself:
+
+```bash
 pnpm --filter @yapped/engine make-edit projects/<session> <edit id> --beats 14.4-19.2,66-70.8,84.55-148.68 --hook "GUESS YOUR MARVEL CHARACTER|Human vs AI" --creator Joel
 ```
 
-`--beats` are the stretches of the session to use, in seconds; choosing them is the one thing still done by hand. From those the builder (`engine/src/render/autoedit.ts`) makes the edit, and the renderer (`engine/src/render/speaker.ts`) composes it at 1080x1920:
+`--beats` are the stretches of the session to use, in seconds. Either way, from those the builder (`engine/src/render/autoedit.ts`) makes the edit, and the renderer (`engine/src/render/speaker.ts`) composes it at 1080x1920:
 
 - **Cuts.** Every silence longer than 0.35 seconds comes out, with a little air left around each line.
 - **Shots.** Whoever is talking has the whole frame: the creator's camera, or the cohost's avatar. The other one sits in the bottom-left corner. A long line from the cohost gets a short look at the creator's face, and a long line from the creator punches in part of the way through.
@@ -206,6 +229,63 @@ pnpm --filter @yapped/engine make-edit projects/<session> <edit id> --beats 14.4
 The edit is written to `projects/<session>/edits/<id>.json`. Change it by hand (cuts, shots, poses, captions) and render it again with `render-edit <session> <edit.json>`.
 
 These choices follow a study of seventeen game Shorts with 5 to 52 million views (Makeshift Project, Full Squad, Barely Friends, Banter TV): no thinking time left in, a new shot every one and a half to two seconds, the game on screen from the first frame and the first question inside two and a half seconds, a hard cut on the last word, and length set by the game rather than by sixty seconds.
+
+## Recording from an iPhone
+
+The phone runs the studio as a web app; this machine keeps the engine, the recordings and the editing. The phone reaches the engine over Tailscale, which gives this machine a real `https://` address that only your own devices can open. (An iPhone will not give a web page the camera or the mic over plain `http://`.)
+
+One-time setup:
+
+1. Install Tailscale on this machine and on the iPhone, signed in to the same account.
+2. In the Tailscale admin console, under DNS, turn on MagicDNS and HTTPS certificates.
+3. On this machine, forward the engine's port and note the address it prints:
+   ```bash
+   tailscale serve --bg http://127.0.0.1:4747
+   ```
+   ```bash
+   tailscale serve status
+   ```
+4. Put that name in `.env`, without the `https://`:
+   ```
+   YAPPED_PHONE_HOST=my-pc.tail1234.ts.net
+   ```
+
+Each time:
+
+```bash
+pnpm phone
+```
+
+That builds the studio and starts the engine (stop `pnpm dev` first: they use the same port). The engine prints a line starting `phone:` with the address and a pairing code. On the iPhone, open the address in Safari, type the code once, then Share, Add to Home Screen. After that it opens like an app and stays paired.
+
+How the engine stays locked (`engine/src/guard.ts`): it still listens on 127.0.0.1 only. A request that came through Tailscale is recognised by the headers Tailscale adds, and gets nothing, not even the engine's token, until that device has been paired. Pairing codes work once; paired devices are remembered in `projects/_devices.json` as hashes. Delete that file to unpair everything.
+
+On a phone the live session is a camera screen (`studio/src/Phone.tsx`): the viewfinder fills the screen, the game sits over the top (the cohost's card, a blank for yours, the score), the cohost and its last line sit over the bottom with the game's buttons, and one round button starts and stops. The game, the cohost, the voice model, the pace and whether to record are in a sheet behind the gear. The sheet also has a way back to the full studio.
+
+What is different on the phone:
+
+- Safari cannot read the mic the way Chrome does, so the studio taps it through an audio worklet there (`studio/src/mic.ts`). That path cannot see audio the phone dropped, so the sync check has less to go on.
+- The camera is recorded as H.264 MP4, front camera by default, and the screen is kept awake for the session.
+- One camera-and-mic stream is opened for the viewfinder and used for everything: the recording and what the cohost hears. So the recorded mic has echo cancellation on, where the desktop records it raw.
+- Use headphones: with the mic open, an iPhone plays sound quietly through the earpiece, and the cohost's voice would otherwise be picked up again.
+- Tailscale must be connected on the phone. Away from home the session travels over the internet, so a weak connection will show.
+
+## Moving to another machine
+
+The repo runs the same on Windows and macOS. On a Mac:
+
+```bash
+brew install node pnpm ffmpeg
+git clone <where you put the repo> yapped && cd yapped
+pnpm install
+cp .env.example .env   # then fill in the same keys as on the other machine
+pnpm dev
+```
+
+- The keys in `.env` are never in git: copy them across by hand.
+- Recorded sessions live in `projects/`, which is not in git either. Copy a session folder across if you want to cut Shorts from it on the other machine.
+- Chrome will ask for the camera and the microphone the first time; macOS asks once more in System Settings, under Privacy and Security.
+- Rendering needs an FFmpeg built with libass (Homebrew's is) and the Arial Black font, which macOS ships with.
 
 ## Personality lab
 

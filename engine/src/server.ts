@@ -22,6 +22,7 @@ const MIME: Record<string, string> = {
   '.json': 'application/json',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webmanifest': 'application/manifest+json',
   '.ico': 'image/x-icon',
 };
 
@@ -59,9 +60,18 @@ export function startEngine(port: number): Promise<Engine> {
       // Only the studio may use the engine. The studio's own files are public; the token is open to its page;
       // everything else under /api also needs the token.
       const isApi = url.pathname.startsWith('/api/');
-      const needsToken = isApi && url.pathname !== '/api/token';
+      const needsToken = isApi && url.pathname !== '/api/token' && url.pathname !== '/api/pair';
       const refused = isApi ? guard.refuse(req, needsToken ? { token: req.headers["x-yapped-token"] as string | undefined } : undefined) : null;
       if (refused) return sendJson(res, 403, { error: refused });
+      // A phone has to be paired before it gets anything, the token included.
+      if (isApi && guard.remote(req)) {
+        if (req.method === 'POST' && url.pathname === '/api/pair') {
+          if (guard.tooMany('pair', 6)) return sendJson(res, 429, { error: 'Too many tries. Wait a minute.' });
+          const device = guard.pair(String((await readJson<{ code?: string }>(req)).code ?? ''));
+          return device ? sendJson(res, 200, { device }) : sendJson(res, 403, { error: 'That is not the pairing code. It is printed where the engine is running.' });
+        }
+        if (!guard.paired(req.headers['x-yapped-device'] as string | undefined)) return sendJson(res, 401, { error: 'This device is not paired with the engine.', pair: true });
+      }
       if (req.method === 'GET' && url.pathname === '/api/token') {
         res.setHeader('cache-control', 'no-store');
         res.setHeader('x-content-type-options', 'nosniff');
@@ -111,7 +121,7 @@ export function startEngine(port: number): Promise<Engine> {
   // recorded track: every binary message is appended to that track's file.
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
-    const refused = guard.refuse(req, { token: url.searchParams.get('token') });
+    const refused = guard.refuse(req, { token: url.searchParams.get('token') }) ?? (guard.remote(req) && !guard.paired(url.searchParams.get('device')) ? 'This device is not paired with the engine.' : null);
     if (refused) {
       console.error(`[engine] refused a connection to ${url.pathname}: ${refused}`);
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
@@ -159,6 +169,7 @@ export function startEngine(port: number): Promise<Engine> {
     server.once('error', reject);
     // Local only: the engine holds keys and writes files, so it never listens on the network.
     server.listen(port, '127.0.0.1', () => {
+      if (guard.phoneHost) console.log(`[engine] phone: open https://${guard.phoneHost} and pair it with the code ${guard.pairingCode()}`);
       resolve({
         port,
         events,
