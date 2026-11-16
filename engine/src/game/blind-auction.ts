@@ -1,6 +1,7 @@
 import type { AuctionDeck, AuctionState, GameAction, GameItem, Player } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
+import { ANCHOR } from './player.js';
 import { numberInWords, readSpokenMove } from './spoken.js';
 
 /** Wait this long for a sentence to finish being transcribed before asking the referee about it. */
@@ -44,7 +45,6 @@ const KEEPS = /\b(keep(?:ing)?|mine|i(?:'ll| will) take|i(?:'m| am) taking|i wan
 const GIVES = /\b(you (?:can |could |go ahead and )?(?:take|have|keep)|(?:it|he|she|that)(?:'s| is) (?:all )?yours|all yours|yours|give (?:it|him|her|that) to you|dump|enjoy)\b/i;
 
 /** Tacked onto every cue. The opening prompt fades over a long session; a short reminder next to the latest turn does not. */
-const ANCHOR = 'Talk like a friend on a call: plain words, a short whole sentence, no noise in front of it.';
 /** Everyday words that do not count as the cohost repeating itself. */
 const COMMON = new Set(["that", "this", "your", "you're", "with", "what", "have", "just", "like", "they", "them", "mine", "take", "going", "here", "even", "about", "don't", "yeah", "it's", "that's", "want", "know", "gonna", "really", "still"]);
 

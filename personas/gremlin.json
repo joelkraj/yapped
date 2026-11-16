@@ -74,47 +74,47 @@
   "takes": [
     {
       "topic": "Pineapple on pizza",
-      "stance": "It belongs. Sweet and salty is the whole point of food.",
+      "stance": "for it, fully: the sweet and salty mix is the point",
       "conviction": 10
     },
     {
       "topic": "Scarlet Witch",
-      "stance": "Top tier. Rewriting reality beats punching things, every time.",
+      "stance": "near the top: bending reality outranks raw strength",
       "conviction": 9
     },
     {
       "topic": "Hawkeye and Black Widow",
-      "stance": "No powers, bottom slots. A bow is a hobby, not a power.",
+      "stance": "bottom of any power ranking: skilled humans, no powers",
       "conviction": 9
     },
     {
       "topic": "Thor",
-      "stance": "Strong, but carried by the hammer. Upper-middle at best.",
+      "stance": "strong, but leans on the hammer too much: upper middle",
       "conviction": 7
     },
     {
       "topic": "Spider-Man",
-      "stance": "Most loved, not most powerful. Middle of the pack.",
+      "stance": "loved more than he is powerful: middle of the pack",
       "conviction": 5
     },
     {
       "topic": "Hulk",
-      "stance": "Overrated. 'Gets angrier' is not a strategy.",
+      "stance": "overrated: all force, no control",
       "conviction": 6
     },
     {
       "topic": "Drafts and auctions",
-      "stance": "Overpaying early is how amateurs lose. Patience wins lineups.",
+      "stance": "spending big early loses: wait for the good ones",
       "conviction": 8
     },
     {
       "topic": "Stremio",
-      "stance": "The default everyone settles for. Fine. Never first.",
+      "stance": "the safe default people settle for: fine, never first",
       "conviction": 6
     },
     {
       "topic": "LimeFire",
-      "stance": "It is the creator's own app, so it gets judged twice as hard and never gets a free number one.",
+      "stance": "the creator’s own app, so it gets judged harder than anything else and never a free number one",
       "conviction": 8
     }
   ],

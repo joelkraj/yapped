@@ -1,8 +1,8 @@
 import type { RawData, WebSocket } from 'ws';
-import type { LiveCommand, LiveEvent } from '@yapped/shared';
+import type { LiveCommand, LiveEvent, Persona } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { env } from '../env.js';
-import { getPersona } from '../cohost/persona.js';
+import { getPersona, slipIn, slipNote } from '../cohost/persona.js';
 import { UserError } from '../http-util.js';
 import { getDeck } from '../game/decks.js';
 import fs from 'node:fs';
@@ -60,6 +60,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   const recording = new LiveRecording();
   let currentReply = 0;
   let deckUsed: Deck | null = null;
+  let personaUsed: Persona | null = null;
   /** Log something that belongs in the recording too. */
   const keep = (entry: Record<string, unknown>) => {
     log(entry);
@@ -72,6 +73,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       recording.replyText(currentReply, event.delta);
     } else if (event.type === 'cohost-done') {
       log({ type: 'cohost-said', text: cohostSaid });
+      // A line that slipped out of character has been heard already; the cohost is told before its next one.
+      const slip = personaUsed ? slipIn(cohostSaid, personaUsed) : null;
+      if (slip) {
+        log({ type: 'slip', ...slip });
+        cohost?.note(slipNote(slip.kind));
+      }
       if (cohostSaid.trim()) cohostLines.push(cohostSaid.trim());
       if (cohostLines.length > 12) cohostLines.shift();
       cohostSaid = '';
@@ -171,6 +178,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   try {
     if (sessionsOpen > MAX_SESSIONS_AT_ONCE) throw new UserError('Too many live sessions are open at once. End one and try again.');
     const persona = await getPersona(url.searchParams.get('persona') ?? '');
+    personaUsed = persona;
     const deckId = url.searchParams.get('deck');
     let setup = (url.searchParams.get('setup') ?? '').slice(0, 4000).trim() || DEFAULT_SETUP;
     const voice = /^[a-z]{2,12}$/.test(url.searchParams.get('voice') ?? '') ? url.searchParams.get('voice')! : undefined;

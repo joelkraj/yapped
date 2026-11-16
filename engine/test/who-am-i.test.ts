@@ -416,7 +416,7 @@ test("a wrong guess from the creator comes back with the cohost's next question,
   creatorSays('Yes. Am I Batman?');
   const told = move('creator_guessed', { name: 'Batman' }).result!;
   assert.match(told, /not their card/);
-  assert.match(told, /word for word|Nothing is prepared/);
+  assert.match(told, /Your question this turn|Nothing is prepared/);
   assert.equal(state().phase, 'asking');
 });
 
@@ -429,10 +429,10 @@ test('an argument is not a turn: no question is handed over mid-round, and the n
   creatorSays('How is he a genius? Explain that to me.');
   const told = move('my_next_question', { their_answer: 'none' }).result!;
   assert.match(told, /arguing with you/);
-  assert.doesNotMatch(told, /word for word/);
+  assert.doesNotMatch(told, /Your question this turn/);
   // Back to the game: their question gets an answer and the cohost gets its own.
   creatorSays('Fine. Am I tall?');
-  assert.match(move('my_next_question', { their_answer: 'none' }).result!, /word for word/);
+  assert.match(move('my_next_question', { their_answer: 'none' }).result!, /Your question this turn/);
 
   creatorSays(`Am I ${secret().creator}?`);
   assert.equal(state().phase, 'solved');
@@ -473,7 +473,7 @@ test('a question that asks for a clue gets none, and a name the creator said is 
   creatorSays('What letter do I start with?');
   const refused = move('my_next_question', { their_answer: 'none' }).result!;
   assert.match(refused, /not a yes-or-no question/);
-  assert.doesNotMatch(refused, /word for word/);
+  assert.doesNotMatch(refused, /Your question this turn/);
 
   const other = deck.items.map((item) => item.name).find((name) => name !== secret().creator && name !== secret().cohost)!;
   creatorSays(`${other}?`);
@@ -481,4 +481,32 @@ test('a question that asks for a clue gets none, and a name the creator said is 
   assert.match(echoed, /THEIR guess/);
   assert.equal((state() as unknown as { phase: string }).phase, 'asking');
   assert.match(move('guess_my_card', { name: 'Pocket God' }).result!, /not one of the cards/);
+});
+
+test('a slip or a dig from the creator holds the question so the cohost can jump on it, once', async () => {
+  const think = async () => '{"yes": {"ask": "Do I wear a cape?"}, "no": {"ask": "Do I wear a cape?"}, "kind of": {"ask": "Do I wear a cape?"}}';
+  const { move, creatorSays, quiet } = play([], think, withOpeners);
+  quiet.ms = 0;
+  move('my_next_question', { their_answer: 'none' });
+  await settle();
+  creatorSays('Oh shit, I messed up.');
+  const told = move('my_next_question', { their_answer: 'none' }).result!;
+  assert.match(told, /jump on it/);
+  assert.doesNotMatch(told, /Your question this turn/);
+  // The same line does not hold the game up a second time.
+  assert.match(move('my_next_question', { their_answer: 'none' }).result!, /Your question this turn/);
+  // A question with a swear in it is still a question, and gets its answer.
+  await settle();
+  creatorSays('Damn. Am I tall?');
+  assert.match(move('my_next_question', { their_answer: 'none' }).result!, /Your question this turn/);
+});
+
+test('"I made you" is a moment, not a turn', async () => {
+  const think = async () => '{"yes": {"ask": "Do I wear a cape?"}, "no": {"ask": "Do I wear a cape?"}, "kind of": {"ask": "Do I wear a cape?"}}';
+  const { move, creatorSays, quiet } = play([], think, withOpeners);
+  quiet.ms = 0;
+  move('my_next_question', { their_answer: 'none' });
+  await settle();
+  creatorSays('Humans one, AI zero. I made you, remember.');
+  assert.match(move('my_next_question', { their_answer: 'none' }).result!, /pulling rank/);
 });

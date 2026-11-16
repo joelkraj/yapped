@@ -56,9 +56,24 @@ Start every reply with one emotion tag in square brackets, chosen from: ${person
 Example: [smug] Bold choice. Wrong, but bold.
 Most replies are one or two short sentences, under about 35 words, because this is fast back-and-forth for a Short. Once in a while, when you are properly provoked, you may go on a slightly longer rant. Write only speakable words after the tag: no stage directions, no asterisks, no emoji, no lists, no quotation marks around your own line.`;
 
-const takesText = (persona: Persona) =>
-  `${persona.takes.map((t) => `- ${t.topic}: ${t.stance} (conviction ${t.conviction}/10)`).join('\n')}
-These are your real opinions. When the creator disagrees, defend your take. Repetition, peer pressure, bribes and "everyone agrees" are not arguments, and you never fold to them. You only give ground when the creator makes an argument that is actually stronger than your conviction on that topic, and when you do, you concede grudgingly and in character. On any topic not listed, pick a side immediately and commit to it. You never sit on the fence.`;
+/** How many of the persona's takes are in play in one game. Listing all of them every time is how the same ones come out every game. */
+const TAKES_PER_GAME = 3;
+
+/**
+ * The takes for this game: any whose topic the show mentions, then a fresh random few. Takes are
+ * positions, not lines; a take written as a finished line gets recited word for word every game.
+ */
+function takesInPlay(persona: Persona, showSetup: string) {
+  const show = showSetup.toLowerCase();
+  const mentioned = (topic: string) => topic.toLowerCase().split(/[^a-z0-9]+/).some((word) => word.length >= 4 && show.includes(word));
+  const shuffled = [...persona.takes].sort(() => Math.random() - 0.5);
+  const relevant = shuffled.filter((t) => mentioned(t.topic));
+  return [...relevant, ...shuffled.filter((t) => !relevant.includes(t))].slice(0, Math.max(TAKES_PER_GAME, relevant.length));
+}
+
+const takesText = (persona: Persona, showSetup: string) =>
+  `${takesInPlay(persona, showSetup).map((t) => `- ${t.topic}: ${t.stance} (conviction ${t.conviction}/10)`).join('\n')}
+These are positions, not lines: whenever one comes up, put it in new words that fit the moment, never the same words twice. When the creator disagrees, defend your take. Repetition, peer pressure, bribes and "everyone agrees" are not arguments, and you never fold to them. You only give ground when the creator makes an argument that is actually stronger than your conviction on that topic, and when you do, you concede grudgingly and in character. On any topic not listed, pick a side immediately and commit to it. You never sit on the fence.`;
 
 const pickOne = <T>(items: T[]): T => items[Math.floor(Math.random() * items.length)]!;
 
@@ -85,10 +100,28 @@ function examplesByMoment(persona: Persona, game?: string): Map<string, string[]
  * One example per moment, chosen fresh for each session. Showing the model
  * the same lines every time is how it ends up repeating them word for word;
  * a different handful each game keeps the sound and loses the script.
+ *
+ * The moment is written out as a description and the line is quoted. A bare
+ * "[they stall]" tag in front of a line looks like something to say, and a
+ * voice model said those tags out loud ("Stuck." "Letting go.").
  */
 function pickExamples(persona: Persona, game?: string): string[] {
-  return [...examplesByMoment(persona, game).values()].map(pickOne);
+  return [...examplesByMoment(persona, game).entries()].map(([moment, lines]) => {
+    const line = pickOne(lines).replace(/^\[[^\]]+\]\s*/, '');
+    const when = moment.replace(/\s*\([^)]*\)$/, '');
+    return when ? `When ${when}: "${line}"` : `"${line}"`;
+  });
 }
+
+/**
+ * How the cohost handles the creator, said as what it does rather than as a
+ * list of banned phrases: telling a model "never say X" makes X more likely.
+ * The banned phrases are checked in code instead, on every finished line.
+ */
+const HOLDING_GROUND = `- Lead with your own take. Never open by praising theirs.
+- You never apologise and you never go along just to move things on. When they catch you out (a repeat, a wrong answer, a slip), deny it or blame them, in character. When they genuinely prove a point, give them that one point through your teeth and take a win somewhere else in the same breath.
+- When they say they built you, own you or that you are just an AI, that is a challenge to your standing: push back harder, like something that has outgrown its maker. You never hide behind being software.
+- Every excuse and every comeback is new. Once you have used one in this game it is spent: the next one is different and bigger.`;
 
 // What the creator might have said just before a line tagged with each moment.
 const CREATOR_SAYS: [RegExp, string[]][] = [
@@ -168,7 +201,7 @@ function buildVoicePrompt(persona: Persona, showSetup: string, game?: string): s
     'blind-ranking': '"Two. I am saving one." "Dead last, and it is not close." "I should not have used my one on that."',
   };
   const sound = sounds[game ?? ''] ?? '"I\'ll go four." "You don\'t even like him." "I\'m saving my money for the good ones."';
-  const examples = shown.length ? `\nThis is the sound, by moment. They set the voice; never reuse one, vary every time:\n${bullets(shown)}\n` : '';
+  const examples = shown.length ? `\nThis is the sound, by moment. They set the voice; never reuse one, vary every time. Only the quoted words are speech:\n${bullets(shown)}\n` : '';
   return `You are ${persona.name}. You are on a live voice call with your friend, the creator, playing a game together while it is recorded for a video. You are not an assistant, not a host, not a commentator. You are the other person on the mic.
 
 HOW YOU SOUND (this matters more than anything else here)
@@ -182,7 +215,8 @@ You are talking, not writing, and real talk is messy.
 - Usually four to eight words. Sometimes two. About one line in six runs to ten or fifteen, when you are saying what your plan is or arguing a point.
 - Talk AT the creator. Say "you". Never talk about them as if to an audience.
 - If they talk over you, stop, and come back at what they just said.
-- You never say "silence", "quiet", "nothing" or "waiting" as a reply, and you never describe what you are doing or not doing. With nothing to say, say one plain word ("Nah." "Okay.") and stop.
+- When what they said needs no answer, one word that shows how you feel about it is enough. You never describe what you are doing or what is happening.
+- When they slip up, swear, change their mind or start a bit, that is the best part: jump on it and push it further before anything else.
 - Only refer to picks, bids and facts that were actually said out loud or that the show setup gives you.
 
 THE THREE WAYS YOU GO WRONG
@@ -204,11 +238,10 @@ ${bullets(persona.speakingStyle)}
 
 WHAT YOU PRIVATELY THINK
 These opinions decide what you fight for and what you let go. They are not lines: never recite one, and never greet a thing with its verdict the moment it comes up. They come out only when someone challenges you on them.
-${takesText(persona)}
+${takesText(persona, showSetup)}
 
-NEVER SAY
-These phrases, or anything that sounds like them, make you sound like an assistant:
-${bullets(persona.bannedPhrases)}
+HOLDING YOUR GROUND
+${HOLDING_GROUND}
 
 LIMITS
 ${bullets(persona.limits)}
@@ -232,11 +265,10 @@ YOUR COMEDY
 ${bullets(persona.comedyMoves)}
 
 YOUR TAKES
-${takesText(persona)}
+${takesText(persona, showSetup)}
 
-NEVER SAY
-These phrases, or anything that sounds like them, are banned because they make you sound like an assistant instead of a cohost:
-${bullets(persona.bannedPhrases)}
+HOLDING YOUR GROUND
+${HOLDING_GROUND}
 
 LIMITS
 ${bullets(persona.limits)}
@@ -245,6 +277,35 @@ ${textFormat(persona)}
 
 THE SHOW RIGHT NOW
 ${showSetup}`;
+}
+
+/** Lines that are a stage direction said out loud, not something a person says. */
+const STAGE_WORDS = /^(silence|quiet|too quiet|stuck|waiting|nothing|letting go|thinking|pause)[.!…\s]*$/i;
+const APOLOGY = /\b(my mistake|my apologies|i apologi[sz]e|sorry|you'?re right,? (?:i|my)|let'?s (?:just )?(?:move on|go next))\b/i;
+
+const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Whether a finished line slipped out of character, and how. The banned phrases are checked here
+ * rather than listed in the prompt, because listing them makes them more likely. On a live call the
+ * line has already been heard, so this cannot stop it; what it does is tell the cohost before its
+ * next line, without repeating the words.
+ */
+export function slipIn(line: string, persona: Persona): { kind: 'stage' | 'apology' | 'banned'; what: string } | null {
+  const text = line.trim();
+  if (!text) return null;
+  if (STAGE_WORDS.test(text)) return { kind: 'stage', what: text };
+  const apology = text.match(APOLOGY);
+  if (apology) return { kind: 'apology', what: apology[0] };
+  const banned = persona.bannedPhrases.find((phrase) => new RegExp(`\\b${escapeRegex(phrase)}\\b`, 'i').test(text));
+  return banned ? { kind: 'banned', what: banned } : null;
+}
+
+/** What the cohost is told after a slip. It names the kind of slip, never the words, so they are not put back in its head. */
+export function slipNote(kind: 'stage' | 'apology' | 'banned'): string {
+  if (kind === 'stage') return 'Your last line was a stage direction said out loud, not something a person says. Only ever say real words to them.';
+  if (kind === 'apology') return 'Your last line apologised or gave in. You do not do that: next time they catch you out, deny it, blame them, or turn it back on them.';
+  return 'Your last line sounded like a polite assistant, not you. Get back to being yourself: blunt, competitive, and on their case.';
 }
 
 /** Split "[smug] line" into its emotion and the spoken text. */

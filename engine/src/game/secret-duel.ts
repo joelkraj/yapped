@@ -1,7 +1,7 @@
 import type { DuelDeck, DuelState, GameAction, GameItem, Player } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
 import type { Game, Set } from './game.js';
-import { PLAYER_LAYER } from './player.js';
+import { ANCHOR, PLAYER_LAYER } from './player.js';
 import { numberInWords, numbersIn, spokenValue } from './spoken.js';
 import { namesCard } from './who-am-i.js';
 
@@ -29,7 +29,6 @@ const TRY_AT_LATEST = 20_000;
 const PUSH_AFTER = 100_000;
 const PUSH_AGAIN_AFTER = 45_000;
 
-const ANCHOR = 'Talk like a friend on a call: plain words, a short whole sentence, no noise in front of it.';
 const WANTS_NEXT = /\b(next round|next one|round (?:two|three|four|five|2|3|4|5)|go again|let'?s go again|run it back|new ones?)\b/i;
 const INSULT = /\b(shut up|you suck|you'?re (?:so )?(?:trash|garbage|bad|dumb|stupid|cooked|an idiot|a bot|a robot)|idiot|dumbass|loser|clown|cheater|cheating|liar|lying)\b/i;
 

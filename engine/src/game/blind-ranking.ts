@@ -1,7 +1,7 @@
 import type { GameAction, GameItem, Player, RankingDeck, RankingState } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
 import type { Game, Set } from './game.js';
-import { PLAYER_LAYER } from './player.js';
+import { ANCHOR, PLAYER_LAYER } from './player.js';
 import { numberInWords } from './spoken.js';
 
 // Pacing at normal speed, in ms. The creator's pace setting scales all of it. The producer waits: the
@@ -19,7 +19,6 @@ const COHOST_OWES_AFTER = 4500;
 /** The creator is deciding. After this long the cohost needles them, once. */
 const NEEDLE_AFTER = 15_000;
 
-const ANCHOR = 'Talk like a friend on a call: plain words, a short whole sentence, no noise in front of it.';
 const other = (player: Player): Player => (player === 'creator' ? 'cohost' : 'creator');
 
 const WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };

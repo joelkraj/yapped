@@ -69,7 +69,7 @@ export function createFeelings(): Feelings {
         if (of === 'glee') return { blowing: true, text: 'You are unbearable right now. Laugh in their face, loud, and keep going.' };
         return ahead
           ? { blowing: true, text: 'You just snapped. Loud, fast, swearing, straight at them. Let it run.' }
-          : { blowing: true, text: 'You are furious and you are losing, so it stays behind your teeth. Quiet. Two or three words at a time. "No. No no."' };
+          : { blowing: true, text: 'You are furious and you are losing, so it stays behind your teeth: speak low, in two or three words at a time, and do not explain why.' };
       }
       if (level.anger >= BUILDING) return { blowing: false, text: 'It is getting to you. There is an edge in your voice now; the jokes have stopped.' };
       if (level.glee >= BUILDING) return { blowing: false, text: 'You are enjoying this far too much. It is hard not to laugh.' };
