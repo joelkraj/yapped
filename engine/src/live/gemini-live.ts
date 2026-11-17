@@ -73,6 +73,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   let ws!: WebSocket;
   let resumeHandle: string | null = null; // lets a new connection pick up the same conversation
   let reconnects = 0;
+  let connectedAt = Date.now();
   const send = (message: Record<string, unknown>) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
   };
@@ -156,7 +157,12 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
     ws.on('close', (code, reason) => {
       if (closed || code === 1000) return;
       const why = reason.length ? reason.toString().slice(0, 200) : `code ${code}`;
-      if (reconnects >= 4) return fail(`Gemini Live closed the session (${why}).`);
+      // Google closes every connection after about ten minutes, so a long session reconnects many
+      // times and that is normal. What is not normal is failing again and again in a row: a
+      // connection that held for a couple of minutes wipes the slate.
+      if (Date.now() - connectedAt > 120_000) reconnects = 0;
+      // Give up only after a couple of minutes of trying: a stream should ride out a bad patch.
+      if (reconnects >= 30) return fail(`Gemini Live closed the session (${why}).`);
       reconnects += 1;
       handlers.onTrace?.(`connection dropped (${why}); reconnecting${resumeHandle ? ' and resuming' : ' with a fresh conversation'}`);
       // Whatever it was in the middle of is over.
@@ -166,7 +172,10 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       }
       responding = false;
       lastDoneAt = Date.now();
-      setTimeout(() => !closed && connect(), 300);
+      // Wait longer each time. Trying again at once, over and over, was answered with "this session is
+      // already connected to an existing client" twenty-five times in a row: the service had not yet
+      // let go of the connection that dropped.
+      setTimeout(() => !closed && connect(), Math.min(8000, 300 * 2 ** (reconnects - 1)));
     });
 
     ws.on('message', (data) => {
@@ -180,6 +189,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       lastHeardAt = Date.now();
       if (msg.setupComplete) {
         handlers.onTrace?.(ready ? 'reconnected' : 'setupComplete');
+        connectedAt = Date.now();
         // Only the first connection is the start of the session; a reconnect carries on quietly.
         // Mark it ready first: the game cues its opening line the moment it hears "ready".
         const first = !ready;

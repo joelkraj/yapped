@@ -26,6 +26,7 @@ import { today } from './today.js';
 import { notify, pushKeys, subscribe } from './push.js';
 import { cancelScheduled, schedule } from './schedule.js';
 import { restock, restockState, settleRestock } from './plan.js';
+import { addMemory, forgetMemory, loadMemories, type MemoryKind } from './cohost/memory.js';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -166,6 +167,14 @@ export function startEngine(port: number): Promise<Engine> {
       if (req.method === 'POST' && url.pathname === '/api/posts/episode') {
         if (guard.tooMany('posts', 10)) return sendJson(res, 429, { error: 'Too many posts in the last minute. Wait a moment.' });
         return sendJson(res, 200, await approveEpisode(await readJson<EpisodeRequest>(req)));
+      }
+      // What a cohost remembers: the table, taking a row out, putting one in by hand.
+      const memory = url.pathname.match(/^\/api\/memory\/([a-z0-9-]{1,40})(?:\/(forget))?$/);
+      if (memory && req.method === 'GET' && !memory[2]) return sendJson(res, 200, (await loadMemories(memory[1]!)).reverse());
+      if (memory && req.method === 'POST' && memory[2] === 'forget') return sendJson(res, 200, { ok: await forgetMemory(memory[1]!, String((await readJson<{ id?: string }>(req)).id ?? '')) });
+      if (memory && req.method === 'POST' && !memory[2]) {
+        const body = await readJson<{ kind?: string; text?: string }>(req);
+        return sendJson(res, 200, await addMemory(memory[1]!, (body.kind ?? 'about-creator') as MemoryKind, String(body.text ?? '')));
       }
       // New games to record: write a few for a channel, and how that is going.
       if (req.method === 'GET' && url.pathname === '/api/plan/restock') return sendJson(res, 200, (await restockState()) ?? { status: 'none' });

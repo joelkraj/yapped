@@ -32,7 +32,8 @@
     "recover-session": "tsx scripts/recover-session.ts",
     "repaint-cohost": "tsx scripts/repaint-cohost.ts",
     "make-episode": "tsx scripts/make-episode.ts",
-    "remember": "tsx scripts/remember.ts"
+    "remember": "tsx scripts/remember.ts",
+    "long-test": "tsx scripts/long-test.ts"
   },
   "dependencies": {
     "@fal-ai/client": "^1.10.1",

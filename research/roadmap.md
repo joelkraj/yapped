@@ -160,6 +160,13 @@ What this changes in the plan:
 - **Short sessions keep the Shorts tier cheap**: a session's cost follows its length (live voice and transcription by the minute), so a cap on session length is also a cap on cost.
 - **Order:** prove Shorts on the creator's own channels first, then host the engine for the Shorts tier. Live and a native app are off the list for now, so the web app is enough.
 
+## Long sessions (2026-11-17)
+
+- Measured a real 22-minute session: $3.13 an hour and rising with length, two drops survived, memory and the story so far working. Details in `research/costs.md`.
+- A live session can now reconnect for hours (the limit was four reconnections in total), waiting longer between tries.
+- The creator can read, remove and add the cohost's memories on the phone (Today, "What Gremlin remembers").
+- Left: the 30-minute cap on a session (`YAPPED_MAX_SESSION_MINUTES`) is still the default; an hour-long real session to see the cap on carried conversation work; what the viewer hears when the service drops (a line from the reader, say, instead of silence).
+
 ## Rules that stay
 
 - Recording is the creator's.

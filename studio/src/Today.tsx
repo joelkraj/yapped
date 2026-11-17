@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Persona } from '@yapped/shared';
 import { ChannelForm, type Channel } from './Channels';
+import { MemorySheet } from './Memory';
 import { engineFetch } from './engine';
 
 interface TodayChannel {
@@ -92,6 +93,8 @@ export function TodaySheet({
   /** The channel being edited, 'new' for a new one, or null when the form is shut. */
   const [editing, setEditing] = useState<Channel | 'new' | null>(null);
   const [reload, setReload] = useState(0);
+  /** The cohost whose memories are being looked at, or null. */
+  const [remembering, setRemembering] = useState<{ persona: string; name: string } | null>(null);
   const [channels, setChannels] = useState<TodayChannel[] | null>(null);
   const [live, setLive] = useState<{ sessions: number; counted: number; hours: number; usd: number; perHour: number | null } | null>(null);
   const [problem, setProblem] = useState('');
@@ -168,6 +171,7 @@ export function TodaySheet({
         }}
       />
     );
+  if (remembering) return <MemorySheet persona={remembering.persona} name={remembering.name} close={() => setRemembering(null)} />;
   const many = (channels?.length ?? 0) > 1;
 
   return (
@@ -295,6 +299,11 @@ export function TodaySheet({
               </p>
             )}
             {c.postingProblem && <p className="today-note bad">Posting is off: {c.postingProblem}</p>}
+
+            <button className="today-row" onClick={() => setRemembering({ persona: c.persona, name: personas.find((p) => p.id === c.persona)?.name ?? c.persona })}>
+              <strong>What {personas.find((p) => p.id === c.persona)?.name ?? 'your cohost'} remembers</strong>
+              <span>Read it, take out what is wrong, or tell it something</span>
+            </button>
 
             {(c.results.posts > 0 || c.picker.firstPicks.decided > 0) && <h2>How it is going</h2>}
             {c.results.posts > 0 && (

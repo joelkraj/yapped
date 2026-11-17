@@ -59,6 +59,16 @@ What was done about it: a live session now carries at most about 16,000 tokens o
 
 What this means for a stream: the estimate of $2 to $4.50 an hour stands for short sessions and is unproven for long ones. The first real long session will give a measured figure, in Today.
 
+## A real 22-minute session, measured (2026-11-17)
+
+`pnpm --filter @yapped/engine long-test` ran a live session for 22 minutes with a synthetic creator saying a line every 22 seconds: open talk, no game, 50 replies (135 an hour).
+
+- **It cost $1.16, which is $3.13 an hour** at the reported prices, from the voice service's own counts.
+- **What each turn read kept growing**, as worked out below: 3,300 tokens at the start, 9,200 at ten minutes, 16,400 at twenty. About 650 tokens a minute, most of it audio. Text went from 2,900 to 6,100 and audio from 300 to 11,400.
+- So the second half cost more than the first, and an hour would cost more per hour than these 22 minutes did. The cap on conversation carried (16,000 tokens) was only reached as the session ended, so what it does is still not measured. At the cap a turn would cost about 3.5 cents: about $4.70 an hour at this rate of talk.
+- The cohost held up: it answered "what was the first thing I said?" correctly eight minutes in, kept its positions, and used a memory it was whispered. The story so far was told to it three times.
+- **It dropped once for 100 seconds.** A minute and a half in, the service stopped answering, three reconnections failed, then twenty-five attempts in a row were refused with "already connected to an existing client" before one worked. A second drop at sixteen minutes reconnected in under a second. Reconnection now waits longer between tries instead of hammering. On a stream that first drop is 100 seconds of a silent cohost.
+
 ## What the instructions are made of (measured 2026-11-16)
 
 For an auction game, by size:

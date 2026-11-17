@@ -2,6 +2,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { projectsDir } from '../config.js';
 import { think } from '../game/think.js';
+import { UserError } from '../http-util.js';
 import { getLlm } from '../llm/llm.js';
 
 /**
@@ -61,6 +62,26 @@ export async function loadMemories(persona: string): Promise<Memory[]> {
 async function saveMemories(persona: string, rows: Memory[]) {
   await fsp.mkdir(path.dirname(file(persona)), { recursive: true });
   await fsp.writeFile(file(persona), rows.map((row) => JSON.stringify(row)).join('\n') + (rows.length ? '\n' : ''));
+}
+
+/** Take a memory out of the table for good. Returns false if it was not there. */
+export async function forgetMemory(persona: string, id: string): Promise<boolean> {
+  const rows = await loadMemories(persona);
+  const kept = rows.filter((row) => row.id !== id);
+  if (kept.length === rows.length) return false;
+  await saveMemories(persona, kept);
+  return true;
+}
+
+/** Put a memory in by hand: something the creator wants the cohost to know. */
+export async function addMemory(persona: string, kind: MemoryKind, text: string): Promise<Memory> {
+  const clean = text.trim().replace(/\s+/g, ' ').slice(0, 240);
+  if (clean.length < 8) throw new UserError('Say a little more: one plain sentence.');
+  if (!(['about-creator', 'happened', 'running-bit', 'cohost-said'] as string[]).includes(kind)) throw new UserError('Unknown kind of memory.');
+  const at = new Date().toISOString();
+  const row: Memory = { id: `${at.slice(0, 10)}-${Math.random().toString(36).slice(2, 8)}`, kind, text: /[.!?]$/.test(clean) ? clean : `${clean}.`, at, uses: 0 };
+  await saveMemories(persona, [...(await loadMemories(persona)), row].slice(-400));
+  return row;
 }
 
 const STOP = new Set(
