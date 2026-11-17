@@ -1,0 +1,26 @@
+{
+  "id": "main",
+  "name": "Main",
+  "persona": "gremlin",
+  "creator": "Joel",
+  "shortsPerSession": 4,
+  "autopost": {
+    "on": true,
+    "perDay": 3
+  },
+  "formats": [],
+  "posting": {
+    "profile": "default",
+    "platforms": [
+      "tiktok",
+      "youtube",
+      "instagram",
+      "facebook"
+    ],
+    "times": [
+      "12:00",
+      "17:00",
+      "20:00"
+    ]
+  }
+}
