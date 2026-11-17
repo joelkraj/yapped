@@ -11,6 +11,8 @@ import path from 'node:path';
 import { projectsDir } from '../src/config.js';
 import { loadMemories, recall, rememberSession, whisper } from '../src/cohost/memory.js';
 import { getChannel, sessionInfo } from '../src/channels.js';
+import { repliesAsSaid, type SessionEvent } from '../src/render/autoedit.js';
+import type { Word } from '../src/render/words.js';
 
 const args = process.argv.slice(2);
 if (args[0] === '--ask') {
@@ -31,8 +33,16 @@ const names = { creator: info.creator ?? (await getChannel(info.channel)).creato
 const events = (await fsp.readFile(path.join(dir, 'events', 'session.jsonl'), 'utf8'))
   .split(/\r?\n/)
   .filter(Boolean)
-  .map((line) => JSON.parse(line) as { type: string; text?: string });
-const lines = events.flatMap((e) => (e.type === 'you-text' && e.text ? [`${names.creator.toUpperCase()}: ${e.text}`] : e.type === 'cohost-reply' && e.text ? [`${names.cohost.toUpperCase()}: ${e.text}`] : []));
+  .map((line) => JSON.parse(line) as SessionEvent);
+// Once a session has been transcribed, a reply the voice service wrote down as something other than
+// what it said is remembered as it was said: a sentence nobody heard is not a memory. A reply with
+// nothing written down stays out, as it always has: what was heard of those is mostly a stray word.
+const heard = await fsp.readFile(path.join(dir, 'events', 'words.json'), 'utf8').then(
+  (raw) => JSON.parse(raw) as Word[],
+  () => [] as Word[],
+);
+const said = repliesAsSaid(heard, events);
+const lines = events.flatMap((e) => (e.type === 'you-text' && e.text ? [`${names.creator.toUpperCase()}: ${e.text}`] : e.type === 'cohost-reply' && e.text ? [`${names.cohost.toUpperCase()}: ${said.get(e.t) ?? e.text}`] : []));
 // The session's own date, from its id.
 const at = `${sessionId.slice(0, 10)}T${sessionId.slice(11, 19).replace(/-/g, ':')}Z`;
 const added = await rememberSession(persona, lines, sessionId, at);

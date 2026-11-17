@@ -132,6 +132,8 @@ export interface SessionEvent {
   score?: Record<OnCameraSpeaker, number> | null;
   name?: string;
   text?: string;
+  /** Which of the cohost's replies a `cohost-reply` is. The reader's lines are numbered below zero. */
+  reply?: number;
   durationSec?: number;
   ms?: number;
   lastResult?: Record<string, unknown> | null;
@@ -151,7 +153,7 @@ export interface BuildOptions {
 }
 
 /** Turn chosen stretches of a session into a finished edit: cuts, shots, captions, graphics, sounds and poses. */
-export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
+export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   const { projectDir, timeline } = opts;
   const mic = timeline.tracks.find((track) => track.id === 'creator-mic');
   const voice = timeline.tracks.find((track) => track.id === 'cohost-voice');
@@ -264,7 +266,11 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
   if (labels[0] && cuts[0]!.startSec < labels[0].startSec) labels[0].startSec = 0;
 
   // Captions: a few words at a time. Their word timings drive the active-word highlight in the renderer.
-  const words = withCohostLines(await sessionWords(projectDir, timeline), events).filter((word) => kept(word.startSec) && !word.text.endsWith('-'));
+  const said = cohostLines(await sessionWords(projectDir, timeline), events);
+  const words = said.words.filter((word) => kept(word.startSec) && !word.text.endsWith('-'));
+  // The replies in this cut that are captioned from the audio, because their record says something else.
+  const corrections = said.corrected.filter((line) => cuts.some((cut) => line.atSec < cut.endSec && line.atSec + line.durationSec > cut.startSec));
+  const shown = oneCaptionAtATime(words);
   const captions: Caption[] = [];
   for (const speaker of ['creator', 'cohost', 'producer'] as Speaker[]) {
     let card: Word[] = [];
@@ -279,7 +285,7 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
         });
       card = [];
     };
-    for (const word of words.filter((each) => each.speaker === speaker)) {
+    for (const word of shown.filter((each) => each.speaker === speaker)) {
       const last = card.at(-1);
       if (last && (word.startSec - last.endSec > 0.8 || card.length >= WORDS_PER_CARD || /[.?!]["']?$/.test(last.text))) flush();
       card.push(word);
@@ -354,49 +360,201 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
 
   const poses = await choosePoses(turns, words, posesIn(opts.avatarDir), opts.names, await editorialCharacter(opts.avatarDir));
 
-  return { id: opts.id, title: opts.title, layout: 'speaker', cuts, captions, labels, boards, poses, shots: withReactions, zooms, stamps, pops, sounds, hook: opts.hook, names: opts.names };
+  return { id: opts.id, title: opts.title, layout: 'speaker', cuts, captions, labels, boards, poses, shots: withReactions, zooms, stamps, pops, sounds, hook: opts.hook, names: opts.names, ...(corrections.length ? { corrections } : {}) };
+}
+
+/** A reply whose captions go by the audio, because the session's record of it is not what was said. */
+export interface CorrectedLine {
+  /** The reply's number in the session's record. */
+  reply?: number;
+  /** When the reply began and how long it ran, on the session clock. */
+  atSec: number;
+  durationSec: number;
+  /** What the voice service wrote down for it. Empty when it wrote nothing. */
+  recorded: string;
+  /** What was heard in the audio, which is what the captions show. */
+  heard: string;
+}
+
+/** An edit as the editor builds it: with a note of every reply in it whose captions were corrected against the audio. */
+export type BuiltEdit = EditDecision & { corrections?: CorrectedLine[] };
+
+const UNITS = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+/** Fewer heard words than this is too little to call a different sentence: "Nine." heard as "Nein." is the same reply. */
+const ENOUGH_HEARD = 4;
+/** How far outside a line's own time a transcribed word may start and still be part of it. */
+const SLACK = 0.3;
+/** Two voices at once for longer than this is one talking over the other, not one finishing as the other starts. */
+const TALKED_OVER = 0.15;
+
+/**
+ * A line as the words it is compared by: lower case, no punctuation, numbers as digits. The record
+ * writes "Four." where a transcription writes "4.", and "twenty-five" where it writes "25".
+ */
+export function comparable(text: string): string[] {
+  const out: string[] = [];
+  // The word before was "twenty" to "ninety", which a unit after it adds to.
+  let tens = false;
+  for (const word of text.toLowerCase().normalize('NFKD').replace(/[\p{M}\p{Pi}\p{Pf}']/gu, '').split(/[^a-z0-9]+/).filter(Boolean)) {
+    const unit = UNITS.indexOf(word);
+    const ten = TENS.indexOf(word);
+    if (tens && unit >= 1 && unit <= 9) out[out.length - 1] = String(Number(out.at(-1)) + unit);
+    else out.push(unit >= 0 ? String(unit) : ten >= 0 ? String((ten + 2) * 10) : word);
+    tens = ten >= 0;
+  }
+  return out;
+}
+
+/** How many of the heard words are in the record too, each of the record's words counting once. */
+function sharedWith(heard: string[], record: string[]): number {
+  const left = new Map<string, number>();
+  for (const word of record) left.set(word, (left.get(word) ?? 0) + 1);
+  let shared = 0;
+  for (const word of heard) {
+    const count = left.get(word) ?? 0;
+    if (!count) continue;
+    left.set(word, count - 1);
+    shared += 1;
+  }
+  return shared;
+}
+
+/** A line's own words laid across the time it took, each given room by its length. */
+function spread(said: string[], startSec: number, durationSec: number, speaker: Word['speaker']): Word[] {
+  const total = said.reduce((sum, word) => sum + word.length + 1, 0);
+  const span = Math.max(0.05, durationSec - 0.1);
+  let at = startSec + 0.05;
+  return said.map((text) => {
+    const length = (span * (text.length + 1)) / total;
+    const word: Word = { text, startSec: at, endSec: at + length * 0.9, speaker };
+    at += length;
+    return word;
+  });
 }
 
 /**
- * The cohost's words, corrected against what it is known to have said.
+ * What was said on the voice track, line by line: the cohost's replies and the reader's lines, which
+ * share it.
  *
- * Its lines are in the session's record word for word, which a transcription of the audio is not: it
- * drops a quiet opening and misspells names. Where the record and the transcription agree on how many
- * words a line has, the record's spelling is used with the transcription's timing. Where they do not,
- * the record's words are spread across the time the line took.
+ * The session's record has each line in writing, which a transcription of the audio is not: it drops a
+ * quiet opening, misspells names, and where two voices overlap it hears one of them. So a line is
+ * captioned from its record. Where the record and the transcription agree on how many words the line
+ * has, the record's spelling is used with the transcription's timing. Where they do not, the record's
+ * words are spread across the time the line took.
+ *
+ * The record of a reply is the voice service's own account of it, though, and that is sometimes of a
+ * different sentence from the one in the audio, or missing. When most of what was heard in a reply is
+ * not in its record at all, the audio is what the viewer hears, so the reply is captioned from the
+ * transcription and listed in `corrected`.
+ *
+ * The reader's lines are its own words too. A word of the cohost's stays the cohost's while the reader
+ * is speaking over it.
  */
-export function withCohostLines(words: Word[], events: SessionEvent[]): Word[] {
-  const out = words.filter((word) => word.speaker === 'creator');
+export function cohostLines(words: Word[], events: SessionEvent[]): { words: Word[]; corrected: CorrectedLine[] } {
+  const out = words.filter((word) => word.speaker !== 'cohost');
   const heard = words.filter((word) => word.speaker === 'cohost');
-  const used = new Set<Word>();
-  for (const line of events.filter((event) => event.type === 'cohost-reply' && event.text && event.durationSec)) {
-    const said = line.text!.split(/\s+/).filter(Boolean);
-    const mine = heard.filter((word) => word.startSec >= line.t - 0.3 && word.startSec < line.t + line.durationSec! + 0.3);
-    mine.forEach((word) => used.add(word));
-    if (mine.length === said.length) mine.forEach((word, i) => out.push({ ...word, text: said[i]! }));
-    else {
-      const total = said.reduce((sum, word) => sum + word.length + 1, 0);
-      let at = line.t + 0.05;
-      const span = line.durationSec! - 0.1;
-      for (const word of said) {
-        const length = (span * (word.length + 1)) / total;
-        out.push({ text: word, startSec: at, endSec: at + length * 0.9, speaker: 'cohost' });
-        at += length;
-      }
-    }
+  const inside = (line: { t: number; durationSec: number }, word: Word) => word.startSec >= line.t - SLACK && word.startSec < line.t + line.durationSec + SLACK;
+  const replies = events
+    .filter((event) => event.type === 'cohost-reply' && event.durationSec && event.durationSec > 0)
+    .map((event) => ({ reply: event.reply, t: event.t, durationSec: event.durationSec!, text: event.text ?? '' }));
+  // The reader's lines as they were laid into the track. A log from before that was recorded only says when each was sent.
+  const laid = events.filter((event) => event.type === 'reader-line' && event.durationSec && event.durationSec > 0);
+  const readerLines = (laid.length ? laid : events.filter((event) => event.type === 'reader' && event.ms && event.ms > 0)).map((event) => ({
+    t: event.t,
+    durationSec: event.durationSec ?? event.ms! / 1000,
+    text: event.text ?? '',
+  }));
+
+  // The reader first. What was heard while only the reader was speaking is the reader. Under a reply
+  // of the cohost's, only the reader's own words are: the rest of what was heard there is the cohost.
+  const readers = new Set<Word>();
+  for (const line of readerLines) {
+    const said = line.text.split(/\s+/).filter(Boolean);
+    const own = new Set(comparable(line.text));
+    const mine = heard.filter((word) => {
+      if (!inside(line, word)) return false;
+      if (!replies.some((reply) => inside(reply, word))) return true;
+      const as = comparable(word.text);
+      return as.length > 0 && as.every((each) => own.has(each));
+    });
+    mine.forEach((word) => readers.add(word));
+    if (!said.length) out.push(...mine.map((word) => ({ ...word, speaker: 'producer' as const })));
+    else if (mine.length === said.length) mine.forEach((word, i) => out.push({ ...word, text: said[i]!, speaker: 'producer' }));
+    else out.push(...spread(said, line.t, line.durationSec, 'producer'));
   }
-  // Anything on the voice track without a reply record is still kept; reader events below disambiguate it.
+
+  // Then each reply, against what was heard while it played.
+  const told = replies.map((line) => {
+    const said = line.text.split(/\s+/).filter(Boolean);
+    const mine = heard.filter((word) => inside(line, word) && !readers.has(word));
+    const as = mine.flatMap((word) => comparable(word.text));
+    // With nothing written down, whatever was heard is all there is. Otherwise the record stands
+    // unless enough was heard to judge by and less than half of it is in the record.
+    const differs = said.length ? as.length >= ENOUGH_HEARD && sharedWith(as, comparable(line.text)) < as.length / 2 : as.length > 0;
+    return { line, said, mine, differs };
+  });
+  // A word that starts between two replies is inside both. Where one of them is captioned from its
+  // record, that record already has the word, so the other does not show it a second time.
+  const recorded = new Set(told.filter((each) => !each.differs).flatMap((each) => each.mine));
+  const used = new Set<Word>(readers);
+  const corrected: CorrectedLine[] = [];
+  for (const { line, said, mine, differs } of told) {
+    if (differs) {
+      const mineAlone = mine.filter((word) => !recorded.has(word) && !used.has(word));
+      out.push(...mineAlone);
+      corrected.push({ ...(line.reply === undefined ? {} : { reply: line.reply }), atSec: line.t, durationSec: line.durationSec, recorded: line.text, heard: mineAlone.map((word) => word.text).join(' ') });
+    } else if (mine.length === said.length) mine.forEach((word, i) => out.push({ ...word, text: said[i]! }));
+    else out.push(...spread(said, line.t, line.durationSec, 'cohost'));
+    mine.forEach((word) => used.add(word));
+  }
+  // Anything else on the voice track has no record at all, and is kept as it was heard.
   for (const word of heard) if (!used.has(word)) out.push(word);
-  const reader = events
-    .filter((event) => event.type === 'reader' && event.ms && event.ms > 0)
-    .map((event) => ({ startSec: event.t - 0.12, endSec: event.t + event.ms! / 1000 + 0.18 }));
-  return out
-    .map((word) =>
-      word.speaker === 'cohost' && reader.some((span) => word.startSec < span.endSec && word.endSec > span.startSec)
-        ? { ...word, speaker: 'producer' as const }
-        : word,
-    )
-    .sort((a, b) => a.startSec - b.startSec);
+  return { words: out.sort((a, b) => a.startSec - b.startSec), corrected };
+}
+
+/** Every word of the session with the voice track's lines put right: see `cohostLines`. */
+export function withCohostLines(words: Word[], events: SessionEvent[]): Word[] {
+  return cohostLines(words, events).words;
+}
+
+/**
+ * The cohost's replies as they were said, by when each began: the record's words, or what was heard
+ * where the record is of something else. For whatever reads a session back once it is over.
+ */
+export function repliesAsSaid(words: Word[], events: SessionEvent[]): Map<number, string> {
+  const heard = new Map(cohostLines(words, events).corrected.map((line) => [line.atSec, line.heard]));
+  const said = new Map<number, string>();
+  for (const event of events) {
+    if (event.type !== 'cohost-reply') continue;
+    const text = (heard.get(event.t) ?? event.text ?? '').trim();
+    if (text) said.set(event.t, text);
+  }
+  return said;
+}
+
+/**
+ * The words a Short captions. A Short has one place for a caption, and the reader shares the cohost's
+ * track: where the cohost talks over one of the reader's lines, the two cards would be drawn on top of
+ * each other. The cohost is the one on camera, so it keeps the caption and that line of the reader's
+ * goes without one. What the reader named is on the board either way.
+ */
+export function oneCaptionAtATime(words: Word[]): Word[] {
+  const cohost = words.filter((word) => word.speaker === 'cohost');
+  const dropped = new Set<Word>();
+  let line: Word[] = [];
+  const close = () => {
+    const from = line[0]?.startSec ?? 0;
+    const to = line.at(-1)?.endSec ?? 0;
+    if (cohost.some((word) => Math.min(word.endSec, to) - Math.max(word.startSec, from) > TALKED_OVER)) line.forEach((word) => dropped.add(word));
+    line = [];
+  };
+  for (const word of words.filter((each) => each.speaker === 'producer')) {
+    if (line.length && word.startSec - line.at(-1)!.endSec > 0.8) close();
+    line.push(word);
+  }
+  close();
+  return words.filter((word) => !dropped.has(word));
 }
 
 /**

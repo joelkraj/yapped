@@ -116,20 +116,31 @@ interface Line {
   text: string;
 }
 
-/** Words gathered into caption lines: a new line at each change of speaker, each pause, and every few words. */
+/**
+ * Words gathered into caption lines: a new line at each change of speaker, each pause, and every few words.
+ *
+ * The reader's words are gathered apart from the two players'. The reader is nobody's turn: its voice
+ * can run under one of theirs, and taken as one sequence the two lines would chop each other into
+ * single words. Two lines that are up at once are drawn one above the other.
+ */
 export function captionLines(words: Word[], maxWords = 7, maxChars = 42): Line[] {
+  const isReader = (each: { speaker: Word['speaker'] }) => each.speaker === 'producer';
   const lines: Line[] = [];
-  for (const word of words) {
-    const last = lines.at(-1);
-    const fits = last && last.speaker === word.speaker && word.startSec - last.endSec < 0.7 && last.text.split(' ').length < maxWords && last.text.length + word.text.length < maxChars;
-    if (fits) {
-      last.text += ` ${word.text}`;
-      last.endSec = word.endSec;
-    } else lines.push({ speaker: word.speaker, startSec: word.startSec, endSec: word.endSec, text: word.text });
+  for (const lane of [words.filter((word) => !isReader(word)), words.filter(isReader)]) {
+    let last: Line | undefined;
+    for (const word of lane) {
+      const fits = last && last.speaker === word.speaker && word.startSec - last.endSec < 0.7 && last.text.split(' ').length < maxWords && last.text.length + word.text.length < maxChars;
+      if (fits) {
+        last!.text += ` ${word.text}`;
+        last!.endSec = word.endSec;
+      } else lines.push((last = { speaker: word.speaker, startSec: word.startSec, endSec: word.endSec, text: word.text }));
+    }
   }
-  // A line stays up until the next one, but not through a long silence.
+  lines.sort((a, b) => a.startSec - b.startSec);
+  // A line stays up until the next one, but not through a long silence. A line of the reader's that
+  // starts while a player's is still being said (or the other way round) does not take it down.
   lines.forEach((line, i) => {
-    const next = lines[i + 1];
+    const next = lines.slice(i + 1).find((other) => isReader(other) === isReader(line) || other.startSec >= line.endSec);
     line.endSec = Math.min(next ? next.startSec : line.endSec + 1, line.endSec + 1.2);
   });
   return lines;
