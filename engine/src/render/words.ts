@@ -5,6 +5,7 @@ import type { Timeline, TrackRef } from '@yapped/shared';
 import { repoRoot } from '../config.js';
 import { env } from '../env.js';
 import { ffmpeg, run } from '../ffmpeg.js';
+import { loudness } from './avatar.js';
 
 /** One spoken word, on the session clock. */
 export interface Word {
@@ -72,12 +73,39 @@ export function trimStart(text: string, start: number, end: number): number {
   return Math.max(start, end - longest);
 }
 
+const SNAP_WINDOW = 0.01;
+
+/**
+ * Move each word's start to where its sound begins.
+ *
+ * Whisper's word times come from where the model was paying attention, not from the sound, so a word
+ * after a pause is often said to start in the silence before it: on a real session, a quarter of the
+ * words did. The sound itself settles it. `levels` is the track's loudness every 10 ms; a word starts
+ * at the first moment inside it that is clearly louder than the track's quiet.
+ */
+export function snapToSound(words: { start: number; end: number }[], levels: number[]): number[] {
+  const sorted = [...levels].sort((a, b) => a - b);
+  const quiet = sorted[Math.floor(sorted.length * 0.2)] ?? 0;
+  const loud = sorted[Math.floor(sorted.length * 0.9)] ?? 0;
+  // Above the room's quiet by a clear margin, but far below ordinary speech.
+  const heard = Math.max(0.004, quiet * 2, quiet + (loud - quiet) * 0.12);
+  return words.map((word) => {
+    const from = Math.max(0, Math.round(word.start / SNAP_WINDOW));
+    // Never past the last tenth of a second of the word: a start has to leave it some length.
+    const to = Math.min(levels.length, Math.round((word.end - 0.1) / SNAP_WINDOW));
+    for (let i = from; i < to; i++) if (levels[i]! >= heard) return Math.max(word.start, i * SNAP_WINDOW);
+    return word.start;
+  });
+}
+
 /** One track, transcribed on this computer. The whole file at once: nothing has to travel. */
 async function localTrackWords(projectDir: string, track: TrackRef, speaker: Exclude<Word['speaker'], 'producer'>): Promise<Word[]> {
-  const { stdout } = await run(python(), [WHISPER, path.join(projectDir, track.file), env('YAPPED_WHISPER_MODEL') ?? 'medium']);
+  const { stdout } = await run(python(), [WHISPER, path.join(projectDir, track.file), env('YAPPED_WHISPER_MODEL') ?? 'auto']);
   const result = JSON.parse(stdout.toString().trim().split(/\r?\n/).at(-1) ?? '{}') as { words?: { text: string; start: number; end: number }[] };
   if (!result.words) throw new Error('the local transcriber gave no words');
-  return result.words.map((word) => ({ text: word.text, startSec: track.offsetSec + trimStart(word.text, word.start, word.end), endSec: track.offsetSec + word.end, speaker }));
+  const levels = await loudness(path.join(projectDir, track.file), SNAP_WINDOW).catch(() => [] as number[]);
+  const starts = levels.length ? snapToSound(result.words, levels) : result.words.map((word) => word.start);
+  return result.words.map((word, i) => ({ text: word.text, startSec: track.offsetSec + trimStart(word.text, starts[i]!, word.end), endSec: track.offsetSec + word.end, speaker }));
 }
 
 /**

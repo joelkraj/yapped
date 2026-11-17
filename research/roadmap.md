@@ -122,8 +122,10 @@ Before any launch: a persona maker, so each customer has their own cohost, and w
 - Word timings now come from faster-whisper on this computer when it is installed (`engine/scripts/whisper-words.py`), and from the paid service when it is not or when the local one fails. Nothing is uploaded for it.
 - Measured on a real 214-second session: 45 seconds for both tracks on the processor; word starts a median of 0.05 s from the paid service's, 90% within 0.2 s; the same 15 cuts and the same length when a Short was rebuilt on it.
 - What is lost: laughs as sounds (the "ha ha" word rule still catches them), and the medium model drops a few words the paid service kept ("All right, humans are so much better" came out as "right humans are better").
-- Tried the larger model (large-v3-turbo, 1.6 GB, now on this computer): on the processor it took 195 seconds for a 214-second track against 22 for medium, and wrote with no capitals or punctuation, which captions and sentence-splitting need. Medium stays the default. `YAPPED_WHISPER_MODEL` picks another.
-- Left: the graphics card (it needs NVIDIA's cuBLAS and cuDNN libraries installed), which is what would make a larger model worth using. A customer's computer will usually not have Whisper, so the paid path stays.
+- The graphics card is used now (NVIDIA's cuBLAS and cuDNN libraries installed with pip; the script finds them). A 214-second session, both tracks: 11 seconds with medium, 8 with large-v3-turbo.
+- Checked against the sound itself: on the cohost's track none of the paid service's 143 words start in silence, but 15 did with medium and 39 with large-v3-turbo. Word starts are now snapped to where the sound begins (`snapToSound`), which brings those to 7 and 8.
+- The larger model is not the default. It keeps a few more words, but inside running speech its word times are a median of 0.10 s from the paid service's, against 0.04 s for medium, and cuts and captions go by the times. `YAPPED_WHISPER_MODEL=large-v3-turbo` uses it anyway. It writes no punctuation unless given a hint in every window, which the script does.
+- Still true: the paid service's timings are the most exact of the three. `YAPPED_STT=fal` goes back to it.
 
 ## Rules that stay
 

@@ -68,3 +68,19 @@ test('a word Whisper stretched back into a silence is given a believable start',
   // A long word may take longer.
   assert.equal(trimStart('superpowers', 5.0, 5.8), 5.0);
 });
+
+test('a word said to start in the silence before it is moved to where its sound begins', async () => {
+  const { snapToSound } = await import('../src/render/words.js');
+  // Loudness every 10 ms: quiet, then speech from 0.50 s to 1.00 s, quiet, speech again from 2.00 s.
+  const levels = Array.from({ length: 300 }, (_, i) => ((i >= 50 && i < 100) || i >= 200 ? 0.2 : 0.001));
+  const starts = snapToSound(
+    [
+      { start: 0.2, end: 0.9 }, // given a start 0.3 s before any sound
+      { start: 0.6, end: 0.9 }, // already inside the sound: left alone
+      { start: 1.4, end: 2.4 }, // starts in the gap, sound comes at 2.0
+      { start: 1.1, end: 1.3 }, // no sound inside it at all: left alone
+    ],
+    levels,
+  );
+  assert.deepEqual(starts.map((s) => Math.round(s * 100) / 100), [0.5, 0.6, 2, 1.1]);
+});
