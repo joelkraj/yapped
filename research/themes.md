@@ -1,0 +1,66 @@
+# What game themes are drawing views
+
+Read on 2026-11-16 from the Shorts pages of four reference channels (the 40 to 48 most recent Shorts each, titles and view counts). The planner (`engine/src/plan.ts`) reads this file when it picks themes for new games, so keep it current and keep it short.
+
+**How far to trust it:** one snapshot, one day. Views are not adjusted for a video's age or the channel's size, so compare within a channel, not across. A theme that worked once is a lead, not a law.
+
+## The Last Picks (@lastpicksofficial): the closest channel to ours
+
+Two or three friends, auction drafts and guessing games. Formats we already have.
+
+| Views | Theme | Format |
+|---|---|---|
+| 10M | (muted auction, category hidden from the players) | mystery draft |
+| 8.3M | "Nuclear bomb vs coughing baby": absurd things that fight each other | mystery draft |
+| 2.8M | Made-up holidays ("national shower with your friend day") | mystery draft |
+| 1.7M | Villains ("Does Lord Farquaad solo?") | mystery draft |
+| 1.4M | Sports to build around ("Is pickleball the greatest sport?") | build your perfect / auction |
+| 547K | Cartoon characters ("Does Aviva solo?") | mystery auction |
+| 378K | NBA players nobody has heard of | draft |
+| 251K | Superpowers ("Is shape shifting overpowered?") | mystery draft |
+| 202K | Celebrities ("Is Saucy Santana underrated?") | mystery auction |
+| 199K | Film and cartoon protagonists ("Is Thor the strongest protagonist?") | mystery auction |
+| 180K | Best feelings ("Is sleeping in class top 5 feelings?") | auction |
+| 166K | Food | guessing scale battle |
+| 134K | Who you would let date your daughter | mystery auction |
+| 93K | The year something happened ("Was America founded in 1685?") | guess the number |
+| 87K | Places for a first date ("a sewage plant") | mystery auction |
+| 75K | The ideal roommate | draft |
+
+What did poorly there: narrow NFL questions (18K to 54K each, many of them), "Build your perfect pool" (4.4K), salary and weight guessing (18K to 31K).
+
+## Banter TV: the same games in India, bigger numbers
+
+| Views | Theme | Format |
+|---|---|---|
+| 9M, 4.5M | "Who am I" with famous people | who am I |
+| 1.6M | Bollywood auction (film stars) | auction |
+| 1.5M | Countries for World War 3 | draft |
+| 1M, 720K | "Anti draft": guess the category from the picks | mystery draft |
+| 970K | Surprise draft | mystery draft |
+| 215K | Anime characters | auction |
+
+## Full Squad and Barely Friends
+
+Not our formats (imposter games with food, "red flag or green flag" with a guest), so they say little about themes. One thing carries over: Barely Friends' top Shorts (1M to 19M) are all about dating and judging a person, the same pull as "who would you let date your daughter".
+
+## What this says about picking a theme
+
+- **The category hidden from the players is the strongest format.** The top five on The Last Picks are all mystery drafts.
+- **Everyday and absurd beats expert.** Made-up holidays, feelings, first-date places and things that fight each other out-drew every sports-statistics theme. A viewer needs no knowledge to have an opinion.
+- **Characters with a fan base work**: villains, cartoon characters, superheroes and superpowers, anime, film stars.
+- **Dating and judging people** pulls views on two channels.
+- **Avoid narrow sports knowledge** (one league's draft class, one player's stats) and builds nobody argues about (a pool).
+- **Who am I works best with famous people and characters**, not objects.
+
+## Themes worth trying next
+
+- Mystery draft: villains; cartoon characters; superpowers; made-up holidays; best feelings; worst places for a first date; things that would win a fight; who your daughter can date (celebrities); countries to have on your side in a war.
+- Who am I: famous people; anime characters; film villains.
+- Blind ranking: villains; feelings; holidays; cartoon characters.
+- Guess the number: the year something happened.
+- Guessing scale battle: food; fruit.
+
+## Titles
+
+The Last Picks titles almost all follow one shape: a provocative question about a single pick, with three question marks. "Does Lord Farquaad solo???", "Is pickleball the greatest sport of all time???", "Would you let Clav date your daughter???". The pick that sounds wrong is the hook.

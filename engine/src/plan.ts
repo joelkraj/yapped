@@ -2,7 +2,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { GameFormat } from '@yapped/shared';
 import { getChannel, type Channel } from './channels.js';
-import { projectsDir } from './config.js';
+import { projectsDir, repoRoot } from './config.js';
 import { listDecks } from './game/decks.js';
 import { writeDeck } from './game/deck-writer.js';
 import { UserError } from './http-util.js';
@@ -36,6 +36,8 @@ export interface Restock {
   error?: string;
 }
 
+/** Notes on which themes are drawing views on other channels, kept by whoever does the research. */
+export const researchFile = path.join(repoRoot, 'research', 'themes.md');
 const dir = path.join(projectsDir, '_plan');
 const ideasFile = path.join(dir, 'ideas.json');
 const restockFile = path.join(dir, 'restock.json');
@@ -96,13 +98,17 @@ Pick themes for new games. A good theme:
 - has items everyone recognises by name, with a picture that exists;
 - is specific enough to argue about ("90s cartoons", not "TV"; "gas station snacks", not "food");
 - is not something the channel already has.
-Lean toward what has drawn views on this channel, when there is any record of it; otherwise spread across different worlds (one food, one films or TV, one sport or games) so the channel learns what its audience wants.
+Go by evidence, in this order: what has drawn views on this channel, when there is any record of it; then the research notes on what is drawing views on other channels, when they are given; and only then your own judgement. Do not copy one theme three times: spread across different worlds so the channel learns what its audience wants.
 
-Reply with JSON only: {"ideas":[{"format":"one of the formats offered","theme":"two to four words","why":"under 12 words, said to the creator: why this will get people arguing"}]}`;
+An auction draft can be a mystery draft: the category is kept from both players, who work it out from the items as they bid. Set "secret": true for that. Use it when the theme is one where not knowing the category is the joke (absurd or everyday things), and at most once per batch.
+
+Reply with JSON only: {"ideas":[{"format":"one of the formats offered","theme":"two to four words","secret":false,"why":"under 12 words, said to the creator: why this will get people arguing"}]}`;
 
 interface Pick {
   format: GameFormat;
   theme: string;
+  /** An auction draft whose category is kept from both players. */
+  secret?: boolean;
   why: string;
 }
 
@@ -118,11 +124,16 @@ export async function pickThemes(channel: Channel, count: number): Promise<Pick[
     const result = drawn.get(deck.id);
     return `- ${deck.format}: ${deck.title}${result ? ` (${result.posts} posts, ${result.views.toLocaleString()} views)` : ''}`;
   });
+  // What other channels' numbers say, if anyone has looked. Old notes are still better than none.
+  const research = await fsp.readFile(researchFile, 'utf8').then((text) => text.slice(0, 7000), () => '');
   const reply = await llm.complete(process.env.YAPPED_PLAN_MODEL ?? 'anthropic/claude-sonnet-5.5', [
     { role: 'system', content: PICK },
     {
       role: 'user',
-      content: `Formats offered:\n${formats.map((format) => `- ${format}. ${KINDS[format]}`).join('\n')}\n\nGames the channel already has${drawn.size ? ', with what they have drawn' : ' (none has been posted yet, so there are no results to go on)'}:\n${have.join('\n') || '- none'}\n\nPick ${count} new games, each a different format where the formats offered allow.`,
+      content: `Formats offered:\n${formats.map((format) => `- ${format}. ${KINDS[format]}`).join('\n')}\n\nGames the channel already has${drawn.size ? ', with what they have drawn' : ' (none has been posted yet, so there are no results to go on)'}:\n${have.join('\n') || '- none'}\n\n${research ? `Research notes on other channels:
+${research}
+
+` : ''}Pick ${count} new games, each a different format where the formats offered allow.`,
     },
   ]);
   let parsed: { ideas?: Partial<Pick>[] };
@@ -134,7 +145,7 @@ export async function pickThemes(channel: Channel, count: number): Promise<Pick[
   return (parsed.ideas ?? [])
     .filter((idea): idea is Pick => typeof idea.theme === 'string' && !!idea.theme.trim() && formats.includes(idea.format as GameFormat))
     .slice(0, count)
-    .map((idea) => ({ format: idea.format, theme: idea.theme.trim().slice(0, 60), why: String(idea.why ?? '').trim().slice(0, 120) }));
+    .map((idea) => ({ format: idea.format, theme: idea.theme.trim().slice(0, 60), ...(idea.format === 'blind-auction' && idea.secret === true ? { secret: true } : {}), why: String(idea.why ?? '').trim().slice(0, 120) }));
 }
 
 let running = false;
@@ -154,7 +165,7 @@ export async function restock(channelId: string | undefined, count = 3): Promise
         state.step = `Writing game ${i + 1} of ${picks.length}: ${pick.theme}`;
         await note(state);
         try {
-          const deck = await writeDeck({ format: pick.format, theme: pick.theme });
+          const deck = await writeDeck({ format: pick.format, theme: pick.theme, secret: pick.secret });
           state.made.push({ deckId: deck.id, format: pick.format, theme: pick.theme, why: pick.why, madeAt: new Date().toISOString() });
         } catch (err) {
           console.log(`[plan] could not write "${pick.theme}": ${err instanceof Error ? err.message : err}`);

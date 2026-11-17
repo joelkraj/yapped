@@ -101,7 +101,8 @@ Before any launch: a persona maker, so each customer has their own cohost, and w
 ## Planning what to record (2026-11-16)
 
 - Done: restocking (`engine/src/plan.ts`). On request, a model picks themes for new games for a channel, each a different kind of game, steering by which of the channel's games drew views once there are any, and the deck writer makes them playable with pictures. Today offers them first, each with why it was picked. First run made Pixar movies (ranking), 90s cartoon characters (who am I) and gas station snacks (scale battle).
-- Left: themes from real research into what is working on other channels, not only the model's judgement; restocking by itself when a channel runs low.
+- Done since: `research/themes.md`, read from four reference channels' Shorts pages (titles and views), and the planner now reads it: evidence from this channel first, then the research, then judgement. It can ask for a mystery draft, the format the research shows is strongest.
+- Left: refreshing the research on a schedule (it is one snapshot, done by hand); restocking by itself when a channel runs low; using the title pattern from the research in captions.
 
 ## Rules that stay
 
