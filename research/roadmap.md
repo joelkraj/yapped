@@ -102,7 +102,8 @@ Before any launch: a persona maker, so each customer has their own cohost, and w
 
 - Done: restocking (`engine/src/plan.ts`). On request, a model picks themes for new games for a channel, each a different kind of game, steering by which of the channel's games drew views once there are any, and the deck writer makes them playable with pictures. Today offers them first, each with why it was picked. First run made Pixar movies (ranking), 90s cartoon characters (who am I) and gas station snacks (scale battle).
 - Done since: `research/themes.md`, read from four reference channels' Shorts pages (titles and views), and the planner now reads it: evidence from this channel first, then the research, then judgement. It can ask for a mystery draft, the format the research shows is strongest.
-- Left: refreshing the research on a schedule (it is one snapshot, done by hand); restocking by itself when a channel runs low; using the title pattern from the research in captions.
+- Left: refreshing the research on a schedule (it is one snapshot, done by hand); restocking by itself when a channel runs low.
+- Done since: a weekly scheduled task ("Yapped: weekly theme research", Mondays about 06:00) refreshes `research/themes.md`; captions and YouTube titles now use the title shape the research found (a provocative question about one thing in the clip), and read the file's Titles section each time, so a refresh carries through.
 
 ## Rules that stay
 

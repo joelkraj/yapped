@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { EditDecision } from '@yapped/shared';
 import { getChannel, listChannels, sessionInfo, type Channel } from './channels.js';
-import { projectsDir } from './config.js';
+import { projectsDir, repoRoot } from './config.js';
 import { episodeDir, episodeOf, withChapters } from './episode.js';
 import { env } from './env.js';
 import { UserError } from './http-util.js';
@@ -173,10 +173,18 @@ async function readEdit(sessionId: string, editId: string) {
 const CAPTIONS = `You write the words that go with a short comedy video on TikTok, YouTube Shorts and Instagram Reels.
 The show: a creator plays party games against Gremlin, a smug AI cohost, and they argue.
 Write like a person posting their own clip, not like a brand. Plain words, lowercase is fine, no exclamation marks in a row, no emojis unless one really lands, never "hilarious", "epic", "you won't believe", "wait for it" or "POV".
-- caption: one short line (under 100 characters) that makes someone want to watch, then 3 to 5 hashtags. Always include #ai and one tag for the game or topic.
-- youtube_title: under 70 characters, the hook as a plain statement or question. No hashtags.
+The title is what makes someone stop. The shape that works on channels like this one is a provocative question about ONE thing in the clip, the pick or claim that sounds wrong, which the viewer already has an opinion on before they have watched: "Does Lord Farquaad solo???", "Is pickleball the greatest sport of all time???", "Can Thanos actually fly???". Take the question from what is really argued about in the clip. Name the thing. Do not describe the video ("AI refuses to...", "Joel beats...") and do not give the answer away.
+- youtube_title: that question, under 60 characters, ending in three question marks. No hashtags.
+- caption: the same question or a second angle on it, as one short line (under 100 characters), then 3 to 5 hashtags. Always include #ai and one tag for the game or topic.
 - youtube_description: one or two sentences, then the same hashtags plus #shorts.
 Reply with JSON only: {"caption":"...","youtube_title":"...","youtube_description":"..."}`;
+
+/** What the research says about titles that are working now, if anyone has written it down. */
+async function titleNotes(): Promise<string> {
+  const notes = await fsp.readFile(path.join(repoRoot, 'research', 'themes.md'), 'utf8').catch(() => '');
+  const section = notes.split(/^## Titles\s*$/m)[1]?.split(/^## /m)[0]?.trim() ?? '';
+  return section ? `\n\nWhat is working on similar channels this week:\n${section.slice(0, 700)}` : '';
+}
 
 /** Words to post a Short with, written from its title and what is said in it. */
 export async function draftCaptions(sessionId: string, editId: string): Promise<Captions> {
@@ -186,7 +194,7 @@ export async function draftCaptions(sessionId: string, editId: string): Promise<
   if (!llm) return plain;
   const script = verdictFor(edit, true).script.join('\n');
   const reply = await llm.complete(env('YAPPED_CAPTION_MODEL') ?? 'anthropic/claude-sonnet-5.5', [
-    { role: 'system', content: CAPTIONS },
+    { role: 'system', content: CAPTIONS + (await titleNotes()) },
     { role: 'user', content: `Working title: ${edit.title}\n\nWhat is said:\n${script}` },
   ]);
   try {
