@@ -7,6 +7,7 @@ import { projectsDir, repoRoot } from './config.js';
 import { ffmpeg } from './ffmpeg.js';
 import { UserError } from './http-util.js';
 import { getLlm } from './llm/llm.js';
+import { withCohostLines, type SessionEvent } from './render/autoedit.js';
 import { posesIn, writeAvatarFrames } from './render/avatar.js';
 import { sessionWords, type Word } from './render/words.js';
 import { SESSION } from './shorts.js';
@@ -153,6 +154,8 @@ function buildAss(lines: Line[], events: GameEvent[], startSec: number, endSec: 
     // Captions sit bottom centre, kept clear of the cohost's window on the right.
     `Style: Me,Arial,58,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,4,1,2,${MARGIN},${PANEL + MARGIN * 2},70,1`,
     `Style: Cohost,Arial,58,&H001F8AFF,&H001F8AFF,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,4,1,2,${MARGIN},${PANEL + MARGIN * 2},70,1`,
+    // The reader, who names each item, is nobody on screen: smaller, grey and slanted.
+    `Style: Reader,Arial,48,&H00D0D0D0,&H00D0D0D0,&H00000000,&H80000000,0,1,0,0,100,100,0,0,1,4,1,2,${MARGIN},${PANEL + MARGIN * 2},70,1`,
     `Style: Score,Arial,44,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,3,10,0,7,${MARGIN},${MARGIN},${MARGIN},1`,
     '',
     '[Events]',
@@ -161,7 +164,7 @@ function buildAss(lines: Line[], events: GameEvent[], startSec: number, endSec: 
   const out: string[] = [];
   for (const line of lines) {
     if (line.endSec <= startSec || line.startSec >= endSec) continue;
-    out.push(`Dialogue: 1,${assTime(line.startSec - startSec)},${assTime(line.endSec - startSec)},${line.speaker === 'cohost' ? 'Cohost' : 'Me'},,0,0,0,,${assText(line.text)}`);
+    out.push(`Dialogue: 1,${assTime(line.startSec - startSec)},${assTime(line.endSec - startSec)},${line.speaker === 'cohost' ? 'Cohost' : line.speaker === 'producer' ? 'Reader' : 'Me'},,0,0,0,,${assText(line.text)}`);
   }
   // The score, top left, from the moment the first round starts.
   const scores = events.filter((event) => event.type === 'game' && event.score && event.round);
@@ -228,14 +231,16 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
   if (!known.length) throw new UserError('This cohost has no art yet, so it cannot be put on screen.');
 
   log('Reading what was said');
-  const words = (await sessionWords(projectDir, timeline)).filter((w) => w.speaker !== 'producer');
-  if (!words.length) throw new UserError('Nobody says anything in this session.');
+  const heard = await sessionWords(projectDir, timeline);
+  if (!heard.length) throw new UserError('Nobody says anything in this session.');
   const events = timeline.events
     ? (await fsp.readFile(path.join(projectDir, timeline.events), 'utf8'))
         .split(/\r?\n/)
         .filter(Boolean)
         .map((line) => JSON.parse(line) as GameEvent)
     : [];
+  // The reader's voice shares the cohost's track: told apart here, so its lines are not drawn as the cohost's.
+  const words = withCohostLines(heard, events as SessionEvent[]);
   const startSec = Math.max(0, words[0]!.startSec - 1);
   const endSec = Math.min(timeline.durationSec, words.at(-1)!.endSec + 1.5);
   const durationSec = endSec - startSec;
@@ -261,7 +266,7 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
   log('Writing the title');
   const script = lines
     .slice(0, 260)
-    .map((line) => `${(line.speaker === 'cohost' ? names.cohost : names.creator).toUpperCase()}: ${line.text}`)
+    .map((line) => `${(line.speaker === 'cohost' ? names.cohost : line.speaker === 'producer' ? 'Reader' : names.creator).toUpperCase()}: ${line.text}`)
     .join('\n');
   const written = await describe(script, deckTitle || `${names.creator} vs ${names.cohost}`);
   const chapters = chaptersFor(events, startSec, endSec);

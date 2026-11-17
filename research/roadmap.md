@@ -82,7 +82,8 @@ Before any launch: a persona maker, so each customer has their own cohost, and w
 ## Phase 3 progress (2026-11-16)
 
 - Done: autopilot, per channel and off by default (`engine/src/autopilot.ts`). When a channel has it on, each session's Shorts that cleared the reviewer's bar go to the next free posting times, best first, up to a limit a day. Doubted Shorts and full episodes wait for a tap. Autopilot's posts do not count as the creator's taste.
-- Left: telling the creator when Shorts are ready; research on a schedule; choosing what to record from results; a real autopilot run (it has never posted anything).
+- Done since: a notification on the creator's phone when a session has been cut (web push, no session data sent); near-copies of a Short hidden from the review queue; the phone's copy of the app rebuilt on every change.
+- Left: a real notification on a real iPhone; research on a schedule; choosing what to record from results; a real autopilot run (it has never posted anything).
 
 ## Rules that stay
 

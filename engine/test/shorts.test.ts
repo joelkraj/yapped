@@ -41,3 +41,17 @@ test('a signed link cannot reach outside the session folder or a non-video file'
     assert.equal(checkMediaLink(KEY, at(mediaLink(KEY, session, rel))), null, rel);
   }
 });
+
+test('a Short that mostly repeats a better one of its session is marked as its copy', async () => {
+  const { copiesAmong } = await import('../src/shorts.js');
+  const cut = (startSec: number, endSec: number) => [{ startSec, endSec }];
+  const copies = copiesAmong([
+    { id: 'old-thanos', cuts: cut(100, 150), madeAt: '2026-11-15T10:00:00Z' },
+    { id: 'new-thanos', cuts: cut(105, 160), rank: 1, madeAt: '2026-11-16T10:00:00Z' },
+    { id: 'older-thanos', cuts: cut(98, 140), madeAt: '2026-11-14T10:00:00Z' },
+    { id: 'cards', cuts: cut(300, 340), rank: 2, madeAt: '2026-11-16T10:00:00Z' },
+    // Only a fifth of it is shared with the ranked one: its own Short.
+    { id: 'wider', cuts: cut(150, 200), madeAt: '2026-11-15T10:00:00Z' },
+  ]);
+  assert.deepEqual([...copies].sort(), [['old-thanos', 'new-thanos'], ['older-thanos', 'new-thanos']]);
+});

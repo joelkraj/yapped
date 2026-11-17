@@ -23,6 +23,7 @@ import { listPersonas } from './cohost/persona.js';
 import { makingOf, repaintLook, startArt, startMaking } from './cohost/maker.js';
 import { produceLater, productionOf, resumeProductions } from './produce.js';
 import { today } from './today.js';
+import { notify, pushKeys, subscribe } from './push.js';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -117,6 +118,13 @@ export function startEngine(port: number): Promise<Engine> {
         // Each of these is paid calls to an image model.
         if (guard.tooMany('maker-art', 6)) return sendJson(res, 429, { error: 'Too much art asked for in the last minute. Wait a moment.' });
         return sendJson(res, 200, await (maker[2] === 'look' ? repaintLook(maker[1]!) : startArt(maker[1]!)));
+      }
+      // Notifications: the key a phone needs to subscribe, its address once it has, and a test.
+      if (req.method === 'GET' && url.pathname === '/api/push/key') return sendJson(res, 200, { key: (await pushKeys()).publicKey });
+      if (req.method === 'POST' && url.pathname === '/api/push/subscribe') {
+        await subscribe((await readJson<{ endpoint?: string }>(req)).endpoint);
+        // Prove it works straight away: the phone should buzz within a few seconds.
+        return sendJson(res, 200, { ok: true, reached: await notify() });
       }
       if (req.method === 'GET' && url.pathname === '/api/today') return sendJson(res, 200, await today(guard.token));
       if (req.method === 'GET' && url.pathname === '/api/channels') {

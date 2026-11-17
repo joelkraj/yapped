@@ -14,6 +14,7 @@ interface ShortVideo {
   channel?: string;
   belowBar?: boolean;
   why?: string;
+  copyOf?: string;
   rank?: number;
   score?: number;
 }
@@ -86,7 +87,7 @@ export function ShortsFeed({ close, channel }: { close(): void; channel?: string
     if (posting && !settled) setSettled(new Set(posting.posts.map((p) => p.key)));
   }, [posting, settled]);
   const shown = (videos ?? [])
-    .filter((v) => (!channel || (v.channel ?? 'main') === channel) && (showPreviews || v.kind !== 'preview') && (showAll || v.kind === 'preview' || !settled?.has(`${v.sessionId}/${v.id}`)))
+    .filter((v) => (!channel || (v.channel ?? 'main') === channel) && (showPreviews || v.kind !== 'preview') && (showAll || v.kind === 'preview' || (!v.copyOf && !settled?.has(`${v.sessionId}/${v.id}`))))
     // Newest session first; inside it, the picker's best first.
     .sort((a, b) => (showAll ? 0 : b.sessionId.localeCompare(a.sessionId) || (a.rank ?? 99) - (b.rank ?? 99)));
   const closeSheet = () => {
@@ -187,7 +188,7 @@ export function ShortsFeed({ close, channel }: { close(): void; channel?: string
       </div>
 
       {problem && <p className="shorts-empty">{problem}</p>}
-      {videos && !shown.length && !problem && <p className="shorts-empty">{showAll ? 'No finished Shorts yet. Record a session and they show up here.' : 'Nothing waiting. Tap All to see the ones you posted or skipped.'}</p>}
+      {videos && !shown.length && !problem && <p className="shorts-empty">{showAll ? 'No finished Shorts yet. Record a session and they show up here.' : 'Nothing waiting. Tap All to see the ones you posted or skipped, and near-copies.'}</p>}
 
       <div className="shorts-feed" ref={feed}>
         {shown.map((v, i) => (

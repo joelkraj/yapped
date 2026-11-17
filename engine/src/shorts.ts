@@ -29,6 +29,8 @@ export interface ShortVideo {
   /** Where the picker put it among its session's Shorts (1 is best), and the score behind that. */
   rank?: number;
   score?: number;
+  /** Another Short of the same session that covers mostly the same moments and is the one to look at instead. */
+  copyOf?: string;
   /** The reviewer did not think it was good enough to post, and why. */
   belowBar?: boolean;
   why?: string;
@@ -69,6 +71,32 @@ async function stat(file: string) {
   } catch {
     return null;
   }
+}
+
+interface Span {
+  startSec: number;
+  endSec: number;
+}
+
+const lengthOf = (cuts: Span[]) => cuts.reduce((sum, cut) => sum + Math.max(0, cut.endSec - cut.startSec), 0);
+const shared = (a: Span[], b: Span[]) => a.reduce((sum, x) => sum + b.reduce((inner, y) => inner + Math.max(0, Math.min(x.endSec, y.endSec) - Math.max(x.startSec, y.startSec)), 0), 0);
+
+/**
+ * Which Shorts of one session are near-copies of a better one: most of what they show is in it too.
+ * Cutting a session again makes new Shorts of the same moments, and nobody wants to judge each twice.
+ * The one kept is the one the picker ranked in its latest run, best rank first, else the newest.
+ */
+export function copiesAmong(shorts: { id: string; cuts: Span[]; rank?: number; madeAt: string }[], share = 0.6): Map<string, string> {
+  const best = [...shorts].sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999) || b.madeAt.localeCompare(a.madeAt));
+  const kept: typeof best = [];
+  const copies = new Map<string, string>();
+  for (const short of best) {
+    const length = lengthOf(short.cuts);
+    const original = length > 0 ? kept.find((other) => shared(short.cuts, other.cuts) / length >= share) : undefined;
+    if (original) copies.set(short.id, original.id);
+    else kept.push(short);
+  }
+  return copies;
 }
 
 /** An edit's finished video. It is named after the layout; the newest wins if the edit was rendered in more than one. */
@@ -117,10 +145,11 @@ export async function listShorts(key: string): Promise<ShortVideo[]> {
     } catch {
       // Cut by hand, or not cut yet.
     }
+    const mine: { id: string; cuts: Span[]; rank?: number; madeAt: string }[] = [];
     for (const name of edits) {
       const id = name.slice(0, -5);
       if (!PART.test(id)) continue;
-      let edit: { title?: string; layout?: string } = {};
+      let edit: { title?: string; layout?: string; cuts?: Span[] } = {};
       try {
         edit = JSON.parse(await fsp.readFile(path.join(editsDir, name), 'utf8')) as typeof edit;
       } catch {
@@ -128,6 +157,7 @@ export async function listShorts(key: string): Promise<ShortVideo[]> {
       }
       const render = await renderOf(dir, id);
       if (!render) continue;
+      mine.push({ id, cuts: Array.isArray(edit.cuts) ? edit.cuts : [], rank: ranks.get(id)?.rank, madeAt: render.s.mtime.toISOString() });
       out.push({
         sessionId,
         id,
@@ -140,6 +170,10 @@ export async function listShorts(key: string): Promise<ShortVideo[]> {
         url: mediaLink(key, sessionId, `edits/${id}/${render.layout}.mp4`),
         ...ranks.get(id),
       });
+    }
+    for (const [id, original] of copiesAmong(mine)) {
+      const short = out.find((v) => v.sessionId === sessionId && v.id === id);
+      if (short) short.copyOf = original;
     }
     const episode = await stat(path.join(dir, 'episode', 'episode.mp4'));
     if (episode) {

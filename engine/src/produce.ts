@@ -6,6 +6,7 @@ import { getChannel, sessionInfo } from './channels.js';
 import { projectsDir, repoRoot } from './config.js';
 import { autopost } from './autopilot.js';
 import { makeEpisode } from './episode.js';
+import { notify } from './push.js';
 import { UserError } from './http-util.js';
 import { spending, type Tally } from './llm/llm.js';
 import { buildEdit } from './render/autoedit.js';
@@ -161,7 +162,11 @@ async function drain() {
     const log = (line: string) => console.log(`[produce ${sessionId}] ${line}`);
     await produce(sessionId, { log })
       // A channel on autopilot posts what cleared the bar; every other channel waits for the creator.
-      .then((production) => autopost(sessionId, production, log))
+      .then(async (production) => {
+        await autopost(sessionId, production, log);
+        // Tell the creator's phone, if it asked to be told.
+        await notify().catch(() => 0);
+      })
       .catch((err: unknown) => console.error(`[produce ${sessionId}]`, err));
   }
   busy = false;

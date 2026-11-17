@@ -22,6 +22,39 @@ interface TodayChannel {
 
 const big = (n: number) => n.toLocaleString();
 
+/** Whether this device can be notified, and whether it already is. iPhones only allow it for an app on the home screen. */
+function useNotifications() {
+  const able = typeof navigator !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const [state, setState] = useState<'unknown' | 'on' | 'off' | 'blocked' | 'unable'>(able ? 'unknown' : 'unable');
+  const [problem, setProblem] = useState('');
+  useEffect(() => {
+    if (!able) return;
+    if (Notification.permission === 'denied') return setState('blocked');
+    void navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => reg?.pushManager.getSubscription())
+      .then((sub) => setState(sub ? 'on' : 'off'))
+      .catch(() => setState('off'));
+  }, [able]);
+  const turnOn = async () => {
+    setProblem('');
+    try {
+      if ((await Notification.requestPermission()) !== 'granted') return setState('blocked');
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
+      const { key } = (await (await engineFetch('/api/push/key')).json()) as { key: string };
+      const raw = atob(key.replace(/-/g, '+').replace(/_/g, '/'));
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)) });
+      const res = await engineFetch('/api/push/subscribe', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error || 'The engine would not take it.');
+      setState('on');
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+    }
+  };
+  return { state, problem, turnOn };
+}
+
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
 /**
@@ -72,6 +105,7 @@ export function TodaySheet({
     return () => clearInterval(timer);
   }, [reload]);
 
+  const notifications = useNotifications();
   const retry = (sessionId: string) => void engineFetch(`/api/sessions/${sessionId}/produce`, { method: 'POST' });
 
   if (editing)
@@ -184,6 +218,16 @@ export function TodaySheet({
             )}
           </section>
         ))}
+        {notifications.state === 'off' && (
+          <button className="today-row" onClick={() => void notifications.turnOn()}>
+            <strong>Tell me when my Shorts are ready</strong>
+            <span>A notification on this phone when a session has been cut</span>
+          </button>
+        )}
+        {notifications.state === 'on' && <p className="today-note">This phone is told when a session has been cut.</p>}
+        {notifications.state === 'blocked' && <p className="today-note">Notifications are blocked for Yapped on this phone. Allow them in the phone's Settings to be told when Shorts are ready.</p>}
+        {notifications.state === 'unable' && <p className="today-note">To be told when Shorts are ready, add Yapped to your home screen (Share, then Add to Home Screen) and open it from there.</p>}
+        {notifications.problem && <p className="today-note bad">{notifications.problem}</p>}
         {channels && (
           <button className="today-row" onClick={() => setEditing('new')}>
             <strong>Add a channel</strong>
