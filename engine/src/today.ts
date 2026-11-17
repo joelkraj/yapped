@@ -3,6 +3,7 @@ import path from 'node:path';
 import { listChannels, sessionInfo } from './channels.js';
 import { projectsDir } from './config.js';
 import { listDecks } from './game/decks.js';
+import { autoPostsToday } from './autopilot.js';
 import { listPosts, viewsOf, type Post } from './posting.js';
 import { productionOf } from './produce.js';
 import { SESSION, listShorts } from './shorts.js';
@@ -38,6 +39,8 @@ export interface TodayChannel {
   nextPostAt: string | null;
   /** Why posting cannot work yet, or ''. */
   postingProblem: string;
+  /** Autopilot: whether it is on, its limit for a day, and how many it has posted in the last day. */
+  autopost: { on: boolean; perDay: number; today: number };
   results: Results;
   picker: PickerScore;
 }
@@ -66,7 +69,8 @@ export function pickerScore(posts: Post[], rankOf: (key: string) => number | und
   const score: PickerScore = { firstPicks: { posted: 0, decided: 0 }, otherPicks: { posted: 0, decided: 0 } };
   for (const post of posts) {
     const rank = rankOf(post.key);
-    if (!rank || post.duplicate || post.test || post.status === 'failed') continue;
+    // Only the creator's own taps count: a test, a duplicate or an autopilot post says nothing about agreement.
+    if (!rank || post.duplicate || post.test || post.auto || post.status === 'failed') continue;
     const bucket = rank === 1 ? score.firstPicks : score.otherPicks;
     bucket.decided += 1;
     if (post.status !== 'skipped') bucket.posted += 1;
@@ -141,6 +145,7 @@ export async function today(key: string): Promise<{ channels: TodayChannel[] }> 
         scheduled: scheduled.length,
         nextPostAt: scheduled[0]?.at ?? null,
         postingProblem: posting.channels.find((c) => c.id === channel.id)?.problem ?? '',
+        autopost: { on: !!channel.autopost?.on, perDay: channel.autopost?.perDay ?? 3, today: autoPostsToday(posting.posts, channel.id) },
         results: resultsOf(posting.posts.filter((p) => (p.channel ?? 'main') === channel.id)),
         picker: pickerScore(posting.posts.filter((p) => (p.channel ?? 'main') === channel.id), (key) => ranks.get(key)),
       };

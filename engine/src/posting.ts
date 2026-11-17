@@ -72,6 +72,9 @@ export interface Post {
   postedAt?: string;
   metrics?: Partial<Record<Platform, Metrics>>;
   metricsAt?: string;
+  /** Posted by autopilot, not by the creator's tap, and when. */
+  auto?: boolean;
+  autoAt?: string;
   /** A full-length episode, not a Short. */
   episode?: boolean;
   /** A private post made to check that posting works: only the creator can see it, and it teaches nothing. */
@@ -424,6 +427,8 @@ export interface PostRequest {
   now?: boolean;
   /** A private test: straight away, only where a post can be kept to the creator's own eyes. */
   test?: boolean;
+  /** Autopilot is posting it. It is the picker's choice, so it is not recorded as the creator's taste. */
+  auto?: boolean;
 }
 
 /** The creator approved a Short: send it to be posted, and remember that they wanted it. */
@@ -456,6 +461,7 @@ export async function approve(req: PostRequest, doFetch: Fetch = fetch): Promise
       status: 'posting',
       platforms,
       ...(req.test ? { test: true } : {}),
+      ...(req.auto ? { auto: true, autoAt: new Date().toISOString() } : {}),
       captions: { caption: c.caption.trim(), youtubeTitle: c.youtubeTitle.trim().slice(0, 100), youtubeDescription: (c.youtubeDescription ?? '').trim() },
       ...(at ? { at } : {}),
       updatedAt: new Date().toISOString(),
@@ -478,7 +484,7 @@ export async function approve(req: PostRequest, doFetch: Fetch = fetch): Promise
     await save(posts);
     return post;
   });
-  if (claimed.firstTime && !req.test) await addVerdict(verdictFor(edit, true), channel.id).catch(() => undefined);
+  if (claimed.firstTime && !req.test && !req.auto) await addVerdict(verdictFor(edit, true), channel.id).catch(() => undefined);
   return done;
 }
 

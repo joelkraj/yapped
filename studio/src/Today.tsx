@@ -15,6 +15,7 @@ interface TodayChannel {
   scheduled: number;
   nextPostAt: string | null;
   postingProblem: string;
+  autopost: { on: boolean; perDay: number; today: number };
   results: { posts: number; views: number; best: { title: string; views: number } | null };
   picker: { firstPicks: { posted: number; decided: number }; otherPicks: { posted: number; decided: number } };
 }
@@ -159,6 +160,11 @@ export function TodaySheet({
               <p className="today-note">Nothing waiting. Record a session and its Shorts show up here.</p>
             )}
             <p className="today-note">{c.scheduled ? `${c.scheduled} scheduled. Next goes out ${when(c.nextPostAt!)}.` : 'Nothing scheduled.'}</p>
+            {c.autopost.on && (
+              <p className="today-note">
+                Autopilot is on: {c.autopost.today} of {c.autopost.perDay} posted for you in the last day.
+              </p>
+            )}
             {c.postingProblem && <p className="today-note bad">Posting is off: {c.postingProblem}</p>}
 
             {(c.results.posts > 0 || c.picker.firstPicks.decided > 0) && <h2>How it is going</h2>}

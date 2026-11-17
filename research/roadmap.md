@@ -79,9 +79,14 @@ Before any launch: a persona maker, so each customer has their own cohost, and w
 - Done: every session also becomes a full-length 16:9 episode (`engine/src/episode.ts`): the whole game with the dead air trimmed from each end, the cohost in a window in its room, both voices, captions, the score, a written title and description, chapters by round, and a thumbnail. It is made after the Shorts, shows in the review feed, and posts to YouTube only, with a "Private first" option.
 - Left: a first real episode post; the game's cards and pictures on screen; cutting long silences inside the game.
 
+## Phase 3 progress (2026-11-16)
+
+- Done: autopilot, per channel and off by default (`engine/src/autopilot.ts`). When a channel has it on, each session's Shorts that cleared the reviewer's bar go to the next free posting times, best first, up to a limit a day. Doubted Shorts and full episodes wait for a tap. Autopilot's posts do not count as the creator's taste.
+- Left: telling the creator when Shorts are ready; research on a schedule; choosing what to record from results; a real autopilot run (it has never posted anything).
+
 ## Rules that stay
 
 - Recording is the creator's.
-- Nothing posts without the creator's say-so, until they switch autopilot on for a channel.
+- Nothing posts without the creator's say-so, unless they have switched autopilot on for that channel themselves.
 - Keys stay in `.env`. Posting goes through Upload-Post, whose apps have already passed each platform's review.
 - An agent (Claude or Codex) can drive any step through the engine's own API, but follows the same rules as the app.

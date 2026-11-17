@@ -10,6 +10,7 @@ export interface Channel {
   creator: string;
   shortsPerSession: number;
   formats?: string[];
+  autopost?: { on: boolean; perDay: number };
   posting: { profile?: string; platforms: string[]; times: string[] };
   problems: string[];
 }
@@ -30,6 +31,8 @@ export function ChannelForm({ channel, personas, formats, done }: { channel: Cha
   const [times, setTimes] = useState((channel?.posting.times ?? ['12:00', '17:00', '20:00']).join(', '));
   const [platforms, setPlatforms] = useState<string[]>(channel?.posting.platforms ?? PLATFORMS.map(([id]) => id));
   const [plays, setPlays] = useState<string[]>(channel?.formats ?? []);
+  const [auto, setAuto] = useState(channel?.autopost?.on ?? false);
+  const [perDay, setPerDay] = useState(String(channel?.autopost?.perDay ?? 3));
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const [makingCohost, setMakingCohost] = useState(false);
@@ -44,7 +47,7 @@ export function ChannelForm({ channel, personas, formats, done }: { channel: Cha
       const res = await engineFetch('/api/channels', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id: channel?.id, name, persona, creator, formats: plays, posting: { profile, platforms, times: times.split(',').map((t) => t.trim()).filter(Boolean) } }),
+        body: JSON.stringify({ id: channel?.id, name, persona, creator, formats: plays, autopost: { on: auto, perDay: Number(perDay) || 3 }, posting: { profile, platforms, times: times.split(',').map((t) => t.trim()).filter(Boolean) } }),
       });
       const body = (await res.json().catch(() => ({}))) as Channel & { error?: string };
       if (!res.ok) throw new Error(body.error || `The engine said ${res.status}.`);
@@ -124,6 +127,26 @@ export function ChannelForm({ channel, personas, formats, done }: { channel: Cha
           <span>Posting times, 24-hour, separated by commas</span>
           <input value={times} onChange={(e) => setTimes(e.target.value)} inputMode="numeric" />
         </label>
+        <div className="field">
+          <span>Autopilot</span>
+          <div className="post-row">
+            <button className={auto ? 'pill' : 'pill on'} onClick={() => setAuto(false)}>
+              Off: I tap Post
+            </button>
+            <button className={auto ? 'pill on' : 'pill'} onClick={() => setAuto(true)}>
+              On: post the best for me
+            </button>
+          </div>
+          {auto && (
+            <>
+              <label className="field">
+                <span>At most this many a day</span>
+                <input value={perDay} inputMode="numeric" maxLength={2} onChange={(e) => setPerDay(e.target.value.replace(/\D/g, ''))} />
+              </label>
+              <p className="today-note">After each session, the Shorts the reviewer was happy with go out at the next free posting times, without asking you. Ones it doubted, and full episodes, still wait for your tap.</p>
+            </>
+          )}
+        </div>
         {problem && <p className="today-note bad">{problem}</p>}
         <div className="post-row">
           <button className="pill" disabled={busy} onClick={() => done(null)}>

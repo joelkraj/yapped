@@ -22,6 +22,11 @@ export interface Channel {
   creator: string;
   /** How many Shorts to cut from each session. */
   shortsPerSession: number;
+  /**
+   * Autopilot: post this channel's best Shorts without a tap, up to `perDay` in a day. Off unless the
+   * creator switches it on. Shorts the reviewer doubted, and full episodes, always wait for the creator.
+   */
+  autopost?: { on: boolean; perDay: number };
   /** The kinds of game this show plays ("who-am-i"). Empty or missing means any. */
   formats?: string[];
   posting: {
@@ -97,6 +102,10 @@ export async function saveChannel(input: Partial<Channel> & { posting?: Partial<
     persona,
     creator: clean(input.creator, 24) || existing?.creator || 'Me',
     shortsPerSession: Math.min(8, Math.max(1, Math.round(Number(input.shortsPerSession) || existing?.shortsPerSession || 4))),
+    autopost: {
+      on: (input.autopost?.on ?? existing?.autopost?.on) === true,
+      perDay: Math.min(10, Math.max(1, Math.round(Number(input.autopost?.perDay ?? existing?.autopost?.perDay) || 3))),
+    },
     formats: (input.formats ?? existing?.formats ?? []).map((f) => clean(f, 40)).filter(Boolean),
     posting: {
       profile: clean(input.posting?.profile, 80) || undefined,

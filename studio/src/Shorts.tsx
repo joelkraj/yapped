@@ -33,6 +33,7 @@ interface Post {
   metrics?: Partial<Record<Platform, { views?: number }>>;
   error?: string;
   test?: boolean;
+  auto?: boolean;
 }
 interface Posting {
   problem: string;
@@ -218,7 +219,7 @@ function PostActions({ post, open, canSkip }: { post?: Post; canSkip: boolean; o
   // A private test of a full episode can be followed by the real thing.
   const again = post?.test && post.status === 'posted' && !canSkip;
   if (post && post.status !== 'failed' && post.status !== 'skipped') {
-    const label = post.status === 'scheduled' && post.at ? `Posts ${when(post.at)}` : post.status === 'posting' ? 'Posting…' : post.test ? 'Private test' : 'Posted';
+    const label = (post.auto ? 'Autopilot · ' : '') + (post.status === 'scheduled' && post.at ? `Posts ${when(post.at)}` : post.status === 'posting' ? 'Posting…' : post.test ? 'Private test' : 'Posted');
     return (
       <div className="short-post" onClick={stop}>
         <span className="pill on">{label}</span>

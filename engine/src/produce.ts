@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Timeline } from '@yapped/shared';
 import { getChannel, sessionInfo } from './channels.js';
 import { projectsDir, repoRoot } from './config.js';
+import { autopost } from './autopilot.js';
 import { makeEpisode } from './episode.js';
 import { UserError } from './http-util.js';
 import { spending, type Tally } from './llm/llm.js';
@@ -156,7 +157,12 @@ async function drain() {
   if (busy) return;
   busy = true;
   for (let next = waiting.shift(); next; next = waiting.shift()) {
-    await produce(next, { log: (line) => console.log(`[produce ${next}] ${line}`) }).catch((err: unknown) => console.error(`[produce ${next}]`, err));
+    const sessionId = next;
+    const log = (line: string) => console.log(`[produce ${sessionId}] ${line}`);
+    await produce(sessionId, { log })
+      // A channel on autopilot posts what cleared the bar; every other channel waits for the creator.
+      .then((production) => autopost(sessionId, production, log))
+      .catch((err: unknown) => console.error(`[produce ${sessionId}]`, err));
   }
   busy = false;
 }
