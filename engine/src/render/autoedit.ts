@@ -134,6 +134,8 @@ export interface SessionEvent {
   text?: string;
   /** Which of the cohost's replies a `cohost-reply` is. The reader's lines are numbered below zero. */
   reply?: number;
+  /** The creator cut this reply off, so its record is a guess at the words that were heard. */
+  cut?: boolean;
   durationSec?: number;
   ms?: number;
   lastResult?: Record<string, unknown> | null;
@@ -383,6 +385,8 @@ const UNITS = 'zero one two three four five six seven eight nine ten eleven twel
 const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
 /** Fewer heard words than this is too little to call a different sentence: "Nine." heard as "Nein." is the same reply. */
 const ENOUGH_HEARD = 4;
+/** More letters of a record than this for each second of its audio is faster than the cohost speaks. */
+const TOO_FAST = 21;
 /** How far outside a line's own time a transcribed word may start and still be part of it. */
 const SLACK = 0.3;
 /** Two voices at once for longer than this is one talking over the other, not one finishing as the other starts. */
@@ -457,7 +461,7 @@ export function cohostLines(words: Word[], events: SessionEvent[]): { words: Wor
   const inside = (line: { t: number; durationSec: number }, word: Word) => word.startSec >= line.t - SLACK && word.startSec < line.t + line.durationSec + SLACK;
   const replies = events
     .filter((event) => event.type === 'cohost-reply' && event.durationSec && event.durationSec > 0)
-    .map((event) => ({ reply: event.reply, t: event.t, durationSec: event.durationSec!, text: event.text ?? '' }));
+    .map((event) => ({ reply: event.reply, t: event.t, durationSec: event.durationSec!, text: event.text ?? '', cut: event.cut === true }));
   // The reader's lines as they were laid into the track. A log from before that was recorded only says when each was sent.
   const laid = events.filter((event) => event.type === 'reader-line' && event.durationSec && event.durationSec > 0);
   const readerLines = (laid.length ? laid : events.filter((event) => event.type === 'reader' && event.ms && event.ms > 0)).map((event) => ({
@@ -491,7 +495,17 @@ export function cohostLines(words: Word[], events: SessionEvent[]): { words: Wor
     const as = mine.flatMap((word) => comparable(word.text));
     // With nothing written down, whatever was heard is all there is. Otherwise the record stands
     // unless enough was heard to judge by and less than half of it is in the record.
-    const differs = said.length ? as.length >= ENOUGH_HEARD && sharedWith(as, comparable(line.text)) < as.length / 2 : as.length > 0;
+    const record = comparable(line.text);
+    const shared = sharedWith(as, record);
+    // A record with a few words the audio does not have is usually right: the transcription drops a
+    // quiet opening. But the opening took time to say. Where the two disagree and the record could
+    // not have been said in the time there was, it was not said. Measured over 147 replies, a record
+    // runs at 12 letters a second and the fastest true one at 18.4. A reply the reader talks over, or
+    // one that was cut off, is left out: part of it was never heard or never written.
+    const alone = !line.cut && !readerLines.some((reader) => reader.t < line.t + line.durationSec + SLACK && reader.t + reader.durationSec > line.t - SLACK);
+    const sec = mine.length ? mine.at(-1)!.endSec - Math.min(line.t, mine[0]!.startSec) : 0;
+    const tooFast = alone && sec > 0 && as.length - shared >= 1 && record.length - shared >= 2 && line.text.replace(/[^A-Za-z0-9]/g, '').length / sec > TOO_FAST;
+    const differs = said.length ? as.length >= ENOUGH_HEARD && (shared < as.length / 2 || tooFast) : as.length > 0;
     return { line, said, mine, differs };
   });
   // A word that starts between two replies is inside both. Where one of them is captioned from its

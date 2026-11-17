@@ -68,6 +68,25 @@ test('a short reply is never taken for a different sentence', () => {
   assert.equal(four.corrected.length, 1);
 });
 
+test('a record that could not have been said in the time its audio took gives way to what was heard', () => {
+  const recorded = "Thoughts aren't just background noise you can ignore, they're continuous.";
+  // Sixty letters in two and a half seconds, and the transcription has a word the record does not.
+  const quick = heard(179.22, "It's background noise you ignore, they're continuous.", 'cohost', 0.36);
+  const fast = cohostLines(quick, [reply(22, 179.2, 2.84, recorded)]);
+  assert.deepEqual(fast.words, quick);
+  assert.deepEqual(fast.corrected.map((line) => [line.reply, line.heard]), [[22, "It's background noise you ignore, they're continuous."]]);
+
+  // The same words with time to have said the record: the record stands.
+  const slow = cohostLines(heard(179.22, "It's background noise you ignore, they're continuous.", 'cohost', 0.6), [reply(22, 179.2, 4.4, recorded)]);
+  assert.equal(saidBy(slow.words, 'cohost'), recorded);
+  // Cut off, or with the reader over it, part of the reply is missing from one side: the record stands.
+  const cut = cohostLines(quick, [{ ...reply(22, 179.2, 2.84, recorded), cut: true }]);
+  const under = cohostLines(quick, [reply(22, 179.2, 2.84, recorded), readerLine(181.5, 1, 'Next: Flying.')]);
+  assert.equal(saidBy(cut.words, 'cohost'), recorded);
+  assert.equal(saidBy(under.words, 'cohost'), recorded);
+  assert.deepEqual([...slow.corrected, ...cut.corrected, ...under.corrected], []);
+});
+
 test('a reply with sound and nothing written down is captioned from what was heard', () => {
   const words = heard(302.8, 'Talking, no.');
   const unwritten: SessionEvent = { t: 302.68, type: 'cohost-reply', reply: 35, durationSec: 0.94, text: '' };
