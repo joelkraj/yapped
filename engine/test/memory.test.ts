@@ -77,3 +77,25 @@ test('a session opens with what matters for its game, and a card on the table br
   assert.equal(notes.length, 1);
   assert.match(notes[0]!, /anchovies/);
 });
+
+test('a memory is whispered while the creator is still talking, and only once for that sentence', async () => {
+  const notes: string[] = [];
+  const start = Date.parse('2026-11-16T12:00:00Z');
+  fs.writeFileSync(path.join(process.env.YAPPED_PROJECTS!, '_memory', 'owl.table.jsonl'), table.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const desk = new MemoryDesk('owl', { creator: 'Joel', cohost: 'Owl' }, (text) => notes.push(text), () => undefined, start);
+  await desk.opening('', start);
+  // The sentence so far, as the producer's ears report it a couple of times a second.
+  desk.hearing('do you', start + 10_000);
+  desk.hearing('do you remember what', start + 10_500);
+  assert.equal(notes.length, 0);
+  desk.hearing('do you remember what I paid for anchovies', start + 11_000);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0]!, /They just asked you about this/);
+  assert.match(notes[0]!, /nine dollars for anchovies/);
+  desk.hearing('do you remember what I paid for anchovies in the', start + 11_500);
+  // And the voice service's own account of the same sentence, when they stop.
+  desk.creatorSaid('Do you remember what I paid for anchovies in the auction?', start + 13_000);
+  assert.equal(notes.length, 1);
+  // Half-heard sentences are not kept as things that were said.
+  assert.deepEqual(desk.transcript, ['JOEL: Do you remember what I paid for anchovies in the auction?']);
+});

@@ -64,7 +64,7 @@ async function saveMemories(persona: string, rows: Memory[]) {
 }
 
 const STOP = new Set(
-  'the a an and or but so of to in on at for with from by is are was were be been am do does did have has had i you he she it we they me my your his her its our their this that these those what which who how why when where not no yes can could would should will just like really very about into than then them there here out up down over got get go going know think say said one two all any some more most much many too also only even still back off well right okay yeah gonna wanna let lets'.split(
+  'the a an and or but so of to in on at for with from by is are was were be been am do does did have has had i you he she it we they me my your his her its our their this that these those what which who how why when where not no yes can could would should will just like really very about into than then them there here out up down over got get go going know think say said one two all any some more most much many too also only even still back off well right okay yeah gonna wanna let lets told tell tells said says saying remember remembers asked ask asks every time times happens happen happened thing things something anything'.split(
     ' ',
   ),
 );
@@ -172,7 +172,8 @@ export async function rememberSession(persona: string, lines: string[], sessionI
 const ASKING = /\b(remember|last time|you (said|told|promised|claimed|swore)|i (told|said)|did i say|we (played|talked|said)|the other day|yesterday)\b/i;
 
 /** Ceilings on what the producer whispers in one session. */
-const GAP_MS = 75_000;
+// Long enough that the cohost is not forever bringing up the past, short enough to follow a conversation.
+const GAP_MS = 30_000;
 const MOST = 8;
 const SUMMARY_AFTER_MS = 8 * 60_000;
 const SUMMARY_EVERY_MS = 5 * 60_000;
@@ -186,6 +187,7 @@ export class MemoryDesk {
   private used = new Set<string>();
   private lines: string[] = [];
   private lastAt = 0;
+  private lastId = '';
   private summarisedAt = 0;
   private summarisedTo = 0;
   private summary = '';
@@ -255,12 +257,27 @@ export class MemoryDesk {
     if (!text.trim()) return;
     this.lines.push(`${this.names.creator.toUpperCase()}: ${text.trim()}`);
     this.maybeSummarise(now);
+    this.consider(text, now);
+  }
+
+  /**
+   * The creator is still talking, and this is the sentence so far (from the producer's own ears, when
+   * this computer has them). A memory found now reaches the cohost before it starts to answer, which
+   * one found after they stop does not.
+   */
+  hearing(soFar: string, now = Date.now()) {
+    if (soFar.trim()) this.consider(soFar, now);
+  }
+
+  private consider(text: string, now: number) {
     // Asked outright what it remembers, it gets the answer whatever was whispered a moment ago.
     const asked = ASKING.test(text);
     if (this.used.size >= MOST + (asked ? 4 : 0) || (!asked && now - this.lastAt < GAP_MS)) return;
     // Asked for outright, a memory comes back even if it was used a moment ago or earlier in this session.
     const found = recall(text, this.rows, asked ? new Set() : this.used, now, !asked);
-    if (!found) return;
+    // The same sentence is heard many times as it grows, and once more when it ends: one whisper is enough.
+    if (!found || (this.lastId === found.id && now - this.lastAt < 30_000)) return;
+    this.lastId = found.id;
     this.lastAt = now;
     this.touch(found, now);
     // A straight question about the past gets a straight memory: it was asked for, so it is used.

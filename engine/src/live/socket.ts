@@ -15,6 +15,7 @@ import { getSession } from '../project.js';
 import { LiveRecording } from './recording.js';
 import { LiveUsage, saveUsage } from './usage.js';
 import { MemoryDesk, rememberSession } from '../cohost/memory.js';
+import { openEars, type Ears } from './ears.js';
 import { getChannel, writeSessionInfo } from '../channels.js';
 import { produceLater } from '../produce.js';
 import { createReader } from './reader.js';
@@ -115,6 +116,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   let cohost: LiveCohost | null = null;
   /** The cohost's long memory for this session. Off for automated tests, which must not teach it anything. */
   let desk: MemoryDesk | null = null;
+  /** The producer's own ears on the creator's microphone, when this computer has a transcriber. */
+  let ears: Ears | null = null;
   let game: Game | null = null;
   let ticker: NodeJS.Timeout | undefined;
   let creatorStartedAt = Date.now();
@@ -154,6 +157,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   const end = () => {
     if (ended) return;
     ended = true;
+    ears?.close();
     const usage = used.total(Date.now() - startedAt);
     log({ type: 'usage', ...usage });
     void saveUsage(usage, recording.attached ? recording.dir : null).catch(() => undefined);
@@ -305,6 +309,18 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       const about = deckUsed ? [deckUsed.title, (deckUsed as { topic?: string }).topic, (deckUsed as { noun?: string }).noun].filter(Boolean).join(' ') : '';
       const remembered = await desk.opening(about).catch(() => '');
       if (remembered) setup += `\n\n${remembered}`;
+      // Hear the creator as they speak, so a memory can reach the cohost before it answers.
+      const hearingDesk = desk;
+      void openEars(
+        (text, final) => {
+          if (!final) hearingDesk.hearing(text);
+          log({ type: final ? 'ears-heard' : 'ears-hearing', text });
+        },
+        (what) => log({ type: 'trace', what }),
+      ).then((opened) => {
+        if (ended) opened?.close();
+        else ears = opened;
+      });
     }
     const model = url.searchParams.get('model') || 'grok';
     used.model = model;
@@ -353,6 +369,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       audioBytes += buf.length;
       if (audioBytes <= MAX_AUDIO_BYTES_PER_SECOND) {
         used.heard(buf.length);
+        ears?.hear(buf);
         hearMic(buf);
         cohost?.appendAudio(buf);
       }
