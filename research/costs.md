@@ -59,6 +59,38 @@ What was done about it: a live session now carries at most about 16,000 tokens o
 
 What this means for a stream: the estimate of $2 to $4.50 an hour stands for short sessions and is unproven for long ones. The first real long session will give a measured figure, in Today.
 
-The other lever is the instructions themselves: 5,000 tokens re-read on every turn is most of a turn's cost early in a session. Shorter instructions would cut it directly.
+## What the instructions are made of (measured 2026-11-16)
+
+For an auction game, by size:
+
+| Part | About |
+|---|---|
+| Who the cohost is (personality, the ways it goes wrong, its opinions, limits) | 2,300 tokens |
+| The rules of the game being played | 2,200 tokens (1,400 to 2,200 by game) |
+| The game's actions (bid, pass and so on) | 300 tokens |
+
+All of it is sent on every turn. None of it is waste that can be cut without care: the personality and the rules are what make the cohost play properly, and they were tuned over many sessions. Shortening them is a job for the personality work, tested in real games, not a quick saving.
+
+## What a long session will probably cost (worked out, not measured)
+
+From the measured turn: about 5,000 tokens of instructions per turn at the text price, plus the conversation carried, which is mostly audio at about 25 tokens a second of speech, at the audio price.
+
+| | Game banter (about 365 cohost turns an hour) | Slower talk (about 120 turns an hour) |
+|---|---|---|
+| Instructions alone | $1.40 an hour | $0.45 |
+| Plus conversation carried, capped at 16,000 tokens (the setting now) | up to about $12 more | up to about $4 more |
+| Plus conversation carried, capped at 6,000 tokens (about two and a half minutes of memory) | about $5 more | about $1.60 more |
+| Nothing dropped, an hour in | about $24 more, and rising | about $8 more, and rising |
+
+Other write-ups report the same shape for Gemini Live: about 4 cents a minute on a five-minute call and 6 on a ten-minute one.
+
+What follows from it:
+
+- **Short sessions are cheap whatever the setting.** A ten-minute game never reaches the cap. The $2 to $4.50 an hour above is right for them.
+- **A long stream on Gemini is a trade between cost and memory.** The less conversation carried, the cheaper each turn and the less the cohost remembers.
+- **Grok Voice is billed by the minute the line is open, about $4.80 an hour, whatever is said and however long the session.** For a multi-hour stream with lots of back-and-forth that may be the cheaper one, and its cost is known in advance. The engine already supports it. Worth one real long session on each, now that both are counted.
+- **A summary instead of raw history** would give memory without the cost: every few minutes the conversation so far is boiled down to a paragraph of text and the audio is dropped. Not built.
+
+These are projections from one measured turn and reported prices. The meter will replace them with real figures after the first long session.
 
 Sources for the estimates: [Cekura on Gemini Live pricing](https://www.cekura.ai/blogs/gemini-live-api-pricing), [Convo360 on Gemini API pricing](https://convo360.ai/blog/google-gemini-api-pricing-for-chatbots/), [Developers Digest on Gemini speech pricing](https://www.developersdigest.tech/models/speech/google), [Kie on Grok Voice 3.0 pricing](https://kie.ai/blog/grok-voice-3-0-pricing), [Apidog on Grok Voice against GPT-Realtime](https://apidog.com/blog/grok-voice-vs-gpt-realtime-best-voice-model/).
