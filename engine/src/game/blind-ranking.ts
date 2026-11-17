@@ -1,7 +1,7 @@
 import type { GameAction, GameItem, Player, RankingDeck, RankingState } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
-import { ANCHOR, CALLS_NEXT, PLAYER_LAYER, PRODUCER_VOICE, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue } from './player.js';
+import { ANCHOR, CALLS_NEXT, PLAYER_LAYER, PRODUCER_VOICE, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue, wantsAnswer } from './player.js';
 import { numberInWords } from './spoken.js';
 import { argueAhead, argueFrom, prepareArguments } from './arguments.js';
 
@@ -48,7 +48,6 @@ const OPENERS = [
   'the mess their last list was',
   'how they always save number one for nothing',
   'the pick they will put dead last and be wrong about',
-  'how they copy your ranks and call it thinking',
   'how long they take to say one number',
   'the excuse they will make when the last one has nowhere to go',
   'which of you the viewers are going to side with',
@@ -60,6 +59,26 @@ const AS_RANK = new RegExp(`\\b(?:number|spot|slot|rank|position|at|put(?:ting)?
 const AS_ORDINAL = new RegExp(`\\b(${Object.keys(ORDINALS).join('|')}|last|bottom|top)\\b(?!\\s+(?:of all|time|thing|off))`, 'g');
 const BARE = new RegExp(`^(?:okay|ok|um|uh|yeah|fine|easy|no|nah|\\s)*(?:number\\s+)?${N}[.!]*$`);
 const NEGATED = /\b(?:not|never|no way|ain't|can't|cannot|won't)\b|n't\b/;
+/** Asks for an order a person with opinions would give, not the safe one. */
+const TASTE_WRITER = `You are one of two players in a party game where each ranks a short list of things from best to worst and then has to defend it out loud. Give YOUR order. Have real opinions: rank by what you would honestly rather have or live with, and let one or two of your places be ones most people would argue with, as long as you could defend them in a sentence. Reply with the names only, exactly as given, one per line, best first, numbered. Nothing else.`;
+
+/** The names from a numbered list, in order. Null unless every name is there exactly once. */
+export function readTaste(reply: string | null | undefined, names: string[]): string[] | null {
+  if (!reply) return null;
+  const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const byPlain = new Map(names.map((name) => [plain(name), name]));
+  const order: string[] = [];
+  for (const raw of reply.split(/\r?\n/)) {
+    const name = byPlain.get(plain(raw.replace(/^\s*\d+[.):-]?\s*/, '').replace(/\s*\(.*$/, '')));
+    if (name && !order.includes(name)) order.push(name);
+  }
+  return order.length === names.length ? order : null;
+}
+
+/** A refusal right behind a leading number: "Three I don't think so", "Two, never". A "not" further on is in the reasons. */
+const REFUSES = /\b(?:don't|do not|wouldn't|would not|won't|can't|cannot|never|not sure|not putting|not going|i'?m not)\b/i;
+/** A rank that opens a sentence, with the talk about it following: "Three I'm pretty sure...", "Two because it is useless". */
+const HEAD = new RegExp(`^(?:okay|ok|um|uh|yeah|fine|easy|so|\\s)*${N}\\s+(?:i|i'm|im|i am|it|it's|its|that|that's|because|cause|for sure|easy|obviously|definitely|no question|pretty)\\b`);
 
 /** The rank the creator is giving the item in this line, 1-based, if they are giving one. With several, the last wins. */
 export function spokenRank(said: string, slots: number): number | null {
@@ -67,6 +86,15 @@ export function spokenRank(said: string, slots: number): number | null {
   let found: number | null = null;
   for (const raw of said.toLowerCase().replace(/,/g, '').split(/(?<=[.!?])\s+/)) {
     const sentence = raw.trim();
+    // The rank said first and the reasons after it, in one breath with no full stop: "Three I'm pretty
+    // sure you can turn it off I don't know what you're talking about". The "don't" in the reasons
+    // used to make the whole sentence a refusal, and the creator had to say the rank again a minute later.
+    const head = HEAD.exec(sentence);
+    if (head && !REFUSES.test(`${head[0]} ${sentence.slice(head[0].length).split(/\s+/).slice(0, 3).join(' ')}`) && !(/^one$/i.test(head[1]!) && /\s(?:i|i'm|im|i am|it|it's|its|that|that's)$/i.test(head[0]))) {
+      const rank = toRank(head[1]!);
+      if (rank >= 1 && rank <= slots) found = rank;
+      continue;
+    }
     // A question or a refusal is not a placement: "Should I put him at one?" "I'm not putting that at two."
     if (!sentence || sentence.endsWith('?') || NEGATED.test(sentence)) continue;
     const bare = BARE.exec(sentence);
@@ -129,6 +157,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
   let nextNoted = -1; // the item on which the creator was last told to rank it before asking for the next
   /** An item they agreed on, or the last one: there is nothing to wait out, so the reader moves on at the first breath. */
   let quickTail = false;
+  let owedAt = 0; // when the creator last said something an answer is owed to
   /** Which of them had only one rank left for the item on the table, and so did not choose it. */
   let forced: Record<Player, boolean> = { creator: false, cohost: false };
   /** The creator ranked out loud and the cohost was left to answer what it heard. If it turns out to say nothing, it is asked. */
@@ -151,6 +180,29 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
   /** The words that show a rank has been said: the number, and the ways the rules themselves say the top and the bottom ("Dead last"). */
   const saysRank = (rank: number) => [String(rank), numberInWords(rank), Object.keys(ORDINALS)[rank - 1] ?? '', ...(rank === slots ? ['last', 'bottom'] : []), ...(rank === 1 ? ['top'] : [])].filter(Boolean);
   const boardText = (player: Player) => boards[player].map((slot, i) => `${i + 1}. ${slot?.name ?? '(open)'}`).join(', ');
+  /**
+   * The cohost's own order for the things in this game, best first, written before the first one is
+   * read. Where the creator commits first, the cohost used to hear their rank and then choose its own,
+   * and it chose theirs both times ("You copied me. You're not allowed to do that."). Now its rank for
+   * such an item is set before they speak. Empty until the order is in, and the game runs as it did.
+   */
+  const taste: string[] = [];
+  void set
+    .think?.(TASTE_WRITER, `Ranking: ${deck.topic}.\n${shuffle(sealed).map((item) => `- ${item.name}${item.blurb ? ` (${item.blurb})` : ''}`).join('\n')}`)
+    .then((reply) => {
+      const order = readTaste(reply, sealed.map((item) => item.name));
+      if (order) taste.push(...order);
+    })
+    .catch(() => undefined);
+  /** The open rank nearest to where the cohost's own order has this item, or null when there is no order. */
+  const ownRank = (name: string): number | null => {
+    const at = taste.indexOf(name);
+    const free = open('cohost');
+    if (at < 0 || !free.length) return null;
+    const ideal = 1 + Math.round((at / Math.max(1, taste.length - 1)) * (slots - 1));
+    return free.reduce((best, rank) => (Math.abs(rank - ideal) < Math.abs(best - ideal) ? rank : best));
+  };
+  let decided: number | null = null; // its rank for the current item, where it was set before they spoke
   const privately = () => `For your eyes only. Your board: ${boardText('cohost')}. Their board: ${boardText('creator')}.`;
   /** How far apart the two of them put the item that was just placed. */
   const gap = () => Math.abs((placed.creator ?? 0) - (placed.cohost ?? 0));
@@ -177,6 +229,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     const cohostFirst = index % 2 === 1;
     const lastOne = open('cohost').length === 1;
     const blurb = item.blurb ? ` (${item.blurb})` : '';
+    decided = cohostFirst || lastOne ? null : ownRank(item.name);
     cohostDueAt = cohostFirst ? readAt : 0;
     set.cue(
       `The reader just read out the next one: ${item.name}${blurb}. ${privately()} Your open ranks: ${open('cohost').join(', ')}. ` +
@@ -186,7 +239,9 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
             ? moveFirst
               ? 'You commit first on this one. Call place_item with your rank first, without a word. Then, in one breath: a reaction to it in a few words, where you put it, and why. You do not know what is still to come, and that is the whole problem: say so if this one scares you.'
               : 'You commit first on this one. React to it in a few words, then say where it goes and why in the same breath, and call place_item. You do not know what is still to come, and that is the whole problem: say so if this one scares you.'
-            : `They commit first on this one, so do NOT place yours yet. React to it, to them, in two or three words of your own (${shuffle(['"Oh no."', '"Easy."', '"That one hurts."', '"Finally."', '"Here we go."', '"You will get this wrong."', '"Careful."', '"Big one."']).slice(0, 3).join(' ')}: that sort of thing, not those words), and stop there.`) +
+            : `They commit first on this one, so do NOT place yours yet. React to it, to them, in two or three words of your own (${shuffle(['"Oh no."', '"Easy."', '"That one hurts."', '"Finally."', '"Here we go."', '"You will get this wrong."', '"Careful."', '"Big one."']).slice(0, 3).join(' ')}: that sort of thing, not those words), and stop there.${
+                decided === null ? '' : ` Your own rank for it is settled now, before they have said a word: ${decided}. Keep it to yourself until they have placed theirs, then place it at ${decided} whatever they chose, and argue for it. If they land on ${decided} too, you had it there first: say so.`
+              }`) +
         ` ${ANCHOR}`,
       // Always asked, not just noted: a note waits for the next thing that is asked, and until then the
       // cohost does not know what the reader has read.
@@ -223,7 +278,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
           moveFirst
             ? `Now yours: call place_item with your rank first, without a word. Then, in one breath, react to where they put it${rank === 1 || rank === slots ? ', because that is a wild place for it' : ''}, and say your own rank and why.`
             : `Now yours. React to where they put it first, in a few words${rank === 1 || rank === slots ? ', because that is a wild place for it' : ''}, then say your own rank and why, and call place_item.`
-        } Your open ranks: ${open('cohost').join(', ')}. ${ANCHOR}`,
+        } Your open ranks: ${open('cohost').join(', ')}.${decided !== null && open('cohost').includes(decided) ? ` Your own rank for it was settled before they spoke: ${decided}.` : ''} ${ANCHOR}`,
         source === 'hand',
       );
       return { ok: true, result: `Locked in at ${rank}.` };
@@ -263,7 +318,10 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
       // A rank that was the only one left was not a choice, and arguing with it as one misses the moment.
       (forced.creator && !forced.cohost ? `They did not choose ${theirs}: it was the only rank they had left, and they know it is wrong. Do not argue as if they picked it: rub in what they spent the better rank on. ` : '') +
       (apart === 0
-        ? 'You agree, which is no fun: one short line on why you are both right, or why they only copied you.'
+        ? last === 'creator'
+          ? 'You agree, which is no fun: one short line on why you are both right, or why they only copied you.'
+          : // They went first. "Two. You just can't stop copying me." was said to a creator who had said two before it had.
+            `You agree, which is no fun. They said theirs first, so never say they copied you. One short line${decided === mine ? ': you had it there before they opened their mouth, and say why it belongs there' : ' on why it belongs there, in your own reason, not theirs'}.`
         : apart >= 2
           ? `You are ${numberInWords(apart)} places apart, so one of you is badly wrong, and it is them. Tell them why, with a real reason you fully believe, the more specific the better. They will argue, and that is the point.`
           : 'You are a place apart. One line on why yours is the right one.') +
@@ -305,7 +363,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     set.read(FINAL_LINE);
     set.sound('reveal');
     set.cue(
-      `That was the last one: both boards are full and locked, and the reader has just asked whose list is right. ${privately()} Answer it by going at THEIR list: pick the single worst placement on it${typeof worst === 'number' && worst >= 2 ? ` (they have ${boards.creator[0]!.name} at number one, and you had it at ${worst + 1}${againstTheirTop ? `; a true thing against it, in your own words: ${againstTheirTop}` : ''})` : ''} and say why it is a crime, then say yours is the correct list. Two short sentences. Then argue for as long as they do: the viewers pick whose list is right, and you want their vote. No summary, no reading the lists out, no thanks, no sign-off. That is your verdict, given once: you do not say "my list is the right one" again in other words. After it, answer what they actually say, in a few words.`,
+      `That was the last one: both boards are full and locked, and the reader has just asked whose list is right. ${privately()} Answer it by going at THEIR list: pick the single worst placement on it${typeof worst === 'number' && worst >= 2 ? ` (they have ${boards.creator[0]!.name} at number one, and you had it at ${worst + 1}${againstTheirTop ? `; a true thing against it, in your own words: ${againstTheirTop}` : ''})` : ''} and say what is wrong with it, in words of your own, then say yours is the correct list. Two short sentences. Then argue for as long as they do: the viewers pick whose list is right, and you want their vote. No summary, no reading the lists out, no thanks, no sign-off. That is your verdict, given once: you do not say "my list is the right one" again in other words. After it, answer what they actually say, in a few words.`,
       true,
     );
     set.publish();
@@ -387,6 +445,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     },
 
     onCreatorSaid(text, startedAt) {
+      if (wantsAnswer(text) && !asksForNext(text)) owedAt = Date.now();
       // Asked for the next one, the producer takes the first breath instead of waiting out a silence.
       if (advanceWhenQuiet && (asksForNext(text) || (phase === 'intro' && WANTS_START.test(text)))) {
         nextAskedAt = Date.now();
@@ -501,7 +560,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
           phase === 'intro'
             ? firstItemDue({ since, quiet, pace, askedAt: nextAskedAt, soft: nextSoft, opened: set.recentLines().length > 0, atLatest: FIRST_ITEM_AT_LATEST })
             : // Agreed on, or the last one: one line each and on, not an argument to wait out.
-              nextItemDue({ since, quiet, pace, askedAt: nextAskedAt, soft: nextSoft, after: quickTail ? 2000 : NEXT_ITEM_AFTER, gap: quickTail ? 900 : NEXT_ITEM_GAP, atLatest: NEXT_ITEM_AT_LATEST });
+              nextItemDue({ since, quiet, pace, askedAt: nextAskedAt, soft: nextSoft, after: quickTail ? 2000 : NEXT_ITEM_AFTER, gap: quickTail ? 900 : NEXT_ITEM_GAP, atLatest: NEXT_ITEM_AT_LATEST, owed: owedAt > (set.spokeAt?.() ?? 0) });
         if (due) reveal();
         else if (phase === 'intro' && !openingAskedAgain && since >= 5000 && quiet > 0 && set.recentLines().length === 0) {
           openingAskedAgain = true;

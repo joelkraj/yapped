@@ -187,7 +187,7 @@ What is left of the gap is the service's own: about 1.2 s that no signal from th
 
 The fifth pass left one way open: a bid answered without a tool call first. That is now how the auction runs on Gemini. The cohost bids by saying the number and gives an item up by saying "take it"; it calls nothing and reports nothing. Each sentence of its line goes to the game as the service writes it down, which is ahead of the voice, and the board goes up where the voice reaches the word. The creator's bids come from the producer's own ears and the service's account, as before.
 
-Measured on three replays of the recorded auction: its answer to a bid starts 1.2 to 1.4 s after the creator's last word (medians of 1.40, 1.20 and 1.37 s), where it took about 2 s. "I bid five." "Six. You really want it?"
+Measured on three replays of the recorded auction (a real game gave 1.7 s: see the seventh pass): its answer to a bid starts 1.2 to 1.4 s after the creator's last word (medians of 1.40, 1.20 and 1.37 s), where it took about 2 s. "I bid five." "Six. You really want it?"
 
 Its bids are read by a reader of their own (`readCohostBid`), because they come in the shapes it is asked to use, a number with a reason or a jab riding on it: "Six, try me.", "Three, just to spite you.", "I'm going six.". Read with the creator's reader, one real bid in ten was missed, and the creator would have heard six and got the item for five. Giving up is read strictly too: "Have it your way" and "Take that!" are not giving anything up.
 
@@ -207,6 +207,40 @@ A line that is expected to be a move holds the floor for a moment, as a line aft
 `YAPPED_SPOKEN_BIDS=off` puts the tool calls back. The ranking still moves by tool call.
 
 Not done: a bid whose line is cut off before its number still stands, where a called move used to be taken back; on draft decks keeping or dumping an item is still called, not said; without results from calls it has less to remind it of the board, and in one replay it misstated a price twice (it is now told the standings after giving an item up and after a bid nobody can answer).
+
+## Seventh pass: the first two real games on that build
+
+A ranking on the phone and an auction on the desktop, the first real games after the sixth pass, were gone through second by second against their audio by two auditors, and each finding was then argued against by a second reader. Everything below was confirmed against the recordings.
+
+A correction to the sixth pass first. With a live person the answer to a bid started 1.7 s after it (1.39 to 1.87 s over eight bids), not the 1.2 to 1.4 s the replays gave: a recorded microphone ends more cleanly than a person does. Saying the bid saves about 0.3 s over calling it, and a bid is now answered as fast as talk (1.6 s), no faster.
+
+What went wrong, and what was changed:
+
+| What happened | Why | Now |
+|---|---|---|
+| "Three I'm pretty sure you can turn it off..." was not taken as a rank; the item sat open for a minute and the creator had to say it again | The partial readings came as "three." "3." "Three." and never matched twice; the final had no full stop, and the "don't" in the reasons made it a refusal | Partials are compared by their words; a rank that opens a line is the rank, unless a refusal follows it at once |
+| "You copied me", three times. Both times the creator ranked first the cohost landed on their rank, and was then told to say they "only copied you" | It chose after hearing theirs | Its own order for the things is written before the game; where they go first its rank is settled when the item is read, and the agree line never says they copied when they went first |
+| A reply talked over after 0.67 s left three to four seconds of nothing, then an answer to something else | The service holds a dropped turn open, deaf, and the watchdog waited 2.5 s and asked "You went quiet" | Once they stop, the turn is ended and the cohost is given what was heard of its line and what they said over it. The record, and memory, keep only the heard part. (Not yet seen in a real game: a replay has no talking over.) |
+| "It just missed my ranking when I said three" brought back a memory of another game, said against the board on screen | "I said" counted as asking about the past | In a game only a plain look back does (remember, last time, last game, yesterday) |
+| The reader came in half a second after "What hallways? Why are you making up these hallway scenarios?" | At the latest moment any breath would do | After a question or a real sentence of the creator's, the reader leaves 2.2 s for an answer to start |
+| "Take it, have fun." did not give the doctor up; it sold twenty seconds later | The reader of give-ups wanted the sentence to end there | A tail after a comma or "and" is fine; "Take it, or I will" is still a fight |
+| It raised its own $7 to $9 after the creator made a noise | Any sound of theirs armed "it heard a bid the producer missed" | Only a number of theirs above the bid does; otherwise the board stays and it takes the number back out loud |
+| "I'll pass. You can have Wi-Fi for five." was read as a possible bid of five; 38 s unsold | A possible bid was returned before the pass was looked for | The pass wins, and so does the cohost's own price said with "you can have" |
+| "Your $55 doesn't count" for "Five, five, five" | The service wrote 55 | A doubled digit they cannot pay is the digit; "five, five, five" is five |
+| Eleven bids of twelve were "I'll go N", every raise a dollar | Where it bids by saying so, the order to answer a bid never reached it: it rode on the result of a call | The plan for the item (how to say the bid, when to walk away, no number while it holds the bid) goes with the item. In the replay: "Two dollars, need some protection." "Five." "Three." "Six dollars." |
+| "He'll disarm them in those narrow hallways", three times; "What hallways?" | A scene note was sent under "true things" | A scene for is marked as a what-if to paint once; the scene against (an invented trouble) is no longer sent |
+| "Your doctor is useless without supplies", of "a real one, with a full kit" | The card was last in front of it when the item sold | The standings carry each owned thing's card |
+| "Let's have the next one" did nothing | Not one of the ways of asking | have, grab, bring, "skip to the next one"; and "the next one" is not a dollar |
+| A sentence the service had heard and answered was passed on again, and the answer was started twice | The check for "said under its line" did not look at what the service had written | It does |
+
+Not done, in the order it would pay:
+
+- Its rank where the creator goes first is settled, but only it knows: the engine could lock it at the reveal and show a sealed chip, so "you copied me" has an answer the viewer can see. That also takes the tool call out of its answer to a spoken rank (2.3 s against 1.6 s for talk).
+- Three replies had sound and no words: the creator's own line said back ("don't repeat me"), an "Okay.", the start of its last line again. They are played. Such a reply now gets the "you gave them nothing back" cue; it is still heard. Log when the first written word of a reply arrives, and gate the sound only if the words reliably lead.
+- The studio drops a whole reply for 0.4 s of the creator's voice in its first second. For one trailing word ("authentically") it could hold the reply and start it again.
+- The closing line of the auction is read from a timer and went over the cohost's answer.
+- Memories are written from the live ears' finals, which can be worse than the partial before them ("you know I love to do that" for "you're not allowed to do that"). Rows h066cm, bmsqsj, 3fa224 are wrong and still in the table.
+- The ears' first reading of a one-word bid arrives 0.5 to 1.1 s after the word in a live session, not 0.2 s, so the early end of turn could not have been tried fairly.
 
 ## How to check it
 

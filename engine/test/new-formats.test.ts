@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { AuctionDeck, AuctionState, Deck, DuelDeck, DuelState, RankingDeck, RankingState } from '@yapped/shared';
-import { spokenRank } from '../src/game/blind-ranking.js';
+import { readTaste, spokenRank } from '../src/game/blind-ranking.js';
 import { assemble } from '../src/game/deck-writer.js';
 import { check, decksDir, summarise } from '../src/game/decks.js';
 import { createGame, type Set } from '../src/game/game.js';
@@ -362,4 +362,20 @@ test('the writer\'s reply becomes a deck with the fixed settings for its format'
   assert.equal(rank.title, 'Blind ranking: Cereals');
   assert.throws(() => assemble({ format: 'who-am-i', theme: 'x' }, reply({ noun: 'x', items: ten.slice(0, 2) }), 'who-x-ab12'), /too few/);
   assert.throws(() => assemble({ format: 'who-am-i', theme: 'x' }, 'Sorry, I cannot.', 'who-x-ab12'), /wrong shape/);
+});
+
+test('a rank said first, with the reasons after it in one breath, is the rank', () => {
+  // Said in a real game; the "don't" in the reasons made the sentence a refusal and the rank was asked for again.
+  assert.equal(spokenRank("Three I'm pretty sure you can turn it off I don't know what you're talking about", 5), 3);
+  assert.equal(spokenRank('Two because it is useless and you know it', 5), 2);
+  assert.equal(spokenRank('Okay four, it is not that good', 5), 4);
+  // A number that opens talk is not a rank.
+  for (const line of ['One I would never pick', "Three I don't think so", 'One thing about that is wrong', 'Two of those are trash', "Three times I told you I don't care", 'Five guys is not even on the list']) assert.equal(spokenRank(line, 5), null, line);
+});
+
+test('the cohost\'s own order is read from a numbered list, and only a whole one counts', () => {
+  const names = ['Time travel', 'Glowing in the dark', 'Shape-shifting'];
+  assert.deepEqual(readTaste('1. Shape-shifting\n2) Time travel\n3. glowing in the dark (pointless)', names), ['Shape-shifting', 'Time travel', 'Glowing in the dark']);
+  assert.equal(readTaste('1. Shape-shifting\n2. Time travel', names), null);
+  assert.equal(readTaste(null, names), null);
 });

@@ -112,6 +112,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   let toolCall: { mustSay: string[]; failed: boolean; sayIt?: string; why?: string; quiet: boolean; waited: boolean; again?: boolean; claims: string[]; committed?: boolean } | null = null;
   /** How much of the reply now arriving the creator heard before talking over it, if they did. */
   let cutAt: number | null = null;
+  let studioCutAt = 0; // when the studio stopped playing the reply now arriving, because the creator talked over it
   /** The reply now arriving only repeated moves already made: the line still owed for them is not this one. */
   let repeatOnly = false;
   let movedThisTurn = false; // the reply now arriving has made a move
@@ -332,6 +333,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
     if (!speaking) {
       if (micHoldUntil) releaseMic(); // the line has started: what the creator said meanwhile can be heard now
       cutAt = null;
+      studioCutAt = 0;
       // A move that needs no number said is shown as its line starts.
       if (toolCall?.waited && !toolCall.mustSay.length) handlers.onLineCommits?.(0);
       // It is answering now: what was only worth having in front of it for this answer is old news after it.
@@ -605,7 +607,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       const unfinished = open !== -1 && !/[>}]/.test(heldText.slice(open)) && !content.turnComplete;
       // (And now and then it writes a word of its own English line in another script: "canned beans" and
       // then two Chinese characters for "any". The voice said it in English; the stray letters go.)
-      const said = unfinished ? '' : heldText.replace(/<[^>]*>|\{[^}]*\}/g, '').replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Arabic}\p{Script=Devanagari}\p{Script=Thai}]+/gu, '');
+      const said = unfinished ? '' : heldText.replace(/<[^>]*>|\{[^}]*\}/g, '').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Arabic}\p{Script=Devanagari}\p{Script=Thai}]+/gu, '');
       if (!unfinished) heldText = '';
       const words = said && !/^[.\u2026\s]*$/.test(said) ? said : '';
       if (words && lead.length) startLead(); // words for it: it is a reply
@@ -833,7 +835,11 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
     interrupted(playedMs) {
       playbackEndsAt = Date.now();
       // Still arriving: how much of it there is, is not known yet. Settled when it ends.
-      if (speaking) return void (cutAt = playedMs);
+      if (speaking) {
+        cutAt = playedMs;
+        studioCutAt = Date.now();
+        return;
+      }
       const totalMs = replyBytes / BYTES_PER_MS;
       if (!replyText || playedMs >= totalMs - 250) return;
       const cut = Math.floor(replyText.length * Math.max(0, playedMs / totalMs));
@@ -905,9 +911,29 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       const neverCame = responding && !speaking && now - waitedFrom > REPLY_GIVE_UP_MS && now - lastHeardAt > 1500;
       dropLead();
       // (What arrived has been played out a second ago and nothing has come for two and a half.)
-      const neverEnded = speaking && now - lastAudioAt > 2500 && now > playbackEndsAt + 1000;
+      // The creator talked over it and the studio stopped playing it. The service does not know: it sits
+      // on the turn, hearing nothing, for as long as the line would have taken, and what they said over
+      // it is lost on it. (Twice in one game that was three and four seconds of dead air after their
+      // last word, and then an answer to something else.) Once they have stopped, the turn is ended from
+      // here and the cohost is given their words to answer.
+      const talkedOver = speaking && studioCutAt > 0 && now - studioCutAt > 500 && now - lastAudioAt > 400 && !options.creatorTalking?.();
+      const neverEnded = talkedOver || (speaking && now - lastAudioAt > 2500 && now > playbackEndsAt + 1000);
       if (neverCame || neverEnded) {
-        handlers.onTrace?.(neverCame ? 'gave up waiting for a reply' : 'the reply never finished; moving on');
+        handlers.onTrace?.(neverCame ? 'gave up waiting for a reply' : talkedOver ? 'they talked over the reply; ending it and answering them' : 'the reply never finished; moving on');
+        // What of it was heard, worked out before the line is forgotten.
+        let cutNote = '';
+        if (cutAt !== null) {
+          const totalMs = replyBytes / BYTES_PER_MS;
+          const cut = Math.floor(replyText.length * Math.max(0, Math.min(1, totalMs ? cutAt / totalMs : 0)));
+          const heard = replyText.slice(0, replyText.lastIndexOf(' ', cut) + 1).trim();
+          const over = options.creatorSaidSince?.(studioCutAt - 1500).trim() ?? '';
+          cutNote = `PRODUCER: They talked over you. ${heard ? `All anyone heard of your line was: "${heard}" The rest was never said.` : 'None of your line was heard: it was never said.'} ${
+            over ? `What they said over you: "${over.slice(0, 240)}". Answer that now, to their face, in one short sentence.` : 'Answer what they said, to their face, in one short sentence.'
+          }`;
+          cutAt = null;
+        }
+        const wasTalkedOver = talkedOver;
+        studioCutAt = 0;
         if (speaking) {
           speaking = false;
           handlers.onEvent({ type: 'cohost-done' });
@@ -920,13 +946,15 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         lineDueBy = 0;
         replyText = '';
         lastDoneAt = now;
-        strikes += 1;
+        // Being talked over is not the service failing.
+        if (!wasTalkedOver) strikes += 1;
         if (strikes >= 2) {
           // Twice in a row means the connection is dead in all but name. Drop it; it is reopened and resumed.
           strikes = 0;
           handlers.onTrace?.('no answer twice in a row; reconnecting');
           ws.terminate();
-        } else if (waiting.length) ask(waiting.pop()!);
+        } else if (waiting.length) ask(cutNote ? `${cutNote}\n${waiting.pop()!}` : waiting.pop()!);
+        else if (cutNote) ask(cutNote);
         // Nothing is queued to shake it loose, and a reply that hangs leaves the service answering
         // nobody until something is typed at it. So something is.
         else ask('PRODUCER: You went quiet. If they said something you have not answered, answer it now, to their face, in one short sentence. If not, pick up where the two of you left off, in a few words.');

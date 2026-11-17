@@ -104,6 +104,8 @@ export interface LiveCohostOptions {
   game?: string;
   /** Whether the creator is talking right now, by the microphone. The voice service only says so once they have stopped. */
   creatorTalking?(): boolean;
+  /** What the producer's own ears heard the creator say since this moment (epoch ms), or '' for nothing. */
+  creatorSaidSince?(at: number): string;
   /** Whether the reply about to start is expected to be a move said out loud: it then holds the floor for a moment, like a cut-in. */
   holdsFloor?(): boolean;
 }

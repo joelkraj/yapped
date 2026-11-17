@@ -119,6 +119,14 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   const cohostLines: string[] = [];
   /** The creator's last whole sentence, by the best account there is of it, and whether its silence has been chased. */
   let lastSaid: { text: string; at: number; nudged: boolean } | null = null;
+  /** The creator's last few sentences as the producer's own ears heard them, and the one still being said. */
+  const earsSaid: { text: string; at: number }[] = [];
+  let earsSaying: { text: string; at: number } | null = null;
+  const creatorSaidSince = (at: number) => {
+    const done = earsSaid.filter((one) => one.at >= at).map((one) => one.text);
+    if (earsSaying && earsSaying.at >= at && !done.length) done.push(earsSaying.text);
+    return done.join(' ');
+  };
   let nameUses = 0; // how often the cohost has said the creator's name
 
   // If the session is being recorded, the same events (and the cohost's voice) also go into the project.
@@ -198,6 +206,17 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       // The line is over: whatever its move did is shown now. (Unless it is still sounding: a line that
       // waited behind the reader is handed over whole, and its board still goes up at its number.)
       if (heldForLine.length && Date.now() >= audibleUntil - 150) showHeld();
+      // Of a line the creator talked over, only what was heard was said: the rest of it went into the
+      // record, and from there into memory, as an argument it had made ("leads to a mental breakdown").
+      if (currentReply === cutReply && cutHeardMs !== null) {
+        const total = replyAudioMs;
+        const cut = Math.floor(cohostSaid.length * Math.max(0, Math.min(1, total ? cutHeardMs / total : 0)));
+        if (cutHeardMs < total - 250) {
+          log({ type: 'trace', what: `cut off: "${cohostSaid.slice(0, 80)}" was written, ${Math.round(cutHeardMs)} of ${Math.round(total)} ms heard` });
+          cohostSaid = cohostSaid.slice(0, cohostSaid.lastIndexOf(' ', cut) + 1).trim();
+        }
+      }
+      cutHeardMs = null;
       log({ type: 'cohost-said', text: cohostSaid });
       desk?.cohostSaid(cohostSaid);
       // A line that slipped out of character has been heard already; the cohost is told before its next one.
@@ -223,7 +242,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       // To them that is being ignored, so the cohost is put back on it, once for that sentence.
       const unanswered = lastSaid;
       // (Not when they were asking the producer for the next item: saying nothing to that is right.)
-      if (!cohostSaid.trim() && replyLoudMs < 300 && unanswered && !unanswered.nudged && Date.now() - unanswered.at < 8000 && unanswered.text.split(/\s+/).length >= 3 && cueAskedAt < unanswered.at && !(game && asksForNext(unanswered.text))) {
+      if (!cohostSaid.trim() && unanswered && !unanswered.nudged && Date.now() - unanswered.at < 8000 && unanswered.text.split(/\s+/).length >= 3 && cueAskedAt < unanswered.at && !(game && asksForNext(unanswered.text))) {
         unanswered.nudged = true;
         log({ type: 'trace', what: `said nothing in answer to "${unanswered.text.slice(0, 80)}"; asking again` });
         cohost?.note(`They just said to you: "${unanswered.text.slice(0, 200)}". You gave them nothing back, and they are waiting. Answer it now, to their face, in one short sentence.`, true);
@@ -242,6 +261,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       cohostSaid = '';
     } else if (event.type === 'cohost-start') {
       currentReply = event.reply;
+      replyAudioMs = 0;
       replyStartedAt = Date.now();
       audibleFrom = audibleUntil = Date.now();
       replyLoudMs = 0;
@@ -341,6 +361,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   let audibleUntil = 0;
   let talkedOverAt = 0;
   let cutReply = -1; // the reply the studio stopped playing because the creator talked over it
+  let cutHeardMs: number | null = null; // how much of that reply was played before it was stopped
+  let replyAudioMs = 0; // how much sound the reply now arriving has had
   const showHeld = () => {
     clearTimeout(heldTimer);
     const events = heldForLine;
@@ -467,7 +489,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     const now = sentencesOf(soFar);
     const before = sentencesOf(hearing.text);
     let settled = 0;
-    while (settled < now.length - 1 && settled < before.length && now[settled] === before[settled]) settled += 1;
+    // (The same words, however they were written: "three." "3." "Three." "3." "Three," came in turn for
+    // one spoken rank, never the same string twice, and the rank waited seven seconds for the final.)
+    const alike = (a: string, b: string) => a === b || wordsOf(a).join(' ') === wordsOf(b).join(' ');
+    while (settled < now.length - 1 && settled < before.length && alike(now[settled]!, before[settled]!)) settled += 1;
     // (Not the cohost's own "Four." coming back through a phone's microphone: a move taken from that is its bid made twice.)
     for (let i = hearing.done; i < settled; i++) if (!isEcho(now[i]!, speechStartedAt)) game.onCreatorSaid(now[i]!, Math.max(speechStartedAt, Date.now() - 2500));
     hearing = { text: soFar, done: Math.max(hearing.done, settled) };
@@ -558,6 +583,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     }
     lastEars = { at: now, startedAt };
     lastSaid = { text: said, at: now, nudged: false };
+    earsSaid.push({ text: said, at: now });
+    if (earsSaid.length > 6) earsSaid.shift();
+    earsSaying = null;
     // The creator's subtitle shows what they actually said.
     fromEars = true;
     send({ type: 'you-text', text: said });
@@ -578,7 +606,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     // for certain (seven of seven such lines in one session were lost). It goes the moment the line is
     // over; the adapter holds it until then.
     const spokeUntil = Math.min(micLoudAt, now);
-    if (spokeUntil > audibleFrom + 150 && spokeUntil < audibleUntil - 150 && cueAskedAt < now - 300) {
+    // (Unless the service has the same words down already: it heard them, and the reply now sounding is
+    // its answer. Passed on again, the answer was started a second time over the creator.)
+    const alreadyHeard = serviceHeardAt >= began - 500 && sameWords(said, serviceSaid);
+    if (!alreadyHeard && spokeUntil > audibleFrom + 150 && spokeUntil < audibleUntil - 150 && cueAskedAt < now - 300) {
       if (!ended) cohost?.unheard?.(said);
       return;
     }
@@ -845,6 +876,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           moveHeard = null; // by the time the sentence is final the service is about to move by itself
           heardLocally(text);
         } else {
+          earsSaying = { text, at: Date.now() };
           desk?.hearing(text);
           hearingMoves(text);
           endEarly();
@@ -889,6 +921,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         },
         onAudio: (pcm) => {
           used.spoke(pcm.length);
+          replyAudioMs += (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
           afterReader(() => {
             if (currentReply !== cutReply) audibleUntil = Math.max(audibleUntil, Date.now()) + (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
             for (let at = 0, size = Math.round(LIVE_SAMPLE_RATE / 50) * 2; at + size <= pcm.length; at += size) {
@@ -960,7 +993,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           return { ok: result?.ok !== false, reason: result?.reason };
         },
       },
-      { tools: game?.tools, voice, instantPlayback: url.searchParams.get('playback') === 'instant', game: deckUsed?.format === 'blind-auction' && deckUsed.secret ? 'mystery-draft' : deckUsed?.format, creatorTalking: () => Date.now() - micLoudAt < 600, holdsFloor: () => game?.expectsCohostMove?.() === true },
+      { tools: game?.tools, voice, instantPlayback: url.searchParams.get('playback') === 'instant', game: deckUsed?.format === 'blind-auction' && deckUsed.secret ? 'mystery-draft' : deckUsed?.format, creatorTalking: () => Date.now() - micLoudAt < 600, creatorSaidSince, holdsFloor: () => game?.expectsCohostMove?.() === true },
     );
     if (ws.readyState !== ws.OPEN) end();
   } catch (err) {
@@ -1003,6 +1036,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       // The studio has stopped playing it: it cannot be heard any more, whatever of it is still arriving.
       if (reply === currentReply) {
         cutReply = reply;
+        cutHeardMs = heardMs;
         audibleUntil = Math.min(audibleUntil, Date.now());
       }
       recording.cut(reply, heardMs);

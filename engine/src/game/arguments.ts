@@ -94,6 +94,9 @@ const MONEY = /\$|\d|\bdollars?\b/i;
  * say: a number (digits are ranks and bids in these games), an "always" or "infinite" the description
  * does not have, or the item breaking down. Returns null when too little is left to argue either way.
  */
+/** How a scene is marked in the notes the cohost is given. */
+export const WHAT_IF = 'a what-if to paint once, not a fact: ';
+
 export function parseMaterial(reply: string | null, blurb = ''): Material | null {
   if (!reply) return null;
   const lines = new Map<string, string>();
@@ -106,9 +109,11 @@ export function parseMaterial(reply: string | null, blurb = ''): Material | null
   /** An "always" or "infinite" that the description does not have, as a word of its own. */
   const inflated = (text: string) => (text.match(ABSOLUTE) ?? []).some((word) => !new RegExp(`\\b${word}\\b`, 'i').test(blurb));
   const note = (label: string): string | null => {
-    const text = lines.get(label);
-    // ("None, it works as described" and "N/A" are no catch either; "=" is the writer's own shorthand,
-    // and what follows it is usually its gloss, not the description.)
+    let text = lines.get(label);
+    // ("None, it works as described" and "N/A" are no catch either.)
+    // The catch written the writer's short way, "all the time = cannot turn off", is kept as its gloss:
+    // dropped, the one real argument of a game ran on a single note.
+    if (text && label === 'AGAINST LIMIT' && text.split('=').length === 2 && text.split('=')[1]!.trim().split(/\s+/).length >= 2 && !inflated(text.split('=')[1]!)) text = text.split('=')[1]!.trim();
     if (!text || /^(none|n\/?a|nothing|no (catch|limit))\b/i.test(text) || text.includes('=') || text.split(/\s+/).length > 14 || MONEY.test(text)) return null;
     // The catch is tied to the description, and is often put as "never refills": it keeps its absolutes.
     if (label !== 'AGAINST LIMIT' && inflated(text)) return null;
@@ -121,8 +126,12 @@ export function parseMaterial(reply: string | null, blurb = ''): Material | null
     return text;
   };
   const material: Material = {
-    for: ['FOR USE', 'FOR SCENE', 'FOR SPARES'].map(note).filter((text): text is string => !!text),
-    against: ['AGAINST SCENE', 'AGAINST STILL'].map(note).filter((text): text is string => !!text),
+    // A scene is a picture, and under "true things" it was said as a fact about the game: "He'll disarm
+    // them in those narrow hallways", three times, to "What hallways?". It is marked as a what-if. The
+    // scene against is an invented trouble by design (a stuck door, an earthquake), and came out as
+    // something happening: it is no longer sent.
+    for: ['FOR USE', 'FOR SCENE', 'FOR SPARES'].map((label) => { const text = note(label); return text && label === 'FOR SCENE' ? `${WHAT_IF}${text}` : text; }).filter((text): text is string => !!text),
+    against: ['AGAINST STILL'].map(note).filter((text): text is string => !!text),
     flaw: note('AGAINST LIMIT'),
     askFan: question('ASK FAN'),
     askHater: question('ASK HATER'),
@@ -175,7 +184,7 @@ export function argueFrom(m: Material | null, name: string, side: Side, brief = 
   if (!m) return '';
   const notes = side === 'for' ? m.for : [m.flaw, ...m.against].filter((text): text is string => !!text);
   if (!notes.length) return '';
-  if (brief || notes.length < 2) return ` If they argue about ${name}, true things ${side === 'for' ? 'in its favour' : 'against it'}, for your eyes only and in your own words: ${notes.join(' | ')}.${onlyFor(name)}`;
+  if (brief) return ` If they argue about ${name}, true things ${side === 'for' ? 'in its favour' : 'against it'}, for your eyes only and in your own words: ${notes.join(' | ')}.${onlyFor(name)}`;
   const ask = side === 'for' ? m.askHater : m.askFan;
   return (
     ` True things ${side === 'for' ? 'about' : 'against'} ${name}, for your eyes only, to argue from in your own words: ${notes.join(' | ')}.` +

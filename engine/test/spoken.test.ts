@@ -146,3 +146,32 @@ test('the cohost gives an item up in so many words, and a taunt built on the sam
     assert.ok(!cohostGivesUp(line), line);
   }
 });
+
+test('moves said in the first real games with spoken bids, and not taken then', () => {
+  // The price in the hand-over read as a possible bid, and the item sat unsold for 35 seconds.
+  assert.deepEqual(readSpokenMove("Yeah, you can. I'll pass. You can have Wi-Fi for five."), { kind: 'let-go' });
+  assert.deepEqual(readSpokenMove("I'll pass. That is worth five at most."), { kind: 'let-go' });
+  // A pass taken back by a clear bid after it is still a bid.
+  assert.deepEqual(readSpokenMove("I'll pass. No wait, I bid six."), { kind: 'bid', amount: 6, sure: true });
+  // The cohost giving up with something riding on it.
+  for (const line of ['Take it, have fun.', 'Take it and choke on it.', 'Fine, take it, I hope it breaks.', 'Keep it, I never wanted it.']) assert.ok(cohostGivesUp(line), line);
+  for (const line of ['Take it or leave it.', 'Take it from me, that is trash.', 'Take it easy, pal.', 'Have it your way, then.']) assert.ok(!cohostGivesUp(line), line);
+});
+
+test('what the skeptics found in the first fixes', () => {
+  // A fight on the same words is not a hand-over.
+  for (const line of ['Take it, or I will.', 'Take it - I dare you.', 'Take it, but you will regret it.', 'Take it, if you can.']) assert.ok(!cohostGivesUp(line), line);
+  // The pass as the service wrote it, with the price being conceded behind it.
+  assert.deepEqual(readSpokenMove("Yeah, you can I'll pass. You can have Wi-Fi for five. That's nuts."), { kind: 'let-go' });
+  // "The next one" is not a dollar.
+  assert.equal(readSpokenMove("All right, let's have the next one. You're making no sense."), null);
+  assert.equal(readSpokenMove('I want that one.'), null);
+  assert.deepEqual(readSpokenMove('I bid one.'), { kind: 'bid', amount: 1, sure: true });
+});
+
+test('seen in the replay of the fixed build', () => {
+  assert.equal(readCohostBid("Nine, I'm not dying of smallpox."), 9);
+  assert.equal(readCohostBid("Six dollars, you can't have him."), 6);
+  assert.equal(readCohostBid('Five, for that?'), null);
+  assert.deepEqual(readSpokenMove('Five, five, five.'), { kind: 'bid', amount: 5, sure: true });
+});

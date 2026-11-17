@@ -47,7 +47,7 @@ export const WANTS_NEXT =
  * "Skip it."). Said while an item is still open, it means they are walking away from it.
  */
 export const CALLS_NEXT =
-  /^(?:\W*(?:all ?right|alright|okay|ok|yeah|yep|well|so|fine|buddy|just|and|now|come on)\W+)*(?:next(?: one| item| please)?|move on|let'?s move on|(?:let'?s )?go(?: on)?(?: to)?(?: the)? next(?: one)?|skip(?: it| this(?: one)?| that(?: one)?)?)\W*$/i;
+  /^(?:\W*(?:all ?right|alright|okay|ok|yeah|yep|well|so|fine|buddy|just|and|now|come on)\W+)*(?:next(?: one| item| please)?|move on|let'?s move on|(?:let'?s )?(?:go|have|grab)(?: on)?(?: to)?(?: the)? next(?: one)?|skip(?: it| this(?: one)?| that(?: one)?| to the next(?: one)?)?)\W*$/i;
 /**
  * Whether the creator is asking for the next item. The words only count in a short sentence: "Next
  * one." is a request, and "what are you going to do with a flamethrower next to all that food" is not.
@@ -60,7 +60,7 @@ export function asksForNext(text: string): boolean {
  * are next." and "What are you going to hack next?" are trash talk.
  */
 const ASKS_NEXT =
-  /^(?:\W*(?:all ?right|alright|okay|ok|yeah|yep|well|so|fine|buddy|just|and|now|come on|but|whatever)\W+)*(?:next(?: one| item| please)?|move on|let'?s move on|(?:let'?s |let us )?(?:just )?(?:go|see|do|hear|get)(?: on)?(?: to)?(?: the| what'?s)? next(?: one| item)?|what'?s next|what do we have next|keep it moving|skip(?: it| this(?: one)?| that(?: one)?)?)\W*(?:buddy|man|bro)?\W*$/i;
+  /^(?:\W*(?:all ?right|alright|okay|ok|yeah|yep|well|so|fine|buddy|just|and|now|come on|but|whatever)\W+)*(?:next(?: one| item| please)?|move on|let'?s move on|(?:let'?s |let us )?(?:just )?(?:go|see|do|hear|get|have|grab|bring)(?: on)?(?: to)?(?: the| what'?s)? next(?: one| item)?|give me the next(?: one| item)?|what'?s next|what do we have next|keep it moving|skip(?: it| this(?: one)?| that(?: one)?| to the next(?: one)?)?)\W*(?:buddy|man|bro)?\W*$/i;
 /**
  * The creator winding an argument down: a line that is nothing but "whatever", "all right", "okay".
  * Said a while after an item has settled, it is as good as asking for the next one.
@@ -114,12 +114,20 @@ export function firstItemDue(o: { since: number; quiet: number; pace: number; as
  * of quiet. Past its latest moment it takes the first breath, and it never reads over anyone until a
  * good while after that.
  */
-export function nextItemDue(o: { since: number; quiet: number; pace: number; askedAt: number; soft?: boolean; after: number; gap: number; atLatest: number }): boolean {
+export function nextItemDue(o: { since: number; quiet: number; pace: number; askedAt: number; soft?: boolean; after: number; gap: number; atLatest: number; owed?: boolean }): boolean {
   if (asked(o.askedAt, o.quiet, o.soft)) return true;
-  if (o.since >= o.after * o.pace && o.quiet >= o.gap * o.pace) return true;
-  if (o.since >= o.atLatest * o.pace) return o.quiet >= SHORT_BREATH || o.since >= (o.atLatest + 20_000) * o.pace;
+  // The creator has just said something and the cohost has not answered yet. The voice takes a second
+  // and a half to two seconds to start, and the reader used to come in after 0.6 to 0.9: "What
+  // hallways? Why are you making up these hallway scenarios?" was answered by "Next: Wi-Fi."
+  const gap = o.owed ? Math.max(o.gap * o.pace, ANSWER_ROOM) : o.gap * o.pace;
+  if (o.since >= o.after * o.pace && o.quiet >= gap) return true;
+  if (o.since >= o.atLatest * o.pace) return o.quiet >= (o.owed ? ANSWER_ROOM : SHORT_BREATH) || o.since >= (o.atLatest + 20_000) * o.pace;
   return false;
 }
+/** How long the reader leaves for an answer to start, after the creator has spoken last. */
+export const ANSWER_ROOM = 2200;
+/** Whether a line of the creator's is one an answer is owed to: a question, or a sentence of some length. */
+export const wantsAnswer = (text: string) => text.trim().endsWith('?') || text.trim().split(/\s+/).length >= 4;
 
 /**
  * A short reminder that rides on the game's cues. Characters drift back towards the polite assistant

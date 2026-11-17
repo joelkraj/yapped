@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AuctionState, Deck, RankingState } from '@yapped/shared';
-import { argueAhead, argueFrom, parseMaterial, prepareArguments } from '../src/game/arguments.js';
+import { argueAhead, argueFrom, parseMaterial, prepareArguments, WHAT_IF } from '../src/game/arguments.js';
 import { createGame, type Set } from '../src/game/game.js';
 
 const realNow = Date.now;
@@ -20,9 +20,11 @@ ASK HATER: What is your plan when the cans run out?`;
 
 test('the writer\'s nine lines are read into notes for each side', () => {
   const m = parseMaterial(REPLY, 'Stocked once. Takes exact change.')!;
-  assert.deepEqual(m.for, ['holds snacks and drinks for the bunker', 'locked steel doors, winter outside, picking a candy bar', 'no cooking for a while']);
+  // The scene is marked as a picture: under "true things" it was said as a fact about the game.
+  assert.deepEqual(m.for, ['holds snacks and drinks for the bunker', `${WHAT_IF}locked steel doors, winter outside, picking a candy bar`, 'no cooking for a while']);
   assert.equal(m.flaw, 'stocked once, so it only feeds anyone until it is empty');
-  assert.equal(m.against.length, 2);
+  // The scene against is an invented trouble, and is not sent.
+  assert.equal(m.against.length, 1);
   assert.equal(m.askFan, 'Where are you finding exact change after the end?');
   // Bullets and bold around the labels, and a reply cut off in the middle of a line.
   const messy = parseMaterial('- **FOR USE**: keeps the lights on\n* AGAINST STILL: still has to find fuel.\nASK FAN: What do you');
@@ -54,14 +56,14 @@ test('the cohost is handed the side it is on, as notes and never as numbered lin
   const m = parseMaterial(REPLY, 'Stocked once. Takes exact change.')!;
   const mine = argueFrom(m, 'A vending machine', 'for');
   assert.match(mine, /True things about A vending machine/);
-  assert.match(mine, /holds snacks and drinks for the bunker \| locked steel doors/);
+  assert.match(mine, /holds snacks and drinks for the bunker \| a what-if to paint once, not a fact: locked steel doors/);
   assert.match(mine, /The real catch with A vending machine: stocked once/);
   assert.match(mine, /only for an argument about A vending machine/);
   assert.match(mine, /What is your plan when the cans run out\?/);
   assert.doesNotMatch(mine, /flooded tunnel|exact change after/);
   assert.doesNotMatch(mine, /\d|"/);
   const theirs = argueFrom(m, 'A vending machine', 'against');
-  assert.match(theirs, /True things against A vending machine.*stocked once.*\| flooded tunnel/);
+  assert.match(theirs, /True things against A vending machine.*stocked once.*\| still needs real food/);
   assert.match(theirs, /What is true on their side: holds snacks/);
   assert.match(theirs, /Where are you finding exact change/);
   assert.equal(argueFrom(null, 'A vending machine', 'for'), '');
@@ -234,8 +236,9 @@ test('the catch keeps its "never", and a non-answer is not a catch', () => {
   // The motivating case: the description's own limit, put the way people put it.
   assert.equal(parseMaterial(lines('stocked once, so supplies never refill'), 'Stocked once. Takes exact change.')!.flaw, 'stocked once, so supplies never refill');
   for (const none of ['NONE', 'None, it works as described', 'N/A', 'no catch in the description']) assert.equal(parseMaterial(lines(none))!.flaw, null, none);
-  // The writer's "=" shorthand does not reach the cohost.
+  // The writer's "=" shorthand does not reach the cohost: its gloss does, unless the gloss is the writer's own invention.
   assert.equal(parseMaterial(lines('stocked once = always empty by spring'))!.flaw, null);
+  assert.equal(parseMaterial(lines('all the time = cannot turn off'), "Everyone's thoughts, all the time.")!.flaw, 'cannot turn off');
   // "every" in a note is not excused by "everyone" in the description.
   assert.deepEqual(parseMaterial('FOR USE: holds snacks\nFOR SCENE: every snack there is, at midnight\nAGAINST STILL: still needs food', 'Feeds everyone once.')!.for, ['holds snacks']);
 });

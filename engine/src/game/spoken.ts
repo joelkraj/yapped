@@ -127,6 +127,10 @@ export function readSpokenMove(said: string): SpokenMove {
     .replace(/[a-zà-ÿ]+/g, (word) => FOREIGN[word] ?? word)
     // "For a dollar" and "a buck" are one.
     .replace(/\b(?:a|a single) (dollar|buck)\b/g, 'one $1')
+    // "Five, five, five." said fast is one bid of five.
+    .replace(new RegExp(`\\b(${NUMBER})(?: \\1\\b)+`, 'g'), '$1')
+    // "Let's have the next one." is not a bid of a dollar.
+    .replace(/\b(next|which|another|other|this|that|last|first) one\b/g, '$1 thing')
     .trim()
     // "I bid three" as a transcriber writes it when it mishears a short line: "a bed 3", "A bit 3.",
     // "Avid 5", "Hago five.", "I go for." Only when the line is nothing else.
@@ -154,6 +158,11 @@ export function readSpokenMove(said: string): SpokenMove {
     const amount = toNumber(bare[1]!);
     if (amount !== null && amount > 0) return { kind: 'bid', amount, sure: true };
   }
+  // A pass said in a sentence of its own beats a number that only might be a bid: "I'll pass. You can
+  // have Wi-Fi for five." names the price being conceded, and the item sat unsold for 35 seconds.
+  // (The service wrote the same breath as "Yeah, you can I'll pass.": the pass closes its sentence.)
+  const passes = sentences.some((sentence) => /(?:^|\s)(?:i(?:'ll| will) pass|i(?:'m| am) (?:gonna|going to) pass|i fold)[.!]*$/.test(sentence.trim()) || /^(?:(?:yeah|no|nah|okay|ok|fine|well|so|then|ugh)\s+)*(?:i pass|i(?:'m| am) out)[.!]*$/.test(sentence.trim()));
+  if (passes && !best?.clear) return { kind: 'let-go' };
   if (best) {
     const sentence = sentenceAt(text, best.at);
     const talk = NEGATED.test(sentence) || ABOUT_SOMEONE_ELSE.test(sentence) || DESCRIBING.test(sentence) || sentence.trimEnd().endsWith('?');
@@ -218,6 +227,13 @@ const COHOST_BIDS = [
  */
 export function readCohostBid(sentence: string): number | null {
   const text = sentence.toLowerCase().trim();
+  // The number first and something riding on it after a comma is a bid whatever the rest says: "Nine,
+  // I'm not dying of smallpox." was heard as nine, and the "not" kept it off the board.
+  const led = text.endsWith('?') ? null : new RegExp(`^(?:(?:okay|ok|fine|no|nah|yeah|then|so|ooh|oh|ugh)[, ]+)*\\$?(${NUMBER})(?: dollars?| bucks?)?\\s*[,;:\\u2014]\\s*\\S`).exec(text);
+  if (led) {
+    const amount = toNumber(led[1]!);
+    if (amount !== null && amount > 0) return amount;
+  }
   if (!text || text.endsWith('?') || NEGATED.test(text) || /\b(?:doesn'?t|don'?t|won'?t|can'?t|isn'?t)\b/.test(text)) return null;
   for (const pattern of COHOST_BIDS) {
     const amount = toNumber(pattern.exec(text)?.[1] ?? '');
@@ -233,7 +249,10 @@ export function readCohostBid(sentence: string): number | null {
  * ("Have it your way." "Take that!" "Keep it coming."), which would hand the item over mid-fight.
  */
 export function cohostGivesUp(sentence: string): boolean {
-  const text = sentence.toLowerCase().replace(/,/g, '').trim();
+  const text = sentence.toLowerCase().trim();
   if (!text || text.endsWith('?') || NOT_GIVING.test(text)) return false;
-  return new RegExp(`^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just)\\s+)*(?:(?:you can |go ahead and )?(?:take|have|keep) (?:it|him|her|them)(?: then)?(?: for \\$?(?:${NUMBER}))?(?: (?:dollars?|bucks?))?|i pass|i'?m out|i fold|(?:it|he|she)(?:'s| is) (?:all )?yours|all yours|too rich for me)[.!]*$`).test(text);
+  // With something riding on it after a comma or an "and": "Take it, have fun." "Take it and choke."
+  // (It went unread, and the item sat on the creator's bid for twenty seconds.) Not "Take it or leave it".
+  if (new RegExp(`^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just)[, ]+)*(?:you can |go ahead and )?(?:take|have|keep) (?:it|him|her|them)(?: then)?(?: for \\$?(?:${NUMBER}))?(?: (?:dollars?|bucks?))?\\s*(?:[,;:\\u2014-]\\s*(?!or\\b|if\\b|unless\\b|but\\b|i dare\\b)\\S|\\s+and\\b)`).test(text)) return true;
+  return new RegExp(`^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just)\\s+)*(?:(?:you can |go ahead and )?(?:take|have|keep) (?:it|him|her|them)(?: then)?(?: for \\$?(?:${NUMBER}))?(?: (?:dollars?|bucks?))?|i pass|i'?m out|i fold|(?:it|he|she)(?:'s| is) (?:all )?yours|all yours|too rich for me)[.!]*$`).test(text.replace(/,/g, ''));
 }

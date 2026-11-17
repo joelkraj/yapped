@@ -155,7 +155,7 @@ export const whisper = (memory: Memory, now = Date.now(), forStrangers = false) 
     forStrangers ? `${STRANGERS} ` : ''
   }${
     // This reaches the cohost just after it has answered, so a position it held may already have been contradicted.
-    memory.kind === 'cohost-said' ? 'That is still your position. If you just said otherwise, take it back in character the next time you speak. ' : ''
+    memory.kind === 'cohost-said' ? 'That is still your position, but they have heard that case: if it comes up, make it with a different reason and in different words. If you just said otherwise, take it back in character the next time you speak. ' : ''
   }Bring it up only if it fits what was just said, once, in your own words. Do not say you were reminded.`;
 
 const WRITE = `You keep the long-term memory of an AI cohost who plays games against a creator on camera, and argues with them. Below is one session. Pick out what the cohost should still know weeks from now. Good memories:
@@ -204,6 +204,8 @@ export async function rememberSession(persona: string, lines: string[], sessionI
 }
 
 /** The creator asking the cohost what it remembers. */
+/** In a game "I said three" and "you said five" are about the last ten seconds, not the past: only a plain look back counts. */
+const ASKING_IN_GAME = /\b(remember|last time|last game|the other day|yesterday|earlier today)\b/i;
 const ASKING = /\b(remember|last time|you (said|told|promised|claimed|swore)|i (told|said)|did i say|we (played|talked|said)|the other day|yesterday)\b/i;
 
 /** Ceilings on what the producer whispers in one session. */
@@ -329,7 +331,7 @@ export class MemoryDesk {
 
   private consider(text: string, now: number) {
     // Asked outright what it remembers, it gets the answer whatever was whispered a moment ago.
-    const asked = ASKING.test(text);
+    const asked = (this.inGame ? ASKING_IN_GAME : ASKING).test(text);
     // In a game a memory can only ride in with the producer's next cue, and that came 38 and 47 seconds
     // later, stuck to the next item. So in a game what they say brings a memory back only when they
     // ask for it, and then it goes at once.

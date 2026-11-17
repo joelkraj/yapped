@@ -397,3 +397,13 @@ test('with spoken bids the cohost bids by saying the number, and talk with a num
   called.tick();
   assert.equal(called.onCohostSentence?.('Four dollars.') ?? null, null);
 });
+
+test('the reader leaves room for an answer when the creator spoke last', () => {
+  for (const said of ["All right, let's have the next one.", "Let's grab the next one.", 'Skip to the next one.']) assert.ok(asksForNext(said), said);
+  assert.ok(!asksForNext('I will take the next one for five.'));
+  const at = { since: 60_000, pace: 1, askedAt: 0, after: 2000, gap: 900, atLatest: 60_000 };
+  // A breath is enough after the cohost; after the creator, the voice needs time to start.
+  assert.ok(nextItemDue({ ...at, quiet: 1000 }));
+  assert.ok(!nextItemDue({ ...at, quiet: 1000, owed: true }));
+  assert.ok(nextItemDue({ ...at, quiet: 2300, owed: true }));
+});
