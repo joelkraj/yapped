@@ -2,6 +2,18 @@
 
 Written 2026-11-16. The goal is for the creator to do one thing by hand: record. The app does everything before and after a session, across many channels, and later long-form videos and livestreams.
 
+## Where this is going (stated 2026-11-16)
+
+The Shorts game challenges are the first proof, not the destination. The end goal is a daily livestream of two to five hours with the AI cohost: reacting to videos and things on the internet, hanging out, and talking to chat together. The streams and what is cut from them feed a content brand run by one person from this app, which funnels into Yapped as a product for other creators, and perhaps into LimeFire through streaming-related challenge videos.
+
+What that changes about priorities:
+
+- **Cost per hour of live voice is the main cost.** See `research/costs.md`: about $2 to $4.50 an hour now, $120 to $680 a month at stream length, nearly all of it the live voice.
+- **Long sessions.** The engine caps a live session at 30 minutes. A stream needs the conversation's history trimmed or summarised as it goes, for cost and for speed.
+- **New inputs:** chat messages, and what is on screen (a video being reacted to).
+- **Stream output:** the studio's picture and sound going to YouTube, Twitch or TikTok.
+- **Clipping a long recording** is the same pick, review and render loop built for Shorts, on hours of material instead of minutes.
+
 ## The loop
 
 ```
@@ -110,7 +122,8 @@ Before any launch: a persona maker, so each customer has their own cohost, and w
 - Word timings now come from faster-whisper on this computer when it is installed (`engine/scripts/whisper-words.py`), and from the paid service when it is not or when the local one fails. Nothing is uploaded for it.
 - Measured on a real 214-second session: 45 seconds for both tracks on the processor; word starts a median of 0.05 s from the paid service's, 90% within 0.2 s; the same 15 cuts and the same length when a Short was rebuilt on it.
 - What is lost: laughs as sounds (the "ha ha" word rule still catches them), and the medium model drops a few words the paid service kept ("All right, humans are so much better" came out as "right humans are better").
-- Left: the graphics card (it needs NVIDIA's cuBLAS and cuDNN libraries installed); trying a larger model for the dropped words. A customer's computer will usually not have Whisper, so the paid path stays.
+- Tried the larger model (large-v3-turbo, 1.6 GB, now on this computer): on the processor it took 195 seconds for a 214-second track against 22 for medium, and wrote with no capitals or punctuation, which captions and sentence-splitting need. Medium stays the default. `YAPPED_WHISPER_MODEL` picks another.
+- Left: the graphics card (it needs NVIDIA's cuBLAS and cuDNN libraries installed), which is what would make a larger model worth using. A customer's computer will usually not have Whisper, so the paid path stays.
 
 ## Rules that stay
 
