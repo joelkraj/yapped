@@ -25,6 +25,7 @@ import { produceLater, productionOf, resumeProductions } from './produce.js';
 import { today } from './today.js';
 import { notify, pushKeys, subscribe } from './push.js';
 import { cancelScheduled, schedule } from './schedule.js';
+import { restock, restockState, settleRestock } from './plan.js';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -166,6 +167,14 @@ export function startEngine(port: number): Promise<Engine> {
         if (guard.tooMany('posts', 10)) return sendJson(res, 429, { error: 'Too many posts in the last minute. Wait a moment.' });
         return sendJson(res, 200, await approveEpisode(await readJson<EpisodeRequest>(req)));
       }
+      // New games to record: write a few for a channel, and how that is going.
+      if (req.method === 'GET' && url.pathname === '/api/plan/restock') return sendJson(res, 200, (await restockState()) ?? { status: 'none' });
+      if (req.method === 'POST' && url.pathname === '/api/plan/restock') {
+        // Each game written is several paid calls.
+        if (guard.tooMany('restock', 2)) return sendJson(res, 429, { error: 'New games were asked for a moment ago. Wait a minute.' });
+        const body = await readJson<{ channel?: string; count?: number }>(req);
+        return sendJson(res, 202, await restock(body.channel, Number(body.count) || 3));
+      }
       // The schedule: what is waiting to go out, whether the posting times are good ones, and taking a post back.
       if (req.method === 'GET' && url.pathname === '/api/schedule') return sendJson(res, 200, await schedule());
       if (req.method === 'POST' && url.pathname === '/api/posts/cancel') {
@@ -273,6 +282,7 @@ export function startEngine(port: number): Promise<Engine> {
     server.listen(port, '127.0.0.1', () => {
       // Carry on with any session that was being cut when the engine last stopped.
       void resumeProductions().catch(() => undefined);
+      void settleRestock().catch(() => undefined);
       if (guard.phoneHost) console.log(`[engine] phone: open https://${guard.phoneHost} and pair it with the code ${guard.pairingCode()}`);
       resolve({
         port,

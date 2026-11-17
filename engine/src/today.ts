@@ -4,6 +4,7 @@ import { listChannels, sessionInfo } from './channels.js';
 import { projectsDir } from './config.js';
 import { listDecks } from './game/decks.js';
 import { autoPostsToday } from './autopilot.js';
+import { ideas, type Idea } from './plan.js';
 import { listPosts, viewsOf, type Post } from './posting.js';
 import { productionOf } from './produce.js';
 import { SESSION, listShorts } from './shorts.js';
@@ -81,10 +82,12 @@ export function pickerScore(posts: Post[], rankOf: (key: string) => number | und
 const daysAgo = (iso: string, now: number) => Math.floor((now - new Date(iso).getTime()) / 86_400_000);
 
 /** The decks to play next: ones never played first, then the ones played longest ago. */
-export function recordIdeas(decks: { id: string; title: string; format: string }[], lastPlayed: Map<string, string>, now = Date.now(), count = 3): RecordIdea[] {
+export function recordIdeas(decks: { id: string; title: string; format: string }[], lastPlayed: Map<string, string>, now = Date.now(), count = 3, planned: Idea[] = []): RecordIdea[] {
+  const whyOf = new Map(planned.map((idea) => [idea.deckId, idea]));
   return decks
     .map((deck) => ({ deck, last: lastPlayed.get(deck.id) }))
-    .sort((a, b) => (a.last ?? '').localeCompare(b.last ?? ''))
+    // Never played first, and among those the newest ideas first; then the ones played longest ago.
+    .sort((a, b) => (a.last ?? '').localeCompare(b.last ?? '') || (whyOf.get(b.deck.id)?.madeAt ?? '').localeCompare(whyOf.get(a.deck.id)?.madeAt ?? ''))
     // One of each kind of game before a second of any, so the list is not three of the same thing.
     .map((entry, i, all) => ({ entry, repeat: all.slice(0, i).filter((e) => e.deck.format === entry.deck.format).length }))
     .sort((a, b) => a.repeat - b.repeat)
@@ -92,12 +95,13 @@ export function recordIdeas(decks: { id: string; title: string; format: string }
     .slice(0, count)
     .map(({ deck, last }) => {
       const days = last ? daysAgo(last, now) : -1;
-      return { deckId: deck.id, title: deck.title, format: deck.format, reason: !last ? 'Never played' : days === 0 ? 'Played today' : days === 1 ? 'Played yesterday' : `Played ${days} days ago` };
+      const why = whyOf.get(deck.id)?.why;
+      return { deckId: deck.id, title: deck.title, format: deck.format, reason: !last ? (why ? `New: ${why}` : 'Never played') : days === 0 ? 'Played today' : days === 1 ? 'Played yesterday' : `Played ${days} days ago` };
     });
 }
 
 export async function today(key: string): Promise<{ channels: TodayChannel[] }> {
-  const [channels, decks, posting, shorts] = await Promise.all([listChannels(), listDecks(), listPosts(), listShorts(key)]);
+  const [channels, decks, posting, shorts, planned] = await Promise.all([listChannels(), listDecks(), listPosts(), listShorts(key), ideas()]);
   const sessions = (await fsp.readdir(projectsDir).catch(() => [])).filter((name) => SESSION.test(name) && !name.startsWith('_')).sort();
 
   // What each session was: its channel, the deck it played, and how its edit is going.
@@ -133,7 +137,7 @@ export async function today(key: string): Promise<{ channels: TodayChannel[] }> 
         id: channel.id,
         name: channel.name,
         persona: channel.persona,
-        record: recordIdeas(channel.formats?.length ? decks.filter((d) => channel.formats!.includes(d.format)) : decks, lastPlayed),
+        record: recordIdeas(channel.formats?.length ? decks.filter((d) => channel.formats!.includes(d.format)) : decks, lastPlayed, Date.now(), 3, planned),
         editing: mine.filter((s) => s.production && (s.production.status === 'working' || s.production.status === 'waiting')).map((s) => ({ sessionId: s.sessionId, step: s.production!.step })),
         failed: mine
           .filter((s) => s.production?.status === 'failed')

@@ -98,6 +98,11 @@ Before any launch: a persona maker, so each customer has their own cohost, and w
 - What it still says most: the middle sags and lines repeat. That is the picker keeping too much, and partly the sessions themselves.
 - `docs/engine-api.md` lists every call an agent can make.
 
+## Planning what to record (2026-11-16)
+
+- Done: restocking (`engine/src/plan.ts`). On request, a model picks themes for new games for a channel, each a different kind of game, steering by which of the channel's games drew views once there are any, and the deck writer makes them playable with pictures. Today offers them first, each with why it was picked. First run made Pixar movies (ranking), 90s cartoon characters (who am I) and gas station snacks (scale battle).
+- Left: themes from real research into what is working on other channels, not only the model's judgement; restocking by itself when a channel runs low.
+
 ## Rules that stay
 
 - Recording is the creator's.

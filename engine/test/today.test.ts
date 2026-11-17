@@ -40,3 +40,11 @@ test('model spend is added up for whatever work it happens inside', async () => 
   // The canned provider is not charged through the same path, so only real calls count.
   assert.equal(tally.usd, 0);
 });
+
+test('a newly written game comes first among the unplayed ones, with why it was picked', () => {
+  const decks = ['old', 'fresh', 'played'].map((id) => ({ id, title: id, format: id === 'played' ? 'who-am-i' : 'blind-ranking' }));
+  const ideas = recordIdeas(decks, new Map([['played', '2026-11-10T09:00:00Z']]), Date.parse('2026-11-16T12:00:00Z'), 3, [
+    { deckId: 'fresh', format: 'blind-ranking', theme: 'gas station snacks', why: 'everyone has a wrong favourite', madeAt: '2026-11-16T10:00:00Z' },
+  ]);
+  assert.deepEqual(ideas.map((i) => [i.deckId, i.reason]), [['fresh', 'New: everyone has a wrong favourite'], ['played', 'Played 6 days ago'], ['old', 'Never played']]);
+});

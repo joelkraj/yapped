@@ -1,0 +1,184 @@
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import type { GameFormat } from '@yapped/shared';
+import { getChannel, type Channel } from './channels.js';
+import { projectsDir } from './config.js';
+import { listDecks } from './game/decks.js';
+import { writeDeck } from './game/deck-writer.js';
+import { UserError } from './http-util.js';
+import { getLlm } from './llm/llm.js';
+import { listPosts, viewsOf, type Post } from './posting.js';
+import { SESSION } from './shorts.js';
+
+/**
+ * Keeping a channel supplied with games to record.
+ *
+ * "Record next" can only offer games that exist. Restocking writes new ones: a model picks themes that
+ * suit the channel, steering by which of its games drew the most views and away from what it already
+ * has, and the deck writer turns each into a playable game. It runs when asked, never by itself: every
+ * game written is several paid calls.
+ */
+
+export interface Idea {
+  deckId: string;
+  format: string;
+  theme: string;
+  /** Why this game, in a few words the creator reads next to it. */
+  why: string;
+  madeAt: string;
+}
+
+export interface Restock {
+  status: 'working' | 'done' | 'failed';
+  step: string;
+  channel: string;
+  made: Idea[];
+  error?: string;
+}
+
+const dir = path.join(projectsDir, '_plan');
+const ideasFile = path.join(dir, 'ideas.json');
+const restockFile = path.join(dir, 'restock.json');
+const FORMATS: GameFormat[] = ['who-am-i', 'blind-ranking', 'blind-auction', 'guess-number', 'scale-battle'];
+const KINDS: Record<string, string> = {
+  'who-am-i': 'Who am I: each player has a character on their head and asks yes/no questions to work out who. Theme is a kind of character or thing ("Disney villains", "NBA players").',
+  'blind-ranking': 'Blind ranking: items are revealed one at a time and each player must lock it into a rank without knowing what comes next. Theme is a thing to rank ("breakfast cereals", "Marvel movies").',
+  'blind-auction': 'Auction draft: both bid from a small budget to build the best lineup. Theme is what is being built ("zombie apocalypse team", "dream sandwich").',
+  'guess-number': 'Guess the number: each guesses a hidden number about a thing. Theme is what the number is ("price of a house", "height").',
+  'scale-battle': 'Guessing scale battle: each has a secret thing and rates clues on a scale. Theme is the kind of thing ("animals", "fast food").',
+};
+
+export async function ideas(): Promise<Idea[]> {
+  try {
+    return JSON.parse(await fsp.readFile(ideasFile, 'utf8')) as Idea[];
+  } catch {
+    return [];
+  }
+}
+
+export async function restockState(): Promise<Restock | null> {
+  try {
+    return JSON.parse(await fsp.readFile(restockFile, 'utf8')) as Restock;
+  } catch {
+    return null;
+  }
+}
+
+async function note(state: Restock) {
+  await fsp.mkdir(dir, { recursive: true });
+  await fsp.writeFile(restockFile, JSON.stringify(state, null, 2));
+}
+
+/** Views each game has drawn on a channel: its posted Shorts' views, added up by the deck their session played. */
+export async function viewsByDeck(posts: Post[], channel: string): Promise<Map<string, { posts: number; views: number }>> {
+  const out = new Map<string, { posts: number; views: number }>();
+  const decks = new Map<string, string[]>();
+  for (const post of posts) {
+    if (post.status !== 'posted' || post.test || (post.channel ?? 'main') !== channel || !SESSION.test(post.sessionId)) continue;
+    if (!decks.has(post.sessionId)) {
+      const files = await fsp.readdir(path.join(projectsDir, post.sessionId, 'deck')).catch(() => [] as string[]);
+      decks.set(post.sessionId, files.filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)));
+    }
+    for (const deck of decks.get(post.sessionId)!) {
+      const entry = out.get(deck) ?? { posts: 0, views: 0 };
+      entry.posts += 1;
+      entry.views += viewsOf(post);
+      out.set(deck, entry);
+    }
+  }
+  return out;
+}
+
+const PICK = `You plan what a YouTube Shorts channel records next. On the channel a creator plays quick party games against a loud, petty AI cohost, and the videos work when the two of them argue.
+
+Pick themes for new games. A good theme:
+- is something millions of people already have strong, different opinions about (food, films, athletes, games, brands, cartoons), so a stranger scrolling past takes a side at once;
+- has items everyone recognises by name, with a picture that exists;
+- is specific enough to argue about ("90s cartoons", not "TV"; "gas station snacks", not "food");
+- is not something the channel already has.
+Lean toward what has drawn views on this channel, when there is any record of it; otherwise spread across different worlds (one food, one films or TV, one sport or games) so the channel learns what its audience wants.
+
+Reply with JSON only: {"ideas":[{"format":"one of the formats offered","theme":"two to four words","why":"under 12 words, said to the creator: why this will get people arguing"}]}`;
+
+interface Pick {
+  format: GameFormat;
+  theme: string;
+  why: string;
+}
+
+/** Choose what the new games should be about. */
+export async function pickThemes(channel: Channel, count: number): Promise<Pick[]> {
+  const llm = getLlm();
+  if (!llm) throw new UserError('Planning new games needs a language-model key (FAL_KEY or OPENROUTER_API_KEY) in the .env file.');
+  const [decks, posting] = await Promise.all([listDecks(), listPosts()]);
+  const formats = FORMATS.filter((format) => !channel.formats?.length || channel.formats.includes(format));
+  if (!formats.length) throw new UserError('This channel plays no kind of game a new one can be written for.');
+  const drawn = await viewsByDeck(posting.posts, channel.id);
+  const have = decks.map((deck) => {
+    const result = drawn.get(deck.id);
+    return `- ${deck.format}: ${deck.title}${result ? ` (${result.posts} posts, ${result.views.toLocaleString()} views)` : ''}`;
+  });
+  const reply = await llm.complete(process.env.YAPPED_PLAN_MODEL ?? 'anthropic/claude-sonnet-5.5', [
+    { role: 'system', content: PICK },
+    {
+      role: 'user',
+      content: `Formats offered:\n${formats.map((format) => `- ${format}. ${KINDS[format]}`).join('\n')}\n\nGames the channel already has${drawn.size ? ', with what they have drawn' : ' (none has been posted yet, so there are no results to go on)'}:\n${have.join('\n') || '- none'}\n\nPick ${count} new games, each a different format where the formats offered allow.`,
+    },
+  ]);
+  let parsed: { ideas?: Partial<Pick>[] };
+  try {
+    parsed = JSON.parse(reply.text.match(/\{[\s\S]*\}/)?.[0] ?? '') as typeof parsed;
+  } catch {
+    throw new UserError('The planner did not come back with ideas. Try again.', 502);
+  }
+  return (parsed.ideas ?? [])
+    .filter((idea): idea is Pick => typeof idea.theme === 'string' && !!idea.theme.trim() && formats.includes(idea.format as GameFormat))
+    .slice(0, count)
+    .map((idea) => ({ format: idea.format, theme: idea.theme.trim().slice(0, 60), why: String(idea.why ?? '').trim().slice(0, 120) }));
+}
+
+let running = false;
+
+/** Write a few new games for a channel. Returns at once; restockState() says how it is going. */
+export async function restock(channelId: string | undefined, count = 3): Promise<Restock> {
+  if (running) throw new UserError('New games are already being written.');
+  const channel = await getChannel(channelId);
+  const state: Restock = { status: 'working', step: 'Choosing what the new games are about', channel: channel.id, made: [] };
+  running = true;
+  await note(state);
+  void (async () => {
+    try {
+      const picks = await pickThemes(channel, Math.min(5, Math.max(1, count)));
+      if (!picks.length) throw new Error('the planner had no usable ideas');
+      for (const [i, pick] of picks.entries()) {
+        state.step = `Writing game ${i + 1} of ${picks.length}: ${pick.theme}`;
+        await note(state);
+        try {
+          const deck = await writeDeck({ format: pick.format, theme: pick.theme });
+          state.made.push({ deckId: deck.id, format: pick.format, theme: pick.theme, why: pick.why, madeAt: new Date().toISOString() });
+        } catch (err) {
+          console.log(`[plan] could not write "${pick.theme}": ${err instanceof Error ? err.message : err}`);
+        }
+      }
+      if (!state.made.length) throw new Error('none of the games could be written');
+      await fsp.writeFile(ideasFile, JSON.stringify([...(await ideas()), ...state.made].slice(-100), null, 2));
+      state.status = 'done';
+      state.step = `${state.made.length} new game${state.made.length === 1 ? '' : 's'} ready`;
+    } catch (err) {
+      state.status = 'failed';
+      state.error = err instanceof Error ? err.message : String(err);
+      state.step = 'The new games could not be written';
+    } finally {
+      running = false;
+      await note(state).catch(() => undefined);
+    }
+  })();
+  return state;
+}
+
+/** A restock cut off by a restart is over: say so, instead of showing "working" for ever. */
+export async function settleRestock() {
+  const state = await restockState();
+  if (state?.status === 'working' && !running) await note({ ...state, status: state.made.length ? 'done' : 'failed', step: state.made.length ? `${state.made.length} new games ready` : 'Stopped when the engine restarted', error: state.made.length ? undefined : 'The engine restarted part way.' });
+}
+

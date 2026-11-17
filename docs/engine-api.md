@@ -70,6 +70,8 @@ Recording itself (`POST /api/sessions`, `/api/sessions/<id>/finish`, and the `/w
 | `GET /api/games/decks` | The games that exist. Items stay sealed. |
 | `POST /api/games/decks` | Writes a new game from a format and a theme. |
 | `GET /api/pictures/<deck>/<item>.jpg` | The picture of a game item. |
+| `POST /api/plan/restock` | Body `{channel?, count?}`. Picks fresh themes for the channel and writes that many new games (3 by default), steering by which games drew views. Several minutes, in the background. |
+| `GET /api/plan/restock` | How that is going, and the games it made with why each was picked. |
 
 ## Where things are kept
 

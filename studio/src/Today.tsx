@@ -116,6 +116,28 @@ export function TodaySheet({
   }, [reload]);
 
   const notifications = useNotifications();
+  const [stock, setStock] = useState<{ status: string; step?: string; channel?: string; error?: string } | null>(null);
+  useEffect(() => {
+    const load = () =>
+      engineFetch('/api/plan/restock')
+        .then((r) => r.json())
+        .then((state: { status: string; step?: string }) => {
+          setStock((was) => {
+            // New games have just been finished: show them.
+            if (was?.status === 'working' && state.status !== 'working') setReload((n) => n + 1);
+            return state;
+          });
+        })
+        .catch(() => undefined);
+    void load();
+    const timer = setInterval(() => void load(), 5000);
+    return () => clearInterval(timer);
+  }, []);
+  const restock = async (channel: string) => {
+    const res = await engineFetch('/api/plan/restock', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ channel, count: 3 }) });
+    const body = (await res.json().catch(() => ({}))) as { status?: string; step?: string; error?: string };
+    setStock(res.ok ? { status: body.status ?? 'working', step: body.step, channel } : { status: 'failed', error: body.error ?? 'That did not work.', channel });
+  };
   const [plans, setPlans] = useState<ChannelSchedule[]>([]);
   const [planProblem, setPlanProblem] = useState('');
   useEffect(() => {
@@ -190,7 +212,16 @@ export function TodaySheet({
                 <span>{idea.reason}</span>
               </button>
             ))}
-            {!c.record.length && <p className="today-note">No games yet. Make one in Settings.</p>}
+            {!c.record.length && <p className="today-note">No games yet.</p>}
+            {stock?.status === 'working' && stock.channel === c.id ? (
+              <p className="today-note">{stock.step}… This takes a few minutes and carries on if you close this.</p>
+            ) : (
+              <button className="today-row" onClick={() => void restock(c.id)} disabled={stock?.status === 'working'}>
+                <strong>Write 3 new games</strong>
+                <span>Fresh themes picked for this channel, each a different kind of game</span>
+              </button>
+            )}
+            {stock?.status === 'failed' && stock.channel === c.id && <p className="today-note bad">{stock.error ?? stock.step}</p>}
 
             {(c.editing.length > 0 || c.failed.length > 0) && <h2>Being edited</h2>}
             {c.editing.map((e) => (

@@ -1,0 +1,89 @@
+{
+  "id": "rank-pixar-movies-1d68",
+  "title": "Blind ranking: Pixar movies",
+  "format": "blind-ranking",
+  "topic": "Pixar movies, best to worst",
+  "slots": 5,
+  "items": [
+    {
+      "id": "toy-story",
+      "name": "Toy Story",
+      "blurb": "Toys come alive when humans leave the room",
+      "aliases": [
+        "Toy Story 1"
+      ],
+      "picture": "rank-pixar-movies-1d68/toy-story.jpg"
+    },
+    {
+      "id": "inside-out",
+      "name": "Inside Out",
+      "blurb": "Emotions run a young girl's head",
+      "picture": "rank-pixar-movies-1d68/inside-out.jpg"
+    },
+    {
+      "id": "cars-2",
+      "name": "Cars 2",
+      "blurb": "Tow truck Mater becomes a spy abroad",
+      "aliases": [
+        "Cars Two"
+      ],
+      "picture": "rank-pixar-movies-1d68/cars-2.jpg"
+    },
+    {
+      "id": "the-good-dinosaur",
+      "name": "The Good Dinosaur",
+      "blurb": "Apatosaurus boy befriends a human child pet",
+      "aliases": [
+        "Good Dinosaur"
+      ],
+      "picture": "rank-pixar-movies-1d68/the-good-dinosaur.jpg"
+    },
+    {
+      "id": "up",
+      "name": "Up",
+      "blurb": "Old man flies his house away with balloons",
+      "picture": "rank-pixar-movies-1d68/up.jpg"
+    },
+    {
+      "id": "finding-nemo",
+      "name": "Finding Nemo",
+      "blurb": "A clownfish dad searches the ocean for his son",
+      "aliases": [
+        "Nemo"
+      ],
+      "picture": "rank-pixar-movies-1d68/finding-nemo.jpg"
+    },
+    {
+      "id": "ratatouille",
+      "name": "Ratatouille",
+      "blurb": "A rat dreams of being a Paris chef",
+      "aliases": [
+        "Remy"
+      ],
+      "picture": "rank-pixar-movies-1d68/ratatouille.jpg"
+    },
+    {
+      "id": "cars",
+      "name": "Cars",
+      "blurb": "Hotshot race car gets stuck in Radiator Springs",
+      "aliases": [
+        "Cars 1",
+        "Lightning McQueen"
+      ],
+      "picture": "rank-pixar-movies-1d68/cars.jpg"
+    },
+    {
+      "id": "coco",
+      "name": "Coco",
+      "blurb": "Boy visits the Land of the Dead",
+      "picture": "rank-pixar-movies-1d68/coco.jpg"
+    },
+    {
+      "id": "brave",
+      "name": "Brave",
+      "blurb": "Scottish princess turns her mom into a bear",
+      "picture": "rank-pixar-movies-1d68/brave.jpg"
+    }
+  ],
+  "pictureWiki": "pixar"
+}

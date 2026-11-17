@@ -1,0 +1,133 @@
+{
+  "id": "scale-gas-station-snacks-b853",
+  "title": "Guessing scale battle: gas station snack",
+  "format": "scale-battle",
+  "noun": "gas station snack",
+  "rounds": 2,
+  "items": [
+    {
+      "id": "hot-cheetos",
+      "name": "Hot Cheetos",
+      "blurb": "Spicy red crunchy corn puffs that stain fingers",
+      "aliases": [
+        "Flamin Hot Cheetos",
+        "Cheetos Flamin Hot"
+      ],
+      "picture": "scale-gas-station-snacks-b853/hot-cheetos.jpg"
+    },
+    {
+      "id": "beef-jerky",
+      "name": "Beef jerky",
+      "blurb": "Dried chewy salty strips of seasoned meat",
+      "aliases": [
+        "Jerky",
+        "Slim Jim jerky"
+      ],
+      "picture": "scale-gas-station-snacks-b853/beef-jerky.jpg"
+    },
+    {
+      "id": "slim-jim",
+      "name": "Slim Jim",
+      "blurb": "Skinny smoked meat stick in a wrapper",
+      "aliases": [
+        "Meat stick",
+        "Slim Jims"
+      ],
+      "picture": "scale-gas-station-snacks-b853/slim-jim.jpg"
+    },
+    {
+      "id": "snickers",
+      "name": "Snickers",
+      "blurb": "Chocolate bar with peanuts, caramel, and nougat",
+      "aliases": [
+        "Snickers bar"
+      ],
+      "picture": "scale-gas-station-snacks-b853/snickers.jpg"
+    },
+    {
+      "id": "sour-patch-kids",
+      "name": "Sour Patch Kids",
+      "blurb": "Sour then sweet gummy candy shaped like kids",
+      "aliases": [
+        "Sour Patch",
+        "Sour Patches"
+      ],
+      "picture": ""
+    },
+    {
+      "id": "hot-dog-roller",
+      "name": "Hot dog roller",
+      "blurb": "Hot dog that spins on a heated roller",
+      "aliases": [
+        "Roller hot dog",
+        "Gas station hot dog",
+        "Hot dog"
+      ],
+      "picture": ""
+    },
+    {
+      "id": "taquito",
+      "name": "Taquito",
+      "blurb": "Fried rolled tortilla with meat, from the heat lamp",
+      "aliases": [
+        "Taquitos",
+        "Roller taquito",
+        "Gas station taquito"
+      ],
+      "picture": "scale-gas-station-snacks-b853/taquito.jpg"
+    },
+    {
+      "id": "doritos",
+      "name": "Doritos",
+      "blurb": "Triangle tortilla chips with powdery cheesy seasoning",
+      "aliases": [
+        "Nacho Cheese Doritos",
+        "Cool Ranch Doritos",
+        "Dorito"
+      ],
+      "picture": "scale-gas-station-snacks-b853/doritos.jpg"
+    },
+    {
+      "id": "peanut-m-ms",
+      "name": "Peanut M&Ms",
+      "blurb": "Candy-coated chocolate shells around whole peanuts",
+      "aliases": [
+        "Peanut M&M's",
+        "M&Ms Peanut"
+      ],
+      "picture": "scale-gas-station-snacks-b853/peanut-m-ms.jpg"
+    },
+    {
+      "id": "funyuns",
+      "name": "Funyuns",
+      "blurb": "Crunchy onion-flavored corn rings",
+      "aliases": [
+        "Funyun",
+        "Onion rings chips"
+      ],
+      "picture": ""
+    },
+    {
+      "id": "pop-tarts",
+      "name": "Pop-Tarts",
+      "blurb": "Frosted toaster pastry with sweet filling",
+      "aliases": [
+        "Poptarts",
+        "Pop-Tart"
+      ],
+      "picture": ""
+    },
+    {
+      "id": "nachos-with-cheese",
+      "name": "Nachos with cheese",
+      "blurb": "Tortilla chips drowned in pump cheese sauce",
+      "aliases": [
+        "Gas station nachos",
+        "Nacho cheese cup",
+        "Nachos"
+      ],
+      "picture": "scale-gas-station-snacks-b853/nachos-with-cheese.jpg"
+    }
+  ],
+  "pictureWiki": null
+}

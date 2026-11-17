@@ -1,0 +1,154 @@
+{
+  "id": "who-90s-cartoon-characters-a7bb",
+  "title": "Guess your 90s cartoon character",
+  "format": "who-am-i",
+  "noun": "90s cartoon character",
+  "rounds": 3,
+  "openers": [
+    "Am I a human?",
+    "Am I an animal?",
+    "Am I a kid?",
+    "Am I a villain?",
+    "Am I male?",
+    "Am I wearing shoes?",
+    "Am I yellow?",
+    "Am I from a Nickelodeon show?",
+    "Am I a main character?",
+    "Am I from a comedy show?"
+  ],
+  "items": [
+    {
+      "id": "bart-simpson",
+      "name": "Bart Simpson",
+      "blurb": "Spiky-haired troublemaker son from Springfield",
+      "aliases": [
+        "Bart"
+      ],
+      "picture": "who-90s-cartoon-characters-a7bb/bart-simpson.jpg"
+    },
+    {
+      "id": "spongebob",
+      "name": "SpongeBob",
+      "blurb": "Yellow sponge who works as a fry cook",
+      "aliases": [
+        "SpongeBob SquarePants",
+        "Sponge Bob"
+      ],
+      "picture": "who-90s-cartoon-characters-a7bb/spongebob.jpg"
+    },
+    {
+      "id": "pikachu",
+      "name": "Pikachu",
+      "blurb": "Yellow electric mouse Pokémon with red cheeks",
+      "aliases": [
+        "Pika",
+        "Pikachu Pokemon"
+      ],
+      "picture": "who-90s-cartoon-characters-a7bb/pikachu.jpg"
+    },
+    {
+      "id": "arnold",
+      "name": "Arnold",
+      "blurb": "Football-headed kid from Hey Arnold!",
+      "aliases": [
+        "Hey Arnold",
+        "Football Head"
+      ],
+      "picture": ""
+    },
+    {
+      "id": "dexter",
+      "name": "Dexter",
+      "blurb": "Boy genius with a secret lab and glasses",
+      "aliases": [
+        "Dexter's Laboratory",
+        "Dexter from Dexter's Laboratory"
+      ],
+      "picture": "who-90s-cartoon-characters-a7bb/dexter.jpg"
+    },
+    {
+      "id": "johnny-bravo",
+      "name": "Johnny Bravo",
+      "blurb": "Muscular blond guy in sunglasses who flirts badly",
+      "aliases": [
+        "Johnny"
+      ],
+      "picture": ""
+    },
+    {
+      "id": "rocko",
+      "name": "Rocko",
+      "blurb": "Wallaby from Australia living in O-Town",
+      "aliases": [
+        "Rocko's Modern Life"
+      ],
+      "picture": ""
+    },
+    {
+      "id": "ren",
+      "name": "Ren",
+      "blurb": "Angry chihuahua paired with a dim cat",
+      "aliases": [
+        "Ren Hoek",
+        "Ren and Stimpy"
+      ],
+      "picture": ""
+    },
+    {
+      "id": "stimpy",
+      "name": "Stimpy",
+      "blurb": "Dim-witted cat with a big blue nose",
+      "aliases": [
+        "Stimpson J. Cat",
+        "Stimpson Cat"
+      ],
+      "picture": "who-90s-cartoon-characters-a7bb/stimpy.jpg"
+    },
+    {
+      "id": "courage",
+      "name": "Courage",
+      "blurb": "Pink dog scared of everything on a farm",
+      "aliases": [
+        "Courage the Cowardly Dog"
+      ],
+      "picture": "who-90s-cartoon-characters-a7bb/courage.jpg"
+    },
+    {
+      "id": "blossom",
+      "name": "Blossom",
+      "blurb": "Red-haired leader of the Powerpuff Girls",
+      "aliases": [
+        "Blossom Powerpuff"
+      ],
+      "picture": ""
+    },
+    {
+      "id": "daria",
+      "name": "Daria",
+      "blurb": "Sarcastic teen with round glasses and green jacket",
+      "aliases": [
+        "Daria Morgendorffer"
+      ],
+      "picture": ""
+    },
+    {
+      "id": "tommy-pickles",
+      "name": "Tommy Pickles",
+      "blurb": "Bald baby leader of the Rugrats",
+      "aliases": [
+        "Tommy"
+      ],
+      "picture": ""
+    },
+    {
+      "id": "ash-ketchum",
+      "name": "Ash Ketchum",
+      "blurb": "Boy with a red cap who wants to catch Pokémon",
+      "aliases": [
+        "Ash"
+      ],
+      "picture": ""
+    }
+  ],
+  "pictureWiki": null
+}
