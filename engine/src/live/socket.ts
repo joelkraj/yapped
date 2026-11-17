@@ -10,7 +10,8 @@ import path from 'node:path';
 import { projectsDir } from '../config.js';
 import { createGame, type Game, type Set } from '../game/game.js';
 import { asksForNext } from '../game/player.js';
-import { numberInWords } from '../game/spoken.js';
+import { numberInWords, readSpokenMove } from '../game/spoken.js';
+import { spokenRank } from '../game/blind-ranking.js';
 import { sameWords } from './gemini-live.js';
 import { liveSessions } from './open.js';
 import { judgeBid } from '../game/referee.js';
@@ -179,6 +180,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       // How long the creator waited for this, by the microphone: from the last of their voice to the
       // first of the cohost's. (The voice service's own figure is 0 by construction.)
       if (micLoudAt > doneAt && Date.now() - micLoudAt < 15_000) event = { ...event, latencyMs: Date.now() - micLoudAt };
+      if (earlyEndAt && Date.now() - earlyEndAt < 4000) log({ type: 'trace', what: `early end: its voice came ${Date.now() - earlyEndAt} ms after it, ${Date.now() - micLoudAt} ms after theirs` });
+      earlyEndAt = 0;
       log(event);
     } else if (event.type === 'game') {
       // The log and the recording get the game's own account of the board, which may hold more than the studio is shown.
@@ -391,6 +394,54 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     // (Not the cohost's own "Four." coming back through a phone's microphone: a move taken from that is its bid made twice.)
     for (let i = hearing.done; i < settled; i++) if (!isEcho(now[i]!, speechStartedAt)) game.onCreatorSaid(now[i]!, Math.max(speechStartedAt, Date.now() - 2500));
     hearing = { text: soFar, done: Math.max(hearing.done, settled) };
+    // The sentence they are on now: if it is a move the game is waiting for, and reads as finished,
+    // their turn can be ended the moment the microphone goes quiet (see endEarly).
+    const closing = now.at(-1) ?? '';
+    moveHeard = !/(?:-|\.\.\.|\u2026|,|\?)$/.test(closing.trim()) && isMove(closing) ? { text: closing, at: Date.now() } : null;
+  };
+
+  /**
+   * The voice service waits a good second of silence before it lets the cohost answer, to be sure the
+   * creator has finished. For talk that is right: they pause in the middle of sentences. For "five" or
+   * "I pass" it is a second of nothing, and the producer's own ears already have the move. So when what
+   * they have said so far ends in a complete move and their microphone has just gone quiet, the service
+   * is told their turn is over. Only then: not under the reader or the cohost's own line, not for the
+   * cohost's own voice coming back through a phone, and not once they have been quiet long enough that
+   * the service is about to move anyway.
+   */
+  let moveHeard: { text: string; at: number } | null = null;
+  let earlyEndAt = 0;
+  const isMove = (sentence: string) => {
+    const state = game?.state() as { format?: string; phase?: string; placed?: { creator: number | null }; boards?: { creator: unknown[] } } | undefined;
+    if (state?.format === 'blind-auction' && state.phase === 'bidding') {
+      const move = readSpokenMove(sentence);
+      return !!move && (move.kind === 'bid' ? move.sure : !move.opening);
+    }
+    if (state?.format === 'blind-ranking' && state.phase === 'placing' && state.placed?.creator === null) return spokenRank(sentence, state.boards?.creator.length ?? 0) !== null;
+    return false;
+  };
+  const endEarly = () => {
+    if (!moveHeard || !cohost?.endOfTurn) return;
+    const now = Date.now();
+    const quiet = now - micLoudAt;
+    if (micLoudAt > moveHeard.at + 400) return void (moveHeard = null); // they went on talking
+    if (quiet < 180) return; // still talking, or the soft end of the word
+    const { text, at } = moveHeard;
+    moveHeard = null;
+    const skipped =
+      quiet > 550
+        ? 'late'
+        : now < readerUntil || now < audibleUntil + 200
+          ? 'the floor is taken'
+          : speechStartedAt < audibleUntil
+            ? 'said under its line'
+            : isEcho(text, speechStartedAt) || stretchPeak < voiceLevel * 0.35
+              ? 'may be its own voice'
+              : cohost.endOfTurn()
+                ? ''
+                : 'the cohost is busy';
+    if (!skipped) earlyEndAt = now;
+    log({ type: 'trace', what: `early end ${skipped ? `skipped (${skipped})` : 'sent'} for "${text.slice(0, 40)}": quiet ${quiet} ms, heard ${now - at} ms ago` });
   };
 
   /**
@@ -714,10 +765,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         log({ type: final ? 'ears-heard' : 'ears-hearing', text });
         if (final) {
           hearing = { text: '', done: 0 };
+          moveHeard = null; // by the time the sentence is final the service is about to move by itself
           heardLocally(text);
         } else {
           desk?.hearing(text);
           hearingMoves(text);
+          endEarly();
         }
       },
       (what) => log({ type: 'trace', what }),
@@ -849,6 +902,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         used.heard(buf.length);
         ears?.hear(buf);
         cohost?.appendAudio(forService(buf, hearMic(buf)));
+        endEarly(); // after the quiet block has gone up
       }
       return;
     }

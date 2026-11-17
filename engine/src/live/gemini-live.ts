@@ -103,6 +103,9 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   /** Held notes that have a name: a new one with the same name takes the old one's place ("the bid to answer"). */
   const named = new Map<string, string>();
   let voiceAt = 0; // when the creator's microphone last carried their voice
+  let earlyEndAt = 0; // when the service was last told the creator's turn was over (see endOfTurn)
+  /** For the log: how long after that the service did something, while that is still what it is answering. */
+  const sinceEarlyEnd = () => (earlyEndAt && Date.now() - earlyEndAt < 3000 ? `, ${Date.now() - earlyEndAt} ms after the early end` : '');
   let replyLoud = 0; // how much of the reply now arriving is sound, in ms
   /** The creator's words as the producer heard them, queued to be passed on once the reply now due is over. */
   let passedOn: { text: string; at: number } | null = null;
@@ -506,7 +509,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           recentMoves.set(key, { at: Date.now(), response });
           return { id: call.id, name: call.name, response };
         });
-        handlers.onTrace?.(`toolCall ${responses.map((r) => r.name).join(', ')}${speaking ? ' (after speaking)' : ''}`);
+        handlers.onTrace?.(`toolCall ${responses.map((r) => r.name).join(', ')}${speaking ? ' (after speaking)' : ''}${sinceEarlyEnd()}`);
         if (fresh) {
           moveAnsweredAt = Date.now();
           movedThisTurn = true;
@@ -853,6 +856,27 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       ask(text);
       // Still waiting its turn? Then the service may yet write the same words down itself (see passedOn).
       passedOn = waiting.includes(text) ? { text, at: Date.now() } : null;
+      return true;
+    },
+    /**
+     * The service waits about 1.1 s of silence to be sure the creator has finished, and that is most of
+     * the two seconds before a bid is answered. Told that the audio stream has ended, it stops waiting
+     * (measured: the turn ends 0.1 to 0.3 s later, and the first sound comes about 0.4 s sooner when
+     * this is sent within a quarter of a second of their last word). The microphone keeps flowing: this
+     * is a nudge, not a pause, and if they do go on they are heard as usual. Nothing else did it:
+     * "activityEnd" is ignored while the service does its own listening, text changes nothing, and a
+     * shorter wait for everything cuts into their sentences.
+     *
+     * OFF unless YAPPED_EARLY_END=on. In a whole replayed game it did not pay: it could be sent for five
+     * moves in sixteen (the rest were said under the cohost's line or the reader's), and on those the
+     * voice came 1.4 to 3.1 s after the creator's, no sooner than without it. In the probe one line in
+     * twelve after it came out in another language. Kept for the day the service answers faster.
+     */
+    endOfTurn() {
+      if (!ready || closed || env('YAPPED_EARLY_END') !== 'on') return false;
+      if (speaking || responding || micHoldUntil || Date.now() < playbackEndsAt) return false;
+      send({ realtimeInput: { audioStreamEnd: true } });
+      earlyEndAt = Date.now();
       return true;
     },
     creatorTalkingFor: () => (creatorSpeaking ? Date.now() - creatorStartedAt : 0),

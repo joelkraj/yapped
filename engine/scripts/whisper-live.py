@@ -95,6 +95,8 @@ def main() -> None:
     last_read_at = 0.0
     last_len = 0
     last_text = ""
+    end_read = False  # this pause in their voice has been read already
+    read_now = False
 
     def transcribe(audio) -> str:
         # One pass at temperature 0 and a cap on length. Left to its defaults the decoder retries a hard
@@ -131,12 +133,30 @@ def main() -> None:
             else:
                 utterance = np.concatenate([utterance, frame])
                 quiet_frames = 0 if loud else quiet_frames + 1
+                if loud:
+                    end_read = False
+                elif quiet_frames == 2 and not end_read:
+                    # Their voice has just stopped. Read what there is now, without waiting for the half
+                    # second that makes it final: "Seven." was first read 0.6 to 0.8 s after it was said
+                    # (a short utterance got no reading at all until it was over), which is too late to
+                    # tell the voice service they have finished before it works that out by itself.
+                    end_read, read_now = True, True
                 if quiet_frames >= 5:  # half a second of quiet: they have stopped (it was 0.7, and every move waited for it)
                     began = time.time()
                     text = transcribe(utterance) if len(utterance) > RATE * 0.4 else ""
                     if text:
                         say(text=text, final=True, ms=int((time.time() - began) * 1000))
-                    talking, loud_frames, lead = False, 0, np.zeros(0, dtype=np.float32)
+                    talking, loud_frames, lead, read_now = False, 0, np.zeros(0, dtype=np.float32), False
+        if read_now and talking and len(utterance) > RATE * 0.4:
+            read_now = False
+            last_read_at, last_len = time.time(), len(utterance)
+            began = time.time()
+            text = transcribe(utterance)
+            if text:
+                # Sent even when it reads the same as before: what matters is that it is the end of what they said.
+                last_text = text
+                say(text=text, final=False, ms=int((time.time() - began) * 1000), pause=True)
+        read_now = False
         # While they are still talking: read the sentence so far, about twice a second.
         if talking and len(utterance) - last_len >= RATE * 0.5 and time.time() - last_read_at >= 0.45 and len(utterance) > RATE * 0.8:
             last_read_at, last_len = time.time(), len(utterance)

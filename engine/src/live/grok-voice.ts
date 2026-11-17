@@ -44,6 +44,12 @@ export interface LiveCohost {
    * Passes the words on as text, so they are answered. Returns false if the service had heard after all.
    */
   unheard?(text: string): boolean;
+  /**
+   * The producer's ears have heard the creator finish a move, and their microphone has gone quiet: stop
+   * waiting to be sure they have stopped. Returns false when nothing was sent (the cohost has the floor,
+   * or the service has no such thing).
+   */
+  endOfTurn?(): boolean;
   /** The creator talked over the cohost after hearing only `playedMs` of its current reply. */
   interrupted(playedMs: number): void;
   /** True while the creator is speaking, the cohost is composing a reply, or its reply is still playing. */

@@ -120,7 +120,7 @@ Also from the second look, and done: a line with sound and no words written down
 
 Not done, and why:
 
-- **The gap before it answers is still 1.3 to 2 s.** Most of it is the voice service waiting about 1.1 s to be sure the creator has stopped. A shorter wait cuts into their sentences (ten pauses of 0.4 to 1.15 s in one seven-minute session). The reviewers' proposal is to shorten it only when the producer's ears have heard a whole move. It needs a probe of the service first.
+- **The gap before it answers is still 1.3 to 2 s.** Looked into in the fifth pass, below: nothing the service offers shortens it in a real game.
 - **Cues are still worded when they are queued, not when they are sent.** A cue can wait up to six seconds for a quiet microphone. The named note above covers the worst case (the bid to answer); the general cure is for the game to hand over a function that words the cue at the moment it leaves.
 - **A sentence the ears finish late is still dated by when it arrived.** The transcriber no longer stalls the way it did, but it does not yet say how old a sentence is.
 - **What the cohost said and what the service wrote down for it can differ** (one closing verdict in the phone session was never said as captioned). The Shorts captions still trust the written account.
@@ -154,6 +154,34 @@ A replay now deals the items in the order of the session it replays (`order`, te
 Three reviewers went through the change and three more tried to disprove them. Fixed from that: the full set of orders was riding on cues that ask for one line; the sentence keeping the notes to their own item had "they" meaning the notes and then the creator; a rule added for these two games had leaked into the two guessing games, where it forbade the real-world facts they need; the item's real catch was thrown away when the writer put it as "never refills".
 
 Not done: a give-up the cohost only says, without making the move, still gets no notes; the notes are sent twice when it commits first (once ahead, once when both are in); the writer's questions are whole sentences and are often said as written; whether it concedes when the creator actually raises the catch needs a real session, because the creator on a recording is answering other lines.
+
+## Fifth pass: the gap before it answers
+
+From the creator's last word to the cohost's first sound is about 1.8 s, and about 2 s after a bid. Where it goes, measured on 108 utterances played into the service one session at a time:
+
+| Part | Time |
+|---|---|
+| The service waiting to be sure they have stopped | about 1.1 s |
+| Its decision that the turn is over | 0.25 s |
+| The move (a bid is a tool call first) | 0.4 s |
+| From the move's result to the first sound | 0.6 s |
+
+What was tried against the service, and what each did:
+
+| Lever | Result |
+|---|---|
+| A shorter silence wait for everything (`silenceDurationMs`) | At 500 ms no gain on "I bid five", and it cuts the turn at their pauses (ten of 0.4 to 1.15 s in one seven-minute game). At 300 ms and below, turns split in the middle of sentences. |
+| `activityEnd` while the service does its own listening | Ignored, four times of four. |
+| Doing the listening ourselves (`activityStart` / `activityEnd`) | No faster (1.5 s), and an utterance sent without its own start got no reply at all. |
+| The move sent as text while the audio runs | No change, ten of ten. |
+| `clientContent` with `turnComplete` | Harmful, four of four. |
+| `audioStreamEnd` with the microphone still flowing | Ends the turn 0.1 to 0.3 s later. Sent a quarter of a second after the last word, the first sound came 1.46 s after it against 1.87 s. Sent at 0.4 s, the gain was not provable. One line in twelve after it had a word of another language in it. |
+
+So the last one was built: when the producer's ears have a complete move and the microphone has just gone quiet, the service is told the stream has ended. To be in time the ears had to be faster, so the transcriber now reads what was said the moment the voice stops (0.2 s of quiet), where a one-word bid used to get its first reading 0.6 to 0.8 s after it.
+
+It did not pay in a real game. Replaying the seven-minute auction with it on, it could be sent for five moves of sixteen (the others were said under the cohost's line or the reader's, where the service is not listening anyway), and on those the voice came 1.4, 1.9, 2.2 and 3.1 s after the creator's: no sooner than without it. It is in the code and off (`YAPPED_EARLY_END=on` turns it on). The faster reading stays.
+
+What is left of the gap is the service's own: about 1.2 s that no signal from the app removes, and the second of waiting that only it can shorten. The ways still open are not end-of-turn tricks: a bid answered without a tool call first (the producer's ears already put the creator's bid on the board, so the cohost's report of it is the part that could go), or a different voice service.
 
 ## How to check it
 
