@@ -105,6 +105,13 @@ Before any launch: a persona maker, so each customer has their own cohost, and w
 - Left: refreshing the research on a schedule (it is one snapshot, done by hand); restocking by itself when a channel runs low.
 - Done since: a weekly scheduled task ("Yapped: weekly theme research", Mondays about 06:00) refreshes `research/themes.md`; captions and YouTube titles now use the title shape the research found (a provocative question about one thing in the clip), and read the file's Titles section each time, so a refresh carries through.
 
+## Transcription on this computer (2026-11-16)
+
+- Word timings now come from faster-whisper on this computer when it is installed (`engine/scripts/whisper-words.py`), and from the paid service when it is not or when the local one fails. Nothing is uploaded for it.
+- Measured on a real 214-second session: 45 seconds for both tracks on the processor; word starts a median of 0.05 s from the paid service's, 90% within 0.2 s; the same 15 cuts and the same length when a Short was rebuilt on it.
+- What is lost: laughs as sounds (the "ha ha" word rule still catches them), and the medium model drops a few words the paid service kept ("All right, humans are so much better" came out as "right humans are better").
+- Left: the graphics card (it needs NVIDIA's cuBLAS and cuDNN libraries installed); trying a larger model for the dropped words. A customer's computer will usually not have Whisper, so the paid path stays.
+
 ## Rules that stay
 
 - Recording is the creator's.

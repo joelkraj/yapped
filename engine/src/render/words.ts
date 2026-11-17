@@ -2,8 +2,9 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { Timeline, TrackRef } from '@yapped/shared';
+import { repoRoot } from '../config.js';
 import { env } from '../env.js';
-import { ffmpeg } from '../ffmpeg.js';
+import { ffmpeg, run } from '../ffmpeg.js';
 
 /** One spoken word, on the session clock. */
 export interface Word {
@@ -36,6 +37,47 @@ async function transcribePiece(file: string, key: string, tagSounds = false): Pr
   if (!res.ok) throw new Error(`fal rejected the transcription (${res.status}). ${(await res.text().catch(() => '')).slice(0, 300)}`);
   const json = (await res.json()) as { words?: FalWord[] };
   return json.words ?? [];
+}
+
+const WHISPER = path.join(repoRoot, 'engine', 'scripts', 'whisper-words.py');
+const python = () => env('YAPPED_PYTHON') ?? 'python';
+
+let whisperReady: Promise<boolean> | null = null;
+/** Whether this computer can transcribe by itself: Python with faster-whisper installed. Asked once. */
+export function localWhisper(): Promise<boolean> {
+  return (whisperReady ??= run(python(), [WHISPER, '--check']).then(
+    ({ stdout }) => (JSON.parse(stdout.toString().trim().split(/\r?\n/).at(-1) ?? '{}') as { ok?: boolean }).ok === true,
+    () => false,
+  ));
+}
+
+/**
+ * Which transcriber to use. YAPPED_STT says: "local" (this computer, with faster-whisper) or "fal" (the
+ * paid service). Unset, this computer is used when it can do it, and the paid service when it cannot.
+ */
+export async function transcriber(): Promise<'local' | 'fal'> {
+  const wanted = env('YAPPED_STT');
+  if (wanted === 'fal') return 'fal';
+  if (wanted === 'local') return 'local';
+  return (await localWhisper()) ? 'local' : 'fal';
+}
+
+/**
+ * Whisper stretches a word that follows a silence back into the silence: "All" at the start of a line
+ * can be given half a second. Captions and cuts go by where a word starts, so a word is never allowed
+ * to be longer than it could take to say, and the slack is taken off its start.
+ */
+export function trimStart(text: string, start: number, end: number): number {
+  const longest = Math.max(0.3, 0.15 + 0.07 * text.replace(/[^\p{L}\p{N}]/gu, '').length);
+  return Math.max(start, end - longest);
+}
+
+/** One track, transcribed on this computer. The whole file at once: nothing has to travel. */
+async function localTrackWords(projectDir: string, track: TrackRef, speaker: Exclude<Word['speaker'], 'producer'>): Promise<Word[]> {
+  const { stdout } = await run(python(), [WHISPER, path.join(projectDir, track.file), env('YAPPED_WHISPER_MODEL') ?? 'medium']);
+  const result = JSON.parse(stdout.toString().trim().split(/\r?\n/).at(-1) ?? '{}') as { words?: { text: string; start: number; end: number }[] };
+  if (!result.words) throw new Error('the local transcriber gave no words');
+  return result.words.map((word) => ({ text: word.text, startSec: track.offsetSec + trimStart(word.text, word.start, word.end), endSec: track.offsetSec + word.end, speaker }));
 }
 
 /**
@@ -74,7 +116,11 @@ async function trackWords(projectDir: string, track: TrackRef, speaker: Exclude<
  *
  * The live transcript only knows roughly when a line ended. Captions that land on the word need the
  * word's own time, so each voice track is transcribed again here, once, and the result is kept in the
- * project (`events/words.json`). The audio is sent to a speech-to-text service to do it.
+ * project (`events/words.json`).
+ *
+ * It is done on this computer when it has faster-whisper, and nothing leaves it. Otherwise, or if that
+ * fails, the audio is sent to a paid speech-to-text service. The local one does not hear laughs as
+ * sounds, only as words ("ha ha"), which the moment picker reads as laughs anyway.
  */
 export async function sessionWords(projectDir: string, timeline: Timeline): Promise<Word[]> {
   const cache = path.join(projectDir, 'events', 'words.json');
@@ -84,13 +130,29 @@ export async function sessionWords(projectDir: string, timeline: Timeline): Prom
     // Not transcribed yet.
   }
   const key = env('FAL_KEY');
-  if (!key) throw new Error('Word timings need a FAL_KEY in the .env file.');
   const mic = timeline.tracks.find((track) => track.id === 'creator-mic');
   const voice = timeline.tracks.find((track) => track.id === 'cohost-voice');
-  // The creator's laughs and groans are heard in the same pass, so they cost nothing extra.
   const sounds: Sound[] = [];
-  const words = [...(mic ? await trackWords(projectDir, mic, 'creator', key, sounds) : []), ...(voice ? await trackWords(projectDir, voice, 'cohost', key) : [])].sort((a, b) => a.startSec - b.startSec);
+  let words: Word[] | null = null;
+  let by = 'fal';
+  if ((await transcriber()) === 'local') {
+    try {
+      words = [...(mic ? await localTrackWords(projectDir, mic, 'creator') : []), ...(voice ? await localTrackWords(projectDir, voice, 'cohost') : [])];
+      by = 'local';
+    } catch (err) {
+      // Carry on with the paid service if there is one, so a session is never left uncut.
+      console.log(`[words] the local transcriber failed, ${key ? 'using the paid service' : 'and there is no paid service to fall back to'}: ${err instanceof Error ? err.message.slice(0, 200) : err}`);
+      if (!key) throw err;
+    }
+  }
+  if (!words) {
+    if (!key) throw new Error('Word timings need faster-whisper on this computer, or a FAL_KEY in the .env file.');
+    // The creator's laughs and groans are heard in the same pass, so they cost nothing extra.
+    words = [...(mic ? await trackWords(projectDir, mic, 'creator', key, sounds) : []), ...(voice ? await trackWords(projectDir, voice, 'cohost', key) : [])];
+  }
+  words.sort((a, b) => a.startSec - b.startSec);
   await fsp.writeFile(cache, JSON.stringify(words));
+  await fsp.writeFile(path.join(projectDir, 'events', 'words-by.json'), JSON.stringify({ by, at: new Date().toISOString() }));
   await fsp.writeFile(path.join(projectDir, 'events', 'sounds.json'), JSON.stringify(sounds));
   return words;
 }

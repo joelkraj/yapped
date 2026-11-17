@@ -58,3 +58,13 @@ test('a cut does not end on a line that trails off with a comma', () => {
   const units = [unit('cohost', 0, 'You are wrong.'), unit('creator', 2, 'I think,'), unit('creator', 4.5, 'he cannot fly.'), unit('cohost', 7, 'He can.')];
   assert.deepEqual(repair(units, [0, 1]), [0, 1, 2]);
 });
+
+test('a word Whisper stretched back into a silence is given a believable start', async () => {
+  const { trimStart } = await import('../src/render/words.js');
+  // "All" given 0.54 s: it starts no earlier than 0.36 s before it ends.
+  assert.equal(Math.round(trimStart('All', 1.01, 1.55) * 100) / 100, 1.19);
+  // A word of ordinary length is left alone.
+  assert.equal(trimStart("let's", 1.61, 1.89), 1.61);
+  // A long word may take longer.
+  assert.equal(trimStart('superpowers', 5.0, 5.8), 5.0);
+});
