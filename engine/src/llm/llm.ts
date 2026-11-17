@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { env } from '../env.js';
 import { UserError } from '../http-util.js';
+import { askClaude, claudeReady, isClaude } from './claude.js';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -135,9 +136,46 @@ function mockProvider(): LlmProvider {
   };
 }
 
+/**
+ * Claude's models asked at Anthropic itself, everything else at the router. If Anthropic fails before
+ * a word has arrived (a bad sign-in, no credit, an outage) the router answers instead, so a Short still
+ * gets cut; the log says so, because that call is then billed to the router.
+ */
+function claudeFirst(router: LlmProvider | null): LlmProvider {
+  return {
+    name: router ? `Claude (Anthropic), ${router.name} for other models` : 'Claude (Anthropic)',
+    async complete(model, messages, onDelta) {
+      if (!isClaude(model)) {
+        if (!router) throw new UserError(`${model} is not a Claude model, and no other language-model key (FAL_KEY or OPENROUTER_API_KEY) is set.`, 400);
+        return router.complete(model, messages, onDelta);
+      }
+      let heard = false;
+      try {
+        const result = await askClaude(model, messages, (text) => {
+          heard = true;
+          onDelta?.(text);
+        });
+        charge(result.costUsd);
+        return result;
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err);
+        if (heard || !router) throw err instanceof UserError ? err : new UserError(`Claude could not answer with ${model}. ${why}`, 502);
+        console.warn(`[llm] Claude could not answer with ${model} (${why.slice(0, 200)}); asking ${router.name} instead.`);
+        return router.complete(model, messages, onDelta);
+      }
+    },
+  };
+}
+
 /** The configured language-model service, or null if no key is set. */
 export function getLlm(): LlmProvider | null {
   if (env('YAPPED_MOCK_LLM') === '1') return mockProvider();
+  const router = getRouter();
+  return claudeReady() ? claudeFirst(router) : router;
+}
+
+/** A service that resells many companies' models behind one key. */
+function getRouter(): LlmProvider | null {
   const openRouter = env('OPENROUTER_API_KEY');
   if (openRouter) {
     return openAiCompatible('OpenRouter', 'https://openrouter.ai/api/v1', {
