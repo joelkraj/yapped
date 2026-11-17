@@ -149,12 +149,14 @@ The creator's idea: keep memory outside the voice session, in tables the produce
 - **Everything from a phone.** Open the app, see what to record, do a few sessions, or go live: tap Go Live, queue sessions into the stream, react to videos, talk with chat and the cohost, maybe share the screen to play mobile games.
 - **The SaaS has two tiers.** The main one is Shorts only, from short sessions. A larger paid tier adds long-form and live streaming, paid for with credits that top up automatically.
 
+**Narrowed the same day:** the SaaS is Shorts and challenge games only. Long-form and live streaming for customers wait until API and compute prices fall far enough. The live tier above is a later idea, not a plan. (The creator's own channels are not limited by this.)
+
 What this changes in the plan:
 
 - **Customers cannot be asked to run an engine on a PC.** "Local first" stays right for the creator's own setup, but a phone-only product needs the engine (cutting, rendering, posting, keys) hosted, with every paid call metered per customer. Metering voice and transcription, not only the picker, comes before any pricing.
 - **A web app on an iPhone cannot share its screen or send a stream to YouTube or TikTok by itself.** Going live from a phone needs either a relay service the phone sends video to, which passes it on to the platforms, or a native iOS app. Screen sharing a game needs a native app. This decides web app versus native app, and it is the largest open question.
 - **Short sessions keep the Shorts tier cheap**: a session's cost follows its length (live voice and transcription by the minute), so a cap on session length is also a cap on cost.
-- **Order:** prove Shorts on the creator's own channels first, then host the engine for the Shorts tier, then live.
+- **Order:** prove Shorts on the creator's own channels first, then host the engine for the Shorts tier. Live and a native app are off the list for now, so the web app is enough.
 
 ## Rules that stay
 
