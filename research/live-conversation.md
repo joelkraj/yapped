@@ -124,11 +124,36 @@ Not done, and why:
 - **Cues are still worded when they are queued, not when they are sent.** A cue can wait up to six seconds for a quiet microphone. The named note above covers the worst case (the bid to answer); the general cure is for the game to hand over a function that words the cue at the moment it leaves.
 - **A sentence the ears finish late is still dated by when it arrived.** The transcriber no longer stalls the way it did, but it does not yet say how old a sentence is.
 - **What the cohost said and what the service wrote down for it can differ** (one closing verdict in the phone session was never said as captioned). The Shorts captions still trust the written account.
-- **In an argument it still makes one point several times.** The rules now ask for a new reason each time, and a replay of the same argument gave one new counter and no question. Nothing can be handed to it between replies without making it speak, so the material has to be in front of it before the argument starts: three unlike reasons and one question for each item, written when the item is read.
+- **In an argument it made one point several times.** Addressed in the fourth pass, below.
 - **It still makes a fact up now and then.** "Infinite snacks", for a vending machine the board says is stocked once, came back in the last replay, with the true description in front of it.
 - **A dropped connection** still loses whatever is asked while it is down. (During the last replays the service stopped answering two sessions at the same moment, twenty seconds before it dropped them, and took two minutes to let them back: for those two minutes there was no cohost.)
 
 What the last full replay of the seven-minute auction looked like, on the build with all of the above but the final three rows: 47 replies, none that hung, none chased, no cue swallowed, no move refused and no line asked for twice; a bid answered a second and a half after it was said ("I bid five." "Five? I'm going six." "7." "Eight."); the middle gap before a reply 1.8 s by the microphone.
+
+## Fourth pass: things to argue from
+
+In an argument the cohost made one point and then made it again in new words. Told to bring a new reason each time, it did not: it had no other reasons to hand, and nothing can be put in front of it between its replies.
+
+So the reasons are written before the game (`engine/src/game/arguments.ts`). While the game is being set up, a small model that is not the cohost is asked once per item for nine labelled lines: what is known, three true things for the item, the catch its description states, two true things against it, and a question for each side. They are notes, not sentences, because what the cohost is handed word for word it says word for word. A note is thrown away if it brings in a number, an "always" or "infinite" the description does not have, or the item breaking down. It takes about 1.3 s an item, three at a time, and nothing waits for it: an item whose notes are not in is argued the way it always was.
+
+The notes reach the cohost in a message it is getting anyway, once the game knows which side it is on:
+
+| Game | Message | Notes |
+|---|---|---|
+| Ranking | "Both in" (its own rank's result, the asked cue after a rank made by hand, or the answer to its report of their rank) | For the thing if it ranked it higher than they did, against it if lower. None when they agree. |
+| Ranking | The result of its own rank, when it commits first | Both ways they can still go, because a rank said out loud afterwards brings no message at all. |
+| Auction | The sale cue; the result of its own "take it"; the result of a bid nobody can answer | For what it bought, against what they bought. |
+| Both | The closing cue | One true thing against each of their picks and for each of its own. |
+
+Where the message also says "one line, the next one is coming" (a cheap sale, a place apart, the last item), only the notes go. Where it says to pick a fight, the catch to admit and the question to ask go with them.
+
+Measured on the recorded auction, one replay before and one after: questions 4% of its lines to 9%, concessions 0 to 13%, lines that only say its own is better 21% to 4%, absolute claims 13% to 4%. From the replay: "Fine, water is essential, but you still need food and heat in a cold bunker. How much would you pay for water that never runs out?" and "True, but mine requires no cooking. What food do you have when the machine runs empty?" No "infinite snacks".
+
+A replay now deals the items in the order of the session it replays (`order`, test sessions only), so the recorded argument is about the item on the table. Before, it was about a random one, and nothing about an argument could be told from a replay.
+
+Three reviewers went through the change and three more tried to disprove them. Fixed from that: the full set of orders was riding on cues that ask for one line; the sentence keeping the notes to their own item had "they" meaning the notes and then the creator; a rule added for these two games had leaked into the two guessing games, where it forbade the real-world facts they need; the item's real catch was thrown away when the writer put it as "never refills".
+
+Not done: a give-up the cohost only says, without making the move, still gets no notes; the notes are sent twice when it commits first (once ahead, once when both are in); the writer's questions are whole sentences and are often said as written; whether it concedes when the creator actually raises the catch needs a real session, because the creator on a recording is answering other lines.
 
 ## How to check it
 

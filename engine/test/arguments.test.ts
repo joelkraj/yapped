@@ -1,0 +1,271 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { AuctionState, Deck, RankingState } from '@yapped/shared';
+import { argueAhead, argueFrom, parseMaterial, prepareArguments } from '../src/game/arguments.js';
+import { createGame, type Set } from '../src/game/game.js';
+
+const realNow = Date.now;
+let ahead = 0;
+Date.now = () => realNow() + ahead;
+
+const REPLY = `KNOWN: stocked once = runs out; takes exact change
+FOR USE: holds snacks and drinks for the bunker
+FOR SCENE: locked steel doors, winter outside, picking a candy bar
+FOR SPARES: no cooking for a while
+AGAINST LIMIT: stocked once, so it only feeds anyone until it is empty
+AGAINST SCENE: flooded tunnel, everyone wading, machine bolted to the wall
+AGAINST STILL: still needs real food once the stock is gone
+ASK FAN: Where are you finding exact change after the end?
+ASK HATER: What is your plan when the cans run out?`;
+
+test('the writer\'s nine lines are read into notes for each side', () => {
+  const m = parseMaterial(REPLY, 'Stocked once. Takes exact change.')!;
+  assert.deepEqual(m.for, ['holds snacks and drinks for the bunker', 'locked steel doors, winter outside, picking a candy bar', 'no cooking for a while']);
+  assert.equal(m.flaw, 'stocked once, so it only feeds anyone until it is empty');
+  assert.equal(m.against.length, 2);
+  assert.equal(m.askFan, 'Where are you finding exact change after the end?');
+  // Bullets and bold around the labels, and a reply cut off in the middle of a line.
+  const messy = parseMaterial('- **FOR USE**: keeps the lights on\n* AGAINST STILL: still has to find fuel.\nASK FAN: What do you');
+  assert.deepEqual(messy, { for: ['keeps the lights on'], against: ['still has to find fuel'], flaw: null, askFan: null, askHater: null });
+  // No catch in the description is fine; nothing to argue for, or nothing at all, is not.
+  assert.equal(parseMaterial(REPLY.replace(/AGAINST LIMIT: .*/, 'AGAINST LIMIT: NONE'))!.flaw, null);
+  assert.equal(parseMaterial('AGAINST STILL: still has to find fuel'), null);
+  assert.equal(parseMaterial('Sure! Here are some thoughts about the item.'), null);
+  assert.equal(parseMaterial(null), null);
+});
+
+test('a note that brings in what the description does not say is thrown away', () => {
+  const lines = (extra: string) => `FOR USE: holds snacks\nAGAINST STILL: still needs real food\n${extra}`;
+  // "Infinite snacks", for a machine the board says is stocked once.
+  assert.deepEqual(parseMaterial(lines('FOR SCENE: always full, infinite snacks at midnight'), 'Stocked once.')!.for, ['holds snacks']);
+  // The same word is fine where the description has it.
+  assert.equal(parseMaterial(lines('FOR SCENE: clean water forever, even in a drought'), 'Clean water forever.')!.for.length, 2);
+  // The item breaking down is a new fact too; so is a number (digits are ranks and bids here).
+  assert.deepEqual(parseMaterial(lines('AGAINST SCENE: dusty basement, power cut, machine dark'))!.against, ['still needs real food']);
+  assert.deepEqual(parseMaterial(lines('FOR SPARES: saves $5 a day'))!.for, ['holds snacks']);
+  assert.deepEqual(parseMaterial(lines('FOR SPARES: one of those notes that just goes on and on and on well past what anyone could say in a breath'))!.for, ['holds snacks']);
+  // A question has to be one, and not "why".
+  const asks = parseMaterial(lines('ASK FAN: Why do you want it?\nASK HATER: Tell me your plan'))!;
+  assert.equal(asks.askFan, null);
+  assert.equal(asks.askHater, null);
+});
+
+test('the cohost is handed the side it is on, as notes and never as numbered lines', () => {
+  const m = parseMaterial(REPLY, 'Stocked once. Takes exact change.')!;
+  const mine = argueFrom(m, 'A vending machine', 'for');
+  assert.match(mine, /True things about A vending machine/);
+  assert.match(mine, /holds snacks and drinks for the bunker \| locked steel doors/);
+  assert.match(mine, /The real catch with A vending machine: stocked once/);
+  assert.match(mine, /only for an argument about A vending machine/);
+  assert.match(mine, /What is your plan when the cans run out\?/);
+  assert.doesNotMatch(mine, /flooded tunnel|exact change after/);
+  assert.doesNotMatch(mine, /\d|"/);
+  const theirs = argueFrom(m, 'A vending machine', 'against');
+  assert.match(theirs, /True things against A vending machine.*stocked once.*\| flooded tunnel/);
+  assert.match(theirs, /What is true on their side: holds snacks/);
+  assert.match(theirs, /Where are you finding exact change/);
+  assert.equal(argueFrom(null, 'A vending machine', 'for'), '');
+  // With a message that asks for one line, just the notes: no orders about conceding or asking.
+  const brief = argueFrom(m, 'A vending machine', 'for', true);
+  assert.match(brief, /If they argue about A vending machine, true things in its favour.*holds snacks/);
+  assert.doesNotMatch(brief, /catch|question|\?/);
+  // Committed first, it gets what it may need whichever way they go, and only the ways still open.
+  assert.match(argueAhead(m, 'A vending machine', true, false), /lower than you.*holds snacks/);
+  assert.doesNotMatch(argueAhead(m, 'A vending machine', true, false), /higher/);
+  assert.equal(argueAhead(m, 'A vending machine', false, false), '');
+});
+
+/** A writer that answers at once, with notes tagged by the item they are for. */
+const tagged = async (_system: string, user: string) => {
+  const name = /Item: (.+)/.exec(user)![1]!;
+  return `FOR USE: use of ${name}\nFOR SCENE: scene for ${name}\nAGAINST LIMIT: catch of ${name}\nAGAINST STILL: gap in ${name}\nASK FAN: Fan of ${name}?\nASK HATER: Hater of ${name}?`;
+};
+const nameOf = (item: unknown) => (typeof item === 'string' ? item : (item as { name: string }).name);
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+function table(think?: Set['think']) {
+  const cues: string[] = [];
+  const asked: string[] = [];
+  const set: Set = {
+    announce: () => undefined,
+    read: () => 0,
+    sound: () => undefined,
+    cue: (text, respond) => void (cues.push(text), respond && asked.push(text)),
+    publish: () => undefined,
+    recentLines: () => ['Ready to lose?'],
+    interject: () => undefined,
+    creatorTalkingFor: () => 0,
+    quietFor: () => 60_000,
+    pace: () => 1,
+    judgeBid: async () => null,
+    ...(think ? { think } : {}),
+  };
+  return { set, cues, asked };
+}
+
+test('notes are written three at a time, a miss is tried once more, and a game without a writer is unchanged', async () => {
+  let flying = 0;
+  let most = 0;
+  const calls: string[] = [];
+  const think = async (_system: string, user: string) => {
+    flying += 1;
+    most = Math.max(most, flying);
+    await flush();
+    flying -= 1;
+    const name = /Item: (.+)/.exec(user)![1]!;
+    calls.push(name);
+    if (name === 'B' && calls.filter((n) => n === 'B').length === 1) return null; // the first try fails
+    if (name === 'C') throw new Error('down');
+    return `FOR USE: use of ${name}\nAGAINST STILL: gap in ${name}`;
+  };
+  const items = ['A', 'B', 'C', 'D', 'E'].map((name) => ({ id: name.toLowerCase(), name }));
+  const notes = prepareArguments(table(think).set, items, 'Game: test.');
+  assert.equal(notes.of(items[0]!), null, 'nothing waits for them');
+  for (let i = 0; i < 40; i++) await flush();
+  assert.equal(most, 3);
+  assert.equal(notes.of(items[0]!)!.for[0], 'use of A');
+  assert.equal(notes.of(items[1]!)!.for[0], 'use of B');
+  assert.equal(notes.of(items[2]!), null);
+  assert.equal(calls.filter((n) => n === 'C').length, 2);
+  // No writer on the set: nothing is asked for and nothing throws.
+  assert.equal(prepareArguments(table().set, items, 'Game: test.').of(items[0]!), null);
+});
+
+const ranking = { id: 'r', title: 'Blind ranking: test things', format: 'blind-ranking', topic: 'test things', slots: 3, items: ['a', 'b', 'c'].map((id) => ({ id, name: `Thing ${id.toUpperCase()}` })) } as Deck;
+const auction: Deck = { id: 'a', title: 'Test bunker', format: 'blind-auction', goal: 'the best bunker', budget: 20, slots: 2, items: ['a', 'b', 'c', 'd'].map((id) => ({ id, name: `Item ${id.toUpperCase()}` })) };
+
+test('in a ranking the notes go with the message that says both are in, on the side the cohost took', async () => {
+  const { set, cues, asked } = table(tagged);
+  const game = createGame(ranking, set, 'Gremlin', [], { moveFirst: true });
+  await flush();
+  await flush();
+  game.start();
+  ahead += 3000;
+  game.tick();
+  const state = () => game.state() as RankingState;
+  const item = nameOf(state().current);
+  // No notes in the reveal: it does not know its side yet.
+  assert.ok(!cues.some((cue) => /True things/.test(cue)));
+  // The creator has it at 1 and the cohost puts it at 3: it has the thing LOWER, so it argues against it.
+  game.onAction({ kind: 'place', rank: 1 });
+  const result = game.onCohostMove('place_item', { rank: 3 }) as { result?: string };
+  assert.match(result.result ?? '', new RegExp(`True things against ${item}.*catch of ${item} \\| gap in ${item}`));
+  assert.match(result.result ?? '', new RegExp(`Fan of ${item}\\?`));
+  assert.doesNotMatch(result.result ?? '', /scene for/);
+
+  // Next item: the cohost commits first, and is handed both ways they can still go.
+  ahead += 20_000;
+  game.tick();
+  const second = nameOf(state().current);
+  assert.notEqual(second, item);
+  const first = game.onCohostMove('place_item', { rank: 2 }) as { result?: string };
+  assert.match(first.result ?? '', new RegExp(`For when they have placed theirs.*lower than you.*use of ${second}`));
+  // Then the creator ranks it by hand at 3, a place below the cohost's 2: the cohost is on the side of
+  // the thing, and a place apart gets the notes without the orders that go with a real fight.
+  asked.length = 0;
+  game.onAction({ kind: 'place', rank: 3 });
+  assert.match(asked.at(-1) ?? '', new RegExp(`If they argue about ${second}, true things in its favour.*use of ${second}`));
+  assert.doesNotMatch(asked.at(-1) ?? '', /One question to put to them/);
+});
+
+test('in an auction the notes go with the sale, for what the cohost bought and against what the creator did', async () => {
+  const random = Math.random;
+  Math.random = () => 0.99; // no jumps, no silent reactions, no extras in the cue
+  try {
+    const { set, cues } = table(tagged);
+    const game = createGame(auction, set, 'Gremlin', [], { moveFirst: true });
+    await flush();
+    await flush();
+    game.start();
+    ahead += 3000;
+    game.tick();
+    const state = () => game.state() as AuctionState;
+    const item = nameOf(state().current);
+    assert.ok(!cues.some((cue) => /True things/.test(cue)), 'not while it is still to be bid on');
+    // The creator takes it: the cohost gives it up itself, and the notes against it ride on that result.
+    game.onAction({ kind: 'bid', amount: 3 });
+    const gave = game.onCohostMove('let_it_go', {}) as { result?: string };
+    assert.match(gave.result ?? '', new RegExp(`If they argue about ${item}, true things against it.*catch of ${item}`));
+    // An ordinary bid of its own carries none.
+    ahead += 20_000;
+    game.tick();
+    const second = nameOf(state().current);
+    const bid = game.onCohostMove('place_bid', { amount: 2 }) as { result?: string };
+    assert.doesNotMatch(bid.result ?? '', /True things/);
+    // The creator passes: sold to the cohost, and the sale cue has the notes for it.
+    cues.length = 0;
+    game.onAction({ kind: 'let-go' });
+    // A cheap sale nobody fought over: one line is asked for, so the notes come without the orders.
+    const sale = cues.find((cue) => cue.includes(`${second} went to you`)) ?? '';
+    assert.match(sale, new RegExp(`If they argue about ${second}, true things in its favour.*use of ${second}`));
+    assert.match(sale, /One line, and leave it there/);
+    assert.doesNotMatch(sale, /One question to put to them/);
+  } finally {
+    Math.random = random;
+  }
+});
+
+test('with no notes in time the cues are what they always were', async () => {
+  const never = () => new Promise<string | null>(() => undefined);
+  for (const think of [never, async () => null]) {
+    const { set, cues } = table(think);
+    const game = createGame(auction, set, 'Gremlin', [], { moveFirst: true });
+    await flush();
+    game.start();
+    ahead += 3000;
+    game.tick();
+    game.onAction({ kind: 'bid', amount: 3 });
+    const gave = game.onCohostMove('let_it_go', {}) as { result?: string };
+    assert.doesNotMatch(`${gave.result} ${cues.join(' ')}`, /True things/);
+  }
+});
+
+test('with the category a secret, the writer is not told it', async () => {
+  const seen: string[] = [];
+  const think = async (_system: string, user: string) => (seen.push(user), null);
+  createGame({ ...auction, secret: true, goal: 'the worst road trip ever' } as Deck, table(think).set, 'Gremlin', [], { moveFirst: true });
+  await flush();
+  assert.ok(seen.length > 0);
+  assert.ok(seen.every((user) => !user.includes('road trip')));
+});
+
+test('the catch keeps its "never", and a non-answer is not a catch', () => {
+  const lines = (limit: string) => `FOR USE: holds snacks\nAGAINST STILL: still needs real food\nAGAINST LIMIT: ${limit}`;
+  // The motivating case: the description's own limit, put the way people put it.
+  assert.equal(parseMaterial(lines('stocked once, so supplies never refill'), 'Stocked once. Takes exact change.')!.flaw, 'stocked once, so supplies never refill');
+  for (const none of ['NONE', 'None, it works as described', 'N/A', 'no catch in the description']) assert.equal(parseMaterial(lines(none))!.flaw, null, none);
+  // The writer's "=" shorthand does not reach the cohost.
+  assert.equal(parseMaterial(lines('stocked once = always empty by spring'))!.flaw, null);
+  // "every" in a note is not excused by "everyone" in the description.
+  assert.deepEqual(parseMaterial('FOR USE: holds snacks\nFOR SCENE: every snack there is, at midnight\nAGAINST STILL: still needs food', 'Feeds everyone once.')!.for, ['holds snacks']);
+});
+
+test('a replay deals the recorded items in their order, once each', () => {
+  const deck = { ...ranking, slots: 3, items: ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, name: `Thing ${id.toUpperCase()}` })) } as Deck;
+  const seen: string[] = [];
+  const game = createGame(deck, table().set, 'Gremlin', [], { moveFirst: true, order: ['d', 'd', 'zzz', 'b'] });
+  game.start();
+  for (let i = 0; i < 3; i++) {
+    ahead += 30_000;
+    game.tick();
+    seen.push(nameOf((game.state() as RankingState).current));
+    game.onAction({ kind: 'place', rank: i + 1 });
+    game.onCohostMove('place_item', { rank: i + 1 });
+  }
+  assert.deepEqual(seen.slice(0, 2), ['Thing D', 'Thing B']);
+  assert.ok(!['Thing D', 'Thing B'].includes(seen[2]!));
+});
+
+test('when the cohost reports their rank itself, the notes for its side go back with the answer', async () => {
+  const { set } = table(tagged);
+  const game = createGame(ranking, set, 'Gremlin', [], { moveFirst: true });
+  await flush();
+  await flush();
+  game.start();
+  ahead += 3000;
+  game.tick();
+  const item = nameOf((game.state() as RankingState).current);
+  game.onCohostMove('place_item', { rank: 1 });
+  const noted = game.onCohostMove('creator_placed', { rank: 3 }) as { result?: string };
+  assert.match(noted.result ?? '', new RegExp(`Both are in.*If they argue about ${item}, true things in its favour.*use of ${item}`));
+});

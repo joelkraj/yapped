@@ -109,6 +109,11 @@ export interface GameOptions {
    * that reply is a second line nobody asked for; with the move first, it is the line.
    */
   moveFirst?: boolean;
+  /**
+   * The ids of the items to play, in order, instead of a shuffle. For replaying a recorded session:
+   * the creator on the recording is arguing about the items of that game, in that order.
+   */
+  order?: string[];
 }
 
 export function createGame(deck: Deck, set: Set, cohostName: string, remembered: string[] = [], options: GameOptions = {}): Game {

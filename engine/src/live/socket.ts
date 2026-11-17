@@ -647,9 +647,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           : 0,
       pace: () => pace,
       think: async (system, user) => {
+        if (ended) return null; // the session is over: nothing more is asked on its behalf
         const began = Date.now();
         const reply = await think(system, user);
-        log({ type: 'thought', ms: Date.now() - began, asked: user.slice(-400), reply: reply?.slice(0, 400) ?? null });
+        log({ type: 'thought', ms: Date.now() - began, asked: user.slice(-400), reply: reply?.slice(0, 1200) ?? null });
         return reply;
       },
       judgeBid: async (line, situation) => {
@@ -681,7 +682,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       }
       const cohostReads = url.searchParams.get('reads') === 'cohost';
       // Gemini answers every move with one more reply, so on it the cohost moves first and speaks in that reply.
-      game = createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { cohostReads, moveFirst: model === 'gemini' });
+      game = createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { cohostReads, moveFirst: model === 'gemini', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
       log({ type: 'reads', who: cohostReads ? 'cohost' : 'reader' });
       log({ type: 'remembered', memories: recalled.map((m) => m.text) });
       // Record the reader's lines before anyone is on air. The first game on a deck waits a few seconds for this.

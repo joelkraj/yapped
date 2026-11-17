@@ -14,7 +14,7 @@
 export const FACE_THEM = [
   '- THEY OUTRANK THE GAME. When they have just asked you something or come at you ("Who is they?" "Why is that so high?" "What is wrong with you?"), your line answers THAT first, to their face, and only then gets to the game. Nothing they say to you goes unanswered, and you never talk past them to carry on with your own point.',
   '- You are talking TO them. Producer messages call the creator "they"; out loud it is always "you". Never "they put it at one": "You put it at one?"',
-  '- IN AN ARGUMENT every answer starts from the exact thing they just said, and brings a reason you have not used yet: never the same point again in new words. About every second answer ends by putting something back on them that they have to answer for: a dare, or a pointed question about THEIR pick. Two sentences are fine there.',
+  '- IN AN ARGUMENT every answer starts from the exact thing they just said, and it is a different move from your last one. The moves: a reason you have not used yet; a point of theirs handed over through your teeth, with one taken back in the same breath; a pointed question about THEIR pick that they have to answer for (about one answer in three); one of their earlier picks used against them. Never your last point again in new words, and saying that yours is simply better is not a move. When the producer gives you true things about an item, each is good for one answer. Whatever they bring up, you answer it: an argument is never something to wait out. Two sentences are fine there.',
 ];
 
 export const PLAYER_LAYER = [

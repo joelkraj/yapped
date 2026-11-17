@@ -33,6 +33,20 @@ const mic = path.join(dir, 'tracks', 'creator-mic.wav');
 if (!fs.existsSync(mic)) throw new Error(`No microphone recording at ${mic}`);
 const deckFile = fs.existsSync(path.join(dir, 'deck')) ? fs.readdirSync(path.join(dir, 'deck')).find((name) => name.endsWith('.json')) : undefined;
 const deckId = deckFile ? ((JSON.parse(fs.readFileSync(path.join(dir, 'deck', deckFile), 'utf8')) as { id?: string }).id ?? deckFile.replace(/\.json$/, '')) : '';
+// The items of the recorded game, in the order they came up: the replay deals them the same way, so
+// what the creator says on the recording is about the item on the table.
+const deckItems = deckFile ? ((JSON.parse(fs.readFileSync(path.join(dir, 'deck', deckFile), 'utf8')) as { items?: { id: string; name: string }[] }).items ?? []) : [];
+const eventsFile = path.join(dir, 'events', 'session.jsonl');
+const played: string[] = [];
+if (fs.existsSync(eventsFile)) {
+  for (const line of fs.readFileSync(eventsFile, 'utf8').split('\n').filter(Boolean)) {
+    const event = JSON.parse(line) as { type?: string; item?: string | { name?: string }; current?: { name?: string } | null };
+    const name = typeof event.item === 'string' ? event.item : (event.item?.name ?? event.current?.name);
+    const id = event.type === 'game' && name ? deckItems.find((item) => item.name === name)?.id : undefined;
+    if (id && !played.includes(id)) played.push(id);
+  }
+}
+if (deckId) console.log(played.length ? `Dealing the ${played.length} recorded items in their order.` : 'No recorded item order found: the items will be shuffled, and the recorded talk will not be about them.');
 const model = arg('model', 'gemini');
 const from = Number(arg('from', '0'));
 const to = Number(arg('to', '999999'));
@@ -42,7 +56,7 @@ if (!pcm.length) throw new Error('ffmpeg could not read the recording');
 const seconds = pcm.length / (LIVE_SAMPLE_RATE * 2);
 console.log(`Replaying ${seconds.toFixed(0)} s of ${sessionId}${deckId ? ` into a game of ${deckId}` : ' in open talk'} on ${model}.`);
 
-const ws = new WebSocket(`ws://127.0.0.1:${defaultPort}/ws/live?${new URLSearchParams({ persona: 'gremlin', ...(deckId ? { deck: deckId } : {}), model, memory: 'off', name: 'Joel', token: await engineToken(defaultPort) })}`);
+const ws = new WebSocket(`ws://127.0.0.1:${defaultPort}/ws/live?${new URLSearchParams({ persona: 'gremlin', ...(deckId ? { deck: deckId } : {}), ...(played.length ? { order: played.join(',') } : {}), model, memory: 'off', name: 'Joel', token: await engineToken(defaultPort) })}`);
 const t0 = Date.now();
 const log = (s: string) => console.log(`${((Date.now() - t0) / 1000).toFixed(1).padStart(6)}  ${s}`);
 let cohost = '';

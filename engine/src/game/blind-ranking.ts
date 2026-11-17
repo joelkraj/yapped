@@ -3,6 +3,7 @@ import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
 import { ANCHOR, CALLS_NEXT, PLAYER_LAYER, PRODUCER_VOICE, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue } from './player.js';
 import { numberInWords } from './spoken.js';
+import { argueAhead, argueFrom, prepareArguments } from './arguments.js';
 
 // Pacing at normal speed, in ms. The creator's pace setting scales all of it. The producer waits: the
 // agonising over where something goes, and the argument after, are the show.
@@ -78,6 +79,12 @@ export function spokenRank(said: string, slots: number): number | null {
   return found;
 }
 
+/** The deck shuffled, or in the order asked for (a replay of a recorded game): those items first, the rest shuffled after them. */
+function dealt<T extends { id: string }>(items: T[], order?: string[]): T[] {
+  const first = (order ?? []).filter((id, at, all) => all.indexOf(id) === at).map((id) => items.find((item) => item.id === id)).filter((item): item is T => !!item);
+  return [...first, ...shuffle(items.filter((item) => !first.includes(item)))];
+}
+
 function shuffle<T>(items: T[]): T[] {
   const out = [...items];
   for (let i = out.length - 1; i > 0; i--) {
@@ -103,7 +110,9 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
   /** The cohost moves first and speaks after (see GameOptions). Every cue and result below is worded for the order in use. */
   const moveFirst = options.moveFirst === true;
   const slots = Math.max(2, Math.min(deck.slots ?? 5, deck.items.length, 10));
-  const sealed = shuffle(deck.items).slice(0, slots);
+  const sealed = dealt(deck.items, options.order).slice(0, slots);
+  // Things to argue from, written for each item while the game is still being set up (see arguments.ts).
+  const material = prepareArguments(set, sealed, `Game: blind ranking. Each player ranks ${deck.topic}, 1 is best and ${slots} is worst. The other player either ranks an item high or ranks it low.`);
   const boards: RankingState['boards'] = { creator: Array<GameItem | null>(slots).fill(null), cohost: Array<GameItem | null>(slots).fill(null) };
   let placed: RankingState['placed'] = { creator: null, cohost: null };
   let phase: RankingState['phase'] = 'intro';
@@ -220,11 +229,16 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
       return { ok: true, result: `Locked in at ${rank}.` };
     }
     lastCohostPlace = { item: index, rank };
+    // It has committed before they have. If they then rank by voice, nothing else reaches it before the
+    // argument, so what it may need goes with this: for the thing if they can still go lower, against
+    // it if they can still go higher.
+    const ahead = argueAhead(material.of(item), item.name, open('creator').some((free) => free > rank), open('creator').some((free) => free < rank));
     return {
       ok: true,
-      result: moveFirst
-        ? `${item.name} is locked in at ${rank} on your board, and it can never move. Now say it to them, once: a reaction to it in a word or three, then your rank and why, in a short sentence. Then stop and let them place theirs: they are thinking.`
-        : `${item.name} is locked in at ${rank} on your board, and it can never move. Now stop and let them place theirs: they are thinking. If they take a while, pressure them.`,
+      result:
+        (moveFirst
+          ? `${item.name} is locked in at ${rank} on your board, and it can never move. Now say it to them, once: a reaction to it in a word or three, then your rank and why, in a short sentence. Then stop: it is their turn to place it.`
+          : `${item.name} is locked in at ${rank} on your board, and it can never move. Now stop: it is their turn to place it. If they take a while, pressure them.`) + ahead,
       quiet: true,
       mustSay: saysRank(rank),
       sayIt: `You locked ${item.name} in at ${rank} but did not say so, so they do not know. Tell them now, once: where you put it, and why in a few words.`,
@@ -253,6 +267,8 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
         : apart >= 2
           ? `You are ${numberInWords(apart)} places apart, so one of you is badly wrong, and it is them. Tell them why, with a real reason you fully believe, the more specific the better. They will argue, and that is the point.`
           : 'You are a place apart. One line on why yours is the right one.') +
+      // Which side it is on is known now: it has the thing higher than they do, or lower.
+      (apart === 0 || (forced.creator && !forced.cohost) ? '' : argueFrom(material.of(item), item.name, mine < theirs ? 'for' : 'against', apart < 2 || lastItem)) +
       ` They can see both boards, so do not read them out. ${lastItem ? '' : 'Nothing happens until the two of you are done, so there is no hurry. The next one has not been read yet, so do not rank anything. '}${feeling.text ? `${feeling.text} ` : ''}${ANCHOR}`;
     set.sound('lock');
     set.publish();
@@ -284,10 +300,12 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     current = null;
     advanceWhenQuiet = false;
     const worst = boards.creator[0] && boards.cohost.findIndex((slot) => slot === boards.creator[0]);
+    const theirTop = material.of(boards.creator[0]);
+    const againstTheirTop = theirTop?.flaw ?? theirTop?.against.at(-1) ?? '';
     set.read(FINAL_LINE);
     set.sound('reveal');
     set.cue(
-      `That was the last one: both boards are full and locked, and the reader has just asked whose list is right. ${privately()} Answer it by going at THEIR list: pick the single worst placement on it${typeof worst === 'number' && worst >= 2 ? ` (they have ${boards.creator[0]!.name} at number one, and you had it at ${worst + 1})` : ''} and say why it is a crime, then say yours is the correct list. Two short sentences. Then argue for as long as they do: the viewers pick whose list is right, and you want their vote. No summary, no reading the lists out, no thanks, no sign-off. That is your verdict, given once: you do not say "my list is the right one" again in other words. After it, answer what they actually say, in a few words.`,
+      `That was the last one: both boards are full and locked, and the reader has just asked whose list is right. ${privately()} Answer it by going at THEIR list: pick the single worst placement on it${typeof worst === 'number' && worst >= 2 ? ` (they have ${boards.creator[0]!.name} at number one, and you had it at ${worst + 1}${againstTheirTop ? `; a true thing against it, in your own words: ${againstTheirTop}` : ''})` : ''} and say why it is a crime, then say yours is the correct list. Two short sentences. Then argue for as long as they do: the viewers pick whose list is right, and you want their vote. No summary, no reading the lists out, no thanks, no sign-off. That is your verdict, given once: you do not say "my list is the right one" again in other words. After it, answer what they actually say, in a few words.`,
       true,
     );
     set.publish();
@@ -325,7 +343,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
       '- SAY YOUR PLAN AND YOUR FEAR: what you are saving your top rank for, what you are praying does not come up, what you regret already ("I should not have used my one on that.").',
       '- When a better thing arrives and its rank is gone, suffer out loud. That is the best moment in the game. Do not be a good sport about it.',
       '- React to THEIR placement before anything else, every time: where they put it is either correct (because it matches yours) or a crime.',
-      '- ARGUE, AND JUSTIFY THE UNJUSTIFIABLE. When they say your rank is wrong you defend it with a specific, confident reason, however ridiculous: a statistic you made up, something that happened to your cousin. When they knock it down, find a wilder one. You never say they have a point, and you never move a rank, because you cannot.',
+      '- ARGUE, AND JUSTIFY THE UNJUSTIFIABLE WITH TRUE THINGS. When they say your rank is wrong you defend it with a specific, confident reason. The opinion can be as ridiculous as you like; what you say the thing is or does has to be true. When they knock a reason down, bring a different one, not a louder version of the same one. You can hand them a point, as long as you take one back in the same breath. You never move a rank, because you cannot.',
       '- Your own list is correct. Whatever rank a thing landed in, including the ones you were forced into at the end, that is exactly where it belongs and you will say why.',
       '- They take turns with you to commit first. When they go first, wait for them: do not place yours until they have.',
       '- Never read out the boards, never explain the rules, never say what is left: the screen shows all of it.',
@@ -420,9 +438,10 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
           if (phase !== 'placing' || placed.creator !== null) {
             return { ok: true, result: placed.creator !== null && placed.cohost === null ? `Already noted: they have it at ${placed.creator}. Now place yours. Your open ranks: ${open('cohost').join(', ')}.` : 'Already noted.' };
           }
+          const item = current;
           const result = place('creator', rank, 'voice');
           if (!result.ok) return { ok: true, result: `That did not count: ${result.reason} Tell them so in a few words.` };
-          return { ok: true, result: placed.cohost === null ? `Noted: they have it at ${rank}. ${moveFirst ? 'Now place yours: call place_item first, then say your rank and why.' : 'Now place yours: say your rank and why, then call place_item.'} Your open ranks: ${open('cohost').join(', ')}.` : 'Noted. Both are in: say what you think of where they put it.' };
+          return { ok: true, result: placed.cohost === null ? `Noted: they have it at ${rank}. ${moveFirst ? 'Now place yours: call place_item first, then say your rank and why.' : 'Now place yours: say your rank and why, then call place_item.'} Your open ranks: ${open('cohost').join(', ')}.` : `Noted. Both are in: say what you think of where they put it.${!item || placed.cohost === rank ? '' : argueFrom(material.of(item), item.name, placed.cohost! < rank ? 'for' : 'against', true)}` };
         }
         if (move !== 'place_item') return { ok: false, reason: 'No such move.' };
         // The same rank again is not a new move, and not a mistake either: the voice service repeats a move now and then.
