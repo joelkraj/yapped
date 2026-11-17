@@ -104,6 +104,8 @@ export interface LiveCohostOptions {
   game?: string;
   /** Whether the creator is talking right now, by the microphone. The voice service only says so once they have stopped. */
   creatorTalking?(): boolean;
+  /** Whether the reply about to start is expected to be a move said out loud: it then holds the floor for a moment, like a cut-in. */
+  holdsFloor?(): boolean;
 }
 
 const BYTES_PER_MS = (LIVE_SAMPLE_RATE * 2) / 1000;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { heardAfterMs, sameWords, whereSaid } from '../src/live/gemini-live.js';
-import { looksForeign, repeatsItself } from '../src/live/socket.js';
+import { finishedSentences, looksForeign, repeatsItself } from '../src/live/socket.js';
 
 test('the board follows the voice to the number, not the written words', () => {
   // Where the voice reached the number in recorded lines, in seconds from the start of the line.
@@ -48,4 +48,20 @@ test('a sentence the cohost has already said is known for a repeat, and a short 
   // A bid said the same way twice is a bid, and a new sentence is new.
   assert.equal(repeatsItself('Four dollars.', said), null);
   assert.equal(repeatsItself('Your hot tub is dead weight.', said), null);
+});
+
+test('a line is given to the game a finished sentence at a time, as it is written down', () => {
+  const texts = (line: string, from: number, over: boolean) => finishedSentences(line, from, over).sentences.map((sentence) => sentence.text);
+  // A sentence is finished when more of the line follows it; the last one waits for the end of the line.
+  assert.deepEqual(texts('Five? Six dollars.', 0, false), ['Five?']);
+  assert.deepEqual(texts('Five? Six dollars.', 0, true), ['Five?', 'Six dollars.']);
+  // "Five." at the end of what has arrived so far may yet be "Five... for that?".
+  assert.deepEqual(texts('Five.', 0, false), []);
+  assert.deepEqual(texts('Five... for a vending machine? No.', 0, true), ['Five... for a vending machine?', 'No.']);
+  // Nothing is given twice: the next call starts where the last one stopped.
+  const first = finishedSentences('Six. You really ', 0, false);
+  assert.deepEqual(first.sentences.map((sentence) => sentence.text), ['Six.']);
+  assert.deepEqual(texts('Six. You really want it?', first.next, true), ['You really want it?']);
+  // Where each one starts, so the board can go up as the voice reaches it.
+  assert.equal(finishedSentences('Five? Six dollars.', 0, true).sentences[1]!.at, 6);
 });

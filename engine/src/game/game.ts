@@ -97,6 +97,14 @@ export interface Game {
    * up out loud), the game takes it as one: the creator heard it, so the board has to follow.
    */
   onCohostSaid?(line: string): void;
+  /**
+   * The cohost has said this sentence. In a game where it moves by speaking, a sentence that is a move
+   * makes it: `moved` holds the word that commits to it (the number), so the board can go up as the
+   * voice reaches that word. `refused` says why a move it said out loud did not count. Null for talk.
+   */
+  onCohostSentence?(sentence: string): { moved: string } | { refused: string } | null;
+  /** In a game where the cohost moves by speaking: whether its next line is expected to be a move (it has a bid to answer, or was told to open). Such a line is not cut off by the creator's voice. */
+  expectsCohostMove?(): boolean;
 }
 
 /** How this session wants a game played. */
@@ -109,6 +117,12 @@ export interface GameOptions {
    * that reply is a second line nobody asked for; with the move first, it is the line.
    */
   moveFirst?: boolean;
+  /**
+   * The cohost bids by saying the bid, and calls nothing: the producer takes the move from its words.
+   * A move made by calling something first costs about half a second before every answer to a bid
+   * (the call, its result, and only then the voice).
+   */
+  spokenMoves?: boolean;
   /**
    * The ids of the items to play, in order, instead of a shuffle. For replaying a recorded session:
    * the creator on the recording is arguing about the items of that game, in that order.

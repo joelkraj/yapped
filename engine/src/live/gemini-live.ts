@@ -350,7 +350,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       lineDueBy = 0;
       // The line that says a move holds the floor for a moment, like a cut-in: the creator often says
       // something the instant the reader stops, and half a second of that used to chop the bid in two.
-      handlers.onEvent({ type: 'cohost-start', reply: ++replyNumber, latencyMs: Date.now() - since, ...(overTalkNext || toolCall?.waited ? { overTalk: true } : {}) });
+      handlers.onEvent({ type: 'cohost-start', reply: ++replyNumber, latencyMs: Date.now() - since, ...(overTalkNext || toolCall?.waited || options.holdsFloor?.() ? { overTalk: true } : {}) });
       overTalkNext = false;
     }
     replyBytes += pcm.length;

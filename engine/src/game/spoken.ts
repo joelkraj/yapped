@@ -195,3 +195,45 @@ export function spokenValue(said: string): number | null {
   const scale = !match[2] ? 1 : /^(k|thousand|grand)$/.test(match[2]) ? 1e3 : match[2] === 'billion' ? 1e9 : 1e6;
   return Math.round(base * scale);
 }
+
+const SOUND = '(?:ooh|oh|ew|ugh|ha|fine|okay|ok|yeah|nah|no|alright|all right|well|so|then)';
+const COHOST_BIDS = [
+  // The number alone, or after one sound: "Six." "Ooh, four." "Six dollars."
+  new RegExp(`^(?:${SOUND}[,!.]?\\s+)?\\$?(${NUMBER})(?:\\s+(?:dollars?|bucks?))?[.!]*$`),
+  // The number, then a comma or a dash and whatever rides on it: "Six, try me." "Three, just to spite you."
+  new RegExp(`^(?:${SOUND}[,!.]?\\s+)?\\$?(${NUMBER})(?:\\s+(?:dollars?|bucks?))?\\s*[,\\u2014-]\\s*\\S`),
+  // "Two dollars for power." "Two dollars and I'm cooking."
+  new RegExp(`^\\$?(${NUMBER})\\s+(?:dollars?|bucks?)\\s+(?:for|and|on)\\b`),
+  // "I'm going six." "I'll go six, I would die without it." "I'll do six." "Make it seven."
+  new RegExp(`\\b(?:i'?m going(?: to)?|i'?ll (?:go|bid|do|say)|i (?:go|bid)|make it)\\s+\\$?(${NUMBER})\\b`),
+  // "Six then." "Six it is."
+  new RegExp(`^\\$?(${NUMBER})\\s+(?:then|it is)[.!]*$`),
+];
+
+/**
+ * The bid in a sentence the COHOST said, when bids are made by saying them. The creator's reader above
+ * is careful about talk that only mentions money; the cohost's bids come in the shapes it is asked to
+ * use, a number with a reason or a jab riding on it, and one in ten of those went unread: the creator
+ * heard "Six, try me" and got the item for five. A question and a refusal are still not bids.
+ */
+export function readCohostBid(sentence: string): number | null {
+  const text = sentence.toLowerCase().trim();
+  if (!text || text.endsWith('?') || NEGATED.test(text) || /\b(?:doesn'?t|don'?t|won'?t|can'?t|isn'?t)\b/.test(text)) return null;
+  for (const pattern of COHOST_BIDS) {
+    const amount = toNumber(pattern.exec(text)?.[1] ?? '');
+    if (amount !== null && amount > 0) return amount;
+  }
+  const move = readSpokenMove(sentence);
+  return move?.kind === 'bid' && move.sure ? move.amount : null;
+}
+
+/**
+ * A sentence of the cohost's that gives the item up, in the forms people give things up in: "Take it."
+ * "Take it for six." "Fine, you can have him." "I'm out." Not the taunts built on the same words
+ * ("Have it your way." "Take that!" "Keep it coming."), which would hand the item over mid-fight.
+ */
+export function cohostGivesUp(sentence: string): boolean {
+  const text = sentence.toLowerCase().replace(/,/g, '').trim();
+  if (!text || text.endsWith('?') || NOT_GIVING.test(text)) return false;
+  return new RegExp(`^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just)\\s+)*(?:(?:you can |go ahead and )?(?:take|have|keep) (?:it|him|her|them)(?: then)?(?: for \\$?(?:${NUMBER}))?(?: (?:dollars?|bucks?))?|i pass|i'?m out|i fold|(?:it|he|she)(?:'s| is) (?:all )?yours|all yours|too rich for me)[.!]*$`).test(text);
+}

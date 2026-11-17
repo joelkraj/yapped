@@ -181,7 +181,32 @@ So the last one was built: when the producer's ears have a complete move and the
 
 It did not pay in a real game. Replaying the seven-minute auction with it on, it could be sent for five moves of sixteen (the others were said under the cohost's line or the reader's, where the service is not listening anyway), and on those the voice came 1.4, 1.9, 2.2 and 3.1 s after the creator's: no sooner than without it. It is in the code and off (`YAPPED_EARLY_END=on` turns it on). The faster reading stays.
 
-What is left of the gap is the service's own: about 1.2 s that no signal from the app removes, and the second of waiting that only it can shorten. The ways still open are not end-of-turn tricks: a bid answered without a tool call first (the producer's ears already put the creator's bid on the board, so the cohost's report of it is the part that could go), or a different voice service.
+What is left of the gap is the service's own: about 1.2 s that no signal from the app removes, and the second of waiting that only it can shorten. The ways still open are not end-of-turn tricks: a bid answered without a tool call first (done in the sixth pass, below) (the producer's ears already put the creator's bid on the board, so the cohost's report of it is the part that could go), or a different voice service.
+
+## Sixth pass: bids said, not filed
+
+The fifth pass left one way open: a bid answered without a tool call first. That is now how the auction runs on Gemini. The cohost bids by saying the number and gives an item up by saying "take it"; it calls nothing and reports nothing. Each sentence of its line goes to the game as the service writes it down, which is ahead of the voice, and the board goes up where the voice reaches the word. The creator's bids come from the producer's own ears and the service's account, as before.
+
+Measured on three replays of the recorded auction: its answer to a bid starts 1.2 to 1.4 s after the creator's last word (medians of 1.40, 1.20 and 1.37 s), where it took about 2 s. "I bid five." "Six. You really want it?"
+
+Its bids are read by a reader of their own (`readCohostBid`), because they come in the shapes it is asked to use, a number with a reason or a jab riding on it: "Six, try me.", "Three, just to spite you.", "I'm going six.". Read with the creator's reader, one real bid in ten was missed, and the creator would have heard six and got the item for five. Giving up is read strictly too: "Have it your way" and "Take that!" are not giving anything up.
+
+What happens when the words and the board cannot agree:
+
+| It says | The game does |
+|---|---|
+| A bid it cannot pay | Nothing on the board; when its line is over it is told why, once, and asked to put it right |
+| A number while it holds the bid, after the creator has spoken | Its bid goes up to that number: it heard a bid of theirs that the producer missed, and both of them heard its answer |
+| A number while it holds the bid, to nobody | Talk |
+| Their number said back, or a number under the bid | Talk |
+| A bare number just after an item was sold (and not that item's price) | Told, once, that nothing is up |
+| A bid in a line the studio cut off | Nothing more of that line is a move |
+
+A line that is expected to be a move holds the floor for a moment, as a line after a tool call did, so the creator's reaction does not chop it in two.
+
+`YAPPED_SPOKEN_BIDS=off` puts the tool calls back. The ranking still moves by tool call.
+
+Not done: a bid whose line is cut off before its number still stands, where a called move used to be taken back; on draft decks keeping or dumping an item is still called, not said; without results from calls it has less to remind it of the board, and in one replay it misstated a price twice (it is now told the standings after giving an item up and after a bid nobody can answer).
 
 ## How to check it
 

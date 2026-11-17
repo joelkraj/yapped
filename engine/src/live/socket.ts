@@ -12,7 +12,7 @@ import { createGame, type Game, type Set } from '../game/game.js';
 import { asksForNext } from '../game/player.js';
 import { numberInWords, readSpokenMove } from '../game/spoken.js';
 import { spokenRank } from '../game/blind-ranking.js';
-import { sameWords } from './gemini-live.js';
+import { heardAfterMs, sameWords } from './gemini-live.js';
 import { liveSessions } from './open.js';
 import { judgeBid } from '../game/referee.js';
 import { think } from '../game/think.js';
@@ -45,6 +45,31 @@ export function repeatsItself(line: string, earlier: string[]): string | null {
     if (words.split(' ').length >= 4 && before.includes(words)) return sentence.trim();
   }
   return null;
+}
+
+/**
+ * The sentences of a line that are finished, from `from` on: each ends in a full stop, a question or
+ * an exclamation mark that is followed by more of the line. One that ends the text so far waits for
+ * the next piece ("Five." may yet be "Five... for that?"), unless the line is `over`. An ellipsis does
+ * not end a sentence.
+ */
+export function finishedSentences(line: string, from: number, over: boolean): { sentences: { text: string; at: number }[]; next: number } {
+  const sentences: { text: string; at: number }[] = [];
+  let next = from;
+  const end = /(?<![.\u2026])[.!?]["')\u201d]?(?=\s)/g;
+  end.lastIndex = from;
+  for (let match = end.exec(line); match; match = end.exec(line)) {
+    const stop = match.index + match[0].length;
+    const text = line.slice(next, stop).trim();
+    if (text) sentences.push({ text, at: next + (line.slice(next, stop).length - line.slice(next, stop).trimStart().length) });
+    next = stop;
+  }
+  if (over && line.slice(next).trim()) {
+    const rest = line.slice(next);
+    sentences.push({ text: rest.trim(), at: next + (rest.length - rest.trimStart().length) });
+    next = line.length;
+  }
+  return { sentences, next };
 }
 
 /** Whether a line of the cohost's is in another language: letters English does not have, or mostly the small words of German, Spanish or French. */
@@ -112,11 +137,63 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     recording.note(entry);
   };
 
+  /**
+   * In a game where the cohost moves by speaking (see Game.onCohostSentence), each sentence it finishes
+   * goes to the game as it is written down, which is well before the voice reaches it. A move made that
+   * way is held like any move of its own, and goes on the board as the voice reaches the word that
+   * makes it. One the game refuses was still heard by the creator, so the cohost is asked to put it right.
+   */
+  let sentencesTaken = 0; // how much of the line now being said has been given to the game
+  let refusal = ''; // why a move said in this reply did not count, if one did not
+  let corrected = false; // the reply before this one was asked for to put such a move right
+  const spokenMoves = (over: boolean) => {
+    if (!game?.onCohostSentence) return;
+    // What the studio cut off was not heard: nothing more of that reply is a move.
+    if (currentReply !== cutReply) {
+      const { sentences, next } = finishedSentences(cohostSaid, sentencesTaken, over);
+      sentencesTaken = next;
+      for (const { text, at: startsAt } of sentences) {
+        inOwnMove = true;
+        let made: ReturnType<NonNullable<Game['onCohostSentence']>> = null;
+        try {
+          made = game.onCohostSentence(text);
+        } finally {
+          inOwnMove = false;
+        }
+        if (made && 'moved' in made) {
+          movedInReply = true;
+          const at = Math.max(startsAt, cohostSaid.toLowerCase().indexOf(made.moved.toLowerCase(), startsAt));
+          const wait = audibleFrom + heardAfterMs(cohostSaid, at) - 80 - Date.now();
+          clearTimeout(heldTimer);
+          if (wait <= 0 || !heldForLine.length) showHeld();
+          else heldTimer = setTimeout(showHeld, Math.min(wait, HOLD_FOR_LINE_MS));
+          log({ type: 'trace', what: `took its move from what it said: "${text.slice(0, 60)}"` });
+        } else if (made && 'refused' in made) {
+          refusal = made.refused;
+          log({ type: 'trace', what: `it said a move that did not count ("${text.slice(0, 60)}"): ${made.refused}` });
+        }
+      }
+    }
+    if (!over) return;
+    // One correction for the reply, when it is over: not when a later sentence of it made a good move
+    // ("Five. Really. Six."), and not for the reply that was itself asked for to put one right.
+    const wrong = refusal && !movedInReply && !corrected ? refusal : '';
+    corrected = !!wrong;
+    refusal = '';
+    if (wrong) {
+      cueAskedAt = Date.now();
+      cohost?.note(`What you just said did not count: ${wrong}`, true);
+    }
+  };
+
   const send = (event: LiveEvent) => {
     if (event.type === 'cohost-text') {
       cohostSaid += event.delta;
       recording.replyText(currentReply, event.delta);
+      spokenMoves(false);
     } else if (event.type === 'cohost-done') {
+      spokenMoves(true); // whatever it said last, with or without a full stop
+      sentencesTaken = 0;
       doneAt = Date.now();
       // The line is over: whatever its move did is shown now. (Unless it is still sounding: a line that
       // waited behind the reader is handed over whole, and its board still goes up at its number.)
@@ -733,7 +810,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       }
       const cohostReads = url.searchParams.get('reads') === 'cohost';
       // Gemini answers every move with one more reply, so on it the cohost moves first and speaks in that reply.
-      game = createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { cohostReads, moveFirst: model === 'gemini', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
+      game = createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { cohostReads, moveFirst: model === 'gemini', spokenMoves: model === 'gemini' && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
       log({ type: 'reads', who: cohostReads ? 'cohost' : 'reader' });
       log({ type: 'remembered', memories: recalled.map((m) => m.text) });
       // Record the reader's lines before anyone is on air. The first game on a deck waits a few seconds for this.
@@ -883,7 +960,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           return { ok: result?.ok !== false, reason: result?.reason };
         },
       },
-      { tools: game?.tools, voice, instantPlayback: url.searchParams.get('playback') === 'instant', game: deckUsed?.format === 'blind-auction' && deckUsed.secret ? 'mystery-draft' : deckUsed?.format, creatorTalking: () => Date.now() - micLoudAt < 600 },
+      { tools: game?.tools, voice, instantPlayback: url.searchParams.get('playback') === 'instant', game: deckUsed?.format === 'blind-auction' && deckUsed.secret ? 'mystery-draft' : deckUsed?.format, creatorTalking: () => Date.now() - micLoudAt < 600, holdsFloor: () => game?.expectsCohostMove?.() === true },
     );
     if (ws.readyState !== ws.OPEN) end();
   } catch (err) {

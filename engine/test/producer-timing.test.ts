@@ -346,3 +346,54 @@ test('asked for the next one and then still talking, the reader waits for a real
   // ...but once they have really stopped.
   assert.equal(nextItemDue({ ...base, quiet: 1600, soft: true }), true);
 });
+
+test('with spoken bids the cohost bids by saying the number, and talk with a number in it is not a bid', () => {
+  const cues: string[] = [];
+  const set: Set = {
+    announce: () => undefined,
+    read: () => 0,
+    sound: () => undefined,
+    cue: (text) => cues.push(text),
+    publish: () => undefined,
+    recentLines: () => ['Ready to lose?'],
+    interject: () => undefined,
+    creatorTalkingFor: () => 0,
+    quietFor: () => 60_000,
+    pace: () => 1,
+    judgeBid: async () => null,
+  };
+  const game = createGame(auction, set, 'Gremlin', [], { moveFirst: true, spokenMoves: true });
+  // Nothing to call for a bid, and the rules say so.
+  assert.ok(!game.tools.some((tool) => ['place_bid', 'creator_bid', 'creator_pass', 'let_it_go'].includes(tool.name)));
+  assert.match(game.rules, /YOU BID BY SAYING IT/);
+  assert.doesNotMatch(game.rules, /call place_bid|creator_bid/);
+  game.start();
+  ahead += 3000;
+  game.tick();
+  assert.ok(!cues.some((cue) => /place_bid|let_it_go/.test(cue)), 'no cue tells it to call anything');
+  const state = () => game.state() as AuctionState;
+  // The creator opens; the cohost answers out loud.
+  game.onCreatorSaid('I bid two.', Date.now());
+  assert.equal(game.onCohostSentence!('Two?'), null, 'their number asked back is not a bid');
+  assert.deepEqual(game.onCohostSentence!('Four dollars.'), { moved: 'four' });
+  assert.deepEqual(state().highBid, { by: 'cohost', amount: 4 });
+  // Holding the bid, a number it says is talk.
+  assert.equal(game.onCohostSentence!('Three.'), null);
+  assert.equal(game.onCohostSentence!("Three doesn't beat four."), null);
+  assert.deepEqual(state().highBid, { by: 'cohost', amount: 4 });
+  // The creator goes over it; a bid it cannot pay is refused, and it is told why.
+  game.onCreatorSaid('Six.', Date.now());
+  const broke = game.onCohostSentence!('Fifty.') as { refused?: string };
+  assert.match(broke.refused ?? '', /more than the \$20 left/);
+  assert.deepEqual(state().highBid, { by: 'creator', amount: 6 });
+  // Giving it up is said, too.
+  assert.deepEqual(game.onCohostSentence!('Take it for six.'), { moved: 'take' });
+  assert.equal(state().phase, 'sold');
+  assert.equal(state().players.creator.lineup.length, 1);
+  // Without the option the game takes nothing from its words.
+  const called = createGame(auction, set, 'Gremlin', [], { moveFirst: true });
+  called.start();
+  ahead += 3000;
+  called.tick();
+  assert.equal(called.onCohostSentence?.('Four dollars.') ?? null, null);
+});

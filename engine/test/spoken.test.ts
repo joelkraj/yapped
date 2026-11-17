@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { numberInWords, readSpokenMove } from '../src/game/spoken.js';
+import { cohostGivesUp, numberInWords, readCohostBid, readSpokenMove } from '../src/game/spoken.js';
 
 const bid = (amount: number) => ({ kind: 'bid', amount, sure: true });
 
@@ -125,4 +125,24 @@ test('a short bid the transcriber misheard is still a bid', () => {
   // Inside a longer sentence the same words are only words.
   const talk = readSpokenMove('He made a bed for the three of us.');
   assert.ok(!talk || talk.kind !== 'bid' || !talk.sure);
+});
+
+test('the cohost\'s own bids are read in the shapes it is asked to say them in', () => {
+  // Real lines that were bids, and the rules' own example. One in ten of these went unread.
+  const bids: [string, number][] = [
+    ['Six.', 6], ['Six dollars.', 6], ['Six, try me.', 6], ['Three, just to spite you.', 3], ['Two dollars and I\'m cooking.', 2], ['Two dollars for power.', 2],
+    ['I\'m going six.', 6], ['I\'ll go six, I would die without Wi-Fi.', 6], ['I\'ll do six.', 6], ['Six then.', 6], ['Six it is.', 6], ['Ooh, four.', 4], ['Make it seven.', 7], ['Six, final offer.', 6],
+  ];
+  for (const [line, amount] of bids) assert.equal(readCohostBid(line), amount, line);
+  // Talk with a number in it, their number asked back, and a refusal are not bids.
+  for (const line of ['Five?', 'Three doesn\'t beat eight.', 'Two words.', 'One thing, trash.', 'Ten out of ten.', 'You paid nine dollars for that.', 'I\'m not going six.', 'Going once, going twice.', 'I need one more big hitter.']) {
+    assert.equal(readCohostBid(line), null, line);
+  }
+});
+
+test('the cohost gives an item up in so many words, and a taunt built on the same words is not that', () => {
+  for (const line of ['Take it.', 'Take it for six.', 'Fine, take it for eight.', 'You can have him.', 'Nah, I\'m out.', 'It\'s all yours.', 'Too rich for me.', 'Take it then.']) assert.ok(cohostGivesUp(line), line);
+  for (const line of ['Have it your way.', 'Take that!', 'Keep it coming.', 'Take it or leave it.', 'Keep that energy.', 'You can have it when I am done with it.', 'Take it easy.', 'I\'ll take it for six.', 'Should I take it?', 'I\'m not letting you have it.']) {
+    assert.ok(!cohostGivesUp(line), line);
+  }
 });
