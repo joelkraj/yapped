@@ -33,6 +33,8 @@ export interface ProducedShort {
   rendered: boolean;
   /** The reviewer did not think it was good enough to post. It is still made, for the creator to judge. */
   belowBar?: boolean;
+  /** What the cohost was reminded of from earlier sessions inside this Short, so its views can be compared with the rest. */
+  memories?: string[];
 }
 
 export interface Production {
@@ -119,7 +121,7 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
     const moments = await spending.run(production.spend, () => pickMoments(projectDir, timeline, names, options.count ?? channel.shortsPerSession, channel.id));
     // The ones that cleared the bar first, then the rest, each group best first.
     const ranked = moments.map((moment) => ({ moment, score: scoreOf(moment) })).sort((a, b) => Number(!!a.moment.belowBar) - Number(!!b.moment.belowBar) || b.score - a.score);
-    production.shorts = ranked.map(({ moment, score }, i) => ({ id: moment.id, title: moment.title, rank: i + 1, score, why: moment.review?.note || moment.why, rendered: false, ...(moment.belowBar ? { belowBar: true } : {}) }));
+    production.shorts = ranked.map(({ moment, score }, i) => ({ id: moment.id, title: moment.title, rank: i + 1, score, why: moment.review?.note || moment.why, rendered: false, ...(moment.belowBar ? { belowBar: true } : {}), ...(moment.memories?.length ? { memories: moment.memories } : {}) }));
 
     await fsp.mkdir(path.join(projectDir, 'edits'), { recursive: true });
     for (const [i, { moment }] of ranked.entries()) {

@@ -304,7 +304,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     if (creatorName) setup += `\nThe creator's name is ${creatorName}. Use it rarely, once or twice a game, and only to needle them or land a verdict: "Now you have four dollars left, ${creatorName}."`;
 
     if (!isTest && env('YAPPED_MEMORY') !== 'off') {
-      desk = new MemoryDesk(persona.id, { creator: creatorName || 'Creator', cohost: persona.name }, (text) => (cohost?.remember ? cohost.remember(text) : cohost?.note(text)), log, Date.now(), Boolean(deckUsed));
+      desk = new MemoryDesk(persona.id, { creator: creatorName || 'Creator', cohost: persona.name }, (text) => (cohost?.remember ? cohost.remember(text) : cohost?.note(text)),
+        // What it was reminded of is kept with the recording, so whoever cuts the Shorts knows which lines lean on another day.
+        (entry) => (entry.type === 'memory' || entry.type === 'memory-opening' ? keep(entry) : log(entry)),
+        Date.now(),
+        Boolean(deckUsed),
+      );
       // What it remembers that matters here goes in with the instructions, so it is there from the first word.
       const about = deckUsed ? [deckUsed.title, (deckUsed as { topic?: string }).topic, (deckUsed as { noun?: string }).noun].filter(Boolean).join(' ') : '';
       const remembered = await desk.opening(about).catch(() => '');

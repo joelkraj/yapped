@@ -103,3 +103,21 @@ test('the publishing gate rejects weak, vetoed, and unbalanced cuts', () => {
   assert.equal(passesEditorialGate({ hook: 9, payoff: 5, clarity: 9, conflict: 9, note: '' }, true), false, 'a weak payoff cannot hide behind other scores');
   assert.equal(passesEditorialGate({ hook: 9, payoff: 9, clarity: 5, conflict: 9, note: '' }, true), false, 'confusing cuts cannot hide behind other scores');
 });
+
+test('the editors are told what the cohost was reminded of, and a cut knows which memories it leans on', async () => {
+  const { memoryNotes, memoriesIn } = await import('../src/render/moments.js');
+  const events = [
+    { t: 0, type: 'memory-opening', texts: ['You insisted Thanos can fly.'] },
+    { t: 40, type: 'memory', text: 'Joel paid nine dollars for anchovies.' },
+    { t: 90, type: 'sound', name: 'sale' },
+  ] as never[];
+  const notes = memoryNotes(events, 'GREMLIN');
+  assert.equal(notes.length, 2);
+  assert.match(notes[0]!.text, /came into this session remembering/);
+  assert.match(notes[1]!.text, /EARLIER session, which the viewer has not seen: "Joel paid nine dollars for anchovies."/);
+  const unit = (speaker: string, startSec: number) => ({ speaker, startSec, endSec: startSec + 2, text: 'x' }) as never;
+  const units = [unit('creator', 38), unit('cohost', 44), unit('cohost', 120)];
+  assert.deepEqual(memoriesIn(units, [0, 1], notes), ['Joel paid nine dollars for anchovies.']);
+  // A line long after the reminder, or the creator's own line, is not counted as using it.
+  assert.deepEqual(memoriesIn(units, [0, 2], notes), []);
+});

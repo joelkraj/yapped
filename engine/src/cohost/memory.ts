@@ -254,7 +254,7 @@ export class MemoryDesk {
     if (!this.inGame) take(this.rows.filter((row) => row.kind === 'running-bit').at(-1));
     if (!picked.length) return '';
     for (const row of picked) this.touch(row, now);
-    this.log({ type: 'memory-opening', ids: picked.map((row) => row.id) });
+    this.log({ type: 'memory-opening', ids: picked.map((row) => row.id), texts: picked.map((row) => row.text) });
     return `Things you remember from before, to have in mind. Stay consistent with anything you said then; bring one up only when it fits, in your own words:\n${picked.map((row) => `- (${when(row.at, now)}) ${row.text}`).join('\n')}\n${this.inGame ? `${STRANGERS}\n` : ''}This is not everything you remember: more comes back to you as the talk goes on. If you are asked about something from before that is not here, never make a detail up. Dodge it your way (stall, turn it back on them, say it was not worth remembering) until it comes back to you.`;
   }
 

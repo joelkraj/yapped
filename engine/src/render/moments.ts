@@ -136,6 +136,8 @@ export interface Moment {
   units: number[];
   /** How many of its lines the audio and the game mark as hot (two or more signals agreeing). */
   hot?: number;
+  /** What the cohost was reminded of from earlier sessions just before a line in this cut, if anything. */
+  memories?: string[];
   /** The reviewer's marks did not clear the bar for posting. Kept and shown, ranked under the ones that did. */
   belowBar?: boolean;
   beats: Cut[];
@@ -159,6 +161,27 @@ const FILLER = /^(?:(?:um+|uh+|er+|hm+|oh|so|and|like|okay|ok|all right|alright|
 const BARE_ANSWER = /^(?:yes|yeah|yep|yup|no|nope|nah|kind of|sort of|sometimes|part|wrong|correct|wrong guess)[\s,.!…-]*(?:uh+|um+)?[\s,.!…-]*$/i;
 const HOUSEKEEPING = /\b(deal|new cards|next round|put the cards|press the button|click the|round (?:two|three|four|five))\b/i;
 const asks = (unit: Unit) => /\?["']?$/.test(unit.text.trim());
+
+/** How long after a reminder the cohost's lines are taken to be using it. */
+const MEMORY_REACH_SEC = 25;
+
+/**
+ * What the cohost was reminded of from earlier sessions, and when. A viewer of a Short was not there
+ * for those, so the editors are told which lines may lean on them.
+ */
+export function memoryNotes(events: SessionEvent[], cohost: string): { t: number; text: string; memory: string }[] {
+  const out: { t: number; text: string; memory: string }[] = [];
+  for (const event of events as (SessionEvent & { text?: string; texts?: string[] })[]) {
+    if (event.type === 'memory' && event.text) out.push({ t: event.t, memory: event.text, text: `--- ${cohost} is privately reminded of something from an EARLIER session, which the viewer has not seen: "${event.text}" ---` });
+    if (event.type === 'memory-opening' && event.texts?.length) out.push({ t: event.t, memory: '', text: `--- ${cohost} came into this session remembering, from EARLIER sessions the viewer has not seen: ${event.texts.map((text) => `"${text}"`).join(' ')} ---` });
+  }
+  return out;
+}
+
+/** The memories a cut leans on: those the cohost was reminded of shortly before one of its kept lines. */
+export function memoriesIn(units: Unit[], kept: number[], reminders: { t: number; memory: string }[]): string[] {
+  return reminders.filter((r) => r.memory && kept.some((i) => units[i]!.speaker === 'cohost' && units[i]!.startSec >= r.t - 1 && units[i]!.startSec - r.t < MEMORY_REACH_SEC)).map((r) => r.memory);
+}
 
 /** The session as numbered sentences, in the order they were said. */
 export async function sessionUnits(projectDir: string, timeline: Timeline): Promise<{ units: Unit[]; events: SessionEvent[] }> {
@@ -340,6 +363,7 @@ How to cut one:
 - Then only what is needed, in order. Skip sentences freely: a dull exchange in the middle goes. But every answer kept has its question kept, every reaction has the thing it reacts to, and if a guess is in, its answer is in.
 - END on the strongest line: the punchline, the win, the last word of the argument. Stop there. Do not let it trail into a weaker line, a question nobody answers, or anyone asking for the next round.
 - Length follows the content. An argument is twenty to sixty seconds of talking. A whole round only if every exchange in it earns its place. Never pad.
+- A note may say the cohost is reminded of something from an EARLIER session. The viewer never saw that session. A line that brings it up belongs in a Short only if the line itself says what happened ("last time you paid nine dollars for anchovies"), in which case it is good material: a grudge with history. If it only points at it ("like last time", a nickname, an in-joke), leave that line and what answers it out, or do not build the Short on it.
 - PRODUCER lines reveal items and rulings. Keep one when the viewer needs it to understand what appears or changes on the board; do not attribute it to the cohost and do not keep routine producer lines that add no setup or payoff.
 
 Markers after a line come from the audio and the game, not from the words: "<Joel laughs right after>", "<said loud>", "<fast back-and-forth>", "<round won here>". A laugh marks the line BEFORE it as the one that landed. One marker alone means little (a loud line can just be a loud line). Where two or more agree, the line is marked HOT: that is very likely a real moment, and a Short that builds to a HOT line and ends on it is usually the best one in the session. Still judge by the words: a HOT line with nothing set up before it is not a Short.
@@ -357,7 +381,7 @@ Read the cut cold, the way a stranger scrolling past meets it. Three things to k
 Decide your changes first (below), then mark the cut AS IT WILL BE once they are made, out of ten. If you move the ending to a stronger line, mark the payoff of that ending, not of the one you removed:
 - hook: do the opening title and the first line together pull a stranger in within two seconds?
 - payoff: does it end on its strongest line?
-- clarity: can a stranger follow every line?
+- clarity: can a stranger follow every line? Where the session notes that the cohost was reminded of something from an EARLIER session, the viewer has not seen that session: a kept line that leans on it without saying what happened is a line a stranger cannot follow. Drop that exchange if the cut stands without it; mark clarity down if it does not.
 - conflict: is there something to take a side on, or a character worth watching?
 
 You may make three kinds of change, and no others:
@@ -405,6 +429,8 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
     }
   }
   notes.push(...gameBeats.map((beat) => ({ t: beat.t, text: beat.text })));
+  const reminders = memoryNotes(events, names.cohost);
+  notes.push(...reminders);
   // What the audio and the game say about each line, beyond its words.
   const wins = gameBeats.filter((beat) => beat.roundWon).map((beat) => beat.t);
   // Producer lines share the cohost audio track today, but they are not part of the two-player energy
@@ -468,7 +494,8 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
     const title = (short.title ?? 'Untitled').slice(0, 80);
     let id = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40).replace(/-$/, '') || `short-${moments.length + 1}`;
     while (moments.some((moment) => moment.id === id) || fs.existsSync(path.join(projectDir, 'edits', `${id}.json`))) id = `${id}-${moments.length + 2}`;
-    moments.push({ id, title, stake: (short.stake ?? '').slice(0, 30), why: short.why ?? '', review, ...(belowBar ? { belowBar } : {}), units: kept, hot: kept.filter((i) => heat(signals[i]!) >= 2).length, beats: beatsFor(units, kept, timeline) });
+    const memories = memoriesIn(units, kept, reminders);
+    moments.push({ id, title, stake: (short.stake ?? '').slice(0, 30), why: short.why ?? '', review, ...(belowBar ? { belowBar } : {}), ...(memories.length ? { memories } : {}), units: kept, hot: kept.filter((i) => heat(signals[i]!) >= 2).length, beats: beatsFor(units, kept, timeline) });
   }
   // The order is the first reader's, who saw the whole session. The second reader's marks are shown, not
   // ranked on: marking the same cut twice gives different numbers.
