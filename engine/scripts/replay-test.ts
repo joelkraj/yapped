@@ -1,0 +1,101 @@
+/**
+ * Play a real recorded session's microphone back into a new live session, to hear how the cohost and
+ * the game cope with the creator's actual voice: their pace, their mumbling, the room.
+ *
+ *   pnpm replay-test <sessionId> [--model gemini] [--from 0] [--to 999]
+ *
+ * The creator's side is the recording, second for second; the cohost's side is live, so the two drift
+ * apart as a conversation (the recorded creator is answering lines that are not being said). What it
+ * shows is what matters before a real session: what the voice service hears next to what the
+ * producer's own ears hear, whether a spoken move lands, and what the cohost says back.
+ *
+ * Needs the engine running (pnpm dev). Makes real, billed calls for the length of the recording.
+ * The session is a test: nothing is remembered, cut or posted.
+ */
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import WebSocket from 'ws';
+import type { GameState, LiveEvent } from '@yapped/shared';
+import { LIVE_SAMPLE_RATE } from '@yapped/shared';
+import '../src/env.js';
+import { defaultPort, projectsDir } from '../src/config.js';
+import { engineToken } from './engine-token.js';
+
+const arg = (name: string, fallback: string) => {
+  const at = process.argv.indexOf(`--${name}`);
+  return at > -1 ? (process.argv[at + 1] ?? fallback) : fallback;
+};
+const sessionId = process.argv[2];
+if (!sessionId || sessionId.startsWith('--')) throw new Error('Which session? pnpm replay-test <sessionId>');
+const dir = path.join(projectsDir, sessionId);
+const mic = path.join(dir, 'tracks', 'creator-mic.wav');
+if (!fs.existsSync(mic)) throw new Error(`No microphone recording at ${mic}`);
+const deckFile = fs.existsSync(path.join(dir, 'deck')) ? fs.readdirSync(path.join(dir, 'deck')).find((name) => name.endsWith('.json')) : undefined;
+const deckId = deckFile ? ((JSON.parse(fs.readFileSync(path.join(dir, 'deck', deckFile), 'utf8')) as { id?: string }).id ?? deckFile.replace(/\.json$/, '')) : '';
+const model = arg('model', 'gemini');
+const from = Number(arg('from', '0'));
+const to = Number(arg('to', '999999'));
+
+const pcm = spawnSync('ffmpeg', ['-v', 'error', '-ss', String(from), '-i', mic, ...(to < 999999 ? ['-t', String(to - from)] : []), '-f', 's16le', '-ac', '1', '-ar', String(LIVE_SAMPLE_RATE), '-'], { maxBuffer: 1 << 28 }).stdout;
+if (!pcm.length) throw new Error('ffmpeg could not read the recording');
+const seconds = pcm.length / (LIVE_SAMPLE_RATE * 2);
+console.log(`Replaying ${seconds.toFixed(0)} s of ${sessionId}${deckId ? ` into a game of ${deckId}` : ' in open talk'} on ${model}.`);
+
+const ws = new WebSocket(`ws://127.0.0.1:${defaultPort}/ws/live?${new URLSearchParams({ persona: 'gremlin', ...(deckId ? { deck: deckId } : {}), model, memory: 'off', name: 'Joel', token: await engineToken(defaultPort) })}`);
+const t0 = Date.now();
+const log = (s: string) => console.log(`${((Date.now() - t0) / 1000).toFixed(1).padStart(6)}  ${s}`);
+let cohost = '';
+let you = '';
+let board = '';
+const flushYou = () => {
+  if (you) log(`SERVICE HEARD: ${you}`);
+  you = '';
+};
+ws.on('message', (data: Buffer, isBinary: boolean) => {
+  if (isBinary) return;
+  const ev = JSON.parse(data.toString()) as LiveEvent;
+  if (ev.type === 'you-text') you = ev.text;
+  else if (ev.type === 'you-stop') flushYou();
+  else if (ev.type === 'cohost-start') flushYou();
+  else if (ev.type === 'cohost-text') cohost += ev.delta;
+  else if (ev.type === 'cohost-done') {
+    log(`GREMLIN: ${cohost.trim()}`);
+    cohost = '';
+  } else if (ev.type === 'reader') log(`READER: ${ev.text}`);
+  else if (ev.type === 'producer') log(`ON SCREEN: ${ev.text}`);
+  else if (ev.type === 'error') log(`ERROR: ${ev.message}`);
+  else if (ev.type === 'game') {
+    const s = ev.state as GameState & { phase?: string; highBid?: { by: string; amount: number } | null; placed?: Record<string, number | null>; current?: { name: string } | null; item?: { name: string } | null };
+    const now = `${s.phase}${s.highBid ? ` high bid $${s.highBid.amount} by ${s.highBid.by}` : ''}${s.placed ? ` placed you:${s.placed.creator ?? '-'} gremlin:${s.placed.cohost ?? '-'}` : ''}`;
+    if (now !== board) log(`   board: ${now}`);
+    board = now;
+  }
+});
+await new Promise((resolve, reject) => {
+  ws.once('open', resolve);
+  ws.once('error', reject);
+});
+
+const CHUNK = (LIVE_SAMPLE_RATE / 10) * 2;
+const started = Date.now();
+for (let i = 0, n = 0; i < pcm.length && ws.readyState === WebSocket.OPEN; i += CHUNK, n++) {
+  ws.send(pcm.subarray(i, i + CHUNK));
+  const wait = started + (n + 1) * 100 - Date.now();
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+}
+await new Promise((r) => setTimeout(r, 4000));
+ws.close();
+await new Promise((r) => setTimeout(r, 1500));
+const logs = fs.readdirSync(path.join(projectsDir, '_live-logs')).filter((f) => f.endsWith('.jsonl') && f !== 'usage.jsonl').sort();
+const events = fs
+  .readFileSync(path.join(projectsDir, '_live-logs', logs.at(-1)!), 'utf8')
+  .split('\n')
+  .filter(Boolean)
+  .map((l) => JSON.parse(l) as { t: number; type: string; what?: string; text?: string });
+console.log('\nWhat the producer\'s own ears heard:');
+for (const e of events.filter((e) => e.type === 'ears-heard')) console.log(`${String(e.t).padStart(6)}  ${e.text}`);
+console.log('\nWhat the voice service did that is worth a look:');
+for (const e of events.filter((e) => e.type === 'trace' && /dropped|swallowed|never|did not hear|cut off|same move|after speaking|reconnect|moved on|said nothing|gave up|for the room/.test(e.what ?? ''))) console.log(`${String(e.t).padStart(6)}  ${e.what}`);
+console.log(`\nFull log: ${path.join(projectsDir, '_live-logs', logs.at(-1)!)}`);
+process.exit(0);

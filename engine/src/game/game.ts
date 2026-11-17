@@ -80,6 +80,12 @@ export interface Game {
 export interface GameOptions {
   /** The cohost reads the items out itself, instead of a separate reader's voice. */
   cohostReads?: boolean;
+  /**
+   * The cohost makes its move first and says its line after, instead of the other way round.
+   * Gemini Live answers every move with one more reply, whatever it is told: with the words first,
+   * that reply is a second line nobody asked for; with the move first, it is the line.
+   */
+  moveFirst?: boolean;
 }
 
 export function createGame(deck: Deck, set: Set, cohostName: string, remembered: string[] = [], options: GameOptions = {}): Game {
@@ -92,6 +98,6 @@ export function createGame(deck: Deck, set: Set, cohostName: string, remembered:
     case 'guess-number':
       return createDuel(deck, set, remembered);
     case 'blind-ranking':
-      return createBlindRanking(deck, set, remembered);
+      return createBlindRanking(deck, set, remembered, options);
   }
 }

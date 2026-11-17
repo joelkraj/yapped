@@ -14,6 +14,10 @@ What that changes about priorities:
 - **Stream output:** the studio's picture and sound going to YouTube, Twitch or TikTok.
 - **Clipping a long recording** is the same pick, review and render loop built for Shorts, on hours of material instead of minutes.
 
+## The live conversation has to feel real (stated 2026-11-17)
+
+Two real sessions on 2026-11-17 felt wrong: stray lines, a skipped bid, replies in other languages, the cohost cut off by small sounds. What caused each, what was changed and how to check it is in `research/live-conversation.md`. Any change to the live path is checked by replaying a real recording of the creator into a new game (`pnpm replay-test <sessionId>` in `engine/`).
+
 ## The loop
 
 ```

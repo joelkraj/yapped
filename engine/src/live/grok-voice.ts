@@ -35,6 +35,11 @@ export interface LiveCohost {
   interject(text: string): void;
   /** How long the creator has been talking without a break, in ms. 0 when they are not. */
   creatorTalkingFor(): number;
+  /**
+   * The producer heard the creator say this and the voice service gave no sign of having heard it.
+   * Passes the words on as text, so they are answered. Returns false if the service had heard after all.
+   */
+  unheard?(text: string): boolean;
   /** The creator talked over the cohost after hearing only `playedMs` of its current reply. */
   interrupted(playedMs: number): void;
   /** True while the creator is speaking, the cohost is composing a reply, or its reply is still playing. */
@@ -229,7 +234,8 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
             // Leave the arguments empty; the tool will reject the call.
           }
           const raw = handlers.onToolCall?.(String(ev.name), args) ?? { ok: false, reason: 'No such action.' };
-          const { mustSay, sayIt, ...result } = (typeof raw === 'object' && raw !== null ? raw : { result: raw }) as { mustSay?: string[]; sayIt?: string; ok?: unknown };
+          // `quiet` is a note for the Gemini adapter, not for the cohost.
+          const { mustSay, sayIt, quiet: _quiet, ...result } = (typeof raw === 'object' && raw !== null ? raw : { result: raw }) as { mustSay?: string[]; sayIt?: string; quiet?: boolean; ok?: unknown };
           newInput = true;
           send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: ev.call_id, output: JSON.stringify(result) } });
           toolCall = { failed: result.ok === false || (toolCall?.failed ?? false), mustSay: mustSay ?? toolCall?.mustSay ?? [], sayIt: sayIt ?? toolCall?.sayIt };

@@ -60,6 +60,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   const log = (entry: Record<string, unknown>) => logStream.write(JSON.stringify({ t: Math.round((Date.now() - startedAt) / 100) / 10, ...entry }) + '\n');
   let cohostSaid = '';
   const cohostLines: string[] = [];
+  /** The creator's last whole sentence, by the best account there is of it, and whether its silence has been chased. */
+  let lastSaid: { text: string; at: number; nudged: boolean } | null = null;
+  let nameUses = 0; // how often the cohost has said the creator's name
 
   // If the session is being recorded, the same events (and the cohost's voice) also go into the project.
   const recording = new LiveRecording();
@@ -92,9 +95,22 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       }
       if (cohostSaid.trim()) cohostLines.push(cohostSaid.trim());
       if (cohostLines.length > 12) cohostLines.shift();
+      // The creator said a whole sentence and the answer was nothing at all: a breath, a placeholder.
+      // To them that is being ignored, so the cohost is put back on it, once for that sentence.
+      const unanswered = lastSaid;
+      if (!cohostSaid.trim() && unanswered && !unanswered.nudged && Date.now() - unanswered.at < 8000 && unanswered.text.split(/\s+/).length >= 3) {
+        unanswered.nudged = true;
+        log({ type: 'trace', what: `said nothing in answer to "${unanswered.text.slice(0, 80)}"; asking again` });
+        cohost?.note(`They just said to you: "${unanswered.text.slice(0, 200)}". You gave them nothing back, and they are waiting. Answer it now, to their face, in one short sentence.`, true);
+      }
+      // A friend says your name now and then. Every other line is a tic.
+      if (creatorUsed && new RegExp(`\\b${creatorUsed}\\b`, 'i').test(cohostSaid) && (nameUses += 1) >= 2) {
+        cohost?.note(`You have said ${creatorUsed}'s name ${nameUses} times already. That is enough for this game: do not say it again, just talk to them.`);
+      }
       cohostSaid = '';
     } else if (event.type === 'cohost-start') {
       currentReply = event.reply;
+      replyStartedAt = Date.now();
       log(event);
     } else if (event.type === 'game') {
       // The log and the recording get the game's own account of the board, which may hold more than the studio is shown.
@@ -108,11 +124,17 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     else if (event.type === 'producer' || event.type === 'you-start' || event.type === 'you-stop' || event.type === 'you-text') {
       keep(event);
       // The producer's memory desk hears the creator, and may whisper something the cohost remembers.
-      if (event.type === 'you-text') desk?.creatorSaid(event.text);
+      // (With ears of the producer's own, the desk goes by those: see heardLocally.)
+      if (event.type === 'you-text' && !ears) desk?.creatorSaid(event.text);
     }
     else log(event);
+    // What the creator sees as their own subtitle. The voice service's account of them is sometimes in
+    // the wrong language altogether ("谢谢。" for a mutter), so with ears of the producer's own that
+    // account is not shown once the ears have the sentence, or when it is plainly not English.
+    if (event.type === 'you-text' && ears && !fromEars && (Date.now() - lastEars.at < 3000 || /[^\x00-\x7F]/.test(event.text))) return;
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event));
   };
+  let fromEars = false; // the sentence now being sent on is the producer's own ears' account
   let cohost: LiveCohost | null = null;
   /** The cohost's long memory for this session. Off for automated tests, which must not teach it anything. */
   let desk: MemoryDesk | null = null;
@@ -126,10 +148,17 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   let micLoudAt = 0; // when the creator's mic last carried a voice
   let micFloor = 0.004; // the level of the room when nobody is talking
   let micLoudMs = 0;
+  let speechStartedAt = 0; // when the stretch of speech now on the mic began
+  let serviceHeardAt = 0; // when the voice service last wrote down something the creator said
+  let replyStartedAt = 0; // when the cohost last began a reply
+  /** Sentences a transcriber makes up when nobody is talking. */
+  const STOCK_PHRASE = /^(thank you( so much| very much)?( for watching)?|thanks( for watching)?|bye( bye)?|okay|you|so)[.!]*$/i;
+  /** The last sentence the producer's own ears finished, and the start time it was filed under. */
+  let lastEars = { at: 0, startedAt: 0 };
   /** Note whether this stretch of mic audio has a voice in it: clearly above the room for a tenth of a second. */
-  const hearMic = (pcm: Buffer) => {
+  const hearMic = (pcm: Buffer): number => {
     const samples = pcm.length >> 1;
-    if (!samples) return;
+    if (!samples) return 0;
     let sum = 0;
     for (let i = 0; i < samples; i++) {
       const s = pcm.readInt16LE(i * 2) / 32768;
@@ -144,10 +173,79 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     else micFloor = Math.min(0.012, micFloor + (level - micFloor) * Math.min(1, ms / 60_000));
     if (level < Math.max(0.012, micFloor * 4)) {
       micLoudMs = 0;
-      return;
+      return level;
     }
     micLoudMs += ms;
-    if (micLoudMs >= 100) micLoudAt = Date.now();
+    if (micLoudMs >= 100) {
+      // A new stretch of speech starts after a real pause, not after a breath.
+      if (Date.now() - micLoudAt > 700) speechStartedAt = Date.now() - micLoudMs;
+      micLoudAt = Date.now();
+    }
+    return level;
+  };
+
+  /**
+   * What the voice service is given to hear. It takes a breath, a chair or the room for the start of
+   * a sentence and answers it, so anything well under the level of the creator's own voice is turned
+   * right down before it goes up. It is turned down, not cut out, and the gate stays open for half a
+   * second after the last real sound, so the soft ends of words survive.
+   *
+   * The level is learnt from the creator as they talk, so a quiet microphone is not gated into silence:
+   * the gate opens at a tenth of their usual loudness, never above 0.03 and never below 0.008.
+   */
+  let voiceLevel = 0.05;
+  let gateOpenUntil = 0;
+  const forService = (pcm: Buffer, level: number): Buffer => {
+    voiceLevel = Math.max(level, voiceLevel * 0.9995);
+    const opensAt = Math.min(0.03, Math.max(0.008, voiceLevel * 0.1));
+    if (level >= opensAt) gateOpenUntil = Date.now() + 500;
+    if (Date.now() < gateOpenUntil || env('YAPPED_NOISE_GATE') === 'off') return pcm;
+    const quiet = Buffer.allocUnsafe(pcm.length);
+    for (let i = 0; i + 1 < pcm.length; i += 2) quiet.writeInt16LE(Math.round(pcm.readInt16LE(i) * 0.06), i);
+    return quiet;
+  };
+
+  /**
+   * The producer's own ears finished a sentence. They hear the creator better than the voice service's
+   * written account does (which once wrote down a whole challenge as "two", and a mutter as Chinese),
+   * and they go on hearing when the service has gone deaf. So the game takes its moves from here too,
+   * and the memory desk takes its account of the talk from here.
+   */
+  const heardLocally = (text: string) => {
+    const said = text.trim();
+    if (!said) return;
+    const now = Date.now();
+    const words = said.split(/\s+/).length;
+    // Roughly when this sentence began: not before the mic's stretch of speech did.
+    const began = Math.max(speechStartedAt, now - (words * 400 + 600));
+    // The same sentence, as the voice service wrote it down a moment ago, is filed under one start time,
+    // so the game does not take one line for two.
+    const startedAt = now - serviceHeardAt < 4000 && creatorStartedAt >= began - 1500 ? creatorStartedAt : began;
+    // Whisper writes sentences of its own into a quiet room ("Thank you.", "Thank you so much for
+    // watching."). Nobody said them: the microphone carried no voice while they were being "said".
+    if (micLoudAt < began - 300 || (STOCK_PHRASE.test(said) && words <= 6 && micLoudAt < now - 1500)) {
+      log({ type: 'trace', what: `ears: took "${said.slice(0, 60)}" for the room, not the creator` });
+      return;
+    }
+    lastEars = { at: now, startedAt };
+    lastSaid = { text: said, at: now, nudged: false };
+    // The creator's subtitle shows what they actually said.
+    fromEars = true;
+    send({ type: 'you-text', text: said });
+    fromEars = false;
+    desk?.creatorSaid(said);
+    const board = game ? JSON.stringify(game.logEntry()) : '';
+    game?.onCreatorSaid(said, startedAt);
+    // A move the game took from these words (a bid, a rank, a pass) is real speech by definition.
+    const moved = !!game && JSON.stringify(game.logEntry()) !== board;
+    // Did the voice service hear it at all? If it has written nothing down and has not answered, pass
+    // the words on as text, so the cohost answers them. (Whisper invents "Thank you." out of a quiet
+    // room, so a short scrap that moved nothing does not count.)
+    if (!moved && (words < 3 || STOCK_PHRASE.test(said))) return;
+    setTimeout(() => {
+      if (ended || serviceHeardAt >= began - 500 || replyStartedAt >= now - 300) return;
+      cohost?.unheard?.(said);
+    }, moved ? 1200 : 2500).unref();
   };
   let readerLines = 0;
   let memoryFile: string | null = null;
@@ -280,6 +378,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         return amount;
       },
     };
+    const model = url.searchParams.get('model') || 'grok';
     if (deckId) {
       deckUsed = await getDeck(deckId);
       // Automated tests ask for no memory, so a scripted game never becomes something the cohost "remembers" about the creator.
@@ -287,13 +386,20 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       const past = memoryFile ? await fs.promises.readFile(memoryFile, 'utf8').then((raw) => JSON.parse(raw) as CohostMemory, () => null) : null;
       // Bring back at most two things, each at most once, so the cohost does not open every game
       // with the same memory. The ones chosen are marked as used straight away.
-      const recalled = (past?.memories ?? []).filter((m) => !m.uses && !m.text.includes('$')).slice(-2);
+      // The opening line is about today's game. A memory belongs in it only when it is the score
+      // between the two of them (who beat whom) or it is about this very game: anything else is a
+      // digression to a viewer who was not there ("Last time you put mind reading first", to open a
+      // doomsday-bunker auction).
+      const today = [deckUsed.title, (deckUsed as { topic?: string }).topic].filter(Boolean).map((name) => String(name).toLowerCase());
+      const fitsToday = (text: string) => /\b(beat|beaten|won|win|lost|lose|lucky)\b/i.test(text) || today.some((name) => text.toLowerCase().includes(name));
+      const recalled = (past?.memories ?? []).filter((m) => !m.uses && !m.text.includes('$') && fitsToday(m.text)).slice(-2);
       if (past && memoryFile && recalled.length) {
         for (const memory of recalled) memory.uses = 1;
         await fs.promises.writeFile(memoryFile, JSON.stringify(past, null, 2)).catch(() => undefined);
       }
       const cohostReads = url.searchParams.get('reads') === 'cohost';
-      game = createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { cohostReads });
+      // Gemini answers every move with one more reply, so on it the cohost moves first and speaks in that reply.
+      game = createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { cohostReads, moveFirst: model === 'gemini' });
       log({ type: 'reads', who: cohostReads ? 'cohost' : 'reader' });
       log({ type: 'remembered', memories: recalled.map((m) => m.text) });
       // Record the reader's lines before anyone is on air. The first game on a deck waits a few seconds for this.
@@ -304,7 +410,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     if (creatorName) setup += `\nThe creator's name is ${creatorName}. Use it rarely, once or twice a game, and only to needle them or land a verdict: "Now you have four dollars left, ${creatorName}."`;
 
     if (!isTest && env('YAPPED_MEMORY') !== 'off') {
-      desk = new MemoryDesk(persona.id, { creator: creatorName || 'Creator', cohost: persona.name }, (text) => (cohost?.remember ? cohost.remember(text) : cohost?.note(text)),
+      desk = new MemoryDesk(persona.id, { creator: creatorName || 'Creator', cohost: persona.name }, 
+        // In a game a memory rides in with the producer's next cue. Sent on its own, as it is in open talk,
+        // it can make Gemini repeat a move or stop answering (measured: scripts/gemini-tool-probe.ts).
+        (text) => (cohost?.remember && !game ? cohost.remember(text) : cohost?.note(text)),
         // What it was reminded of is kept with the recording, so whoever cuts the Shorts knows which lines lean on another day.
         (entry) => (entry.type === 'memory' || entry.type === 'memory-opening' ? keep(entry) : log(entry)),
         Date.now(),
@@ -314,20 +423,20 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       const about = deckUsed ? [deckUsed.title, (deckUsed as { topic?: string }).topic, (deckUsed as { noun?: string }).noun].filter(Boolean).join(' ') : '';
       const remembered = await desk.opening(about).catch(() => '');
       if (remembered) setup += `\n\n${remembered}`;
-      // Hear the creator as they speak, so a memory can reach the cohost before it answers.
-      const hearingDesk = desk;
-      void openEars(
-        (text, final) => {
-          if (!final) hearingDesk.hearing(text);
-          log({ type: final ? 'ears-heard' : 'ears-hearing', text });
-        },
-        (what) => log({ type: 'trace', what }),
-      ).then((opened) => {
-        if (ended) opened?.close();
-        else ears = opened;
-      });
     }
-    const model = url.searchParams.get('model') || 'grok';
+    // Hear the creator as they speak: a memory can reach the cohost before it answers, and the game
+    // gets their moves even when the voice service misses them.
+    void openEars(
+      (text, final) => {
+        log({ type: final ? 'ears-heard' : 'ears-hearing', text });
+        if (final) heardLocally(text);
+        else desk?.hearing(text);
+      },
+      (what) => log({ type: 'trace', what }),
+    ).then((opened) => {
+      if (ended) opened?.close();
+      else ears = opened;
+    });
     used.model = model;
     log({ type: 'model', model });
     cohost = openCohost(
@@ -337,8 +446,14 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       {
         onEvent: (event) => {
           send(event);
-          if (event.type === 'you-start') creatorStartedAt = Date.now();
-          else if (event.type === 'you-text') game?.onCreatorSaid(event.text, creatorStartedAt);
+          // The same sentence may already have come from the producer's own ears: it keeps that start time.
+          if (event.type === 'you-start') creatorStartedAt = Date.now() - lastEars.at < 3000 ? lastEars.startedAt : Date.now();
+          else if (event.type === 'you-text') {
+            serviceHeardAt = Date.now();
+            // Without ears of the producer's own, the service's account of the sentence is all there is.
+            if (!ears) lastSaid = { text: event.text, at: Date.now(), nudged: lastSaid?.text === event.text ? lastSaid.nudged : false };
+            game?.onCreatorSaid(event.text, creatorStartedAt);
+          }
           else if (event.type === 'ready' && game) {
             game.start();
             ticker = setInterval(() => game?.tick(), TICK_MS);
@@ -375,8 +490,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       if (audioBytes <= MAX_AUDIO_BYTES_PER_SECOND) {
         used.heard(buf.length);
         ears?.hear(buf);
-        hearMic(buf);
-        cohost?.appendAudio(buf);
+        cohost?.appendAudio(forService(buf, hearMic(buf)));
       }
       return;
     }

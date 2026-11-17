@@ -14,18 +14,31 @@ export const DEFAULT_TALK_OVER_EASE = 88;
 
 /**
  * Turn the slider into the two things that decide a cut-off: how loud the
- * mic must be to count as speech, and for how long. At 0 it takes about
- * 0.6 s of clearly raised voice; at 100, 40 ms of almost any sound.
+ * mic must be to count as speech, and how long the creator has to keep
+ * talking over the cohost before it gives way. At 0 that is a second of a
+ * clearly raised voice; at 100, about a third of a second of speech.
+ *
+ * It is never a single sound. A person who is talking does not stop dead
+ * because the other one said "mm", scoffed, laughed or coughed, and a cohost
+ * that does feels like a machine: it used to take a tenth of a second of
+ * almost any noise, and in one two-minute game that cut it off five times,
+ * twice before it had said a word.
  */
 function talkOverSettings(ease: number) {
   const t = Math.max(0, Math.min(100, ease)) / 100;
   return {
     /** Mic loudness (0 to 1) below this never counts as the creator speaking. */
-    minLevel: 0.05 - t * 0.042,
-    /** How many loud 20 ms windows in a row count as talking over the cohost. */
-    windows: Math.round(30 - t * 28),
+    minLevel: 0.06 - t * 0.04,
+    /** How long the creator must keep talking over a reply that is already audible, in ms. */
+    holdMs: Math.round(1000 - t * 700),
   };
 }
+/** A breath between words is not the end of what the creator is saying. A pause longer than this is. */
+const BREATH_MS = 240;
+/** A reply has to have been audible this long before talking counts as talking over it (seconds). */
+const AUDIBLE_AFTER = 0.15;
+/** A reply that is cut off dies away over this long, the way a voice does, instead of stopping on a click. */
+const FADE_MS = 90;
 
 export interface LiveHandle {
   /** False when the mic could not be opened; typed lines still work. */
@@ -72,10 +85,34 @@ export async function startLive(
   let replyStart: number | null = null; // when the current reply began playing, on the player's clock
   let currentReply = 0; // the engine's number for the reply now arriving
   let onSaved: ((saved: SavedRecording | null) => void) | null = null;
-  const flushPlayback = () => {
-    for (const node of playing) node.stop();
+  // The cohost's voice goes through a volume control of its own, so a reply can be faded out.
+  let voice = player.createGain();
+  voice.connect(player.destination);
+  const flushPlayback = (fadeMs = 0) => {
+    const nodes = [...playing];
     playing.clear();
     nextStart = 0;
+    if (!nodes.length) return;
+    if (fadeMs <= 0) {
+      for (const node of nodes) node.stop();
+      return;
+    }
+    // What is playing fades on the old control; anything that starts now goes through a fresh one.
+    const old = voice;
+    old.gain.setValueAtTime(1, player.currentTime);
+    old.gain.linearRampToValueAtTime(0.0001, player.currentTime + fadeMs / 1000);
+    voice = player.createGain();
+    voice.connect(player.destination);
+    setTimeout(() => {
+      for (const node of nodes) {
+        try {
+          node.stop();
+        } catch {
+          // It had already finished.
+        }
+      }
+      old.disconnect();
+    }, fadeMs + 40);
   };
   /** Cut the cohost off and tell the engine how much of the reply was actually heard. */
   const interrupt = () => {
@@ -83,7 +120,7 @@ export async function startLive(
       const command: LiveCommand = { type: 'interrupted', reply: currentReply, playedMs: Math.max(0, Math.round((player.currentTime - replyStart) * 1000)) };
       ws.send(JSON.stringify(command));
     }
-    flushPlayback();
+    flushPlayback(FADE_MS);
     muted = true;
   };
   // After an interruption, whatever is left of the old reply is thrown away
@@ -97,7 +134,7 @@ export async function startLive(
     for (let i = 0; i < pcm.length; i++) out[i] = pcm[i]! / 32768;
     const node = player.createBufferSource();
     node.buffer = buffer;
-    node.connect(player.destination);
+    node.connect(voice);
     nextStart = Math.max(nextStart, player.currentTime + 0.03);
     if (replyStart === null) {
       replyStart = nextStart;
@@ -181,6 +218,9 @@ export async function startLive(
   ws.onmessage = (msg) => {
     if (typeof msg.data !== 'string') return play(msg.data as ArrayBuffer);
     const event = JSON.parse(msg.data) as LiveEvent;
+    // The rest of a reply that was cut off was never heard, so its words are not shown either. They
+    // used to arrive as a new subtitle that began in the middle of a sentence nobody had said.
+    if (muted && event.type === 'cohost-text') return;
     if (event.type === 'you-start') {
       // With a mic, the slider decides what cuts the cohost off, so the voice
       // service's own (later, fixed) signal only marks that a reply is coming.
@@ -216,15 +256,27 @@ export async function startLive(
     localEars = true;
     // The quiet-room level is tracked so a noisy mic does not count as speech.
     let quietLevel = 0.005;
-    let loudWindows = 0;
+    let overMs = 0; // how long the creator has been talking over the reply now playing
+    let gapMs = 0; // how long since their voice last carried
     const onLevel = (level: number) => {
       if (level < Math.max(talkOver.minLevel, quietLevel * 4)) {
         quietLevel = quietLevel * 0.95 + level * 0.05;
-        loudWindows = 0;
+        gapMs += 20;
+        if (gapMs > BREATH_MS) overMs = 0;
         return;
       }
-      loudWindows += 1;
-      if (loudWindows >= talkOver.windows && playing.size > 0 && performance.now() > immuneUntil) {
+      gapMs = 0;
+      // Only speech over a reply that can already be heard counts. The end of the creator's own
+      // sentence, still sounding as the reply begins, is not them cutting in: that used to kill
+      // replies before a word of them was out.
+      const audible = playing.size > 0 && replyStart !== null && player.currentTime - replyStart > AUDIBLE_AFTER;
+      if (!audible) {
+        overMs = 0;
+        return;
+      }
+      overMs += 20;
+      if (overMs >= talkOver.holdMs && performance.now() > immuneUntil) {
+        overMs = 0;
         interrupt();
         onEvent({ type: 'you-start' });
       }

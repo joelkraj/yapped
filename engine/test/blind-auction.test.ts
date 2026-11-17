@@ -189,7 +189,7 @@ test('a bid nobody answers wins the item, after the cohost has asked if they are
   cohostBids(2);
   wait(3100);
   assert.equal(state().phase, 'bidding');
-  assert.match(cues.at(-1) ?? '', /in or out/);
+  assert.match(cues.at(-1) ?? "", /gone quiet on your bid/);
   wait(2000);
   assert.equal(state().phase, 'sold');
   assert.deepEqual(state().lastResult && { winner: state().lastResult!.winner, price: state().lastResult!.price }, { winner: 'cohost', price: 2 });
@@ -395,7 +395,7 @@ test('when the creator goes quiet on its bid, the cohost asks if they are in or 
   const before = cues.length;
   wait(3100);
   wait(300);
-  assert.equal(cues.slice(before).filter((cue) => /in or out/.test(cue)).length, 1);
+  assert.equal(cues.slice(before).filter((cue) => /gone quiet on your bid/.test(cue)).length, 1);
 });
 
 test('a bid is sometimes cued with a reason on it and sometimes bare', () => {
@@ -432,4 +432,29 @@ test('the reader does not come in while they are still talking after a sale', ()
   quiet.ms = 2600; // now they are done
   wait(100);
   assert.equal(read.length, before + 1);
+});
+
+test('on a voice service that answers every move with one more reply, the cohost is told to move first and speak after', () => {
+  const speakFirst = play();
+  assert.match(speakFirst.game.rules, /SPEAK FIRST, THEN MOVE/);
+  const moveFirst = play([], deck, { moveFirst: true } as never);
+  assert.match(moveFirst.game.rules, /MOVE FIRST, THEN SPEAK/);
+  assert.doesNotMatch(moveFirst.game.rules, /SPEAK FIRST, THEN MOVE/);
+  assert.match(moveFirst.game.tools.find((tool) => tool.name === 'place_bid')!.description, /Call this first, without a word/);
+  // The result of its own bid is what tells it to say the bid now, and that nothing more is wanted after.
+  const result = moveFirst.cohostBids(3) as { ok: boolean; result?: string; quiet?: boolean; mustSay?: string[] };
+  assert.equal(result.ok, true);
+  assert.match(result.result ?? '', /Now say it to them, once/);
+  assert.equal(result.quiet, true);
+  assert.ok(result.mustSay?.includes('three'));
+  // Played the old way, the same result does not ask for the line: it was said before the move.
+  assert.doesNotMatch((speakFirst.cohostBids(3) as { result?: string }).result ?? '', /Now say it to them/);
+});
+
+test('the opening line is about the game on the table, and a memory only comes into it as the score between them', () => {
+  const fresh = play();
+  assert.match(fresh.cues[0] ?? '', /about today's game \(Test deck\)/);
+  const rematch = play(['they beat you two to one at Who Am I, and you want it back']);
+  assert.match(rematch.cues[0] ?? '', /says today goes differently/);
+  assert.match(rematch.cues[0] ?? '', /Today's game is Test deck/);
 });
