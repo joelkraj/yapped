@@ -126,6 +126,10 @@ export async function startLive(
   // After an interruption, whatever is left of the old reply is thrown away
   // until the engine says a new reply has started.
   let muted = false;
+  // A reply is being said from its start to its end, whether or not a piece of it is in the player at
+  // this instant. (Going by the player alone, one late piece reset the count of how long the creator
+  // had been talking over it.)
+  let replyOpen = false;
   const play = (data: ArrayBuffer) => {
     const pcm = new Int16Array(data, 0, data.byteLength >> 1);
     if (pcm.length === 0 || muted) return;
@@ -135,7 +139,9 @@ export async function startLive(
     const node = player.createBufferSource();
     node.buffer = buffer;
     node.connect(voice);
-    nextStart = Math.max(nextStart, player.currentTime + 0.03);
+    // A tenth of a second in hand: the voice arrives as it is spoken, and a piece that is a little late
+    // must not leave a hole in the sound.
+    nextStart = Math.max(nextStart, player.currentTime + 0.1);
     if (replyStart === null) {
       replyStart = nextStart;
       // Tell the engine the moment this reply is heard, so a recording can place it exactly.
@@ -202,7 +208,13 @@ export async function startLive(
     ?.request('screen')
     .then((lock) => (awake = lock))
     .catch(() => undefined);
+  // A phone that was locked, or a tab that was hidden, comes back with its sound suspended.
+  const wake = () => {
+    if (!stopped && document.visibilityState === 'visible' && player.state !== 'running') void player.resume().catch(() => undefined);
+  };
+  document.addEventListener('visibilitychange', wake);
   const stop = () => {
+    document.removeEventListener('visibilitychange', wake);
     void awake?.release().catch(() => undefined);
     if (stopped) return;
     stopped = true;
@@ -226,6 +238,11 @@ export async function startLive(
       // service's own (later, fixed) signal only marks that a reply is coming.
       heardCreator = true;
       if (!localEars) interrupt();
+      // That signal comes with the creator's words, often after the cohost has begun to answer them.
+      // Shown, it would close the cohost's line on screen in the middle of its sentence, and the rest
+      // of the sentence would start a new line. While a reply is playing and has not been cut off,
+      // the creator has not "started": the mic watch above is what says so.
+      else if ((playing.size > 0 || replyOpen) && !muted) return;
     } else if (event.type === 'cohost-start') {
       // A reply to something the creator just said replaces whatever was still playing.
       // If the cohost is cutting in on purpose, the creator's voice must not shut it up for a moment.
@@ -233,9 +250,11 @@ export async function startLive(
       else if (heardCreator) interrupt();
       heardCreator = false;
       muted = false;
+      replyOpen = true;
       replyStart = null;
       currentReply = event.reply;
-    } else if (event.type === 'reader') playReader(event.audio);
+    } else if (event.type === 'cohost-done') replyOpen = false;
+    else if (event.type === 'reader') playReader(event.audio);
     else if (event.type === 'sound') playGameSound(event.name);
     else if (event.type === 'saved') onSaved?.(event);
     onEvent(event);
@@ -269,7 +288,7 @@ export async function startLive(
       // Only speech over a reply that can already be heard counts. The end of the creator's own
       // sentence, still sounding as the reply begins, is not them cutting in: that used to kill
       // replies before a word of them was out.
-      const audible = playing.size > 0 && replyStart !== null && player.currentTime - replyStart > AUDIBLE_AFTER;
+      const audible = (playing.size > 0 || replyOpen) && !muted && replyStart !== null && player.currentTime - replyStart > AUDIBLE_AFTER;
       if (!audible) {
         overMs = 0;
         return;
@@ -277,6 +296,7 @@ export async function startLive(
       overMs += 20;
       if (overMs >= talkOver.holdMs && performance.now() > immuneUntil) {
         overMs = 0;
+        replyOpen = false;
         interrupt();
         onEvent({ type: 'you-start' });
       }

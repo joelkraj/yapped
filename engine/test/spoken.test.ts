@@ -58,8 +58,46 @@ test('lines with no move in them', () => {
 });
 
 test('giving an item up', () => {
-  for (const line of ['Okay, pass.', 'Nah, pass on that.', 'fase', 'You go.', 'Alright, buddy. Just go.', 'I pass, you can have him.', "Nah, I'm out.", "Fine, he's all yours.", 'Too rich for me.']) {
+  for (const line of ['Okay, pass.', 'Nah, pass on that.', 'fase', 'I pass, you can have him.', "Nah, I'm out.", "Fine, he's all yours.", 'Too rich for me.', 'All right, I have to pass, I guess.', "I think I'll pass.", "You can keep it, I don't want it.", "I don't want it, you can have it.", 'Go ahead, take it.']) {
     assert.deepEqual(readSpokenMove(line), { kind: 'let-go' }, line);
+  }
+});
+
+test('telling the other one to go first hands over the opening, not the item', () => {
+  for (const line of ['You go.', 'Alright, buddy. Just go.', 'Go ahead.', 'Your turn.', 'You go first.', 'Nah, you start.']) {
+    assert.deepEqual(readSpokenMove(line), { kind: 'let-go', opening: true }, line);
+  }
+  // Inside a longer sentence the same words are talk.
+  for (const line of ['Go ahead, tell me how a hot tub helps.', 'Go ahead and explain that.', 'Your turn to explain yourself.']) {
+    assert.equal(readSpokenMove(line), null, line);
+  }
+});
+
+test('the opposite of a pass, said with the same words, is not a pass', () => {
+  // With the cohost's bid standing, each of these used to sell the item to it.
+  for (const line of [
+    "I'm not letting you have it.",
+    "I won't let you take it.",
+    'No way you can have it.',
+    "I'm not passing on that.",
+    'I will never pass on a doctor.',
+    "You can't have it.",
+    'It is not yours yet.',
+    'Should I pass?',
+    'You think I will pass?',
+    'If I pass you get it for nothing.',
+    "I'm not out yet.",
+    'I am done with you.',
+    "I'm out of patience with you.",
+  ]) {
+    const move = readSpokenMove(line);
+    assert.ok(move === null || move.kind !== 'let-go', `"${line}" was read as ${JSON.stringify(move)}`);
+  }
+});
+
+test('a short bid the transcriber wrote down wrong is still the bid', () => {
+  for (const [line, amount] of [['bed 5', 5], ['a bed 3', 3], ['A bit 3.', 3], ['Avid 5', 5], ['Hago five.', 5], ['I go for.', 4], ['bid 7', 7]] as const) {
+    assert.deepEqual(readSpokenMove(line), { kind: 'bid', amount, sure: true }, line);
   }
 });
 
@@ -78,4 +116,13 @@ test('handing an item over is giving it up, even with the price in it', () => {
   // Taking it yourself is still a bid.
   assert.deepEqual(readSpokenMove("I'll take it for six."), { kind: 'bid', amount: 6, sure: true });
   assert.deepEqual(readSpokenMove("I'll take him for 14"), { kind: 'bid', amount: 14, sure: true });
+});
+
+test('a short bid the transcriber misheard is still a bid', () => {
+  // As written down in a real session for "I bid three", "I bid five", "I'll go four", "I'll go five".
+  const lines: [string, number][] = [['a bed 3', 3], ['A bit 3.', 3], ['Avid 5', 5], ['I go for.', 4], ['Hago five.', 5], ['I bet $1.', 1]];
+  for (const [line, amount] of lines) assert.deepEqual(readSpokenMove(line), { kind: 'bid', amount, sure: true }, line);
+  // Inside a longer sentence the same words are only words.
+  const talk = readSpokenMove('He made a bed for the three of us.');
+  assert.ok(!talk || talk.kind !== 'bid' || !talk.sure);
 });

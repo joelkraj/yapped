@@ -6,6 +6,7 @@ import { ShortsFeed } from './Shorts';
 import { TodaySheet } from './Today';
 import { Picture } from './Picture';
 import { DenWindow } from './Den';
+import { cohostTalking, onPhone, type Line } from './lines';
 
 /** Whether the studio is on a phone: a narrow screen worked by touch. The full studio can be asked for instead. */
 export function usePhone(): [boolean, (full: boolean) => void] {
@@ -52,8 +53,6 @@ export function deckLabel(d: DeckSummary): string {
       return d.secret ? `${d.title} (secret category, $${d.budget} each)` : `${d.style === 'draft' ? 'Draft' : 'Blind auction'}: ${d.title} ($${d.budget} each, ${d.itemsPerGame ?? d.itemCount} items)`;
   }
 }
-
-type Line = { who: 'you' | 'cohost' | 'producer' | 'reader'; text: string; open: boolean };
 
 export interface PhoneProps {
   status: 'idle' | 'connecting' | 'live' | 'saving';
@@ -137,10 +136,12 @@ export function PhoneLive(p: PhoneProps) {
     return () => clearInterval(timer);
   }, [live]);
 
-  const spoken = p.lines.filter((line) => (line.who === 'cohost' || line.who === 'you') && line.text);
-  const cohostLine = spoken.filter((line) => line.who === 'cohost').at(-1);
-  const yourLine = spoken.at(-1)?.who === 'you' ? spoken.at(-1) : undefined;
-  const talking = !!p.lines.at(-1) && p.lines.at(-1)!.who === 'cohost' && p.lines.at(-1)!.open;
+  // Which lines sit beside the cohost's window (see onPhone: nothing moves under a sentence being said).
+  const { cohost: cohostLine, you: yourLine, hint } = onPhone(p.lines);
+  const talking = cohostTalking(p.lines);
+  // A ruling from the producer ("Your $1 doesn't count", "Rank it first") stays up for a few seconds.
+  // The phone used to have nowhere to show one.
+  const ruling = [...p.lines].reverse().find((line) => line.who === 'producer' && !!line.at && Date.now() - line.at < 6000);
   const deck = p.decks.find((d) => d.id === p.deckId);
 
   return (
@@ -202,8 +203,9 @@ export function PhoneLive(p: PhoneProps) {
                   <strong>{p.cohostName}</strong> {cohostLine.text}
                 </p>
               )}
+              {ruling && <p className="ruling">{ruling.text}</p>}
               {yourLine && <p className="mine">{yourLine.text}</p>}
-              {!cohostLine && !yourLine && <p className="mine">{live ? 'Just talk. Talk over it to cut it off.' : ''}</p>}
+              {hint && <p className="mine">{live ? 'Just talk. Talk over it to cut it off.' : ''}</p>}
             </div>
           </div>
         )}

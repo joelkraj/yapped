@@ -5,6 +5,7 @@ import type { Timeline, TrackRef } from '@yapped/shared';
 import { repoRoot } from '../config.js';
 import { env } from '../env.js';
 import { ffmpeg, run } from '../ffmpeg.js';
+import { studioFree } from '../live/open.js';
 import { loudness } from './avatar.js';
 
 /** One spoken word, on the session clock. */
@@ -164,6 +165,9 @@ export async function sessionWords(projectDir: string, timeline: Timeline): Prom
   let words: Word[] | null = null;
   let by = 'fal';
   if ((await transcriber()) === 'local') {
+    // This is the step that uses the graphics card. A cut that began before the next game was opened
+    // reached it a minute into that game, so it checks again here.
+    await studioFree();
     try {
       words = [...(mic ? await localTrackWords(projectDir, mic, 'creator') : []), ...(voice ? await localTrackWords(projectDir, voice, 'cohost') : [])];
       by = 'local';

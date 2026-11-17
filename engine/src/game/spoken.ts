@@ -71,7 +71,21 @@ const DESCRIBING = /\b(?:worth|left|remaining|budget|have|has|had|got|cost|costs
 // Giving an item up. "Take him" alone is not here on purpose: "I'll take him
 // for fourteen" is a bid, and it used to be misread as giving up.
 const LET_GO_PATTERN =
-  /\b(?:i(?:'ll| will)? pass|i(?:'m| am) (?:out|passing|done)|pass(?:ing)? on (?:it|him|her|that|this)|you (?:can |could |go ahead and )?(?:have|take|keep) (?:it|him|her|that|them)|(?:it|he|she|that)(?:'s| is) (?:all )?yours|all yours|not bidding|no bid|i fold|too rich for me|you go|you open|you start|go ahead|your turn|just go)\b|^pass[.!]*$/;
+  /\b(?:i(?:'ll| will|'m gonna| am gonna|'m going to| am going to| have to|'ll have to| gotta| got to| guess i| guess i'll| think i'll| just)? pass|i(?:'m| am) (?:out(?! of)|passing)|i(?:'m| am) done(?! (?:with|talking|arguing|playing))|pass(?:ing)? on (?:it|him|her|that|this)|you (?:can |could |go ahead and )?(?:have|take|keep) (?:it|him|her|that|them)|(?:it|he|she|that)(?:'s| is) (?:all )?yours|all yours|not bidding|no bid|i fold|too rich for me)\b|^pass[.!]*$/;
+/**
+ * The opposite of giving up, said with the same words: "I'm not letting you have it", "No way you can
+ * have it", "I will never pass on a doctor", "If I pass you get it for nothing". Every one of these
+ * read as a pass, and with the cohost's bid standing a pass sells the item.
+ */
+const NOT_GIVING =
+  /\b(?:not|never|won't|wouldn't|can't|cannot|ain't|don't|didn't)\b(?:\s+[a-z']+){0,3}?\s+(?:let(?:ting)?|pass(?:ing)?|fold(?:ing)?|giv(?:e|ing))\b|\bno way\b|\b(?:if|unless|until|before|when|why would|should|make) (?:i|me) (?:pass|fold)\b/;
+/**
+ * Handing over the opening, not the item: "You go." "Go ahead." "Your turn." Only as a sentence of its
+ * own. Inside a longer one it is talk ("Go ahead, tell me how a hot tub helps"), and that gave the item
+ * away as well.
+ */
+const YOU_OPEN =
+  /^(?:(?:okay|ok|fine|all right|alright|nah|no|man|bro|dude|buddy|well|so|yeah|then)\s+)*(?:you go(?: first| ahead)?|you open|you start|go ahead|your turn|just go)(?:\s+(?:man|bro|buddy|dude|then|first|already))?[.!]*$/;
 
 /**
  * Handing the item over, which is how most items end on camera: "Take it." "Take it for six."
@@ -80,12 +94,13 @@ const LET_GO_PATTERN =
  * "I'll take it for six" is still a bid.
  */
 const HAND_OVER =
-  /^(?:(?:okay|ok|fine|all right|alright|nah|no|nope|man|bro|dude|just|whatever|ugh|then|well|so|yeah)\s+)*(?:(?:take|have|keep)\s+(?:it|him|her|that|them|this)\b|you\s+(?:can\s+|could\s+|go ahead and\s+)?(?:take|have|keep)\s+(?:it|him|her|that|them|this)\b)/;
+  /^(?:(?:okay|ok|fine|all right|alright|nah|no|nope|man|bro|dude|just|whatever|ugh|then|well|so|yeah|go ahead(?: and)?)\s+)*(?:(?:take|have|keep)\s+(?:it|him|her|that|them|this)\b|you\s+(?:can\s+|could\s+|go ahead and\s+)?(?:take|have|keep)\s+(?:it|him|her|that|them|this)\b)(?!\s+(?:easy|up|back|slow|slowly|personally|seriously|down|away|off|outside|real|from))/;
 
 export type SpokenMove =
   /** `sure` is false when the line mentions an amount but may just be talk. */
   | { kind: 'bid'; amount: number; sure: boolean }
-  | { kind: 'let-go' }
+  /** With `opening`, they only told the other one to go first: that hands over the opening, never an item with a bid on it. */
+  | { kind: 'let-go'; opening?: true }
   | null;
 
 /** The sentence around a position in the text. */
@@ -112,7 +127,10 @@ export function readSpokenMove(said: string): SpokenMove {
     .replace(/[a-zà-ÿ]+/g, (word) => FOREIGN[word] ?? word)
     // "For a dollar" and "a buck" are one.
     .replace(/\b(?:a|a single) (dollar|buck)\b/g, 'one $1')
-    .trim();
+    .trim()
+    // "I bid three" as a transcriber writes it when it mishears a short line: "a bed 3", "A bit 3.",
+    // "Avid 5", "Hago five.", "I go for." Only when the line is nothing else.
+    .replace(/^(?:uh+ |um+ )?(?:(?:a |i )?(?:bid|bit|bed|bet)|abid|avid|hago|i go|ago)\s+\$?([a-z0-9-]+)[.!]*$/, (_, n: string) => `i bid ${n === 'for' || n === 'fore' ? 'four' : n === 'to' || n === 'too' ? 'two' : n === 'won' ? 'one' : n}`);
   let best: { amount: number; at: number; clear: boolean } | null = null;
   for (const [patterns, clear] of [[CLEAR_BIDS, true], [POSSIBLE_BIDS, false]] as const) {
     for (const pattern of patterns) {
@@ -129,7 +147,7 @@ export function readSpokenMove(said: string): SpokenMove {
   // A closing sentence that is nothing but an amount is the plainest bid there is, whatever came before it:
   // "Uh, one dollar. Two dollars." is a bid of two.
   const sentences = text.split(/(?<=[.?!])\s+/).filter(Boolean);
-  if (sentences.some((sentence) => HAND_OVER.test(sentence.trim()))) return { kind: 'let-go' };
+  if (sentences.some((sentence) => HAND_OVER.test(sentence.trim()) && !sentence.trim().endsWith('?'))) return { kind: 'let-go' };
   const closing = sentences.at(-1) ?? '';
   const bare = new RegExp(`^(?:okay|ok|fine|all right|alright|no|nah|yeah|yes|um|uh|uhh|and|then|make it|\\s)*\\$?(${NUMBER})(?:\\s+(?:dollars?|bucks?))?[.!]*$`).exec(closing);
   if (bare && sentences.length > 1) {
@@ -141,9 +159,15 @@ export function readSpokenMove(said: string): SpokenMove {
     const talk = NEGATED.test(sentence) || ABOUT_SOMEONE_ELSE.test(sentence) || DESCRIBING.test(sentence) || sentence.trimEnd().endsWith('?');
     return { kind: 'bid', amount: best.amount, sure: best.clear && !talk };
   }
+  // Sentence by sentence: a question is not a pass ("Should I pass?"), and neither is the opposite of one.
   // "Pass" in a sentence of a few words is a pass, however it is dressed: "Okay, pass." "Nah, pass on that."
-  const shortPass = sentences.some((sentence) => /\bpass\b/.test(sentence) && sentence.split(/\s+/).length <= 4);
-  return shortPass || LET_GO_PATTERN.test(text) ? { kind: 'let-go' } : null;
+  const gives = sentences.some((sentence) => {
+    const one = sentence.trim();
+    if (one.endsWith('?') || NOT_GIVING.test(one)) return false;
+    return LET_GO_PATTERN.test(one) || (/\bpass\b/.test(one) && one.split(/\s+/).length <= 4);
+  });
+  if (gives) return { kind: 'let-go' };
+  return sentences.some((sentence) => YOU_OPEN.test(sentence.trim())) ? { kind: 'let-go', opening: true } : null;
 }
 
 /** Every plain number from 0 to 999 in a spoken line, in the order said: "Uh, thirty. No, forty-five." -> [30, 45]. */

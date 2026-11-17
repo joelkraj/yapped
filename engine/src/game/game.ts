@@ -22,6 +22,14 @@ export interface Set {
   sound(name: 'sale' | 'lock' | 'win' | 'reveal'): void;
   /** Tell the cohost something privately. With `respond`, cue it to speak. */
   cue(text: string, respond?: boolean, delayMs?: number): void;
+  /**
+   * Something for the cohost to have in front of it while it answers what was just said to it, and
+   * worth nothing once it has answered: how to take an argument, say. Missing on a set that has no
+   * such thing, where it is an ordinary private note. With a name it is the game's to take back
+   * instead: it waits until it is delivered, a new one with the same name takes its place, and one
+   * with no text only removes it. (There is one bid to answer, not two, and none once it is answered.)
+   */
+  aside?(text: string, name?: string): void;
   /** Have the cohost cut in right now, over the creator if they are talking. */
   interject(text: string): void;
   /** How long the creator has been talking without a break, in ms. */
@@ -30,6 +38,8 @@ export interface Set {
   publish(): void;
   /** The cohost's last few spoken lines, oldest first, so the producer can steer it off repeating itself. */
   recentLines(): string[];
+  /** When the cohost last finished saying a line (epoch ms, 0 if it has not spoken), on a set that can tell. */
+  spokeAt?(): number;
   /** How long nobody has been talking, in ms. 0 while anyone is. */
   quietFor(): number;
   /** The creator's pace setting as a multiplier on every wait: 1 is normal, above 1 is slower. */
@@ -74,6 +84,19 @@ export interface Game {
   logEntry(): Record<string, unknown>;
   /** What the cohost should remember about this game next time, as short plain phrases. */
   memories(): string[];
+  /**
+   * Take back the cohost's last move, because the line that went with it was never said: a bid is made
+   * by saying it. Returns what to tell the cohost about it, or null when the move cannot be taken back
+   * (it settled something, or the game has moved on). The move is made again if the cohost says it.
+   */
+  retract?(): string | null;
+  /** The cohost has started to say the line for its last move: the move was heard, and can no longer be taken back. */
+  settle?(): void;
+  /**
+   * The cohost finished a line in which it made no move. If the line plainly is one (it gave the item
+   * up out loud), the game takes it as one: the creator heard it, so the board has to follow.
+   */
+  onCohostSaid?(line: string): void;
 }
 
 /** How this session wants a game played. */

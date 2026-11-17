@@ -24,8 +24,12 @@ export interface LiveCohost {
   /**
    * Tell the cohost something from the producer: game state, a ruling, a cue.
    * It is context, not speech. With `respond`, the cohost then speaks.
+   * With `passes`, it is only for the answer the cohost is about to give, and is dropped once it has
+   * answered (on a service that can only be handed a note along with something else). Given a name
+   * instead, it is kept until it is delivered, and takes the place of the last note with that name; with
+   * no text it only removes that one.
    */
-  note(text: string, respond?: boolean, delayMs?: number): void;
+  note(text: string, respond?: boolean, delayMs?: number, passes?: boolean | string): void;
   /**
    * Put something the cohost remembers into its mind, without making it speak. Unlike a note, it must
    * not wait for the producer's next cue: in open conversation there may never be one.
@@ -64,6 +68,22 @@ export interface LiveCohostHandlers {
    * again: an action taken in silence is invisible on a voice call.
    */
   onToolCall?(name: string, args: Record<string, unknown>): unknown;
+  /**
+   * The cohost made a move and the line that goes with it was lost before a word of it was out. A move
+   * is made by saying it, so the game takes it back if it can: returns what to tell the cohost about
+   * that, or null if the move stands.
+   */
+  onMoveUnsaid?(): string | null;
+  /** Everything sent to the voice service as text, in full, for the session log: cues with the notes that rode on them, and the results of moves. */
+  onSent?(kind: 'asked' | 'result', text: string): void;
+  /**
+   * The cohost's line commits to its move `afterMs` into the line: that is where the voice reaches the
+   * number (the words are known before the voice gets there), or 0 for a move that needs no number.
+   * The move is shown then.
+   */
+  onLineCommits?(afterMs: number): void;
+  /** The cohost has now said the line for a move that was taken back: make the move. */
+  onMoveSaid?(): { ok: boolean; reason?: string } | null;
 }
 
 export interface LiveCohostOptions {
@@ -76,6 +96,8 @@ export interface LiveCohostOptions {
   instantPlayback?: boolean;
   /** The format of the game being played, so the cohost is shown how it sounds in that game. */
   game?: string;
+  /** Whether the creator is talking right now, by the microphone. The voice service only says so once they have stopped. */
+  creatorTalking?(): boolean;
 }
 
 const BYTES_PER_MS = (LIVE_SAMPLE_RATE * 2) / 1000;
@@ -325,6 +347,7 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
       requestResponse();
     },
     note(text, respond = false, delayMs = 0) {
+      if (!text) return; // nothing to add: here a note goes in at once, so there is none to take back
       addText(`PRODUCER: ${text}`);
       if (!respond) return;
       if (delayMs <= 0) return requestResponse();

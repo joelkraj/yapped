@@ -9,6 +9,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { projectsDir } from '../config.js';
 import { createGame, type Game, type Set } from '../game/game.js';
+import { asksForNext } from '../game/player.js';
+import { numberInWords } from '../game/spoken.js';
+import { sameWords } from './gemini-live.js';
+import { liveSessions } from './open.js';
 import { judgeBid } from '../game/referee.js';
 import { think } from '../game/think.js';
 import { getSession } from '../project.js';
@@ -24,6 +28,33 @@ import { openCohost } from './cohost.js';
 import type { LiveCohost } from './grok-voice.js';
 
 const DEFAULT_SETUP = 'No game is running. This is open conversation: react to whatever the creator brings up.';
+/** The small words of the languages the voice service drifts into. (None that is also an English word.) */
+const OTHER_TONGUES = new Set(
+  'ich du das ist nicht und kannst kann der ein eine mit mir dir wir sie auf zu ja nein mithalten aber auch sehr gut dein mein wie wo warum danke bitte haben habe hast bin bist sind mehr viel nur noch schon jetzt el los las que es en una por para con tu yo muy pero esto eso como porque gracias tienes tengo puedes puedo nada todo le les des est et je vous nous pas ne qui pour avec mais bien oui merci mon peux suis'.split(' '),
+);
+const ENGLISH_SMALL = new Set(
+  "the you your i is it that to and a of for on in my me not don't can't with this have are was be at but just so what no do get got like all we they he she will would can need want go one two three four five six seven eight nine ten take it's i'll you're that's".split(' '),
+);
+/** A whole sentence (of four words or more) in this line that the cohost has already said in one of its earlier lines, if there is one. */
+export function repeatsItself(line: string, earlier: string[]): string | null {
+  const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9' ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const before = earlier.flatMap((said) => said.split(/(?<=[.!?])\s+/)).map(plain);
+  for (const sentence of line.split(/(?<=[.!?])\s+/)) {
+    const words = plain(sentence);
+    if (words.split(' ').length >= 4 && before.includes(words)) return sentence.trim();
+  }
+  return null;
+}
+
+/** Whether a line of the cohost's is in another language: letters English does not have, or mostly the small words of German, Spanish or French. */
+export function looksForeign(line: string): boolean {
+  const tokens = line.toLowerCase().match(/[a-zà-ÿ']+/g) ?? [];
+  if (tokens.length < 2) return false;
+  if (/[äöüßñ¿¡àâçèêëîïôùûœ]/i.test(line)) return true;
+  const foreign = tokens.filter((word) => OTHER_TONGUES.has(word)).length;
+  const english = tokens.filter((word) => ENGLISH_SMALL.has(word)).length;
+  return foreign >= 2 && foreign > english;
+}
 const TICK_MS = 250;
 
 // Ceilings on a live session. The voice service bills by the minute, so a session
@@ -85,6 +116,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       cohostSaid += event.delta;
       recording.replyText(currentReply, event.delta);
     } else if (event.type === 'cohost-done') {
+      doneAt = Date.now();
+      // The line is over: whatever its move did is shown now. (Unless it is still sounding: a line that
+      // waited behind the reader is handed over whole, and its board still goes up at its number.)
+      if (heldForLine.length && Date.now() >= audibleUntil - 150) showHeld();
       log({ type: 'cohost-said', text: cohostSaid });
       desk?.cohostSaid(cohostSaid);
       // A line that slipped out of character has been heard already; the cohost is told before its next one.
@@ -93,16 +128,35 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         log({ type: 'slip', ...slip });
         cohost?.note(slipNote(slip.kind));
       }
+      // After a game it gave its verdict three times over, word for word, to whatever the creator said.
+      // In a game nothing can be handed to it between replies; once the game is over a note can go in
+      // without making it speak, so it is told what it has just done.
+      const again = repeatsItself(cohostSaid, cohostLines);
+      if (again && cohost?.remember && (!game || (game.state() as { phase?: string }).phase === 'finished')) {
+        log({ type: 'trace', what: `it said "${again.slice(0, 60)}" again; telling it so` });
+        cohost.remember(`You have just said "${again}" again, in the same words as before, and they heard it both times. Do not say it again, or another version of it: answer the exact thing they say next, in a sentence you have not used.`);
+      }
       if (cohostSaid.trim()) cohostLines.push(cohostSaid.trim());
+      // A line with no move in it that plainly was one (see Game.onCohostSaid).
+      if (cohostSaid.trim() && !movedInReply) game?.onCohostSaid?.(cohostSaid.trim());
+      movedInReply = false;
       if (cohostLines.length > 12) cohostLines.shift();
       // The creator said a whole sentence and the answer was nothing at all: a breath, a placeholder.
       // To them that is being ignored, so the cohost is put back on it, once for that sentence.
       const unanswered = lastSaid;
-      if (!cohostSaid.trim() && unanswered && !unanswered.nudged && Date.now() - unanswered.at < 8000 && unanswered.text.split(/\s+/).length >= 3) {
+      // (Not when they were asking the producer for the next item: saying nothing to that is right.)
+      if (!cohostSaid.trim() && replyLoudMs < 300 && unanswered && !unanswered.nudged && Date.now() - unanswered.at < 8000 && unanswered.text.split(/\s+/).length >= 3 && cueAskedAt < unanswered.at && !(game && asksForNext(unanswered.text))) {
         unanswered.nudged = true;
         log({ type: 'trace', what: `said nothing in answer to "${unanswered.text.slice(0, 80)}"; asking again` });
         cohost?.note(`They just said to you: "${unanswered.text.slice(0, 200)}". You gave them nothing back, and they are waiting. Answer it now, to their face, in one short sentence.`, true);
       }
+      // "Nine." was heard as "Nein.", and the answer came in German. Whatever was said is said; it is
+      // asked for again in English, so the creator is not left with a line they cannot read.
+      if (looksForeign(cohostSaid) && !foreignAsked) {
+        foreignAsked = true;
+        log({ type: 'trace', what: `that line was not in English ("${cohostSaid.trim().slice(0, 60)}"); asking for it again` });
+        cohost?.note('You said that in another language. They only speak English, and so do you. Say it again in English, once, as if nothing happened.', true);
+      } else if (cohostSaid.trim()) foreignAsked = false;
       // A friend says your name now and then. Every other line is a tic.
       if (creatorUsed && new RegExp(`\\b${creatorUsed}\\b`, 'i').test(cohostSaid) && (nameUses += 1) >= 2) {
         cohost?.note(`You have said ${creatorUsed}'s name ${nameUses} times already. That is enough for this game: do not say it again, just talk to them.`);
@@ -111,10 +165,27 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     } else if (event.type === 'cohost-start') {
       currentReply = event.reply;
       replyStartedAt = Date.now();
+      audibleFrom = audibleUntil = Date.now();
+      replyLoudMs = 0;
+      // Its line has begun, so its last move was heard: it stands, whatever is cut off after this.
+      lastOwnMove = null;
+      game?.settle?.();
+      // The line has begun. What its move did goes on the board when the line reaches its number (see
+      // onLineCommits), or in two and a half seconds if it never says one.
+      if (heldForLine.length) {
+        clearTimeout(heldTimer);
+        heldTimer = setTimeout(showHeld, 2500);
+      }
+      // How long the creator waited for this, by the microphone: from the last of their voice to the
+      // first of the cohost's. (The voice service's own figure is 0 by construction.)
+      if (micLoudAt > doneAt && Date.now() - micLoudAt < 15_000) event = { ...event, latencyMs: Date.now() - micLoudAt };
       log(event);
     } else if (event.type === 'game') {
       // The log and the recording get the game's own account of the board, which may hold more than the studio is shown.
-      const entry = game?.logEntry() ?? { phase: event.state.phase };
+      // (A board held back for the cohost's line is written down as it stood when the move was made,
+      // not as it stands when it is let out: the log and the recording used to get the newer board twice.)
+      const entry = heldEntry.get(event) ?? game?.logEntry() ?? { phase: event.state.phase };
+      heldEntry.delete(event);
       keep({ type: 'game', ...entry });
       // Something new on the table: if the cohost remembers it, the producer says so before anyone speaks.
       const shown = entry as { item?: string; cards?: Record<string, string | null> | null; secrets?: Record<string, string> | null };
@@ -135,6 +206,77 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event));
   };
   let fromEars = false; // the sentence now being sent on is the producer's own ears' account
+
+  /**
+   * On Gemini the cohost makes its move first and says its line after. What the move does to the board,
+   * and the sound that goes with it, wait for the line: a bid is made when it is said, and the creator
+   * must not be able to read the cohost's rank off the screen before it has committed to it out loud.
+   * (In one game the board showed its rank eight seconds before it said it.)
+   */
+  const HOLD_FOR_LINE_MS = 6000;
+  let movesFirst = false;
+  let inOwnMove = false; // the game is handling a move of the cohost's own
+  let heldForLine: LiveEvent[] = [];
+  const heldEntry = new Map<LiveEvent, ReturnType<Game['logEntry']>>();
+  let heldTimer: NodeJS.Timeout | undefined;
+  /** The cohost's last move of its own, and the one that was taken back and is made again if it is said. */
+  let lastOwnMove: { name: string; args: Record<string, unknown>; item: number } | null = null;
+  let owedMove: { name: string; args: Record<string, unknown>; item: number } | null = null;
+  /** Which item the game is on, so a move taken back on one item is never made again on the next. */
+  const itemNow = () => (game?.state() as { itemNumber?: number } | undefined)?.itemNumber ?? -1;
+  let replyLoudMs = 0; // how much of the reply now arriving is actual sound
+  let movedInReply = false; // the cohost made a move of its own since its last line ended
+  let doneAt = 0; // when the cohost last finished a line
+  let cueAskedAt = 0; // when the game last asked the cohost for a reply
+  /**
+   * The reader and the cohost never sound together. What the cohost says while the reader is reading
+   * (its voice, its words, the start and end of its reply) waits for the reader to finish, and then
+   * follows on its heels. So a cue can go to the cohost the moment the reader starts, and its line
+   * lands before the creator has had time to speak, instead of a second and a half after.
+   */
+  const READER_TAIL_MS = 120;
+  /**
+   * The creator often says something the instant the reader stops ("Ooh, a doctor"). The cohost's line
+   * does not start on top of that: it waits for them to breathe, this long at the most.
+   */
+  const HOLD_FOR_BREATH_MS = 1500;
+  let heldOutput: (() => void)[] = [];
+  let outputTimer: NodeJS.Timeout | undefined;
+  const flushOutput = () => {
+    outputTimer = undefined;
+    const wait = readerUntil + READER_TAIL_MS - Date.now();
+    if (wait > 0) return void (outputTimer = setTimeout(flushOutput, wait));
+    if (Date.now() - micLoudAt < 250 && wait > -HOLD_FOR_BREATH_MS) return void (outputTimer = setTimeout(flushOutput, 80));
+    const queue = heldOutput;
+    heldOutput = [];
+    for (const deliver of queue) deliver();
+  };
+  const afterReader = (deliver: () => void) => {
+    if (!heldOutput.length && Date.now() >= readerUntil + READER_TAIL_MS) return deliver();
+    heldOutput.push(deliver);
+    if (!outputTimer) outputTimer = setTimeout(flushOutput, Math.max(0, readerUntil + READER_TAIL_MS - Date.now()));
+  };
+  /** The span in which the cohost's current reply can be heard, and when the creator last talked over one. */
+  let audibleFrom = 0;
+  let audibleUntil = 0;
+  let talkedOverAt = 0;
+  let cutReply = -1; // the reply the studio stopped playing because the creator talked over it
+  const showHeld = () => {
+    clearTimeout(heldTimer);
+    const events = heldForLine;
+    heldForLine = [];
+    for (const event of events) send(event);
+  };
+  /** Put a board or a sound in front of the creator: now, or when the cohost's line for it starts. */
+  const present = (event: LiveEvent) => {
+    if (inOwnMove && movesFirst) {
+      if (event.type === 'game' && game) heldEntry.set(event, game.logEntry());
+      heldForLine.push(event);
+      return;
+    }
+    if (heldForLine.length) showHeld(); // something newer has happened: what was waiting goes first, in order
+    send(event);
+  };
   let cohost: LiveCohost | null = null;
   /** The cohost's long memory for this session. Off for automated tests, which must not teach it anything. */
   let desk: MemoryDesk | null = null;
@@ -149,12 +291,23 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   let micFloor = 0.004; // the level of the room when nobody is talking
   let micLoudMs = 0;
   let speechStartedAt = 0; // when the stretch of speech now on the mic began
+  let stretchPeak = 0; // the loudest that stretch has been
   let serviceHeardAt = 0; // when the voice service last wrote down something the creator said
+  let serviceSaid = ''; // and what it wrote
   let replyStartedAt = 0; // when the cohost last began a reply
   /** Sentences a transcriber makes up when nobody is talking. */
   const STOCK_PHRASE = /^(thank you( so much| very much)?( for watching)?|thanks( for watching)?|bye( bye)?|okay|you|so)[.!]*$/i;
   /** The last sentence the producer's own ears finished, and the start time it was filed under. */
   let lastEars = { at: 0, startedAt: 0 };
+  /** How loud the creator's own voice runs: learnt as they talk, and slow to forget. */
+  let voiceLevel = 0.05;
+  /**
+   * The quietest sound that counts as the creator's voice: a tenth of how loud they usually are, never
+   * above 0.03 and never below 0.008. So a quiet microphone is not taken for silence, and a phone's
+   * room noise (which reaches 0.013) is not taken for someone talking: on the phone the producer never
+   * found three seconds of "silence" in which to read the next item, and waited out its longest clock.
+   */
+  const voiceAt = () => Math.min(0.03, Math.max(0.008, voiceLevel * 0.1));
   /** Note whether this stretch of mic audio has a voice in it: clearly above the room for a tenth of a second. */
   const hearMic = (pcm: Buffer): number => {
     const samples = pcm.length >> 1;
@@ -171,16 +324,21 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     // as silence, and the game dealt the next round over someone in full flow.
     if (level < micFloor) micFloor = micFloor * 0.8 + level * 0.2;
     else micFloor = Math.min(0.012, micFloor + (level - micFloor) * Math.min(1, ms / 60_000));
-    if (level < Math.max(0.012, micFloor * 4)) {
+    voiceLevel = Math.max(level, voiceLevel * 0.9995);
+    if (level < Math.max(0.012, micFloor * 4, voiceAt())) {
       micLoudMs = 0;
       return level;
     }
     micLoudMs += ms;
     if (micLoudMs >= 100) {
       // A new stretch of speech starts after a real pause, not after a breath.
-      if (Date.now() - micLoudAt > 700) speechStartedAt = Date.now() - micLoudMs;
+      if (Date.now() - micLoudAt > 700) {
+        speechStartedAt = Date.now() - micLoudMs;
+        stretchPeak = 0;
+      }
       micLoudAt = Date.now();
     }
+    stretchPeak = Math.max(stretchPeak, level);
     return level;
   };
 
@@ -190,19 +348,49 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
    * right down before it goes up. It is turned down, not cut out, and the gate stays open for half a
    * second after the last real sound, so the soft ends of words survive.
    *
-   * The level is learnt from the creator as they talk, so a quiet microphone is not gated into silence:
-   * the gate opens at a tenth of their usual loudness, never above 0.03 and never below 0.008.
+   * The gate opens at the level that counts as the creator's voice (see voiceAt), which is learnt from
+   * them as they talk.
    */
-  let voiceLevel = 0.05;
   let gateOpenUntil = 0;
   const forService = (pcm: Buffer, level: number): Buffer => {
-    voiceLevel = Math.max(level, voiceLevel * 0.9995);
-    const opensAt = Math.min(0.03, Math.max(0.008, voiceLevel * 0.1));
-    if (level >= opensAt) gateOpenUntil = Date.now() + 500;
+    if (level >= voiceAt()) gateOpenUntil = Date.now() + 500;
     if (Date.now() < gateOpenUntil || env('YAPPED_NOISE_GATE') === 'off') return pcm;
     const quiet = Buffer.allocUnsafe(pcm.length);
     for (let i = 0; i + 1 < pcm.length; i += 2) quiet.writeInt16LE(Math.round(pcm.readInt16LE(i) * 0.06), i);
     return quiet;
+  };
+
+  /**
+   * The creator is still talking. A move inside what they have said so far does not wait for the rest:
+   * "All right, you can have it, I pass. I'm just trying to make sure you overpay..." gave the item up
+   * seven seconds after "I pass", when the whole speech was over. A sentence of theirs goes to the game
+   * once it is finished and has read the same through two reports running. (The game takes the whole
+   * speech again when it ends; a move already made is not made twice.)
+   */
+  let hearing = { text: '', done: 0 };
+  let foreignAsked = false; // the last line was asked for again in English: once is enough
+  const wordsOf = (line: string) => (line.toLowerCase().match(/[a-z0-9']+/g) ?? []).map((word) => (/^\d+$/.test(word) ? numberInWords(Number(word)) : word));
+  /** Whether a scrap heard on the microphone is the cohost's own voice coming back in (see heardLocally). */
+  const isEcho = (said: string, began: number) => {
+    const itsWords = new Set(wordsOf(cohostSaid.trim() || (cohostLines.at(-1) ?? '')));
+    const inReply = began >= audibleFrom - 300 && began <= audibleUntil + 400 && talkedOverAt < audibleFrom;
+    if (!inReply || said.trim().split(/\s+/).length > 3) return false;
+    if (!(STOCK_PHRASE.test(said) || /^(sure|yeah|yep|right|what|oh|mm+|hm+)[.!?]*$/i.test(said) || wordsOf(said).every((word) => itsWords.has(word)))) return false;
+    // A number is a bid or a rank, and they do say the number the cohost has just said (two items in
+    // five, in one game). So a number is only taken for an echo when it is also far quieter than they are.
+    const move = /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|pass)\b/i.test(said);
+    return !move || stretchPeak < voiceLevel * 0.35;
+  };
+  const sentencesOf = (text: string) => text.trim().split(/(?<=[.!?])\s+/).filter(Boolean);
+  const hearingMoves = (soFar: string) => {
+    if (!game) return;
+    const now = sentencesOf(soFar);
+    const before = sentencesOf(hearing.text);
+    let settled = 0;
+    while (settled < now.length - 1 && settled < before.length && now[settled] === before[settled]) settled += 1;
+    // (Not the cohost's own "Four." coming back through a phone's microphone: a move taken from that is its bid made twice.)
+    for (let i = hearing.done; i < settled; i++) if (!isEcho(now[i]!, speechStartedAt)) game.onCreatorSaid(now[i]!, Math.max(speechStartedAt, Date.now() - 2500));
+    hearing = { text: soFar, done: Math.max(hearing.done, settled) };
   };
 
   /**
@@ -223,8 +411,21 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     const startedAt = now - serviceHeardAt < 4000 && creatorStartedAt >= began - 1500 ? creatorStartedAt : began;
     // Whisper writes sentences of its own into a quiet room ("Thank you.", "Thank you so much for
     // watching."). Nobody said them: the microphone carried no voice while they were being "said".
-    if (micLoudAt < began - 300 || (STOCK_PHRASE.test(said) && words <= 6 && micLoudAt < now - 1500)) {
+    // (The test is a wide one on purpose. A first version asked for a voice inside the sentence's own
+    // estimated span, and threw away real one-word bids: "7", "One.", "three".)
+    if (micLoudAt < now - 6000 || (STOCK_PHRASE.test(said) && words <= 6 && micLoudAt < now - 1500)) {
       log({ type: 'trace', what: `ears: took "${said.slice(0, 60)}" for the room, not the creator` });
+      return;
+    }
+    // On a phone's speaker the cohost's own voice leaks into the microphone in short bursts, and the
+    // ears write them down as the creator's: its "Four." under the creator's name, or a "Thank you."
+    // made of nothing. A scrap that falls inside a reply, that the studio did not report as talking over
+    // it, and that is the reply's own words or a filler word, is the cohost.
+    // (Its words in the line being said now, as whole words, a number the same whether it is written
+    // "7" or "seven". Matched loosely against its last two lines, a creator's real "One." was thrown
+    // away as an echo of "money" and of "day one" from the line before.)
+    if (isEcho(said, began)) {
+      log({ type: 'trace', what: `ears: took "${said.slice(0, 60)}" for the cohost's own voice in the microphone` });
       return;
     }
     lastEars = { at: now, startedAt };
@@ -241,11 +442,59 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     // Did the voice service hear it at all? If it has written nothing down and has not answered, pass
     // the words on as text, so the cohost answers them. (Whisper invents "Thank you." out of a quiet
     // room, so a short scrap that moved nothing does not count.)
-    if (!moved && (words < 3 || STOCK_PHRASE.test(said))) return;
-    setTimeout(() => {
-      if (ended || serviceHeardAt >= began - 500 || replyStartedAt >= now - 300) return;
+    // Nor does a call for the next item: that was said to the producer, and the producer heard it.
+    // ("Oh my god." and "Oh, I don't know." are not waiting for an answer either: talk has to be five
+    // words, or a question.)
+    if (!moved && ((words < 5 && !/\?\s*$/.test(said)) || STOCK_PHRASE.test(said) || (game && words <= 8 && asksForNext(said)))) return;
+    // Said under the cohost's own line and finished before the line was: the service was not listening,
+    // for certain (seven of seven such lines in one session were lost). It goes the moment the line is
+    // over; the adapter holds it until then.
+    const spokeUntil = Math.min(micLoudAt, now);
+    if (spokeUntil > audibleFrom + 150 && spokeUntil < audibleUntil - 150 && cueAskedAt < now - 300) {
+      if (!ended) cohost?.unheard?.(said);
+      return;
+    }
+    const passOn = (tries: number) => {
+      // Answered, or the game has already asked the cohost to speak about it. (A long sentence reaches
+      // the ears a second or more after it ends, by when the answer has often begun; passed on then, it
+      // was answered a second time. An answer is a reply that began 0.7 s or more after their last word.)
+      if (ended || replyStartedAt >= Math.min(now - 300, spokeUntil + 700) || cueAskedAt >= now - 300) return;
+      // Heard after all? For a move, anything written down since will do: the cohost hears a short word
+      // better than the written account of it shows. For talk it has to be the sentence. One that began
+      // under its line reached it as a tail ("central", for "Yeah, kind of overpaid, but water is so
+      // essential"), which it did not answer, and that counted as heard.
+      if (serviceHeardAt >= began - 500 && (moved || sameWords(said, serviceSaid))) {
+        if (!moved) leftHanging(said, spokeUntil + 700);
+        return;
+      }
+      // Still talking: the service writes a sentence down when it ends, so wait for the end of it, and
+      // then for as long as its account takes to come (up to 1.4 s after their last word). Passed on at
+      // 0.9 s, a speech went to the cohost a tenth of a second before the service wrote it down, and was
+      // answered twice. A move is passed on sooner: a bid cannot wait.
+      // (For as long as they go on, up to 18 s: at 5 s a long speech was passed on while it was being said.)
+      if (Date.now() - micLoudAt < (moved ? 900 : 1600) && tries < 30) return void setTimeout(() => passOn(tries + 1), 600).unref();
       cohost?.unheard?.(said);
-    }, moved ? 1200 : 2500).unref();
+    };
+    // (A move waits 1.2 s: across a day's sessions the service's own account of a short bid came up to
+    // 1.8 s after the ears', and at 0.7 s the words went in as text on top of the turn that had them.)
+    setTimeout(() => passOn(0), moved ? 1200 : 2500).unref();
+  };
+  /**
+   * The creator said a whole sentence to the cohost, the voice service heard it, and nothing came back:
+   * "Oh my god, what did we create?" and "A hot tub and a doctor." each hung for nine or ten seconds.
+   * Once they have been quiet for three and a half, the cohost is put back on it, one time.
+   */
+  const leftHanging = (said: string, since: number) => {
+    const check = (tries: number) => {
+      // Answered, asked about by the game, or they have said something else since (which has its own turn).
+      if (ended || replyStartedAt >= since || cueAskedAt >= since || lastSaid?.text !== said || lastSaid.nudged) return;
+      if (Date.now() - micLoudAt < 3500 && tries < 20) return void setTimeout(() => check(tries + 1), 500).unref();
+      lastSaid.nudged = true;
+      log({ type: 'trace', what: `nothing came back for "${said.slice(0, 80)}"; asking for an answer` });
+      cueAskedAt = Date.now();
+      cohost?.note(`They said to you: "${said.slice(0, 200)}". You have not answered, and they are waiting. Answer it now, to their face, in one short sentence.`, true);
+    };
+    setTimeout(() => check(0), 1500).unref();
   };
   let readerLines = 0;
   let memoryFile: string | null = null;
@@ -255,11 +504,15 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   const end = () => {
     if (ended) return;
     ended = true;
+    clearTimeout(heldTimer);
+    clearTimeout(outputTimer);
     ears?.close();
     const usage = used.total(Date.now() - startedAt);
     log({ type: 'usage', ...usage });
     void saveUsage(usage, recording.attached ? recording.dir : null).catch(() => undefined);
     sessionsOpen -= 1;
+    liveSessions.open = sessionsOpen;
+    liveSessions.closedAt = Date.now();
     clearInterval(ticker);
     clearTimeout(timeLimit);
     cohost?.close();
@@ -291,6 +544,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     logStream.end();
   };
   sessionsOpen += 1;
+  liveSessions.open = sessionsOpen;
   const timeLimit = setTimeout(() => {
     send({ type: 'error', message: `This session reached the ${MAX_SESSION_MINUTES} minute limit and was ended, so it cannot keep billing. Start a new one to carry on.` });
     ws.close();
@@ -333,7 +587,14 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     let setup = (url.searchParams.get('setup') ?? '').slice(0, 4000).trim() || DEFAULT_SETUP;
     const voice = /^[a-z]{2,12}$/.test(url.searchParams.get('voice') ?? '') ? url.searchParams.get('voice')! : undefined;
     pace = paceMultiplier(Number(url.searchParams.get('pace')) || 50);
-    const creatorName = (url.searchParams.get('name') ?? '').replace(/[^\p{L}\p{N} '-]/gu, '').trim().slice(0, 24);
+    // (A phone that has never had a name typed into it sends none: the cohost then went a whole game
+    // without knowing who it was playing.)
+    const named = (url.searchParams.get('name') ?? '').trim() || (await getChannel(url.searchParams.get('channel') ?? undefined).then((channel) => channel.creator ?? '', () => ''));
+    const creatorName = named
+      .replace(/[^\p{L}\p{N} '-]/gu, '')
+      .trim()
+      .slice(0, 24)
+      .replace(/^(?:me|creator|you)$/i, ''); // what a channel with no name set carries: not a name
     creatorUsed = creatorName;
 
     // The producer's hands on the set. The game only ever acts through these.
@@ -357,13 +618,33 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         recording.played(id, Date.now() + 80);
         return ms;
       },
-      sound: (name) => send({ type: 'sound', name }),
-      cue: (text, respond, delayMs) => cohost?.note(text, respond, delayMs),
+      sound: (name) => present({ type: 'sound', name }),
+      cue: (text, respond, delayMs) => {
+        if (!respond) return void cohost?.note(text, false);
+        // A cue that asks the cohost to speak is not sent into the creator's own sentence: the voice
+        // service only says they are talking once they have stopped, and a reply asked for while they
+        // talk is dropped unsaid. The microphone knows sooner. The cue goes when they have been quiet
+        // for half a second (or after six, whatever they are doing).
+        const due = Date.now() + (delayMs ?? 0);
+        const go = (tries: number) => {
+          if (ended) return;
+          if (Date.now() < due || (Date.now() - micLoudAt < 500 && tries < 50)) return void setTimeout(() => go(tries + 1), 120).unref();
+          cueAskedAt = Date.now();
+          cohost?.note(text, true);
+        };
+        go(0);
+      },
+      aside: (text, name) => cohost?.note(text, false, 0, name ?? true),
       interject: (text) => cohost?.interject(text),
       creatorTalkingFor: () => cohost?.creatorTalkingFor() ?? 0,
-      publish: () => game && send({ type: 'game', state: game.state() }),
+      publish: () => game && present({ type: 'game', state: game.state() }),
       recentLines: () => cohostLines,
-      quietFor: () => (cohost && !cohost.floorBusy() && Date.now() >= readerUntil && Date.now() - micLoudAt > 400 ? Date.now() - Math.max(cohost.quietSince(), readerUntil, micLoudAt) : 0),
+      spokeAt: () => doneAt,
+      // (Its line can still be sounding after its audio has all arrived: it waits behind the reader.)
+      quietFor: () =>
+        cohost && !cohost.floorBusy() && !heldOutput.length && Date.now() >= readerUntil && Date.now() >= audibleUntil && Date.now() - micLoudAt > 400
+          ? Date.now() - Math.max(cohost.quietSince(), readerUntil, micLoudAt, audibleUntil)
+          : 0,
       pace: () => pace,
       think: async (system, user) => {
         const began = Date.now();
@@ -379,6 +660,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       },
     };
     const model = url.searchParams.get('model') || 'grok';
+    movesFirst = model === 'gemini';
     if (deckId) {
       deckUsed = await getDeck(deckId);
       // Automated tests ask for no memory, so a scripted game never becomes something the cohost "remembers" about the creator.
@@ -413,7 +695,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       desk = new MemoryDesk(persona.id, { creator: creatorName || 'Creator', cohost: persona.name }, 
         // In a game a memory rides in with the producer's next cue. Sent on its own, as it is in open talk,
         // it can make Gemini repeat a move or stop answering (measured: scripts/gemini-tool-probe.ts).
-        (text) => (cohost?.remember && !game ? cohost.remember(text) : cohost?.note(text)),
+        (text, urgent) => (game ? cohost?.note(text, urgent === true) : cohost?.remember ? cohost.remember(text) : cohost?.note(text)),
         // What it was reminded of is kept with the recording, so whoever cuts the Shorts knows which lines lean on another day.
         (entry) => (entry.type === 'memory' || entry.type === 'memory-opening' ? keep(entry) : log(entry)),
         Date.now(),
@@ -429,8 +711,13 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     void openEars(
       (text, final) => {
         log({ type: final ? 'ears-heard' : 'ears-hearing', text });
-        if (final) heardLocally(text);
-        else desk?.hearing(text);
+        if (final) {
+          hearing = { text: '', done: 0 };
+          heardLocally(text);
+        } else {
+          desk?.hearing(text);
+          hearingMoves(text);
+        }
       },
       (what) => log({ type: 'trace', what }),
     ).then((opened) => {
@@ -439,17 +726,22 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     });
     used.model = model;
     log({ type: 'model', model });
+    // The studio went away while this was being set up (a phone that locked): nothing is opened for nobody.
+    if (ended) return;
     cohost = openCohost(
       model,
       persona,
       setup,
       {
         onEvent: (event) => {
-          send(event);
+          // What the cohost says waits for the reader to finish; everything else goes at once.
+          if (event.type === 'cohost-start' || event.type === 'cohost-text' || event.type === 'cohost-done') afterReader(() => send(event));
+          else send(event);
           // The same sentence may already have come from the producer's own ears: it keeps that start time.
           if (event.type === 'you-start') creatorStartedAt = Date.now() - lastEars.at < 3000 ? lastEars.startedAt : Date.now();
           else if (event.type === 'you-text') {
             serviceHeardAt = Date.now();
+            serviceSaid = event.text;
             // Without ears of the producer's own, the service's account of the sentence is all there is.
             if (!ears) lastSaid = { text: event.text, at: Date.now(), nudged: lastSaid?.text === event.text ? lastSaid.nudged : false };
             game?.onCreatorSaid(event.text, creatorStartedAt);
@@ -466,13 +758,78 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         },
         onAudio: (pcm) => {
           used.spoke(pcm.length);
-          recording.replyAudio(currentReply, pcm);
-          if (ws.readyState === ws.OPEN) ws.send(pcm);
+          afterReader(() => {
+            if (currentReply !== cutReply) audibleUntil = Math.max(audibleUntil, Date.now()) + (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
+            for (let at = 0, size = Math.round(LIVE_SAMPLE_RATE / 50) * 2; at + size <= pcm.length; at += size) {
+              let sum = 0;
+              for (let i = at; i < at + size; i += 2) sum += (pcm.readInt16LE(i) / 32768) ** 2;
+              if (Math.sqrt(sum / (size / 2)) > 0.01) replyLoudMs += 20;
+            }
+            recording.replyAudio(currentReply, pcm);
+            if (ws.readyState === ws.OPEN) ws.send(pcm);
+          });
         },
         onTrace: (what) => log({ type: 'trace', what }),
-        onToolCall: (name, args) => game?.onCohostMove(name, args) ?? { ok: false, reason: 'No game is running.' },
+        onSent: (kind, text) => log({ type: 'sent', kind, text }),
+        // The move goes on the board as the voice reaches its number. The words are known well before
+        // that, and can arrive while the reader still has the floor (a bid went up on the board under
+        // "Next: a doctor."), so the board waits its turn behind the reader, like the voice, and then for
+        // the number's place in the line.
+        onLineCommits: (afterMs) =>
+          afterReader(() => {
+            if (!heldForLine.length) return;
+            const wait = audibleFrom + afterMs - 80 - Date.now();
+            clearTimeout(heldTimer);
+            if (afterMs <= 0 || wait <= 0) showHeld();
+            else heldTimer = setTimeout(showHeld, Math.min(wait, HOLD_FOR_LINE_MS));
+          }),
+        onToolCall: (name, args) => {
+          if (!game) return { ok: false, reason: 'No game is running.' };
+          // What the creator did is on the board at once. What the cohost did waits for its line.
+          const own = !name.startsWith('creator_');
+          owedMove = null; // a new move overtakes one that was waiting to be said
+          inOwnMove = own;
+          try {
+            const result = game.onCohostMove(name, args);
+            // Only a move of its own that went through can be taken back, and only until its line starts.
+            lastOwnMove = own && (result as { ok?: boolean } | undefined)?.ok !== false ? { name, args, item: itemNow() } : null;
+            if (own) movedInReply = true;
+            return result;
+          } finally {
+            inOwnMove = false;
+            if (heldForLine.length) {
+              clearTimeout(heldTimer);
+              heldTimer = setTimeout(showHeld, HOLD_FOR_LINE_MS);
+            }
+          }
+        },
+        onMoveUnsaid: () => {
+          if (!game?.retract || !lastOwnMove) return null;
+          // Nothing of it was shown, and if it is taken back nothing of it will be.
+          const held = heldForLine;
+          heldForLine = [];
+          clearTimeout(heldTimer);
+          const note = game.retract();
+          if (!note) {
+            heldForLine = held;
+            if (held.length) heldTimer = setTimeout(showHeld, HOLD_FOR_LINE_MS);
+            return null;
+          }
+          owedMove = lastOwnMove;
+          lastOwnMove = null;
+          log({ type: 'trace', what: `took back the cohost's ${owedMove.name}: its line was never said` });
+          return note;
+        },
+        onMoveSaid: () => {
+          const move = owedMove;
+          owedMove = null;
+          if (!move || !game || move.item !== itemNow()) return null; // the game has moved on: it is not made on another item
+          const result = game.onCohostMove(move.name, move.args) as { ok?: boolean; reason?: string } | undefined;
+          log({ type: 'trace', what: `the cohost has said it now, so its ${move.name} is made${result?.ok === false ? ` (refused: ${result.reason})` : ''}` });
+          return { ok: result?.ok !== false, reason: result?.reason };
+        },
       },
-      { tools: game?.tools, voice, instantPlayback: url.searchParams.get('playback') === 'instant', game: deckUsed?.format === 'blind-auction' && deckUsed.secret ? 'mystery-draft' : deckUsed?.format },
+      { tools: game?.tools, voice, instantPlayback: url.searchParams.get('playback') === 'instant', game: deckUsed?.format === 'blind-auction' && deckUsed.secret ? 'mystery-draft' : deckUsed?.format, creatorTalking: () => Date.now() - micLoudAt < 600 },
     );
     if (ws.readyState !== ws.OPEN) end();
   } catch (err) {
@@ -510,6 +867,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     } else if (command.type === 'interrupted' && Number.isFinite(command.playedMs)) {
       const heardMs = Math.max(0, command.playedMs);
       const reply = Number.isInteger(command.reply) ? command.reply! : currentReply;
+      talkedOverAt = Date.now(); // a voice in the microphone during this reply was the creator's, not an echo
+      // The studio has stopped playing it: it cannot be heard any more, whatever of it is still arriving.
+      if (reply === currentReply) {
+        cutReply = reply;
+        audibleUntil = Math.min(audibleUntil, Date.now());
+      }
       recording.cut(reply, heardMs);
       // Only the reply the cohost is on now needs correcting in its memory; an older one is already behind it.
       if (reply === currentReply) cohost?.interrupted(heardMs);

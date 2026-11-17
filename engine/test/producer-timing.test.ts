@@ -1,0 +1,348 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { AuctionState, Deck, RankingState } from '@yapped/shared';
+import { createGame, type Set } from '../src/game/game.js';
+import { WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue } from '../src/game/player.js';
+
+// The games read the clock, so the tests own it: time only moves when a test says so.
+const realNow = Date.now;
+let ahead = 0;
+Date.now = () => realNow() + ahead;
+
+const auction: Deck = {
+  id: 'test-auction',
+  title: 'Test bunker',
+  format: 'blind-auction',
+  goal: 'the best bunker',
+  budget: 20,
+  slots: 2,
+  items: ['a', 'b', 'c', 'd'].map((id) => ({ id, name: `Item ${id.toUpperCase()}` })),
+};
+const ranking: Deck = {
+  id: 'test-ranking',
+  title: 'Blind ranking: test things',
+  format: 'blind-ranking',
+  topic: 'test things, best to worst',
+  slots: 3,
+  items: ['a', 'b', 'c'].map((id) => ({ id, name: `Thing ${id.toUpperCase()}` })),
+} as Deck;
+
+function play(deck: Deck) {
+  const read: string[] = [];
+  const cues: string[] = [];
+  const shown: string[] = [];
+  const quiet = { ms: 60_000 };
+  const set: Set = {
+    announce: () => undefined,
+    read: (text) => (read.push(text), 0),
+    sound: (name) => shown.push(`sound:${name}`),
+    cue: (text) => cues.push(text),
+    publish: () => shown.push('board'),
+    recentLines: () => ['Ready to lose?'],
+    interject: (text) => cues.push(text),
+    creatorTalkingFor: () => 0,
+    quietFor: () => quiet.ms,
+    pace: () => 1,
+    judgeBid: async () => null,
+  };
+  const game = createGame(deck, set, 'Gremlin', [], { moveFirst: true });
+  game.start();
+  const wait = (ms: number) => {
+    ahead += ms;
+    game.tick();
+  };
+  return { game, read, cues, shown, quiet, wait };
+}
+
+test('the creator asking for the next item is heard as that, and other uses of the words are not', () => {
+  for (const said of ['All right, next one.', "All right, buddy, let's go to the next one.", 'Alright, next.', "All right, let's go next. That sounds scary.", 'I messed up there, but whatever. Next one.', "What's next?", "Okay, let's move on.", 'Keep it moving.']) {
+    assert.ok(asksForNext(said), said);
+  }
+  for (const said of ['Next time I am taking it.', 'He is sitting next to you.', "I'd rather fly than have super strength.", 'I pass.', "Let's go!", 'Bro, if you hack my app, I will delete you.', 'You are next.', 'What are you going to hack next?', 'I will get you on the next one.', 'Keep going.', 'Keep it going.']) {
+    assert.ok(!asksForNext(said), said);
+  }
+  for (const said of ["All right, buddy, let's go.", "Okay, let's start.", "I'm ready."]) assert.ok(WANTS_START.test(said), said);
+});
+
+test('the reader comes in at the first breath when asked, and never over someone', () => {
+  const base = { pace: 1, after: 3000, gap: 2500, atLatest: 60_000 };
+  // Left alone, it waits for a real silence.
+  assert.equal(nextItemDue({ ...base, since: 10_000, quiet: 1000, askedAt: 0 }), false);
+  assert.equal(nextItemDue({ ...base, since: 10_000, quiet: 2600, askedAt: 0 }), true);
+  // Asked, half a second of quiet is enough, however soon after the sale.
+  assert.equal(nextItemDue({ ...base, since: 1000, quiet: 300, askedAt: 1 }), false);
+  assert.equal(nextItemDue({ ...base, since: 1000, quiet: 600, askedAt: 1 }), true);
+  // Someone is talking: not even at its latest moment. It takes the first breath after that, and only
+  // stops waiting for one a good while later.
+  assert.equal(nextItemDue({ ...base, since: 61_000, quiet: 0, askedAt: 0 }), false);
+  assert.equal(nextItemDue({ ...base, since: 61_000, quiet: 700, askedAt: 0 }), true);
+  assert.equal(nextItemDue({ ...base, since: 81_000, quiet: 0, askedAt: 0 }), true);
+  // The first item: after the opening line and a pause, or as soon as there is a breath once told to start.
+  assert.equal(firstItemDue({ since: 3000, quiet: 800, pace: 1, askedAt: 0, opened: true, atLatest: 12_000 }), false);
+  assert.equal(firstItemDue({ since: 3000, quiet: 800, pace: 1, askedAt: 1, opened: true, atLatest: 12_000 }), true);
+  assert.equal(firstItemDue({ since: 13_000, quiet: 0, pace: 1, askedAt: 0, opened: true, atLatest: 12_000 }), false);
+  assert.equal(firstItemDue({ since: 13_000, quiet: 650, pace: 1, askedAt: 0, opened: true, atLatest: 12_000 }), true);
+});
+
+test('in an auction, "next" from the creator brings the reader in at the first breath of an argument', () => {
+  const { game, read, quiet, wait } = play(auction);
+  wait(3000); // the first item is read
+  game.onCohostMove('place_bid', { amount: 3 });
+  game.onAction({ kind: 'let-go' });
+  assert.equal((game.state() as AuctionState).phase, 'sold');
+  const before = read.length;
+  quiet.ms = 0; // the two of them are arguing
+  wait(8000);
+  assert.equal(read.length, before, 'the reader leaves an argument alone');
+  game.onCreatorSaid('All right, next one.', Date.now());
+  wait(300);
+  assert.equal(read.length, before, 'and does not read over whoever is still talking');
+  quiet.ms = 600; // a breath
+  wait(100);
+  assert.equal(read.length, before, 'it gives the cohost a moment to get a word in first');
+  wait(700);
+  assert.equal(read.length, before + 1, 'asked, it takes the first breath');
+  // The rules tell the cohost who reads the items, and that "next" is not for it.
+  assert.match(game.rules, /THE PRODUCER IS A THIRD VOICE/);
+});
+
+test("a bid of the cohost's that was never said is taken off the board, and can be made again", () => {
+  const { game, wait } = play(auction);
+  wait(3000);
+  const state = () => game.state() as AuctionState;
+  assert.equal((game.onCohostMove('place_bid', { amount: 2 }) as { ok: boolean }).ok, true);
+  assert.deepEqual(state().highBid, { by: 'cohost', amount: 2 });
+  const note = game.retract!();
+  assert.match(note ?? '', /never heard/);
+  assert.equal(state().highBid, null);
+  // Nothing more to take back.
+  assert.equal(game.retract!(), null);
+  // Said after all, the same bid is made again.
+  assert.equal((game.onCohostMove('place_bid', { amount: 2 }) as { ok: boolean }).ok, true);
+  assert.deepEqual(state().highBid, { by: 'cohost', amount: 2 });
+  // Once the creator has answered a bid it was heard, and it stands.
+  game.onAction({ kind: 'bid', amount: 3 });
+  assert.equal(game.retract!(), null);
+  assert.deepEqual(state().highBid, { by: 'creator', amount: 3 });
+  // A counter-bid that was never said goes back to the creator's bid, not to nothing.
+  game.onCohostMove('place_bid', { amount: 4 });
+  assert.match(game.retract!() ?? '', /high bid is \$3, held by the creator/);
+  assert.deepEqual(state().highBid, { by: 'creator', amount: 3 });
+  // The same bid twice is not a failed bid.
+  game.onCohostMove('place_bid', { amount: 4 });
+  assert.equal((game.onCohostMove('place_bid', { amount: 4 }) as { ok: boolean }).ok, true);
+});
+
+test("a rank of the cohost's that was never said comes back off its board, until the creator has placed too", () => {
+  const { game, wait } = play(ranking);
+  wait(3000);
+  const state = () => game.state() as RankingState;
+  assert.equal((game.onCohostMove('place_item', { rank: 2 }) as { ok: boolean }).ok, true);
+  assert.equal(state().placed.cohost, 2);
+  assert.match(game.retract!() ?? '', /never heard/);
+  assert.equal(state().placed.cohost, null);
+  assert.equal(state().boards.cohost[1], null);
+  // Placed again and answered by the creator's own rank, it is locked for good.
+  game.onCohostMove('place_item', { rank: 2 });
+  game.onAction({ kind: 'place', rank: 1 });
+  assert.equal(state().phase, 'placed');
+  assert.equal(game.retract!(), null);
+  // The same rank twice is not a failed move.
+  assert.equal((game.onCohostMove('place_item', { rank: 2 }) as { ok: boolean }).ok, true);
+});
+
+test('"next" and nothing else, said with an item still open, walks away from it', async () => {
+  const { CALLS_NEXT } = await import('../src/game/player.js');
+  for (const said of ['All right, next.', 'Alright buddy, next one.', 'Next one', "All right, buddy, let's go to the next one.", 'Skip it.', "Okay, let's move on."]) assert.ok(CALLS_NEXT.test(said), said);
+  for (const said of ['The next one better be food.', 'I messed up there, but whatever. Next one.', "I don't read the next one, the producer does.", 'Three.']) assert.ok(!CALLS_NEXT.test(said), said);
+
+  // Nobody has bid: the item is set aside at once, and the reader moves on.
+  const quietOne = play(auction);
+  quietOne.wait(3000);
+  // Said the moment the item is read, it is the request that brought this item in, heard a second time.
+  quietOne.game.onCreatorSaid('All right, next.', Date.now());
+  assert.equal((quietOne.game.state() as AuctionState).phase, 'bidding');
+  quietOne.quiet.ms = 0;
+  quietOne.wait(7000);
+  quietOne.game.onCreatorSaid('All right, next.', Date.now());
+  assert.equal((quietOne.game.state() as AuctionState).phase, 'sold');
+  assert.equal((quietOne.game.state() as AuctionState).players.creator.lineup.length + (quietOne.game.state() as AuctionState).players.cohost.lineup.length, 0);
+
+  // The cohost's bid is standing: it can have it.
+  const bidOn = play(auction);
+  bidOn.wait(3000);
+  bidOn.game.onCohostMove('place_bid', { amount: 2 });
+  bidOn.quiet.ms = 0;
+  bidOn.wait(7000);
+  bidOn.game.onCreatorSaid('Okay, next one.', Date.now());
+  assert.equal((bidOn.game.state() as AuctionState).phase, 'sold');
+  assert.equal((bidOn.game.state() as AuctionState).players.cohost.lineup.length, 1);
+
+  // The creator's own bid is standing: "next" does not give it away.
+  const mine = play(auction);
+  mine.wait(3000);
+  mine.game.onAction({ kind: 'bid', amount: 2 });
+  mine.game.onCreatorSaid('Next.', Date.now());
+  assert.deepEqual((mine.game.state() as AuctionState).highBid, { by: 'creator', amount: 2 });
+});
+
+test('the cohost is always asked about an item the moment it is read, whoever goes first', () => {
+  // It cannot hear the reader. Only noted, the news waited for the next thing that was asked, and
+  // until then it thought nothing had been read ("Waiting on you to name something").
+  const asked: boolean[] = [];
+  const set: Set = {
+    announce: () => undefined,
+    read: () => 0,
+    sound: () => undefined,
+    cue: (text, respond) => void (/just read out the next one|next item on the block/.test(text) && asked.push(respond === true)),
+    publish: () => undefined,
+    recentLines: () => ['Ready to lose?'],
+    interject: () => undefined,
+    creatorTalkingFor: () => 0,
+    quietFor: () => 60_000,
+    pace: () => 1,
+    judgeBid: async () => null,
+  };
+  for (const deck of [ranking, auction]) {
+    const game = createGame(deck, set, 'Gremlin', [], { moveFirst: true });
+    game.start();
+    ahead += 3000;
+    game.tick();
+  }
+  assert.deepEqual(asked, [true, true]);
+});
+
+test('a move whose line has started stands, and a give-up said out loud without the move is one', () => {
+  const { game, wait } = play(auction);
+  wait(3000);
+  const state = () => game.state() as AuctionState;
+  game.onCohostMove('place_bid', { amount: 2 });
+  game.settle!(); // its line has started
+  assert.equal(game.retract!(), null);
+  assert.deepEqual(state().highBid, { by: 'cohost', amount: 2 });
+  // The creator goes over it. The cohost says "take it" and makes no move: the words are the move.
+  game.onAction({ kind: 'bid', amount: 3 });
+  game.onCohostSaid!('Fine. Take it for three.');
+  assert.equal(state().phase, 'sold');
+  assert.equal(state().players.creator.lineup.length, 1);
+  // Talk that only has the words in it is not a give-up.
+  const other = play(auction);
+  other.wait(3000);
+  other.game.onAction({ kind: 'bid', amount: 3 });
+  other.game.onCohostSaid!("I'm not going to let you take it.");
+  assert.equal((other.game.state() as AuctionState).phase, 'bidding');
+  // A bid of the creator's that only ties the cohost's is not a bid, and the cohost is told to say so.
+  const tie = play(auction);
+  tie.wait(3000);
+  tie.game.onCohostMove('place_bid', { amount: 2 });
+  assert.match((tie.game.onCohostMove('creator_bid', { amount: 2 }) as { result?: string }).result ?? '', /does not count: the high bid is \$2, and it is yours\. Tell them a bid has to beat two/);
+});
+
+test('the cohost does not bid against itself, and a pass has to be what the creator said', () => {
+  // The move comes before the words here, so a raise over its own bid is simply not made.
+  const { game, wait } = play(auction);
+  wait(3000);
+  const state = () => game.state() as AuctionState;
+  game.onCohostMove('place_bid', { amount: 2 });
+  const low = game.onCohostMove('creator_bid', { amount: 1 }) as { ok: boolean; result?: string };
+  assert.match(low.result ?? '', /One doesn't beat two/);
+  const raise = game.onCohostMove('place_bid', { amount: 3 }) as { ok: boolean; reason?: string };
+  assert.equal(raise.ok, false);
+  assert.match(raise.reason ?? '', /already hold the high bid/);
+  assert.deepEqual(state().highBid, { by: 'cohost', amount: 2 });
+
+  // They said "one" (too low to count) and the voice service reported it as giving up: not a pass.
+  game.onCreatorSaid('One.', Date.now());
+  const pass = game.onCohostMove('creator_pass', {}) as { ok: boolean; result?: string };
+  assert.match(pass.result ?? '', /did not give it up/);
+  assert.equal(state().phase, 'bidding');
+  assert.deepEqual(state().highBid, { by: 'cohost', amount: 2 });
+
+  // What they said was not a number: the report stands, and the item is the cohost's.
+  game.onCreatorSaid('Fine, whatever, you can keep that thing.', Date.now());
+  game.onCohostMove('creator_pass', {});
+  assert.equal(state().phase, 'sold');
+  assert.equal(state().players.cohost.lineup.length, 1);
+});
+
+test('how to take an argument is for the answer about to be given, not for the next cue', () => {
+  const asides: string[] = [];
+  const cues: string[] = [];
+  const set: Set = {
+    announce: () => undefined,
+    read: () => 0,
+    sound: () => undefined,
+    cue: (text) => cues.push(text),
+    aside: (text) => asides.push(text),
+    publish: () => undefined,
+    recentLines: () => ['Ready to lose?'],
+    interject: () => undefined,
+    creatorTalkingFor: () => 0,
+    quietFor: () => 60_000,
+    pace: () => 1,
+    judgeBid: async () => null,
+  };
+  const game = createGame(auction, set, 'Gremlin', [], { moveFirst: true });
+  game.start();
+  ahead += 3000;
+  game.tick();
+  game.onCreatorSaid("No, there's no way you can beat me. You're just an AI.", Date.now());
+  assert.equal(asides.length, 1);
+  assert.match(asides[0]!, /They are arguing with you/);
+  assert.ok(!cues.some((cue) => /arguing with you/.test(cue)));
+});
+
+test('what winds an argument down, and what is just part of it', () => {
+  for (const said of ['Anyway.', 'All right then.', 'Okay, moving on.', 'Whatever, anyway.', 'Fine then, buddy.']) assert.ok(WINDS_DOWN.test(said), said);
+  // "Whatever." and "All right, buddy." were said in the middle of an argument that ran another twenty seconds.
+  for (const said of ['Whatever.', 'All right, buddy.', 'Okay.', 'Fine.', 'Sure.', 'Anyway, you are wrong about water.']) assert.ok(!WINDS_DOWN.test(said), said);
+});
+
+test('a taken-back bid is not asked for twice, and the order to answer a bid is taken back when it is answered', () => {
+  const asides: [string, string | undefined][] = [];
+  const set: Set = {
+    announce: () => undefined,
+    read: () => 0,
+    sound: () => undefined,
+    cue: () => undefined,
+    aside: (text, name) => void asides.push([text, name]),
+    publish: () => undefined,
+    recentLines: () => ['Ready to lose?'],
+    interject: () => undefined,
+    creatorTalkingFor: () => 0,
+    quietFor: () => 60_000,
+    pace: () => 1,
+    judgeBid: async () => null,
+  };
+  const game = createGame(auction, set, 'Gremlin', [], { moveFirst: true });
+  game.start();
+  ahead += 3000;
+  game.tick();
+  // Said out loud, the bid's order to answer rides along under a name...
+  game.onCreatorSaid('I bid three.', Date.now());
+  assert.match(asides.at(-1)![0], /creator's bid of \$3/);
+  assert.equal(asides.at(-1)![1], 'bid');
+  // ...a newer bid replaces it (same name)...
+  game.onCreatorSaid('Five.', Date.now());
+  assert.match(asides.at(-1)![0], /creator's bid of \$5/);
+  // ...and the cohost's own bid takes it back: nothing left telling it to bid.
+  game.onCohostMove('place_bid', { amount: 6 });
+  assert.deepEqual(asides.at(-1), ['', 'bid']);
+  // A give-up that is refused says what a line would sound like if it claimed the item was given up.
+  const refused = game.onCohostMove('let_it_go', {}) as { ok: boolean; claims?: string[] };
+  assert.equal(refused.ok, false);
+  assert.ok(refused.claims?.includes('take it'));
+});
+
+test('asked for the next one and then still talking, the reader waits for a real pause', () => {
+  assert.ok(nextIsLastWord('All right, next one.'));
+  assert.ok(nextIsLastWord('I messed up there, but whatever. Next one.'));
+  assert.ok(!nextIsLastWord("Alright, let's go next. You lost the plot. There's no way that vending machine beats 10 years of food."));
+  const base = { pace: 1, after: 3000, gap: 2500, atLatest: 60_000, since: 2000, askedAt: 1 };
+  // A plain request: the first half second of quiet.
+  assert.equal(nextItemDue({ ...base, quiet: 600 }), true);
+  // A request followed by more talk: not on a breath in the middle of their case...
+  assert.equal(nextItemDue({ ...base, quiet: 600, soft: true }), false);
+  // ...but once they have really stopped.
+  assert.equal(nextItemDue({ ...base, quiet: 1600, soft: true }), true);
+});

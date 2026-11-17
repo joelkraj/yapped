@@ -202,8 +202,21 @@ test('while they are talking the item is not sold, short of a very long backstop
   quiet.ms = 0; // someone is always talking
   wait(30_000);
   assert.equal(state().phase, 'bidding');
+  // Past its latest moment it still waits for a breath: an item was once sold in the middle of the
+  // cohost's own "What's your bid on the doctor?".
   wait(31_000);
+  assert.equal(state().phase, 'bidding');
+  quiet.ms = 700; // a breath
+  wait(100);
   assert.equal(state().phase, 'sold');
+  // And with no breath at all, ten seconds later whatever is being said.
+  const other = play();
+  other.cohostBids(2);
+  other.quiet.ms = 0;
+  other.wait(61_000);
+  assert.equal(other.state().phase, 'bidding');
+  other.wait(10_000);
+  assert.equal(other.state().phase, 'sold');
 });
 
 test('with no bid, the cohost is told to open; with still no bid, the item is set aside', () => {
@@ -231,7 +244,7 @@ test('when a player runs out of money, the reader hands out the rest and the gam
   wait(20_000);
   const s = state();
   assert.equal(s.phase, 'finished');
-  assert.equal(read.at(-1), 'The rest get handed out.');
+  assert.deepEqual(read.slice(-2), ['The rest get handed out.', "That's the auction. Who built it better?"]);
   assert.equal(s.players.creator.lineup.length + s.players.cohost.lineup.length, 4);
   // Each one left goes to whoever has fewer, and on a tie to whoever has more money: so it ends two each.
   assert.deepEqual(s.players.cohost.lineup.map((slot) => slot.price), [0, 0]);
@@ -252,13 +265,13 @@ test('items nobody bid on are handed out when the items run out', () => {
   assert.equal(s.unsold.length, 0);
   assert.equal(s.players.creator.lineup.length, 2);
   assert.equal(s.players.cohost.lineup.length, 2);
-  assert.equal(read.at(-1), 'The rest get handed out.');
+  assert.deepEqual(read.slice(-2), ['The rest get handed out.', "That's the auction. Who built it better?"]);
 });
 
 test('a deck deals only as many items as one game takes', () => {
   const { state, game } = play([], { ...deck, itemsPerGame: 3 });
   assert.equal(state().itemCount, 3);
-  assert.equal(game.lines.length, 4);
+  assert.equal(game.lines.length, 5); // three items, the hand-out line and the closing question
 });
 
 test('undo takes back the last bid', () => {
@@ -404,9 +417,9 @@ test('a bid is sometimes cued with a reason on it and sometimes bare', () => {
     const { game, cues } = play();
     game.onAction({ kind: 'bid', amount: 2 });
     const cue = cues.at(-1) ?? '';
-    styles.add(/one short reason or jab/.test(cue) ? 'reason' : /the short way/.test(cue) ? 'bare' : 'echo');
+    styles.add(/why you need this one|what they are up to/.test(cue) ? 'reason' : /say just the number|the word "dollars"|say "I'll go"/.test(cue) ? 'bare' : 'echo');
   }
-  assert.ok(styles.has('reason') && styles.has('bare'));
+  assert.ok(styles.has('reason') && styles.has('bare') && styles.has('echo'));
 });
 
 test('with the cohost reading, the board holds the item back until it has been said', () => {
@@ -419,7 +432,7 @@ test('with the cohost reading, the board holds the item back until it has been s
 
 test('the reader does not come in while they are still talking after a sale', () => {
   const { game, state, read, cohostBids, wait, quiet } = play();
-  cohostBids(3);
+  cohostBids(7);
   game.onAction({ kind: 'let-go' });
   assert.equal(state().phase, 'sold');
   const before = read.length;
@@ -453,8 +466,48 @@ test('on a voice service that answers every move with one more reply, the cohost
 
 test('the opening line is about the game on the table, and a memory only comes into it as the score between them', () => {
   const fresh = play();
-  assert.match(fresh.cues[0] ?? '', /about today's game \(Test deck\)/);
+  assert.match(fresh.cues[0] ?? '', /eight words or fewer, about .+\. Today's game is Test deck\./);
   const rematch = play(['they beat you two to one at Who Am I, and you want it back']);
   assert.match(rematch.cues[0] ?? '', /says today goes differently/);
   assert.match(rematch.cues[0] ?? '', /Today's game is Test deck/);
+});
+
+test('a cheap sale nobody fought over is not waited out: the reader comes in at the first breath', () => {
+  const { game, state, read, cohostBids, wait, quiet } = play();
+  cohostBids(3);
+  game.onAction({ kind: 'let-go' });
+  assert.equal(state().phase, 'sold');
+  const before = read.length;
+  quiet.ms = 0; // the line about it is being said
+  wait(2500);
+  assert.equal(read.length, before);
+  quiet.ms = 1000; // a breath
+  wait(100);
+  assert.equal(read.length, before + 1);
+});
+
+test('a bid of the cohost\'s that nobody can answer is said before it is sold, and the raises are not all one dollar', () => {
+  const { game, state, cohostBids, wait } = play();
+  game.onAction({ kind: 'bid', amount: 15 });
+  game.onCohostMove('place_bid', { amount: 16 });
+  game.onAction({ kind: 'bid', amount: 17 });
+  game.onAction({ kind: 'let-go' });
+  wait(20_000); // the creator takes it for seventeen, and is down to three dollars
+  wait(20_000); // the next item is read
+  assert.equal(state().phase, 'bidding');
+  const result = cohostBids(4) as { ok: boolean; result?: string };
+  assert.match(result.result ?? '', /Nobody can beat \$4/);
+  assert.equal(state().phase, 'bidding', 'not sold inside the move');
+  assert.deepEqual(state().highBid, { by: 'cohost', amount: 4 });
+  wait(2600); // the line, and a beat for the creator to take it in
+  assert.equal(state().phase, 'sold');
+  // Told how to answer a bid, the cohost is sometimes told to jump.
+  const targets = new Set<number>();
+  for (let i = 0; i < 60; i++) {
+    const fresh = play();
+    fresh.game.onAction({ kind: 'bid', amount: 2 });
+    const to = /(?:Go|Jump) to \$(\d+)/.exec(fresh.cues.at(-1) ?? '');
+    if (to) targets.add(Number(to[1]));
+  }
+  assert.ok(targets.has(3) && [...targets].some((n) => n > 3), [...targets].join(','));
 });

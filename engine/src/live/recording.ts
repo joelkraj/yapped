@@ -149,7 +149,14 @@ export class LiveRecording {
     wav.writeUInt16LE(16, 34);
     wav.write('data', 36);
     wav.writeUInt32LE(dataBytes, 40);
-    for (const p of placed) p.audio.copy(wav, 44 + p.startByte);
+    // Added, not copied: where the reader and the cohost overlap, both are in the track. Copied, the
+    // later one erased the earlier (an episode once never announced its first item).
+    for (const p of placed) {
+      for (let i = 0; i + 1 < p.audio.length; i += 2) {
+        const at = 44 + p.startByte + i;
+        wav.writeInt16LE(Math.max(-32768, Math.min(32767, wav.readInt16LE(at) + p.audio.readInt16LE(i))), at);
+      }
+    }
     await fsp.mkdir(path.join(dir, 'tracks'), { recursive: true });
     await fsp.writeFile(path.join(dir, 'tracks', 'cohost-voice.wav'), wav);
 

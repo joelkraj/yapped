@@ -1,3 +1,4 @@
+import { studioFree } from './live/open.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -162,6 +163,10 @@ async function drain() {
   for (let next = waiting.shift(); next; next = waiting.shift()) {
     const sessionId = next;
     const log = (line: string) => console.log(`[produce ${sessionId}] ${line}`);
+    // Cutting a session transcribes it on the same graphics card the producer's ears run on. Done while
+    // the creator is recording the next one, it slowed those ears enough that short bids went missing.
+    // So it waits for the studio to be free (and gives up waiting after an hour).
+    await studioFree(45_000, () => log('waiting for the studio to be free'));
     await produce(sessionId, { log })
       // A channel on autopilot posts what cleared the bar; every other channel waits for the creator.
       .then(async (production) => {

@@ -1,7 +1,7 @@
 import type { GameAction, GameItem, Player, RankingDeck, RankingState } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
-import { ANCHOR, PLAYER_LAYER } from './player.js';
+import { ANCHOR, CALLS_NEXT, PLAYER_LAYER, PRODUCER_VOICE, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue } from './player.js';
 import { numberInWords } from './spoken.js';
 
 // Pacing at normal speed, in ms. The creator's pace setting scales all of it. The producer waits: the
@@ -24,7 +24,36 @@ const other = (player: Player): Player => (player === 'creator' ? 'cohost' : 'cr
 const WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const ORDINALS: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10 };
 const N = `(\\d{1,2}|${Object.keys(WORDS).join('|')})`;
-const FILLER = '(?:like |probably |maybe |about |definitely |easily |my |a |number |spot |at |in |as )*';
+const FILLER = '(?:like |probably |maybe |about |definitely |easily |my |a |number |spot |at |in |as |gotta be |got to be |has to be |have to be |gonna be |going to be |should be |must be )*';
+/**
+ * A rank as a transcriber writes it down when it mishears one: "that's true" for "that's two". Only
+ * trusted for a line that is nothing else, and only while the creator's rank is owed.
+ */
+const SOUNDS_LIKE: Record<string, number> = { won: 1, tu: 2, tree: 3, fore: 4, fife: 5, ate: 8 };
+/**
+ * Words that are sometimes a number heard wrong and are just as often talk: "That's true." is what a
+ * person says back to "that sounds like torture". These lock nothing. The screen asks for the number.
+ */
+const MAYBE_RANK = /^\W*(?:(?:that'?s|it'?s|uh+|um+|okay|ok|so|yeah|i'?d say|i say)\W+)*(?:true|too|to|free|for|sex)\W*$/i;
+const MISHEARD = new RegExp(`^\\W*(?:(?:that'?s|it'?s|uh+|um+|okay|ok|so|yeah|i'?d say|i say)\\W+)*(${Object.keys(SOUNDS_LIKE).join('|')})\\W*$`, 'i');
+/** The line the reader closes the game with: the question the viewers are left to answer. */
+const FINAL_LINE = "That's all of them. Whose list is right?";
+/** What the opening line of trash talk is about, so it is not the same line every game. */
+const OPENERS = [
+  'what they are about to overrate',
+  'which one they will waste their number one on',
+  'how fast they are going to regret their first pick',
+  'how easy this is going to be for you',
+  'the mess their last list was',
+  'how they always save number one for nothing',
+  'the pick they will put dead last and be wrong about',
+  'how they copy your ranks and call it thinking',
+  'how long they take to say one number',
+  'the excuse they will make when the last one has nowhere to go',
+  'which of you the viewers are going to side with',
+];
+/** And shapes to say it in, so the same angle does not come out as the same sentence. */
+const OPENER_SHAPES = ['as a prediction', 'as a bet you are offering them', 'as a warning', 'as a question you already know the answer to', 'as fake sympathy', 'as a dare'];
 /** A number said as a rank: "number three", "put him at two", "that goes at four", "it's a five". */
 const AS_RANK = new RegExp(`\\b(?:number|spot|slot|rank|position|at|put(?:ting)?(?: (?:it|him|her|that|them|this))?|goes?|going|it'?s|that'?s|he'?s|she'?s|they'?re|i(?:'ll| will) (?:go|say)|i(?:'m| am) (?:going|saying))\\s+${FILLER}${N}\\b(?!\\s+(?:of|more|time|thing|point|second|sec|minute|day|dollar|buck|percent|or|and)s?\\b)`, 'g');
 const AS_ORDINAL = new RegExp(`\\b(${Object.keys(ORDINALS).join('|')}|last|bottom|top)\\b(?!\\s+(?:of all|time|thing|off))`, 'g');
@@ -83,6 +112,18 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
 
   let settledAt = Date.now();
   let advanceWhenQuiet = false;
+  /** When the creator asked the producer, out loud, for the next item (or to start). 0 if they have not. */
+  let nextAskedAt = 0;
+  let nextSoft = false; // the request for the next one was followed by more talk
+  /** The rank the cohost last locked in ahead of the creator, in case its line is never said and it has to be taken back. */
+  let lastCohostPlace: { item: number; rank: number } | null = null;
+  let nextNoted = -1; // the item on which the creator was last told to rank it before asking for the next
+  /** An item they agreed on, or the last one: there is nothing to wait out, so the reader moves on at the first breath. */
+  let quickTail = false;
+  /** Which of them had only one rank left for the item on the table, and so did not choose it. */
+  let forced: Record<Player, boolean> = { creator: false, cohost: false };
+  /** The creator ranked out loud and the cohost was left to answer what it heard. If it turns out to say nothing, it is asked. */
+  let reactionOwed: { at: number; lines: number; last: string; cue: string } | null = null;
   let readAt = 0; // when the reader finishes naming the item
   let openingCue = '';
   let openingAskedAgain = false;
@@ -91,12 +132,15 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
   let needled = false;
   let inCohostMove = false;
   let lastRefused = '';
+  let maybeAsked = -1; // the item on which the creator was last asked whether a line was a rank
   const feelings = createFeelings();
   const stung = new Set<number>();
   /** Placements worth bringing up next time. */
   const notable: string[] = [];
 
   const open = (player: Player) => boards[player].flatMap((slot, i) => (slot ? [] : [i + 1]));
+  /** The words that show a rank has been said: the number, and the ways the rules themselves say the top and the bottom ("Dead last"). */
+  const saysRank = (rank: number) => [String(rank), numberInWords(rank), Object.keys(ORDINALS)[rank - 1] ?? '', ...(rank === slots ? ['last', 'bottom'] : []), ...(rank === 1 ? ['top'] : [])].filter(Boolean);
   const boardText = (player: Player) => boards[player].map((slot, i) => `${i + 1}. ${slot?.name ?? '(open)'}`).join(', ');
   const privately = () => `For your eyes only. Your board: ${boardText('cohost')}. Their board: ${boardText('creator')}.`;
   /** How far apart the two of them put the item that was just placed. */
@@ -104,6 +148,11 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
 
   function reveal() {
     advanceWhenQuiet = false;
+    nextAskedAt = 0;
+    lastCohostPlace = null;
+    quickTail = false;
+    reactionOwed = null;
+    forced = { creator: false, cohost: false };
     index += 1;
     const item = sealed[index];
     if (!item) return finish();
@@ -128,10 +177,12 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
             ? moveFirst
               ? 'You commit first on this one. Call place_item with your rank first, without a word. Then, in one breath: a reaction to it in a few words, where you put it, and why. You do not know what is still to come, and that is the whole problem: say so if this one scares you.'
               : 'You commit first on this one. React to it in a few words, then say where it goes and why in the same breath, and call place_item. You do not know what is still to come, and that is the whole problem: say so if this one scares you.'
-            : 'They commit first on this one. Do not place yours yet. If you say anything, make it a few words about the item, or pressure on them to hurry up.') +
+            : `They commit first on this one, so do NOT place yours yet. React to it, to them, in two or three words of your own (${shuffle(['"Oh no."', '"Easy."', '"That one hurts."', '"Finally."', '"Here we go."', '"You will get this wrong."', '"Careful."', '"Big one."']).slice(0, 3).join(' ')}: that sort of thing, not those words), and stop there.`) +
         ` ${ANCHOR}`,
-      cohostFirst || lastOne,
-      readMs + Math.random() * 300,
+      // Always asked, not just noted: a note waits for the next thing that is asked, and until then the
+      // cohost does not know what the reader has read.
+      true,
+      0,
     );
     set.publish();
   }
@@ -144,20 +195,21 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     if (placed[by] !== null) return { ok: false, reason: `${current.name} is already locked in at ${placed[by]}. Nothing moves once it is placed.` };
     const there = boards[by][rank - 1];
     if (there) return { ok: false, reason: `Rank ${rank} already has ${there.name} in it. Open ranks: ${open(by).join(', ')}.` };
+    forced[by] = open(by).length === 1;
     boards[by][rank - 1] = current;
     placed[by] = rank;
     const item = current;
     // A first or last place is the kind of thing that gets thrown back at someone.
     if (by === 'creator' && (rank === 1 || rank === slots)) notable.push(`they put ${item.name} ${rank === 1 ? 'at number one' : 'dead last'} in a blind ranking of ${deck.topic}`);
 
-    if (placed[other(by)] !== null) return bothPlaced(by);
+    if (placed[other(by)] !== null) return bothPlaced(by, source);
 
     set.publish();
     if (by === 'creator') {
       cohostDueAt = Date.now();
       cohostProdded = false;
       // A spoken rank already has the cohost composing a reply; one made by hand needs a cue.
-      set.cue(
+      if (!inCohostMove) set.cue(
         `They locked ${item.name} in at ${rank}. ${privately()} ${
           moveFirst
             ? `Now yours: call place_item with your rank first, without a word. Then, in one breath, react to where they put it${rank === 1 || rank === slots ? ', because that is a wild place for it' : ''}, and say your own rank and why.`
@@ -167,30 +219,35 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
       );
       return { ok: true, result: `Locked in at ${rank}.` };
     }
+    lastCohostPlace = { item: index, rank };
     return {
       ok: true,
       result: moveFirst
         ? `${item.name} is locked in at ${rank} on your board, and it can never move. Now say it to them, once: a reaction to it in a word or three, then your rank and why, in a short sentence. Then stop and let them place theirs: they are thinking.`
         : `${item.name} is locked in at ${rank} on your board, and it can never move. Now stop and let them place theirs: they are thinking. If they take a while, pressure them.`,
       quiet: true,
-      mustSay: [String(rank), numberInWords(rank), Object.keys(ORDINALS)[rank - 1] ?? ''].filter(Boolean),
+      mustSay: saysRank(rank),
       sayIt: `You locked ${item.name} in at ${rank} but did not say so, so they do not know. Tell them now, once: where you put it, and why in a few words.`,
     };
   }
 
   /** Both have locked the item in. This is where they argue. */
-  function bothPlaced(last: Player): Result {
+  function bothPlaced(last: Player, source: 'voice' | 'hand' | 'cohost'): Result {
     const item = current!;
     const [mine, theirs] = [placed.cohost!, placed.creator!];
     phase = 'placed';
+    lastCohostPlace = null;
     settledAt = Date.now();
     advanceWhenQuiet = true;
     const apart = gap();
     if (apart >= 2) feelings.feel('anger', 'disagreed', 0.15);
     const lastItem = index >= sealed.length - 1;
+    quickTail = apart === 0 || lastItem;
     const feeling = feelings.direction(true);
     const told =
       `Both in: you have ${item.name} at ${mine}, they have it at ${theirs}. ${privately()} ` +
+      // A rank that was the only one left was not a choice, and arguing with it as one misses the moment.
+      (forced.creator && !forced.cohost ? `They did not choose ${theirs}: it was the only rank they had left, and they know it is wrong. Do not argue as if they picked it: rub in what they spent the better rank on. ` : '') +
       (apart === 0
         ? 'You agree, which is no fun: one short line on why you are both right, or why they only copied you.'
         : apart >= 2
@@ -200,13 +257,23 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     set.sound('lock');
     set.publish();
     if (last === 'creator') {
-      set.cue(told, !inCohostMove);
+      // Made by hand, nothing has prompted the cohost, so it is asked. Said out loud, the cohost is
+      // already answering what it heard: asked as well, it reacts twice. So the cue goes along as a
+      // note, and is only asked if it turns out to have said nothing (see tick).
+      if (source === 'hand') set.cue(told, true);
+      else if (!inCohostMove) {
+        // (For that answer only: left to ride on the next thing asked, it drew a second reaction, or
+        // reached the cohost with the next item, still saying nothing had been read.)
+        if (set.aside) set.aside(told);
+        else set.cue(told, false);
+        reactionOwed = { at: Date.now(), lines: set.recentLines().length, last: set.recentLines().at(-1) ?? '', cue: told };
+      }
       return { ok: true, result: `Locked in at ${theirs}.` };
     }
     return {
       ok: true,
       result: moveFirst ? `${item.name} is locked in at ${mine} on your board. Now say your line to them, once: your rank first (${numberInWords(mine)}), then this. ${told} Then stop and let them come back at you.` : told,
-      mustSay: [String(mine), numberInWords(mine), Object.keys(ORDINALS)[mine - 1] ?? ''].filter(Boolean),
+      mustSay: saysRank(mine),
       sayIt: `You locked ${item.name} in at ${mine} but did not say so, so they do not know. Tell them now, once: where you put it, and why theirs is the wrong place for it.`,
       quiet: true,
     };
@@ -217,8 +284,10 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     current = null;
     advanceWhenQuiet = false;
     const worst = boards.creator[0] && boards.cohost.findIndex((slot) => slot === boards.creator[0]);
+    set.read(FINAL_LINE);
+    set.sound('reveal');
     set.cue(
-      `That was the last one: both boards are full and locked. ${privately()} End it by going at THEIR list: pick the single worst placement on it${typeof worst === 'number' && worst >= 2 ? ` (they have ${boards.creator[0]!.name} at number one, and you had it at ${worst + 1})` : ''} and say why it is a crime, then say yours is the correct list. Two short sentences. Then argue for as long as they do: the viewers pick whose list is right, and you want their vote. No summary, no reading the lists out, no thanks, no sign-off.`,
+      `That was the last one: both boards are full and locked, and the reader has just asked whose list is right. ${privately()} Answer it by going at THEIR list: pick the single worst placement on it${typeof worst === 'number' && worst >= 2 ? ` (they have ${boards.creator[0]!.name} at number one, and you had it at ${worst + 1})` : ''} and say why it is a crime, then say yours is the correct list. Two short sentences. Then argue for as long as they do: the viewers pick whose list is right, and you want their vote. No summary, no reading the lists out, no thanks, no sign-off. That is your verdict, given once: you do not say "my list is the right one" again in other words. After it, answer what they actually say, in a few words.`,
       true,
     );
     set.publish();
@@ -262,11 +331,12 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
       '- Never read out the boards, never explain the rules, never say what is left: the screen shows all of it.',
       'You are also the producer\'s ears. When the creator says where they are putting the item ("number three", "that is my one", "dead last"), call creator_placed with the rank you heard, then answer it.',
       moveFirst
-        ? 'MOVE FIRST, THEN SPEAK: make your moves at once and without a word (creator_placed for a rank you heard, and place_item for yours, together when both are due). The moment they are locked you say your line, once. Never speak before the move. And once the line is out you stop and let them answer: nothing more from you until they speak or the producer cues you.'
+        ? 'MOVE FIRST, THEN SPEAK: make your moves at once and without a word (creator_placed for a rank you heard, and place_item for yours, together when both are due). The moment they are locked you say your line, once. Never speak before the move. (Where a rule above says to react first, the reaction is the first thing in your LINE: the call itself still comes before the line.) And once the line is out you stop and let them answer: nothing more from you until they speak or the producer cues you.'
         : 'SPEAK FIRST, THEN MOVE: the words come out before the call, so there is no dead air.',
       PLAYER_LAYER,
       'ONLY TRUE THINGS: every fact about the boards comes from a producer message or from what was said out loud. Never invent a rank or an item. If you are not sure what happened, react to the mood instead of stating a fact.',
       'A separate PRODUCER runs the game. Messages starting "PRODUCER:" are from the producer, not the creator. They are the true state of the game. Never read them aloud or mention them; just act on them. If what you heard and what the producer says differ, the producer is right.',
+      PRODUCER_VOICE,
     ].join('\n'),
 
     tools: [
@@ -284,14 +354,14 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
       },
     ],
 
-    lines: sealed.map((item, i) => readerLine(item, i === 0)),
+    lines: [...sealed.map((item, i) => readerLine(item, i === 0)), FINAL_LINE],
 
     start() {
       settledAt = Date.now();
       openingCue =
         (remembered.length
-          ? `You have played this creator before, and one thing from an EARLIER game still stands between you: ${remembered[0]}. Open with one short line that throws it at them and says today goes differently, in your own words ("You got lucky last time. Not today."). Today you are ranking ${deck.topic}. `
-          : `Open with one short line of trash talk aimed at the creator about what you are ranking today (${deck.topic}), eight words or fewer: their taste is about to be exposed. Do not mention past games. `) +
+          ? `You have played this creator before, and one thing from an EARLIER game still stands between you: ${remembered[0]}. Open with one short line that throws it at them and says today goes differently, in your own words. Today you are ranking ${deck.topic}. `
+          : `Open with one short line of trash talk aimed at the creator, eight words or fewer, about ${OPENERS[Math.floor(Math.random() * OPENERS.length)]}, ${OPENER_SHAPES[Math.floor(Math.random() * OPENER_SHAPES.length)]}, in words of your own (the words here are the subject, not the line). You are ranking ${deck.topic} today. Your own words, and not the words "taste" or "exposed". Do not mention past games. `) +
         'Do not explain the game. Nothing has been read out yet, so do not rank anything.';
       set.cue(openingCue, true);
       advanceWhenQuiet = true;
@@ -299,14 +369,41 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     },
 
     onCreatorSaid(text, startedAt) {
+      // Asked for the next one, the producer takes the first breath instead of waiting out a silence.
+      if (advanceWhenQuiet && (asksForNext(text) || (phase === 'intro' && WANTS_START.test(text)))) {
+        nextAskedAt = Date.now();
+        // Asked for, and then they went on talking: the reader waits for a real pause (see nextIsLastWord).
+        nextSoft = phase !== 'intro' && !nextIsLastWord(text);
+      }
+      // "Whatever." "All right, buddy." A while into an argument, that is them done with it.
+      else if (advanceWhenQuiet && phase === 'placed' && Date.now() - settledAt >= 8000 && WINDS_DOWN.test(text)) (nextAskedAt = Date.now()), (nextSoft = false);
+      // Asked for the next one with this one still not ranked: nothing moves until it is, so say so, once.
+      if (phase === 'placing' && current && placed.creator === null && startedAt >= readAt - 500 && nextNoted !== index && CALLS_NEXT.test(text)) {
+        nextNoted = index;
+        set.announce(`Rank ${current.name} first: say a number, or tap one.`);
+      }
       if (/\b(shut up|you suck|you'?re (?:so )?(?:trash|garbage|bad|dumb|stupid|cooked|an idiot|a bot|a robot)|idiot|dumbass|loser|clown)\b/i.test(text) && !stung.has(startedAt)) {
         stung.add(startedAt);
         feelings.feel('anger', 'insult', 0.2);
       }
       // A line the creator began before this item was read out is about the last one.
       if (phase !== 'placing' || !current || placed.creator !== null || startedAt < readAt - 500) return;
-      const rank = spokenRank(text, slots);
-      if (rank === null) return;
+      // A rank is owed, so a short line that only sounds like one ("That's true.") is taken as one.
+      const heardAs = MISHEARD.exec(text.trim())?.[1]?.toLowerCase();
+      const rank = spokenRank(text, slots) ?? (heardAs && SOUNDS_LIKE[heardAs]! <= slots && open('creator').includes(SOUNDS_LIKE[heardAs]!) ? SOUNDS_LIKE[heardAs]! : null);
+      if (rank === null) {
+        if (MAYBE_RANK.test(text.trim()) && maybeAsked !== index) {
+          maybeAsked = index;
+          const item = index;
+          const asking = `Was "${text.trim().slice(0, 24)}" a rank? Say just the number, or tap it.`;
+          // (A moment later, and only if it is still owed: the cohost often heard the number the
+          // transcriber missed and reports it, and the question then sat over a rank already locked.)
+          setTimeout(() => phase === 'placing' && index === item && placed.creator === null && set.announce(asking), 1500);
+        }
+        return;
+      }
+      // Taken from a line that only sounded like a rank: say so, where they can see it and undo it.
+      if (heardAs && spokenRank(text, slots) === null) set.announce(`Took "${text.trim().slice(0, 30)}" as rank ${rank}. Undo it if that is wrong.`);
       const result = place('creator', rank, 'voice');
       const key = `${index}:${rank}`;
       if (!result.ok && key !== lastRefused) {
@@ -328,6 +425,8 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
           return { ok: true, result: placed.cohost === null ? `Noted: they have it at ${rank}. ${moveFirst ? 'Now place yours: call place_item first, then say your rank and why.' : 'Now place yours: say your rank and why, then call place_item.'} Your open ranks: ${open('cohost').join(', ')}.` : 'Noted. Both are in: say what you think of where they put it.' };
         }
         if (move !== 'place_item') return { ok: false, reason: 'No such move.' };
+        // The same rank again is not a new move, and not a mistake either: the voice service repeats a move now and then.
+        if (current && placed.cohost === rank && (phase === 'placing' || phase === 'placed')) return { ok: true, result: `${current.name} is already locked in at ${rank}.`, quiet: true };
         return place('cohost', rank, 'cohost');
       } finally {
         inCohostMove = false;
@@ -371,7 +470,19 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
       const pace = set.pace();
       if (advanceWhenQuiet) {
         const since = now - settledAt;
-        const due = phase === 'intro' ? (set.recentLines().length > 0 && quiet >= 1500 * pace) || since >= FIRST_ITEM_AT_LATEST * pace : (since >= NEXT_ITEM_AFTER * pace && quiet >= NEXT_ITEM_GAP * pace) || since >= NEXT_ITEM_AT_LATEST * pace;
+        // The creator ranked out loud and the cohost has said nothing since: ask it for its line.
+        if (reactionOwed) {
+          if (set.recentLines().length !== reactionOwed.lines || (set.recentLines().at(-1) ?? '') !== reactionOwed.last) reactionOwed = null;
+          else if (now - reactionOwed.at >= 2500 && quiet >= 1200) {
+            set.cue(reactionOwed.cue, true);
+            reactionOwed = null;
+          }
+        }
+        const due =
+          phase === 'intro'
+            ? firstItemDue({ since, quiet, pace, askedAt: nextAskedAt, soft: nextSoft, opened: set.recentLines().length > 0, atLatest: FIRST_ITEM_AT_LATEST })
+            : // Agreed on, or the last one: one line each and on, not an argument to wait out.
+              nextItemDue({ since, quiet, pace, askedAt: nextAskedAt, soft: nextSoft, after: quickTail ? 2000 : NEXT_ITEM_AFTER, gap: quickTail ? 900 : NEXT_ITEM_GAP, atLatest: NEXT_ITEM_AT_LATEST });
         if (due) reveal();
         else if (phase === 'intro' && !openingAskedAgain && since >= 5000 && quiet > 0 && set.recentLines().length === 0) {
           openingAskedAgain = true;
@@ -390,6 +501,23 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
         needled = true;
         set.cue(`They have been stuck on where to put ${current.name} for a long time. Needle them about it in three to six words${placed.cohost !== null ? ', or dare them to match yours' : ''}. Do not place anything. ${ANCHOR}`, true);
       }
+    },
+
+    settle() {
+      lastCohostPlace = null;
+    },
+
+    retract() {
+      const move = lastCohostPlace;
+      lastCohostPlace = null;
+      if (!move || phase !== 'placing' || !current || move.item !== index || placed.cohost !== move.rank || placed.creator !== null) return null;
+      boards.cohost[move.rank - 1] = null;
+      placed.cohost = null;
+      // It is due again, from now.
+      cohostDueAt = Date.now();
+      cohostProdded = false;
+      set.publish();
+      return `Your rank for ${current.name} was never heard: you were cut off before a word of it was out, so it is not on your board. Place it again when they have finished, and say it.`;
     },
 
     state,

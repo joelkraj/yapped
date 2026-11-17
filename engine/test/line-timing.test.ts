@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { heardAfterMs, sameWords, whereSaid } from '../src/live/gemini-live.js';
+import { looksForeign, repeatsItself } from '../src/live/socket.js';
+
+test('the board follows the voice to the number, not the written words', () => {
+  // Where the voice reached the number in recorded lines, in seconds from the start of the line.
+  const heard: [string, string, number][] = [
+    ['One. We both got it right.', 'one', 0.1],
+    ["I'll go four.", 'four', 0.5],
+    ["I'll go six. You can't survive offline.", 'six', 0.58],
+    ['Take it for seven. You paid way too much.', 'seven', 0.59],
+    ['Stop stalling and read the next one.', 'one', 1.57],
+  ];
+  for (const [line, word, at] of heard) {
+    const guess = heardAfterMs(line, whereSaid(line, word)) / 1000;
+    assert.ok(Math.abs(guess - at) <= 0.25, `"${line}": ${guess.toFixed(2)} s, heard at ${at} s`);
+  }
+  // A number after a whole sentence is a sentence and a breath away, not at the top of the line.
+  const late = 'My code is smarter than you. Two dollars.';
+  assert.ok(heardAfterMs(late, whereSaid(late, 'two')) > 1500);
+  // "one" is not said in "someone", and a number that is not there is nowhere.
+  assert.equal(whereSaid('Someone is bluffing.', 'one'), -1);
+  assert.equal(whereSaid('No bid from me.', 'three'), -1);
+});
+
+test('two accounts of the same sentence are known for the same sentence', () => {
+  const ears = "Alright, you can have it, I pass. I'm just trying to make sure you overpay for useless items. Water is the only essential thing.";
+  const service = "All right, you can have it. I pass. I'm just trying to make sure you overpay for useless items. Water is the only essential thing. And then I guess food, but vending machine food is whack.";
+  assert.ok(sameWords(ears, service));
+  // A bid the service wrote down as something else is not the same sentence: it still has to be passed on.
+  assert.ok(!sameWords('7.', 'wenn'));
+  assert.ok(!sameWords('I bid five.', 'So you are saying you already took over?'));
+});
+
+test('a line in another language is known for one, and English is left alone', () => {
+  // What it said after "Nine." was heard as "Nein.".
+  for (const line of ['Du kannst da nicht mithalten.', 'No puedes con eso, es todo.', 'Ça ne marche pas.', 'Das ist nicht gut.']) assert.ok(looksForeign(line), line);
+  for (const line of ['Nine? Ten dollars.', 'You bailed! You totally bailed on me.', 'Take it for three. Enjoy being broke.', 'No.', 'Nein.', 'I need a doctor, not a hot tub.', 'What a waste.']) {
+    assert.ok(!looksForeign(line), line);
+  }
+});
+
+test('a sentence the cohost has already said is known for a repeat, and a short bid is not', () => {
+  const said = ['My ten-year food supply crushes your useless Wi-Fi. Yeah, I cooked you. Not close.', 'Violence does not change facts. My bunker wins.', 'Four dollars.'];
+  assert.equal(repeatsItself('My ten-year food supply crushes your useless Wi-Fi. Yeah, I cooked you. Not close.', said), 'My ten-year food supply crushes your useless Wi-Fi.');
+  assert.equal(repeatsItself('That dog is your problem. Yeah, I cooked you.', said), 'Yeah, I cooked you.');
+  // A bid said the same way twice is a bid, and a new sentence is new.
+  assert.equal(repeatsItself('Four dollars.', said), null);
+  assert.equal(repeatsItself('Your hot tub is dead weight.', said), null);
+});

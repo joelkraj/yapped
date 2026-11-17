@@ -87,7 +87,19 @@ for (let i = 0, n = 0; i < pcm.length && ws.readyState === WebSocket.OPEN; i += 
 await new Promise((r) => setTimeout(r, 4000));
 ws.close();
 await new Promise((r) => setTimeout(r, 1500));
-const logs = fs.readdirSync(path.join(projectsDir, '_live-logs')).filter((f) => f.endsWith('.jsonl') && f !== 'usage.jsonl').sort();
+// This session's log: the biggest one written since it began. (Going by the newest name picked up a
+// two-second session someone else opened while the replay was running.)
+const logsDir = path.join(projectsDir, '_live-logs');
+const logs = fs
+  .readdirSync(logsDir)
+  .filter((f) => f.endsWith('.jsonl') && f !== 'usage.jsonl' && fs.statSync(path.join(logsDir, f)).mtimeMs >= t0)
+  .sort((a, b) => fs.statSync(path.join(logsDir, a)).size - fs.statSync(path.join(logsDir, b)).size);
+// An engine started with its own YAPPED_PROJECTS keeps its logs there, not here.
+if (!logs.length) {
+  console.log(`
+No log of this session in ${logsDir}: the engine on port ${defaultPort} keeps its logs in its own projects folder.`);
+  process.exit(0);
+}
 const events = fs
   .readFileSync(path.join(projectsDir, '_live-logs', logs.at(-1)!), 'utf8')
   .split('\n')

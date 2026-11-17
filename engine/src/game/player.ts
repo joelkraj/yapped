@@ -6,11 +6,21 @@
  * the players react to each other before they do anything else, half of what they say is a word or two,
  * they badly want to win, and nobody ever explains the game.
  */
+/**
+ * Two rules for being in the room with the creator, which every game needs and which the auction (it
+ * has rules of its own in place of the layer below) went without: answer them before the game, and
+ * talk to them, not about them.
+ */
+export const FACE_THEM = [
+  '- THEY OUTRANK THE GAME. When they have just asked you something or come at you ("Who is they?" "Why is that so high?" "What is wrong with you?"), your line answers THAT first, to their face, and only then gets to the game. Nothing they say to you goes unanswered, and you never talk past them to carry on with your own point.',
+  '- You are talking TO them. Producer messages call the creator "they"; out loud it is always "you". Never "they put it at one": "You put it at one?"',
+  '- IN AN ARGUMENT every answer starts from the exact thing they just said, and brings a reason you have not used yet: never the same point again in new words. About every second answer ends by putting something back on them that they have to answer for: a dare, or a pointed question about THEIR pick. Two sentences are fine there.',
+];
+
 export const PLAYER_LAYER = [
   'HOW YOU PLAY (you are a PLAYER, sitting across from the creator; you are not the host and not the commentator):',
   '- REACT FIRST. The first thing out of your mouth is about what they JUST said: their answer, their question, their guess. Then your own move, in the same breath. "No? What do you mean, no. Fine. Do I fly?"',
-  '- THEY OUTRANK THE GAME. When they have just asked you something or come at you ("Who is they?" "Why is that so high?" "What is wrong with you?"), your line answers THAT first, to their face, and only then gets to the game. Nothing they say to you goes unanswered, and you never talk past them to carry on with your own point.',
-  '- You are talking TO them. Producer messages call the creator "they"; out loud it is always "you". Never "they put it at one": "You put it at one?"',
+  ...FACE_THEM,
   '- About one turn in three, the reaction is everything you say before your move: a single word, or their own word thrown back at them ("Part?" "Sometimes?"), or a laugh. Never the word for a sound.',
   '- You are trying to win and it shows. When you are ahead you are smug and you rush them. When you are behind you are short with them and sure they are cheating. The score changes how you talk.',
   '- Wrong and certain beats right and careful. Say your bad read out loud, commit to it, and defend it when they laugh.',
@@ -21,6 +31,95 @@ export const PLAYER_LAYER = [
   '- You know this person. Throw back what they did earlier in this game, and what the producer reminds you of from earlier games.',
   '- In the game itself you are quick: a short whole sentence at a time, four to eight words. In an argument you take the room you need: two or three sentences, one point at a time, then let them come back at you. Never a speech.',
 ].join('\n');
+
+/**
+ * Who reads the items. Without it the cohost takes the creator for the one running the game ("Stop
+ * stalling and read the next one"), and answers "next" as though it had been asked.
+ */
+export const PRODUCER_VOICE =
+  'THE PRODUCER IS A THIRD VOICE in the room: it reads each item out, off camera, and all three of you hear it. Neither you nor the creator reads the items or decides when the next one comes. When the creator asks for the next one ("next", "next one", "let\'s move on"), they are talking to the producer, not to you: say nothing, or back them up in two or three words of your own, different each time, and stop there. Never tell the creator to read it, deal it or hurry the game up, and never ask them what is next: they do not know either.';
+
+/** The creator asking the producer to move the game on: "next", "next one", "let's move on". */
+export const WANTS_NEXT =
+  /\b(?:next(?! (?:time|to|week|year|game|round|level)\b)(?: one| item| up| please)?|move on|moving on|keep (?:it )?(?:going|moving)|what'?s next|what else (?:is there|you got|do we have|is on)|read (?:it|the next one)|bring (?:it|the next one) (?:on|up|out))\b/i;
+/**
+ * The creator calling "next" and nothing else: a short line that is only that ("All right, next one.",
+ * "Skip it."). Said while an item is still open, it means they are walking away from it.
+ */
+export const CALLS_NEXT =
+  /^(?:\W*(?:all ?right|alright|okay|ok|yeah|yep|well|so|fine|buddy|just|and|now|come on)\W+)*(?:next(?: one| item| please)?|move on|let'?s move on|(?:let'?s )?go(?: on)?(?: to)?(?: the)? next(?: one)?|skip(?: it| this(?: one)?| that(?: one)?)?)\W*$/i;
+/**
+ * Whether the creator is asking for the next item. The words only count in a short sentence: "Next
+ * one." is a request, and "what are you going to do with a flamethrower next to all that food" is not.
+ */
+export function asksForNext(text: string): boolean {
+  return text.split(/(?<=[.!?])\s+/).some((sentence) => ASKS_NEXT.test(sentence.trim()));
+}
+/**
+ * A sentence that is a request for the next item and nothing else. The word alone is not one: "You
+ * are next." and "What are you going to hack next?" are trash talk.
+ */
+const ASKS_NEXT =
+  /^(?:\W*(?:all ?right|alright|okay|ok|yeah|yep|well|so|fine|buddy|just|and|now|come on|but|whatever)\W+)*(?:next(?: one| item| please)?|move on|let'?s move on|(?:let'?s |let us )?(?:just )?(?:go|see|do|hear|get)(?: on)?(?: to)?(?: the| what'?s)? next(?: one| item)?|what'?s next|what do we have next|keep it moving|skip(?: it| this(?: one)?| that(?: one)?)?)\W*(?:buddy|man|bro)?\W*$/i;
+/**
+ * The creator winding an argument down: a line that is nothing but "whatever", "all right", "okay".
+ * Said a while after an item has settled, it is as good as asking for the next one.
+ */
+export const WINDS_DOWN = /^\W*(?:(?:all ?right|alright|okay|ok|fine|sure|whatever|so|well)\W+)*(?:anyway|anyways|moving on|(?:all ?right|alright|okay|ok|fine) then)\W*(?:buddy|man|bro|dude)?\W*$/i;
+/** The creator asking for the game to begin, before anything has been read out. */
+export const WANTS_START = /\b(?:let'?s (?:go|start|play|begin|do (?:this|it)|get (?:into it|started|it))|go ahead|start (?:it|the game)|i'?m ready|bring it(?: on)?|first one)\b/i;
+
+/** How long nobody has to have spoken before the reader comes in when it has been asked to. */
+const ON_REQUEST_GAP = 500;
+/**
+ * And how long it gives the cohost to get a word in first. Asked for the next one, the creator often
+ * gets "Yeah, next." from the cohost: the reader comes in after that, not on top of it. (The voice
+ * service reports their words up to 1.6 s after the last of them, and the producer's ears take 0.7 s.
+ * At 0.8 s the reader could start a moment before the cohost's word, which then came out after the
+ * item had been read.)
+ */
+const ON_REQUEST_WAIT = 1000;
+/** Whether a request made at `askedAt` (0 for none) can be acted on now. */
+const asked = (askedAt: number, quiet: number, soft = false) => askedAt > 0 && Date.now() - askedAt >= ON_REQUEST_WAIT && quiet >= (soft ? SOFT_REQUEST_GAP : ON_REQUEST_GAP);
+/**
+ * "Let's go next. You lost the plot. There's no way that vending machine beats ten years of food..." asks
+ * for the next one and then goes on making a case. That is a soft request: the reader waits for the
+ * case to be finished and answered, and comes in on a real pause, not on the first breath.
+ */
+const SOFT_REQUEST_GAP = 1500;
+/** Whether a request for the next item is the last thing in what they said (and not followed by more talk). */
+export function nextIsLastWord(text: string): boolean {
+  const sentences = text.split(/(?<=[.!?])\s+/).filter((sentence) => sentence.trim());
+  return ASKS_NEXT.test((sentences.at(-1) ?? '').trim());
+}
+/** The shortest breath the reader takes once it has waited as long as it is going to. */
+const SHORT_BREATH = 600;
+
+/**
+ * Whether the reader may read the first item now. It waits for the cohost's opening line and a pause
+ * after it. Told to start by the creator, it takes the first half second of quiet. And it never reads
+ * over anyone: past its latest moment it still waits for a breath, and only gives up on one a good
+ * while later.
+ */
+export function firstItemDue(o: { since: number; quiet: number; pace: number; askedAt: number; soft?: boolean; opened: boolean; atLatest: number }): boolean {
+  if (asked(o.askedAt, o.quiet, o.soft)) return true;
+  if (o.opened && o.quiet >= 1500 * o.pace) return true;
+  if (o.since >= o.atLatest * o.pace) return o.quiet >= SHORT_BREATH || o.since >= (o.atLatest + 10_000) * o.pace;
+  return false;
+}
+
+/**
+ * Whether the reader may read the next item now. Left alone it waits for the two of them to stop: an
+ * argument runs as long as they keep it going. Asked for the next one, it takes the first half second
+ * of quiet. Past its latest moment it takes the first breath, and it never reads over anyone until a
+ * good while after that.
+ */
+export function nextItemDue(o: { since: number; quiet: number; pace: number; askedAt: number; soft?: boolean; after: number; gap: number; atLatest: number }): boolean {
+  if (asked(o.askedAt, o.quiet, o.soft)) return true;
+  if (o.since >= o.after * o.pace && o.quiet >= o.gap * o.pace) return true;
+  if (o.since >= o.atLatest * o.pace) return o.quiet >= SHORT_BREATH || o.since >= (o.atLatest + 20_000) * o.pace;
+  return false;
+}
 
 /**
  * A short reminder that rides on the game's cues. Characters drift back towards the polite assistant

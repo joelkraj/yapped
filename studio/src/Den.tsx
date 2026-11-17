@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { GameState } from '@yapped/shared';
 import { preloadEngineImages, useEngineImage } from './Picture';
 
@@ -69,11 +69,16 @@ export function DenWindow({ personaId, talking, game }: { personaId: string; tal
 
   const face = mouth === 'closed' && blink && BLINKS.has(pose) ? 'blink' : mouth;
   const den = useEngineImage(`${base}/den.png`);
-  const body = useEngineImage(`${base}/${pose}-${face}.png`);
-  if (!den || !body) return null;
+  const wanted = useEngineImage(`${base}/${pose}-${face}.png`);
+  // A picture that has not arrived yet does not empty the window: the last one drawn stays up until it
+  // does. And the window keeps its place from the first moment, so nothing beside it is ever pushed
+  // around. (It used to vanish whenever a picture was missing, and the subtitle slid into its place.)
+  const shown = useRef<string | null>(null);
+  if (wanted) shown.current = wanted;
+  const body = wanted ?? shown.current;
   return (
-    <div className={talking ? 'den talking' : 'den'} style={{ backgroundImage: `url(${den})` }}>
-      <img key={`${pose}-${hop}`} className="den-body" src={body} alt="" />
+    <div className={talking ? 'den talking' : 'den'} style={den ? { backgroundImage: `url(${den})` } : undefined}>
+      {body && <img key={`${pose}-${hop}`} className="den-body" src={body} alt="" />}
     </div>
   );
 }

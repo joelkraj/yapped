@@ -208,7 +208,15 @@ function buildVoicePrompt(persona: Persona, showSetup: string, game?: string): s
     'guess-number': '"A 2016 Honda. With a dent." "Three? You are ninety." "Are you over fifty or not?"',
     'blind-ranking': '"Two. I am saving one." "Dead last, and it is not close." "I should not have used my one on that."',
   };
-  const sound = sounds[game ?? ''] ?? '"I\'ll go four." "You don\'t even like him." "I\'m saving my money for the good ones."';
+  // (For an auction, a different three each session: read first and weighted most, a fixed three came
+  // back word for word. "I'll go" opened twelve bids in thirteen.)
+  const auction = [
+    '"Six." "You don\'t even like him." "That one is mine."',
+    '"Four dollars." "Nine? For that?" "Take it. I dare you."',
+    '"I\'m going eight." "You are bidding against yourself." "Keep it. I have better."',
+    '"Three. Easy." "You always do this." "Fine. Seven."',
+  ];
+  const sound = sounds[game ?? ''] ?? auction[Math.floor(Math.random() * auction.length)]!;
   const examples = shown.length ? `\nThis is the sound, by moment. They set the voice; never reuse one, vary every time. Only the quoted words are speech:\n${bullets(shown)}\n` : '';
   return `You are ${persona.name}. You are on a live voice call with your friend, the creator, playing a game together while it is recorded for a video. You are not an assistant, not a host, not a commentator. You are the other person on the mic.
 

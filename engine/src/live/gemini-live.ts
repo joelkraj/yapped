@@ -2,6 +2,7 @@ import WebSocket from 'ws';
 import type { LiveEvent, Persona } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { buildSystemPrompt } from '../cohost/persona.js';
+import { numberInWords } from '../game/spoken.js';
 import { env } from '../env.js';
 import { UserError } from '../http-util.js';
 import type { LiveCohost, LiveCohostHandlers, LiveCohostOptions } from './grok-voice.js';
@@ -17,10 +18,44 @@ const VAD = env('YAPPED_GEMINI_VAD') ?? 'firm';
 const LINE_DUE_MS = 3500;
 /** How soon after a move the reply nobody asked for starts. Measured: 0.5 to 1.7 seconds. */
 const UNASKED_WITHIN_MS = 3500;
+/** The same move with the same arguments inside this long is the service repeating itself, not a new move. */
+const SAME_MOVE_MS = 4000;
+/** How long the creator's microphone is held back from the service after a move made in silence. */
+const MIC_HOLD_MS = 1500;
 /** When that line is cut off by the creator speaking, how long it has to turn up in the answer to them. */
 const LINE_AGAIN_MS = 5000;
 
 export const geminiKey = () => env('GEMINI_API_KEY') ?? env('GOOGLE_API_KEY');
+
+/** Where a line has this word or phrase in it, as a word ("one" is not in "someone"): -1 if nowhere. */
+export function whereSaid(line: string, word: string): number {
+  const lower = line.toLowerCase();
+  const want = word.toLowerCase();
+  for (let at = lower.indexOf(want); at !== -1 && want; at = lower.indexOf(want, at + 1)) {
+    const before = lower[at - 1] ?? ' ';
+    const after = lower[at + want.length] ?? ' ';
+    if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return at;
+  }
+  return -1;
+}
+
+/**
+ * How far into a line, in ms, the word that starts at `at` is heard. The words arrive in writing well
+ * before the voice gets to them ("My code is smarter than you. Two dollars." was all there 0.3 s in,
+ * two seconds before the "two"). Measured on fifteen recorded lines: 0.18 s before the first word,
+ * 44 ms a letter, and a breath between sentences.
+ */
+export function heardAfterMs(line: string, at: number): number {
+  return 180 + at * 44 + (line.slice(0, at).match(/[.!?]\s/g)?.length ?? 0) * 350;
+}
+
+/** Whether most of what one account of a sentence says is in the other account of it. */
+export function sameWords(one: string, other: string): boolean {
+  const wordsOf = (text: string) => text.toLowerCase().match(/[a-z0-9']+/g) ?? [];
+  const theirs = new Set(wordsOf(other));
+  const mine = wordsOf(one);
+  return mine.length > 0 && mine.filter((word) => theirs.has(word)).length / mine.length >= 0.6;
+}
 
 /**
  * The cohost on Google's Gemini Live. It speaks a different protocol from
@@ -58,7 +93,24 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   let creatorStoppedAt = Date.now();
   let creatorText = '';
   let heldNotes: string[] = []; // notes waiting for the next message that asks for a reply
-  let toolCall: { mustSay: string[]; failed: boolean; sayIt?: string; why?: string; quiet: boolean; waited: boolean; again?: boolean } | null = null;
+  /**
+   * Held notes that are only worth having for the answer the cohost is about to give ("they are arguing
+   * with you: ...", "they cut you off after ..."). Nothing can be put in front of it while it answers a
+   * voice, so such a note used to sit until the next cue and ride on that: the next item's cue arrived
+   * with an argument it had already answered, and its bid came out as a second go at the argument.
+   */
+  const passing = new Set<string>();
+  /** Held notes that have a name: a new one with the same name takes the old one's place ("the bid to answer"). */
+  const named = new Map<string, string>();
+  let voiceAt = 0; // when the creator's microphone last carried their voice
+  let replyLoud = 0; // how much of the reply now arriving is sound, in ms
+  /** The creator's words as the producer heard them, queued to be passed on once the reply now due is over. */
+  let passedOn: { text: string; at: number } | null = null;
+  let toolCall: { mustSay: string[]; failed: boolean; sayIt?: string; why?: string; quiet: boolean; waited: boolean; again?: boolean; claims: string[]; committed?: boolean } | null = null;
+  /** How much of the reply now arriving the creator heard before talking over it, if they did. */
+  let cutAt: number | null = null;
+  /** The reply now arriving only repeated moves already made: the line still owed for them is not this one. */
+  let repeatOnly = false;
   let movedThisTurn = false; // the reply now arriving has made a move
   /**
    * The cohost is asked to make its move first and speak after: the service answers every move with
@@ -77,7 +129,13 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   /** The last thing asked, so a cue the service swallowed can be asked again. */
   let lastAsk: { text: string; at: number; eaten: boolean } | null = null;
   let swallowed = 0; // cues swallowed since the cohost last spoke
-  let lastMove: { key: string; at: number; response: unknown } | null = null;
+  /** Moves made in the last few seconds, by name and arguments, with what each was told. */
+  const recentMoves = new Map<string, { at: number; response: unknown }>();
+  /**
+   * A move that was taken back because its line was lost before a word of it was out. If the cohost
+   * says the line after all (the words in `mustSay`), the move is made then.
+   */
+  let owed: { mustSay: string[]; note: string; replies: number } | null = null;
   let heardAt = 0; // when the service last wrote down something the creator said
   let lastAudioAt = 0; // when the cohost's voice last arrived
   let lastLine = { text: '', at: 0 }; // the cohost's last finished line
@@ -91,17 +149,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   let moveAnsweredAt = 0; // when a move's result was last sent back
   let expected = false; // a reply is due: something was asked, or the creator has spoken, since that move
   const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
-  /** Whether a line has this word or phrase in it, as a word: "one" is not in "someone". */
-  const says = (line: string, word: string) => {
-    const lower = line.toLowerCase();
-    const want = word.toLowerCase();
-    for (let at = lower.indexOf(want); at !== -1 && want; at = lower.indexOf(want, at + 1)) {
-      const before = lower[at - 1] ?? ' ';
-      const after = lower[at + want.length] ?? ' ';
-      if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return true;
-    }
-    return false;
-  };
+  const says = (line: string, word: string) => whereSaid(line, word) !== -1;
   let askedBefore = 0; // when the cue (not a wait for a line) that the reply now due answers was sent
   let strikes = 0; // replies in a row that never arrived or never finished
   let overTalkNext = false;
@@ -109,12 +157,99 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   const fail = (message: string) => {
     if (!closed) handlers.onEvent({ type: 'error', message });
   };
+  /** Takes one message from the voice service. Also called from here, to end a turn the service has silently dropped. */
+  let receive: (msg: Record<string, any>) => void = () => undefined;
+  /**
+   * The first sound of a reply that has not yet had a sound in it. A reply opens with a breath of
+   * silence, and when the service hears the creator just then it drops the reply and says nothing about
+   * having done so. To this adapter the reply had started: everything waited three to four seconds for
+   * the rest of it, five times in one game, and a bid said meanwhile was answered eight seconds late.
+   * So a reply has not started until there is sound in it, or words for it; and one that stops at the
+   * breath is over.
+   */
+  let lead: Buffer[] = [];
+  let nudgedAt = 0; // when the service was last told that a turn with no sound in it was over
+  const startLead = () => {
+    const chunks = lead;
+    lead = [];
+    for (const pcm of chunks) hear(pcm);
+  };
+  const dropLead = () => {
+    if (!lead.length || speaking || Date.now() - lastAudioAt < 900) return;
+    lead = [];
+    handlers.onTrace?.('a reply stopped before there was a sound in it; not waiting for it');
+    // Over, as far as anyone can hear, with nothing said: a move whose line this was is taken back, and
+    // whatever was waiting for the reply to end goes now.
+    const asked = askedAt;
+    receive({ serverContent: { turnComplete: true } });
+    // If nothing was waiting, nothing has told the service that its turn is over, and until something
+    // does it is not listening: a remark of the creator's went unanswered and a rank had to be passed
+    // on by the producer, five seconds into such a turn. One line of text ends the turn. It is not
+    // answered: the service swallows what reaches it while a turn is open (seven times of seven), and
+    // if a reply did come it would be one nobody asked for, which is not played.
+    if (askedAt === asked && !speaking && Date.now() - nudgedAt > 5000) {
+      nudgedAt = Date.now();
+      send({ realtimeInput: { text: 'PRODUCER: Saying nothing just then was fine. Keep listening to them. Do not answer this note.' } });
+      handlers.onTrace?.('ended the turn that had no sound in it, so the service is listening again');
+      expected = false;
+      unaskedUntil = Date.now() + UNASKED_WITHIN_MS;
+    }
+  };
+  /**
+   * Whether a line makes a move with this number: the number in a finished sentence that is a bid or a
+   * rank ("Two." "Two dollars." "I'll go two." "That's a two."), and not the opposite of one. Any short
+   * line with the word in it used to do, so "That one hurts." made a one-dollar bid that had been taken back.
+   */
+  const makes = (line: string, word: string, over: boolean) => {
+    const w = word.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const alone = new RegExp(`^(?:okay|ok|fine|yeah|so|um|uh|and|then|\\s)*\\$?${w}(?:\\s+(?:dollars?|bucks?))?$`);
+    const framed = new RegExp(`\\b(?:i'?ll go|i'?ll say|i'?m at|go|bid|make it|number|rank|ranked|at|that'?s an?|it'?s an?|an?)\\s+\\$?${w}\\b|\\b${w}\\s+(?:dollars?|bucks?)\\b`);
+    for (let from = 0; from < line.length; ) {
+      const found = whereSaid(line.slice(from), word);
+      if (found === -1) return false;
+      const at = from + found;
+      const start = Math.max(line.lastIndexOf('.', at - 1), line.lastIndexOf('?', at - 1), line.lastIndexOf('!', at - 1)) + 1;
+      const end = line.slice(at).search(/[.?!]/);
+      const sentence = line
+        .slice(start, end === -1 ? line.length : at + end)
+        .trim()
+        .toLowerCase();
+      const finished = end !== -1 || over;
+      const asked = end !== -1 && line[at + end] === '?';
+      if (finished && !asked && !/\b(?:no|not|nobody|never|nothing)\b|n't\b/.test(sentence) && (alone.test(sentence) || framed.test(sentence))) return true;
+      from = at + word.length;
+    }
+    return false;
+  };
+  /** Whether a line states this word, not asks about it: "Seven?" is not a claim to have bid seven. */
+  const states = (line: string, word: string) => {
+    const at = whereSaid(line, word);
+    if (at === -1) return false;
+    const end = line.slice(at).search(/[.?!]/);
+    return end === -1 || line[at + end] !== '?';
+  };
   let ws!: WebSocket;
   let resumeHandle: string | null = null; // lets a new connection pick up the same conversation
   let reconnects = 0;
   let connectedAt = Date.now();
   const send = (message: Record<string, unknown>) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+  };
+  /**
+   * The creator's microphone, held back from the service between a move and the line that goes with it.
+   * The service drops a reply it has not started saying the moment it hears the creator, and a creator
+   * who answers the reader inside a second is heard in exactly that gap: the cohost's bid or rank was
+   * then made and never said. Held for a second and a half at most, the audio goes on, in order, the
+   * moment the line starts or the time is up, and is answered after the line.
+   */
+  let micHeld: Buffer[] = [];
+  let micHoldUntil = 0;
+  const sendMic = (pcm: Buffer) => send({ realtimeInput: { audio: { data: pcm.toString('base64'), mimeType: `audio/pcm;rate=${LIVE_SAMPLE_RATE}` } } });
+  const releaseMic = () => {
+    micHoldUntil = 0;
+    const held = micHeld;
+    micHeld = [];
+    for (const pcm of held) sendMic(pcm);
   };
   /** Say something to the model as text. On this service that always asks for a reply. */
   // On this service any text that arrives while the cohost is speaking cuts the reply off, and the
@@ -140,12 +275,43 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
     lastAsk = { text: withNotes, at: Date.now(), eaten: false };
     askedBefore = Date.now();
     handlers.onTrace?.(`> asked: ${text.replace(/\s+/g, ' ').slice(0, 260)}`);
+    handlers.onSent?.('asked', withNotes);
     send({ realtimeInput: { text: withNotes } });
+  };
+  /** Whether a line reads as making a move: a few words, or the words people bid and rank with. */
+  const commits = (line: string) => line.trim().split(/\s+/).length <= 4 || /\$|\b(?:i'?ll|i will|i'?m|go|going|bid|bids|bidding|dollars?|bucks?|take it|have it|yours|mine|rank|ranked|number|put|putting|place|placing|lock(?:ed|ing)?|goes|at)\b/i.test(line);
+  /** How much of this audio is sound, in ms. The service fills a reply that says nothing with silence, and now and then says a line it writes nothing down for. */
+  const loudMs = (chunks: Buffer[]) => {
+    const size = Math.round(LIVE_SAMPLE_RATE / 50) * 2;
+    let frames = 0;
+    for (const pcm of chunks) {
+      for (let at = 0; at + size <= pcm.length; at += size) {
+        let sum = 0;
+        for (let i = at; i < at + size; i += 2) sum += (pcm.readInt16LE(i) / 32768) ** 2;
+        if (Math.sqrt(sum / (size / 2)) > 0.01) frames += 1;
+      }
+    }
+    return frames * 20;
+  };
+  /** A move that was waiting to be said is overtaken by a new one: so is the note that said it was taken back. */
+  const dropOwed = () => {
+    if (!owed) return;
+    const stale = owed.note;
+    heldNotes = heldNotes.filter((note) => note !== stale);
+    owed = null;
+  };
+  /** The cohost has said the line for a move that was taken back: the move is made now. */
+  const moveSaid = () => {
+    const move = owed!;
+    owed = null;
+    heldNotes = heldNotes.filter((note) => note !== move.note); // no longer true: the move is on the board
+    const made = handlers.onMoveSaid?.();
+    if (made && !made.ok) waiting.push(chaseUp({ mustSay: [], failed: true, why: made.reason, quiet: false, waited: false, claims: [] }));
   };
   /** What the cohost is told when a move was made and the words for it never came, or the move did not count. */
   const chaseUp = (move: NonNullable<typeof toolCall>) =>
     move.failed
-      ? `PRODUCER: That move did not count${move.why ? `: ${move.why}` : '.'} If you said it out loud, they heard a bid that is not real, so put it right now, out loud: a number that works, or give it up.`
+      ? `PRODUCER: That move did not count${move.why ? `: ${move.why}` : '.'} If you said it out loud, they heard something that is not on the board, so put it right now, out loud, in a few words.`
       : move.sayIt
         ? `PRODUCER: ${move.sayIt}`
         : move.mustSay[0]
@@ -161,18 +327,31 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   /** The cohost's voice, to be heard: starts a reply if one is not under way. */
   const hear = (pcm: Buffer) => {
     if (!speaking) {
+      if (micHoldUntil) releaseMic(); // the line has started: what the creator said meanwhile can be heard now
+      cutAt = null;
+      // A move that needs no number said is shown as its line starts.
+      if (toolCall?.waited && !toolCall.mustSay.length) handlers.onLineCommits?.(0);
+      // It is answering now: what was only worth having in front of it for this answer is old news after it.
+      if (passing.size) {
+        heldNotes = heldNotes.filter((note) => !passing.has(note));
+        passing.clear();
+      }
       creatorStopped();
       speaking = true;
       responding = true;
       replyText = '';
       replyBytes = 0;
+      replyLoud = 0;
       replyStartedAt = Date.now();
       const since = Math.max(creatorStoppedAt, askedAt);
       lineDueBy = 0;
-      handlers.onEvent({ type: 'cohost-start', reply: ++replyNumber, latencyMs: Date.now() - since, ...(overTalkNext ? { overTalk: true } : {}) });
+      // The line that says a move holds the floor for a moment, like a cut-in: the creator often says
+      // something the instant the reader stops, and half a second of that used to chop the bid in two.
+      handlers.onEvent({ type: 'cohost-start', reply: ++replyNumber, latencyMs: Date.now() - since, ...(overTalkNext || toolCall?.waited ? { overTalk: true } : {}) });
       overTalkNext = false;
     }
     replyBytes += pcm.length;
+    replyLoud += loudMs([pcm]);
     playbackEndsAt = options.instantPlayback ? Date.now() : replyStartedAt + replyBytes / BYTES_PER_MS;
     handlers.onAudio(pcm);
   };
@@ -193,7 +372,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           generationConfig: { responseModalities: ['AUDIO'], speechConfig: { languageCode: 'en-US', voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
           // This service answers in whatever language it thinks it heard, and it hears a cough as Spanish.
           // Google's own guidance is to say this in so many words.
-          systemInstruction: { parts: [{ text: `${buildSystemPrompt(persona, showSetup, 'voice', options.game)}\n\nRESPOND IN ENGLISH. YOU MUST RESPOND UNMISTAKABLY IN ENGLISH, whatever language you think you heard: a word that sounded like another language was English that you misheard.` }] },
+          systemInstruction: { parts: [{ text: `${buildSystemPrompt(persona, showSetup, 'voice', options.game)}\n\nRESPOND IN ENGLISH. YOU MUST RESPOND UNMISTAKABLY IN ENGLISH, whatever language you think you heard: a word that sounded like another language was English that you misheard. The creator only ever speaks English, and their numbers are the words most often misheard: "nein" was nine, "siete" was seven, "drei" and "tres" were three, "dos" was two. They said the English number. Answer in English.` }] },
           ...(tools ? { tools } : {}),
           inputAudioTranscription: {},
           outputAudioTranscription: {},
@@ -224,7 +403,12 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       // Google closes every connection after about ten minutes, so a long session reconnects many
       // times and that is normal. What is not normal is failing again and again in a row: a
       // connection that held for a couple of minutes wipes the slate.
-      if (Date.now() - connectedAt > 120_000) reconnects = 0;
+      // (A connection that was made and then held, that is. This went by the time of the last one that
+      // worked, so two minutes into an outage every failed try wiped the slate: the wait between tries
+      // fell back to 0.3 s and stayed there, two tries a second from each open session, until the
+      // service answered that the account was over its quota.)
+      if (connectedAt && Date.now() - connectedAt > 120_000) reconnects = 0;
+      connectedAt = 0;
       // Give up only after a couple of minutes of trying: a stream should ride out a bad patch.
       if (reconnects >= 30) return fail(`Gemini Live closed the session (${why}).`);
       reconnects += 1;
@@ -236,10 +420,25 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       }
       responding = false;
       lastDoneAt = Date.now();
+      muted = null;
+      suspect = null;
+      toolCall = null;
+      dropOwed(); // and the note that said it was taken back
+      lead = [];
+      lineDueBy = 0;
+      unaskedUntil = 0;
+      movedThisTurn = false;
+      repeatOnly = false;
+      heldText = '';
+      lastAsk = null;
+      micHeld = [];
+      micHoldUntil = 0;
       // Wait longer each time. Trying again at once, over and over, was answered with "this session is
       // already connected to an existing client" twenty-five times in a row: the service had not yet
       // let go of the connection that dropped.
-      setTimeout(() => !closed && connect(), Math.min(8000, 300 * 2 ** (reconnects - 1)));
+      // Told it is asking too often, it asks a good deal less often.
+      const overQuota = /quota|rate.?limit|resource.?exhausted|too many/i.test(why);
+      setTimeout(() => !closed && connect(), overQuota ? 15_000 : Math.min(8000, 300 * 2 ** (reconnects - 1)));
     });
 
     ws.on('message', (data) => {
@@ -250,6 +449,9 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       } catch {
         return;
       }
+      receive(msg);
+    });
+    receive = (msg) => {
       lastHeardAt = Date.now();
       if (msg.setupComplete) {
         handlers.onTrace?.(ready ? 'reconnected' : 'setupComplete');
@@ -267,17 +469,26 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       if (msg.usageMetadata && typeof msg.usageMetadata === 'object') handlers.onUsage?.(msg.usageMetadata as Record<string, unknown>);
       if (msg.toolCall?.functionCalls) {
         // A move still waiting for its line belongs to the reply before this one: this is a new move.
-        if (toolCall?.waited) toolCall = null;
-        const responses = (msg.toolCall.functionCalls as { id: string; name: string; args?: Record<string, unknown> }[]).map((call) => {
+        for (const [key, move] of recentMoves) if (Date.now() - move.at > SAME_MOVE_MS) recentMoves.delete(key);
+        const calls = msg.toolCall.functionCalls as { id: string; name: string; args?: Record<string, unknown> }[];
+        const keyOf = (call: { name: string; args?: Record<string, unknown> }) => `${call.name}:${JSON.stringify(call.args ?? {})}`;
+        const fresh = calls.some((call) => !recentMoves.has(keyOf(call)));
+        repeatOnly = !fresh;
+        if (fresh) {
+          if (toolCall?.waited) toolCall = null;
+          dropOwed();
+        }
+        const responses = calls.map((call) => {
           // Now and then the service makes the same move twice in a row. The second is not a new move:
           // it gets the same answer, and the game is not told.
-          const key = `${call.name}:${JSON.stringify(call.args ?? {})}`;
-          if (lastMove && lastMove.key === key && Date.now() - lastMove.at < 6000) {
+          const key = keyOf(call);
+          const earlier = recentMoves.get(key);
+          if (earlier) {
             handlers.onTrace?.(`the same move again (${call.name}); answered as before`);
-            return { id: call.id, name: call.name, response: lastMove.response };
+            return { id: call.id, name: call.name, response: earlier.response };
           }
           const raw = handlers.onToolCall?.(call.name, call.args ?? {}) ?? { ok: false, reason: 'No such action.' };
-          const { mustSay, sayIt, quiet, ...result } = (typeof raw === 'object' && raw !== null ? raw : { result: raw }) as { mustSay?: string[]; sayIt?: string; quiet?: boolean; ok?: unknown; reason?: unknown };
+          const { mustSay, sayIt, quiet, claims: claimed, ...result } = (typeof raw === 'object' && raw !== null ? raw : { result: raw }) as { mustSay?: string[]; sayIt?: string; quiet?: boolean; claims?: string[]; ok?: unknown; reason?: unknown };
           toolCall = {
             why: result.ok === false && typeof result.reason === 'string' ? result.reason : toolCall?.why,
             mustSay: mustSay ?? toolCall?.mustSay ?? [],
@@ -285,27 +496,49 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
             failed: result.ok === false || (toolCall?.failed ?? false),
             quiet: !!quiet || (toolCall?.quiet ?? false),
             waited: false,
+            // The numbers in a move that was refused: a line that says one of them claims the move happened.
+            // (And the words the game says would claim it: "Take it for five" on a give-up that was refused.)
+            claims: [...(toolCall?.claims ?? []), ...(result.ok === false ? [...Object.values(call.args ?? {}).filter((value): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0).flatMap((n) => [String(n), numberInWords(n)]), ...(Array.isArray(claimed) ? claimed : [])] : [])],
           };
           // The service answers every result with one more reply, whatever "SILENT" is meant to do
           // (it only applies to moves that do not block, and those make it say the line twice).
           const response = { result, scheduling: 'SILENT' };
-          lastMove = { key, at: Date.now(), response };
+          recentMoves.set(key, { at: Date.now(), response });
           return { id: call.id, name: call.name, response };
         });
         handlers.onTrace?.(`toolCall ${responses.map((r) => r.name).join(', ')}${speaking ? ' (after speaking)' : ''}`);
-        moveAnsweredAt = Date.now();
-        movedThisTurn = true;
-        expected = false;
+        if (fresh) {
+          moveAnsweredAt = Date.now();
+          movedThisTurn = true;
+          expected = false;
+        }
         unaskedUntil = 0; // the reply this move brings is its own, and wanted
         // Whatever the producer has been holding for the cohost goes back with the result: on a voice
         // call the result is the one thing certain to be in front of it when it speaks next, and that
         // is exactly when it needs to know the item has just been sold, or what the creator bid.
-        const notes = heldNotes.splice(0);
+        // In one go it reported the creator's move and made its own. The answer to the report tells it to
+        // make that move ("Now answer it: call place_bid first"), which it has just done, beside a result
+        // that says not to move again; and the note the producer was holding for that answer says it a
+        // third time. So the report is simply noted, and nothing that was only for the answer it has now
+        // given rides along. (A move of the creator's is one whose name starts "creator_".)
+        const went = (r: { response: unknown }) => (r.response as { result?: { ok?: unknown } }).result?.ok !== false;
+        const madeOwn = responses.some((r) => !r.name.startsWith('creator_') && went(r));
+        if (madeOwn) {
+          for (let i = 0; i < responses.length; i++) {
+            const r = responses[i]!;
+            if (r.name.startsWith('creator_') && went(r)) responses[i] = { ...r, response: { result: { ok: true, result: 'Noted.' }, scheduling: 'SILENT' } };
+          }
+        }
+        const notes = heldNotes.splice(0).filter((note) => !(madeOwn && passing.has(note)));
+        if (madeOwn) passing.clear();
         if (notes.length && responses.length) {
           const last = responses.at(-1)!;
           responses[responses.length - 1] = { ...last, response: { ...(last.response as Record<string, unknown>), producer: notes.join(' ') } };
         }
+        handlers.onSent?.('result', JSON.stringify(responses.map((r) => ({ name: r.name, ...(r.response as object) }))));
         send({ toolResponse: { functionResponses: responses } });
+        // The move came before the words: until the words start, the service does not hear the creator.
+        if (!speaking && env('YAPPED_HOLD_MIC') !== 'off') micHoldUntil = Date.now() + MIC_HOLD_MS;
       }
       const content = msg.serverContent;
       if (!content) return;
@@ -323,6 +556,13 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         }
         creatorText += content.inputTranscription.text;
         handlers.onEvent({ type: 'you-text', text: creatorText.trim() });
+        // The producer passed their words on because the service had written nothing down, and now it
+        // has: the same sentence put to the cohost twice is answered twice.
+        if (passedOn && Date.now() - passedOn.at < 6000 && waiting.includes(passedOn.text) && sameWords(passedOn.text, creatorText)) {
+          waiting.splice(waiting.indexOf(passedOn.text), 1);
+          passedOn = null;
+          handlers.onTrace?.('the service heard them after all; their words are not passed on a second time');
+        }
       }
       if (content.interrupted) {
         handlers.onTrace?.('interrupted');
@@ -344,21 +584,28 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         }
         if (muted) continue;
         // A reply that starts by itself straight after a move, with the last line still fresh, may be that line again.
-        if (!speaking && !suspect && !expected && Date.now() - moveAnsweredAt < 8000 && lastLine.text && Date.now() - lastLine.at < 12_000) {
+        if (!speaking && !suspect && !expected && !toolCall?.waited && Date.now() - moveAnsweredAt < 8000 && lastLine.text && Date.now() - lastLine.at < 12_000) {
           suspect = { audio: [], text: '' };
           responding = true;
         }
         if (suspect) suspect.audio.push(pcm);
-        else hear(pcm);
+        else if (speaking) hear(pcm);
+        else {
+          lead.push(pcm);
+          if (loudMs(lead) >= 60) startLead();
+        }
       }
       // Placeholders such as "<no speech detected>", "{pause}" or "..." are the service describing silence, not words.
       // They can arrive split across pieces ("<no", " speech>"), so an unfinished one is held until it closes.
       heldText += typeof content.outputTranscription?.text === 'string' ? content.outputTranscription.text : '';
       const open = Math.max(heldText.lastIndexOf('<'), heldText.lastIndexOf('{'));
       const unfinished = open !== -1 && !/[>}]/.test(heldText.slice(open)) && !content.turnComplete;
-      const said = unfinished ? '' : heldText.replace(/<[^>]*>|\{[^}]*\}/g, '');
+      // (And now and then it writes a word of its own English line in another script: "canned beans" and
+      // then two Chinese characters for "any". The voice said it in English; the stray letters go.)
+      const said = unfinished ? '' : heldText.replace(/<[^>]*>|\{[^}]*\}/g, '').replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Arabic}\p{Script=Devanagari}\p{Script=Thai}]+/gu, '');
       if (!unfinished) heldText = '';
       const words = said && !/^[.\u2026\s]*$/.test(said) ? said : '';
+      if (words && lead.length) startLead(); // words for it: it is a reply
       if (muted) muted.text += words;
       else if (suspect) {
         suspect.text += words;
@@ -372,15 +619,34 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           replyText += held.text;
           handlers.onEvent({ type: 'cohost-text', delta: held.text });
         } else if (content.turnComplete) {
-          handlers.onTrace?.(`dropped a repeat of its last line: "${suspect.text.trim().slice(0, 60)}"`);
-          suspect = null;
+          if (!suspect.text.trim() && loudMs(suspect.audio) >= 300) {
+            // Sound with nothing written down for it is not a repeat: it is a line the service did not transcribe.
+            const held = suspect;
+            suspect = null;
+            for (const pcm of held.audio) hear(pcm);
+          } else {
+            handlers.onTrace?.(`dropped a repeat of its last line: "${suspect.text.trim().slice(0, 60)}"`);
+            suspect = null;
+          }
         }
       } else if (words) {
         replyText += words;
         handlers.onEvent({ type: 'cohost-text', delta: words });
       }
+      // The word alone is not enough ("no one bids on that" has "one" in it): the line has to be a
+      // commitment, short or with the words people bid and rank with.
+      // The line has reached the number: the board follows the voice, not the first sound of the line.
+      if (toolCall?.waited && speaking && !toolCall.committed) {
+        const at = Math.min(...toolCall.mustSay.map((word) => whereSaid(replyText, word)).filter((where) => where !== -1));
+        if (Number.isFinite(at)) {
+          toolCall.committed = true;
+          handlers.onLineCommits?.(heardAfterMs(replyText, at));
+        }
+      }
+      if (owed && speaking && (owed.mustSay.length ? owed.mustSay.some((word) => makes(replyText, word, !!content.turnComplete)) : !!replyText.trim())) moveSaid();
       if (content.turnComplete) {
         handlers.onTrace?.('turnComplete');
+        lead = []; // a turn that ended on its opening breath said nothing
         creatorStopped();
         const spoke = speaking;
         if (speaking) {
@@ -395,6 +661,8 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         strikes = 0;
         lastDoneAt = Date.now();
         if (spoke) swallowed = 0;
+        // Two replies without the line: it is not coming. (The note that it was taken back stays, so it knows.)
+        if (owed && spoke && ++owed.replies >= 2) owed = null;
         // A cue that cut off some reply of the service's own and was then left unanswered is asked again, once.
         if (lastAsk) {
           if (lastAsk.eaten && !spoke && !movedThisTurn && swallowed < 1) {
@@ -404,7 +672,13 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           }
           lastAsk = null;
         }
-        if (toolCall) {
+        // A reply that only repeated moves is not the line they are waiting for: keep waiting for it.
+        const onlyRepeated = repeatOnly && !spoke;
+        repeatOnly = false;
+        if (onlyRepeated && toolCall?.waited) {
+          lineDueBy = Date.now() + LINE_DUE_MS;
+          responding = true;
+        } else if (toolCall) {
           // A move made without a word is invisible on a voice call. But the words may be on their way:
           // this service is asked to move first and speak in the reply it makes next (it always makes
           // one). They may also be out already: it sometimes says the line in one reply and moves in the next.
@@ -412,7 +686,10 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           // line that happens to hold the same word ("saving one for something better") is not it.
           const justSaid = Date.now() - lastLine.at < 5000 && lastLine.at > Math.max(askedBefore, creatorStoppedAt) ? lastLine.text : '';
           const words = `${justSaid} ${spoke ? replyText : ''}`;
-          const saidIt = toolCall.mustSay.length ? toolCall.mustSay.some((word) => says(words, word)) : !!words.trim();
+          // (A line with sound in it and no words written down was said: the service does not always
+          // write its own lines down, and a bid said that way was asked for a second time.)
+          const unwritten = spoke && !replyText.trim() && replyLoud >= 300;
+          const saidIt = unwritten || (toolCall.mustSay.length ? toolCall.mustSay.some((word) => says(words, word)) : !!words.trim());
           if (movedThisTurn && !spoke && !toolCall.waited && (toolCall.failed || !saidIt)) {
             // Wait for the line. If the move did not count, the result has told it why, and it puts that right itself.
             toolCall.waited = true;
@@ -422,12 +699,26 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           } else if (!movedThisTurn && !spoke && toolCall.waited && !toolCall.again && (toolCall.failed || !saidIt)) {
             // The line was cut off before a word of it was out: the creator spoke in the half second
             // between the move and the words, and this service drops a reply it has not started saying.
-            // The line is still owed. Their words get an answer next, and it belongs in that answer.
-            toolCall.again = true;
-            lineDueBy = Date.now() + LINE_AGAIN_MS;
-            responding = true;
-            askedAt = Date.now();
-            handlers.onTrace?.('the line for that move was cut off before it began; waiting for it in the next reply');
+            // A move is made by saying it. So where the game can, it takes the move back: nothing of it
+            // was shown, and it does not stand in the way of what the creator does next. It is made
+            // again the moment the cohost says it.
+            const note = toolCall.failed ? null : (handlers.onMoveUnsaid?.() ?? null);
+            if (note) {
+              owed = { mustSay: toolCall.mustSay, note: `PRODUCER: ${note}`, replies: 0 };
+              heldNotes.push(owed.note);
+              recentMoves.clear(); // made again, it is a new move, not the service repeating itself
+              toolCall = null;
+              lineDueBy = 0;
+              handlers.onTrace?.('the line for that move was cut off before it began; the move is taken back until it is said');
+            } else {
+              // It cannot be taken back (it settled something). The line is still owed: their words get
+              // an answer next, and it belongs in that answer.
+              toolCall.again = true;
+              lineDueBy = Date.now() + LINE_AGAIN_MS;
+              responding = true;
+              askedAt = Date.now();
+              handlers.onTrace?.('the line for that move was cut off before it began; waiting for it in the next reply');
+            }
           } else {
             const move = toolCall;
             toolCall = null;
@@ -435,26 +726,50 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
             // If the producer already has something newer to say, that is what gets said: asking for an
             // old bid to be spoken after the item has gone is how the cohost ends up saying "Three." at nothing.
             if (move.failed || !saidIt) {
+              // A move that was refused is chased only when the line said it as though it had happened.
+              // Chased whatever was said, the cohost said its line twice.
+              const claimed = !move.failed || !spoke || move.claims.some((word) => states(words, word));
               if (waiting.length) handlers.onTrace?.('the line for that move was never said; the game has moved on');
-              else waiting.push(chaseUp(move));
+              else if (claimed) waiting.push(chaseUp(move));
             }
             // The words are out and the move is made, and one more reply is coming that nobody asked for.
             else if (movedThisTurn && move.quiet) unaskedUntil = Date.now() + UNASKED_WITHIN_MS;
           }
         }
         movedThisTurn = false;
+        if (cutAt !== null) {
+          const totalMs = replyBytes / BYTES_PER_MS;
+          if (replyText && cutAt < totalMs - 250) {
+            const cut = Math.floor(replyText.length * Math.max(0, cutAt / totalMs));
+            const heard = replyText.slice(0, replyText.lastIndexOf(' ', cut) + 1).trim();
+            heldNotes.push(
+              heard
+                ? `PRODUCER: The creator cut you off. The only part of your last reply anyone heard was: "${heard}" The rest was never said.`
+                : 'PRODUCER: The creator cut you off before any of your last reply was heard. It was never said.',
+            );
+            passing.add(heldNotes.at(-1)!); // about "your last reply": untrue once it has spoken again
+          }
+          cutAt = null;
+        }
         if (spoke && replyText.trim()) lastLine = { text: replyText, at: Date.now() };
         replyText = ''; // the next turn starts with nothing said
         // Anything that came in while it was talking is delivered now, together, as one cue.
         if (waiting.length) ask(waiting.pop()!);
       }
-    });
+    };
   }
   connect();
 
   return {
     appendAudio(pcm) {
-      if (ready && !closed) send({ realtimeInput: { audio: { data: pcm.toString('base64'), mimeType: `audio/pcm;rate=${LIVE_SAMPLE_RATE}` } } });
+      if (!ready || closed) return;
+      dropLead(); // the microphone is the steadiest clock there is
+      if (options.creatorTalking?.()) voiceAt = Date.now();
+      if (micHoldUntil) {
+        if (Date.now() < micHoldUntil) return void micHeld.push(pcm);
+        releaseMic();
+      }
+      sendMic(pcm);
     },
     sendText(text) {
       if (!ready || closed) return;
@@ -475,10 +790,26 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         add();
       }, 250);
     },
-    note(text, respond = false, delayMs = 0) {
+    note(text, respond = false, delayMs = 0, passes: boolean | string = false) {
       if (!ready || closed) return;
       if (!respond) {
-        heldNotes.push(`PRODUCER: ${text}`);
+        const note = `PRODUCER: ${text}`;
+        // Two orders for two bids, one of them already overtaken, went out together ("Go to $4", "Go to
+        // $6"). With a name, the newer one replaces the older; with no text, the older is just removed.
+        // A named note stays until it is delivered, replaced or removed.
+        if (typeof passes === 'string') {
+          const old = named.get(passes);
+          if (old) {
+            heldNotes = heldNotes.filter((held) => held !== old);
+            passing.delete(old);
+          }
+          named.delete(passes);
+          if (!text) return;
+          named.set(passes, note);
+        }
+        heldNotes.push(note);
+        // (A named note is the game's to take back when it stops being true; an unnamed one passes by itself.)
+        if (passes === true) passing.add(note);
         return;
       }
       if (delayMs <= 0) return ask(`PRODUCER: ${text}`);
@@ -498,6 +829,8 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
     },
     interrupted(playedMs) {
       playbackEndsAt = Date.now();
+      // Still arriving: how much of it there is, is not known yet. Settled when it ends.
+      if (speaking) return void (cutAt = playedMs);
       const totalMs = replyBytes / BYTES_PER_MS;
       if (!replyText || playedMs >= totalMs - 250) return;
       const cut = Math.floor(replyText.length * Math.max(0, playedMs / totalMs));
@@ -507,16 +840,19 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           ? `PRODUCER: The creator cut you off. The only part of your last reply anyone heard was: "${heard}" The rest was never said.`
           : 'PRODUCER: The creator cut you off before any of your last reply was heard. It was never said.',
       );
+      passing.add(heldNotes.at(-1)!); // about "your last reply": untrue once it has spoken again
     },
     unheard(text) {
       if (!ready || closed) return false;
-      // Only when the service really has gone deaf: it has written down nothing the creator said
-      // lately, and it is not in the middle of answering them.
-      if (Date.now() - heardAt < 4000 || speaking || Date.now() < playbackEndsAt) return false;
-      handlers.onTrace?.(`did not hear the creator; passing on what the producer heard: "${text.slice(0, 100)}"`);
+      // (Whether the service heard the sentence is the caller's to judge: it knows when the sentence was
+      // said. While the cohost is on a line of its own the service is not listening at all, a bid said
+      // then is exactly what it misses, and this waits for the line to end like any other cue.)
+      handlers.onTrace?.(`did not hear the creator; passing on what the producer heard${speaking || responding ? ' when this reply ends' : ''}: "${text.slice(0, 100)}"`);
       creatorStoppedAt = Date.now();
       heardAt = Date.now();
-      ask(text, true);
+      ask(text);
+      // Still waiting its turn? Then the service may yet write the same words down itself (see passedOn).
+      passedOn = waiting.includes(text) ? { text, at: Date.now() } : null;
       return true;
     },
     creatorTalkingFor: () => (creatorSpeaking ? Date.now() - creatorStartedAt : 0),
@@ -524,6 +860,11 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       const now = Date.now();
       // A reply that never comes, or that starts and is never finished, must not freeze the session:
       // everything else waits on the cohost having the floor. (A whole game once hung on this.)
+      // While the creator is talking the service sits on its reply: nine cues of nine sent into their
+      // speech were answered only once they had stopped. So no clock runs out on them. (A voice in the
+      // last 1.2 s counts as talking: at 0.6 s the chase went out in one of their breaths.)
+      if (options.creatorTalking?.()) voiceAt = now;
+      if (lineDueBy && now > lineDueBy && !speaking && now - voiceAt < 1200) lineDueBy = voiceAt + 3000;
       if (lineDueBy && now > lineDueBy && !speaking) {
         // The move was made and the words for it never came: ask for them.
         lineDueBy = 0;
@@ -535,8 +876,12 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           ask(chaseUp(move));
         }
       }
-      const neverCame = responding && !speaking && now - Math.max(askedAt, heardAt) > REPLY_GIVE_UP_MS && now - lastHeardAt > 1500;
-      const neverEnded = speaking && now - lastAudioAt > 4000 && now > playbackEndsAt + 2500;
+      // (Up to 25 seconds of it, so a loud room cannot freeze the session.)
+      const waitedFrom = Math.max(askedAt, heardAt, now - askedAt < 25_000 ? voiceAt : 0);
+      const neverCame = responding && !speaking && now - waitedFrom > REPLY_GIVE_UP_MS && now - lastHeardAt > 1500;
+      dropLead();
+      // (What arrived has been played out a second ago and nothing has come for two and a half.)
+      const neverEnded = speaking && now - lastAudioAt > 2500 && now > playbackEndsAt + 1000;
       if (neverCame || neverEnded) {
         handlers.onTrace?.(neverCame ? 'gave up waiting for a reply' : 'the reply never finished; moving on');
         if (speaking) {

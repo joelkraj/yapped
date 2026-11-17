@@ -83,6 +83,7 @@ test('in a draft, a broke player takes what the other decides to keep or dump on
   const { game, state, wait, creatorSays, cues } = play<AuctionState>(draft({ slots: 3, items: things(6) }));
   // The cohost spends everything on the first item.
   game.onCohostMove('place_bid', { amount: 20 });
+  wait(2600); // a bid nobody can answer is said first, and sold a beat later
   assert.equal(state().players.cohost.budget, 0);
   wait(20_000);
   assert.equal(state().phase, 'choosing');
@@ -318,7 +319,8 @@ test('each item is locked in by both players before the next is read, and nothin
   wait(20_000);
   assert.equal(state().phase, 'finished');
   assert.ok(state().boards.creator.every(Boolean) && state().boards.cohost.every(Boolean));
-  assert.equal(read.length, 3);
+  assert.equal(read.length, 4); // three items and the closing question
+  assert.equal(read.at(-1), "That's all of them. Whose list is right?");
   for (const line of read) assert.ok(game.lines.includes(line));
 });
 

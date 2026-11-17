@@ -5,22 +5,12 @@ import { engineFetch } from './engine';
 import { startCapture, type CaptureHandle } from './capture';
 import { DEFAULT_TALK_OVER_EASE, startLive, type LiveHandle, type SavedRecording } from './live-session';
 import { NEW_GAMES, PhoneLive, deckLabel, usePhone } from './Phone';
+import { linesAfter, type Line } from './lines';
 
-type Line = { who: 'you' | 'cohost' | 'producer' | 'reader'; text: string; open: boolean; latencyMs?: number | null };
 type Status = 'idle' | 'connecting' | 'live' | 'saving';
 
 const DEFAULT_SETUP =
   'A Marvel blind ranking. Slots 1 to 8, where 1 is the most powerful. The creator reveals one character at a time and places it; you react and argue. Nothing is placed yet.';
-
-/** Replace the most recent open line from this speaker, or add one. */
-function upsert(lines: Line[], who: 'you' | 'cohost', change: (line: Line | null) => Line): Line[] {
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i]!;
-    if (line.who === who && line.open) return [...lines.slice(0, i), change(line), ...lines.slice(i + 1)];
-  }
-  return [...lines, change(null)];
-}
-const closeAll = (lines: Line[], who: 'you' | 'cohost') => lines.map((line) => (line.who === who && line.open ? { ...line, open: false } : line));
 
 /** A setting kept in this browser between visits. */
 function useSaved(key: string, fallback: string): [string, (value: string) => void] {
@@ -211,27 +201,7 @@ export function Live() {
       case 'sound':
         return;
     }
-    setLines((prev): Line[] => {
-      switch (event.type) {
-        case 'producer':
-          return [...prev, { who: 'producer', text: event.text, open: false }];
-        case 'reader':
-          return [...prev, { who: 'reader', text: event.text, open: false }];
-        case 'you-start':
-          // The studio and the voice service can both report the same start; keep one line.
-          // Talking over the cohost closes its line where it stood.
-          return prev.some((l) => l.who === 'you' && l.open) ? prev : [...closeAll(prev, 'cohost'), { who: 'you', text: '', open: true }];
-        case 'you-text':
-          // What the cohost heard arrives as growing versions of the same sentence.
-          return upsert(prev, 'you', (line) => ({ ...(line ?? { who: 'you', open: true }), text: event.text }));
-        case 'cohost-start':
-          return [...closeAll(closeAll(prev, 'you'), 'cohost'), { who: 'cohost', text: '', open: true, latencyMs: event.latencyMs }];
-        case 'cohost-text':
-          return upsert(prev, 'cohost', (line) => ({ ...(line ?? { who: 'cohost', open: true }), text: (line?.text ?? '') + event.delta }));
-        case 'cohost-done':
-          return closeAll(prev, 'cohost');
-      }
-    });
+    setLines((prev): Line[] => linesAfter(prev, event));
   };
 
   /** End the session. If it was being recorded, stop the camera and wait for everything to be written. */

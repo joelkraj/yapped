@@ -51,7 +51,7 @@ test('the desk whispers once, not too soon and not too often', async () => {
   assert.equal(notes.length, 1);
   desk.creatorSaid('Thanos cannot fly, admit it', start + 200_000); // that memory was used already
   assert.equal(notes.length, 1);
-  desk.creatorSaid('anchovies again', start + 210_000);
+  desk.creatorSaid('I paid for anchovies again', start + 210_000);
   assert.equal(notes.length, 2);
   await new Promise((r) => setTimeout(r, 50));
   const kept = await loadMemories('gremlin');
@@ -84,24 +84,25 @@ test('in a game, which is cut into Shorts, little is whispered and it is said fo
   const rows = [...table, row('birds', 'Joel is scared of pigeons and denies it.', { kind: 'about-creator' }), row('bit', 'You call Joel the Anchovy King whenever he overpays.', { kind: 'running-bit' }), row('chess', 'Joel lost to you at chess in eleven moves.')];
   fs.writeFileSync(path.join(process.env.YAPPED_PROJECTS!, '_memory', 'crow.table.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
   const desk = new MemoryDesk('crow', { creator: 'Joel', cohost: 'Crow' }, (text) => notes.push(text), () => undefined, start, true);
-  const opening = await desk.opening('', start);
+  const opening = await desk.opening('Can Thanos fly', start);
   assert.doesNotMatch(opening, /Anchovy King/);
   assert.match(opening, /never seen you two before/);
   // A fact about the creator does not come up unasked in a game...
   desk.creatorSaid('there is a pigeon outside my window', start + 40_000);
   assert.equal(notes.length, 0);
-  // ...but how a game ended does, told so a stranger follows.
-  desk.creatorSaid('I want anchovies', start + 80_000);
+  // ...and nor does anything else they happen to mention: in a game a memory can only ride in with the
+  // producer's next cue, which is too late to be about what was just said.
+  desk.creatorSaid('I paid for anchovies', start + 80_000);
+  desk.creatorSaid('So I lost at chess once', start + 120_000);
+  assert.equal(notes.length, 0);
+  // What is on the table does: the reader has just read it out.
+  desk.onTable(['anchovies'], start + 160_000);
   assert.equal(notes.length, 1);
   assert.match(notes[0]!, /never seen you two before/);
-  desk.creatorSaid('I could beat you at chess', start + 120_000);
-  assert.equal(notes.length, 2);
-  // Two is the most, unless the creator asks outright.
-  desk.creatorSaid('my app LimeFire is great', start + 160_000);
-  assert.equal(notes.length, 2);
+  // And asked outright, the creator gets the answer, at once.
   desk.creatorSaid('do you remember what I am scared of? pigeons?', start + 200_000);
-  assert.equal(notes.length, 3);
-  assert.match(notes[2]!, /scared of pigeons/);
+  assert.equal(notes.length, 2);
+  assert.match(notes[1]!, /scared of pigeons/);
 });
 
 test('a memory is whispered while the creator is still talking, and only once for that sentence', async () => {
@@ -124,4 +125,12 @@ test('a memory is whispered while the creator is still talking, and only once fo
   assert.equal(notes.length, 1);
   // Half-heard sentences are not kept as things that were said.
   assert.deepEqual(desk.transcript, ['JOEL: Do you remember what I paid for anchovies in the auction?']);
+});
+
+test('one common word in what the creator says is not a reason to remember something; a name is', () => {
+  const rows = [...table, row('marvel', 'You lost 3-0 to Joel at the Marvel character guessing game and said you were the better player.')];
+  // "better" is in a memory, and that is all the two have in common.
+  assert.equal(recall('Time travel is way better.', rows, new Set(), now, true, true), null);
+  assert.equal(recall('Okay, Thanos though', rows, new Set(), now, true, true)?.id, 'thanos');
+  assert.equal(recall('I paid nine for anchovies', rows, new Set(), now, true, true)?.id, 'pizza');
 });

@@ -97,7 +97,19 @@ def main() -> None:
     last_text = ""
 
     def transcribe(audio) -> str:
-        segments, _ = model.transcribe(audio[-RATE * 20 :], language="en", beam_size=1, condition_on_previous_text=False, without_timestamps=True)
+        # One pass at temperature 0 and a cap on length. Left to its defaults the decoder retries a hard
+        # stretch (a shout) at rising temperatures, and one slow decode stops everything behind it: the
+        # ears once went quiet for 17 seconds and then delivered two stale sentences.
+        segments, _ = model.transcribe(
+            audio[-RATE * 20 :],
+            language="en",
+            beam_size=1,
+            temperature=0.0,
+            max_new_tokens=96,
+            no_speech_threshold=0.6,
+            condition_on_previous_text=False,
+            without_timestamps=True,
+        )
         return " ".join(segment.text.strip() for segment in segments).strip()
 
     while not closed.is_set() or len(incoming):
@@ -119,7 +131,7 @@ def main() -> None:
             else:
                 utterance = np.concatenate([utterance, frame])
                 quiet_frames = 0 if loud else quiet_frames + 1
-                if quiet_frames >= 7:  # 0.7 s of quiet: they have stopped
+                if quiet_frames >= 5:  # half a second of quiet: they have stopped (it was 0.7, and every move waited for it)
                     began = time.time()
                     text = transcribe(utterance) if len(utterance) > RATE * 0.4 else ""
                     if text:

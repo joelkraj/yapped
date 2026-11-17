@@ -265,6 +265,7 @@ main { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16
 .phone-talk p { margin: 0; padding: 8px 12px; border-radius: 14px; background: #000a; font-size: 16px; line-height: 1.25; }
 .phone-talk p strong { color: #ff8a1f; margin-right: 4px; }
 .phone-talk p.mine { background: #0006; font-size: 14px; opacity: 0.9; }
+.phone-talk p.ruling { background: #ff8a1f; color: #14110d; font-size: 14px; font-weight: 600; }
 .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .chips button { min-height: 44px; padding: 0 16px; border-radius: 22px; border: 0; background: #fffe; color: #111; font-size: 15px; font-weight: 700; }
 .chips button.strong { background: #ff8a1f; color: #000; }
