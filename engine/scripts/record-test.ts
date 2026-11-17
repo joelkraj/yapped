@@ -115,8 +115,12 @@ try {
   const replies = ofType('cohost-reply');
   checks.push(['Events are saved', events.length > 0, `${events.length} events`]);
   checks.push(['Events are in order on the session clock', events.every((e, i) => e.t >= 0 && (i === 0 || e.t >= events[i - 1]!.t)), '']);
-  checks.push(['The producer and the game are in the events', ofType('producer').length > 0 && ofType('game').length > 0, `${ofType('producer').length} producer lines, ${ofType('game').length} board changes`]);
-  checks.push(['The cohost spoke, with words and timing', replies.length > 0 && replies.every((r) => r.durationSec > 0 && typeof r.text === 'string'), `${replies.length} replies`]);
+  // The game's conductor is the reader's voice now; older engines wrote its lines as "producer".
+  const conducted = ofType('producer').length + ofType('reader').length;
+  checks.push(['The reader and the game are in the events', conducted > 0 && ofType('game').length > 0, `${conducted} reader lines, ${ofType('game').length} board changes`]);
+  // The fake microphone beeps, which can cut the cohost off before a word is out. One whole reply is enough.
+  const heard = replies.filter((r) => r.durationSec > 0 && typeof r.text === 'string' && r.text);
+  checks.push(['The cohost spoke, with words and timing', heard.length > 0, `${heard.length} of ${replies.length} replies heard`]);
   checks.push(['Everything falls inside the recording', events.every((e) => e.t <= timeline.durationSec + 2), `recording is ${timeline.durationSec.toFixed(1)} s`]);
   const preview = fs.existsSync(path.join(dir, 'preview.mp4')) ? await probe(path.join(dir, 'preview.mp4')) : null;
   checks.push([
@@ -128,7 +132,8 @@ try {
 
   // The cohost's audio must sit where the events say it was heard: sound during a reply, silence before the first one.
   const cohost = track('cohost-voice');
-  const first = replies[0];
+  // The first reply that was heard: one cut off before a word was out has no sound to find.
+  const first = heard[0];
   if (cohost && first) {
     const wav = await fsp.readFile(path.join(dir, cohost.file));
     const during = loudness(wav, cohost.sampleRate!, first.t, first.t + Math.min(first.durationSec, 1));

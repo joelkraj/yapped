@@ -45,6 +45,8 @@ export interface LiveCohostHandlers {
   onAudio(pcm: Buffer): void;
   /** For the session log: what the voice service sent, and anything odd about the conversation's state. */
   onTrace?(what: string): void;
+  /** What the voice service says it has counted so far (tokens in and out), each time it says. */
+  onUsage?(usage: Record<string, unknown>): void;
   /**
    * The cohost called a tool. The returned value is shown to it as the result.
    * If the result has `mustSay` (a list of words, any one of which will do),

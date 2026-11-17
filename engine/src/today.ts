@@ -4,6 +4,7 @@ import { listChannels, sessionInfo } from './channels.js';
 import { projectsDir } from './config.js';
 import { listDecks } from './game/decks.js';
 import { autoPostsToday } from './autopilot.js';
+import { allUsage, recentUsage } from './live/usage.js';
 import { ideas, type Idea } from './plan.js';
 import { listPosts, viewsOf, type Post } from './posting.js';
 import { productionOf } from './produce.js';
@@ -100,7 +101,7 @@ export function recordIdeas(decks: { id: string; title: string; format: string }
     });
 }
 
-export async function today(key: string): Promise<{ channels: TodayChannel[] }> {
+export async function today(key: string): Promise<{ channels: TodayChannel[]; live: ReturnType<typeof recentUsage> }> {
   const [channels, decks, posting, shorts, planned] = await Promise.all([listChannels(), listDecks(), listPosts(), listShorts(key), ideas()]);
   const sessions = (await fsp.readdir(projectsDir).catch(() => [])).filter((name) => SESSION.test(name) && !name.startsWith('_')).sort();
 
@@ -124,6 +125,8 @@ export async function today(key: string): Promise<{ channels: TodayChannel[] }> 
   for (const s of about) for (const short of s.production?.shorts ?? []) ranks.set(`${s.sessionId}/${short.id}`, short.rank);
 
   return {
+    // The cohost's live voice over the last week: the largest cost there is, measured.
+    live: recentUsage(await allUsage()),
     channels: channels.map((channel) => {
       const mine = about.filter((s) => s.channel === channel.id);
       const lastPlayed = new Map<string, string>();

@@ -75,6 +75,11 @@ export class LiveRecording {
     return this.project !== null;
   }
 
+  /** The project folder this session is recorded into, or null. */
+  get dir(): string | null {
+    return this.project?.dir ?? null;
+  }
+
   /** Tie this live session to a project folder whose camera began recording at `startEpoch`. */
   attach(dir: string, startEpoch: number): void {
     this.project ??= { dir, startEpoch };

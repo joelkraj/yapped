@@ -13,6 +13,7 @@ import { judgeBid } from '../game/referee.js';
 import { think } from '../game/think.js';
 import { getSession } from '../project.js';
 import { LiveRecording } from './recording.js';
+import { LiveUsage, saveUsage } from './usage.js';
 import { getChannel, writeSessionInfo } from '../channels.js';
 import { produceLater } from '../produce.js';
 import { createReader } from './reader.js';
@@ -135,10 +136,15 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   };
   let readerLines = 0;
   let memoryFile: string | null = null;
+  // How much live voice this session used: the largest cost of a session, and until now a guess.
+  const used = new LiveUsage();
   let ended = false;
   const end = () => {
     if (ended) return;
     ended = true;
+    const usage = used.total(Date.now() - startedAt);
+    log({ type: 'usage', ...usage });
+    void saveUsage(usage, recording.attached ? recording.dir : null).catch(() => undefined);
     sessionsOpen -= 1;
     clearInterval(ticker);
     clearTimeout(timeLimit);
@@ -275,6 +281,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     if (creatorName) setup += `\nThe creator's name is ${creatorName}. Use it rarely, once or twice a game, and only to needle them or land a verdict: "Now you have four dollars left, ${creatorName}."`;
 
     const model = url.searchParams.get('model') || 'grok';
+    used.model = model;
     log({ type: 'model', model });
     cohost = openCohost(
       model,
@@ -290,7 +297,13 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
             ticker = setInterval(() => game?.tick(), TICK_MS);
           }
         },
+        onUsage: (usage) => {
+          used.counted(usage);
+          // Kept as the service sent it, so the cost can be worked out again if the prices or the reading change.
+          log({ type: 'usage-report', usage });
+        },
         onAudio: (pcm) => {
+          used.spoke(pcm.length);
           recording.replyAudio(currentReply, pcm);
           if (ws.readyState === ws.OPEN) ws.send(pcm);
         },
@@ -313,6 +326,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       if (second !== audioWindow) (audioWindow = second), (audioBytes = 0);
       audioBytes += buf.length;
       if (audioBytes <= MAX_AUDIO_BYTES_PER_SECOND) {
+        used.heard(buf.length);
         hearMic(buf);
         cohost?.appendAudio(buf);
       }

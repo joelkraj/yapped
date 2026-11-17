@@ -93,15 +93,17 @@ export function TodaySheet({
   const [editing, setEditing] = useState<Channel | 'new' | null>(null);
   const [reload, setReload] = useState(0);
   const [channels, setChannels] = useState<TodayChannel[] | null>(null);
+  const [live, setLive] = useState<{ sessions: number; counted: number; hours: number; usd: number; perHour: number | null } | null>(null);
   const [problem, setProblem] = useState('');
 
   useEffect(() => {
     const load = () =>
       engineFetch('/api/today')
         .then(async (res) => {
-          const body = (await res.json()) as { channels?: TodayChannel[]; error?: string };
+          const body = (await res.json()) as { channels?: TodayChannel[]; live?: typeof live; error?: string };
           if (!res.ok || !body.channels) throw new Error(body.error || 'The engine would not say what is on today.');
           setChannels(body.channels);
+          setLive(body.live ?? null);
           setProblem('');
         })
         .catch((err: unknown) => setProblem(err instanceof Error ? err.message : String(err)));
@@ -311,6 +313,13 @@ export function TodaySheet({
             )}
           </section>
         ))}
+        {live && live.sessions > 0 && (
+          <p className="today-note">
+            Live voice this week: {live.hours < 1 ? `${Math.round(live.hours * 60)} minutes` : `${live.hours.toFixed(1)} hours`} over {live.sessions} session{live.sessions === 1 ? '' : 's'}, about ${live.usd.toFixed(2)}
+            {live.perHour !== null ? ` ($${live.perHour.toFixed(2)} an hour)` : ''}
+            {live.counted < live.sessions ? '. Partly worked out from minutes, not counted by the voice service.' : '.'}
+          </p>
+        )}
         {notifications.state === 'off' && (
           <button className="today-row" onClick={() => void notifications.turnOn()}>
             <strong>Tell me when my Shorts are ready</strong>

@@ -45,8 +45,20 @@ The same costs, with two differences: most customers' computers will not have Wh
 
 So one flat price cannot cover both. The usual answers are hours included in a plan with more sold on top, or letting heavy users bring their own keys. Measure real sessions before setting a price: every figure here for the live voice is an estimate.
 
-## What would make these numbers real
+## Measured since (2026-11-16, later)
 
-The engine records what language models cost for each edit (`spend` in a session's `produce.json`). It does not record what the live voice costs, and that is the largest cost. Recording the audio seconds in and out for each live session would turn the biggest estimate here into a measurement.
+The engine now counts the live voice for every session: seconds of audio each way, and the tokens Gemini reports for each turn. It is kept in `projects/_live-logs/usage.jsonl` and in each recorded session's `live-usage.json`, and Today shows the week's total. `engine/src/live/usage.ts` holds the prices, which are still the reported ones, not confirmed.
+
+What the first counted sessions show (short test sessions against the real service):
+
+- **Each turn is billed for everything again.** One turn read about 5,000 text tokens before anything else: the cohost's instructions and the game's rules, sent again every time it speaks. That is about half a cent a turn at the reported text price, with a session only seconds old.
+- **The conversation so far is read again too, audio included.** Text read went 5,044, then 5,210, then 5,305 over three turns, and audio 174, 230, 269.
+- So the cost of a turn rises through a session. A real game had about 365 cohost turns an hour. At half a cent each that is under $2 an hour, in line with the estimate above, but only if the conversation carried stays small. Left to grow for an hour it would cost several times that. This has not been measured on a long real session yet.
+
+What was done about it: a live session now carries at most about 16,000 tokens of conversation (`YAPPED_LIVE_CONTEXT_TOKENS`); past that Gemini drops the oldest turns and keeps the instructions. Gemini accepted the setting. Whether it holds the cost down as intended is not yet measured.
+
+What this means for a stream: the estimate of $2 to $4.50 an hour stands for short sessions and is unproven for long ones. The first real long session will give a measured figure, in Today.
+
+The other lever is the instructions themselves: 5,000 tokens re-read on every turn is most of a turn's cost early in a session. Shorter instructions would cut it directly.
 
 Sources for the estimates: [Cekura on Gemini Live pricing](https://www.cekura.ai/blogs/gemini-live-api-pricing), [Convo360 on Gemini API pricing](https://convo360.ai/blog/google-gemini-api-pricing-for-chatbots/), [Developers Digest on Gemini speech pricing](https://www.developersdigest.tech/models/speech/google), [Kie on Grok Voice 3.0 pricing](https://kie.ai/blog/grok-voice-3-0-pricing), [Apidog on Grok Voice against GPT-Realtime](https://apidog.com/blog/grok-voice-vs-gpt-realtime-best-voice-model/).

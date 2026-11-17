@@ -127,6 +127,12 @@ Before any launch: a persona maker, so each customer has their own cohost, and w
 - The larger model is not the default. It keeps a few more words, but inside running speech its word times are a median of 0.10 s from the paid service's, against 0.04 s for medium, and cuts and captions go by the times. `YAPPED_WHISPER_MODEL=large-v3-turbo` uses it anyway. It writes no punctuation unless given a hint in every window, which the script does.
 - Still true: the paid service's timings are the most exact of the three. `YAPPED_STT=fal` goes back to it.
 
+## Measuring the live voice (2026-11-16)
+
+- Done: every live session's voice use is counted (`engine/src/live/usage.ts`) and priced, and Today shows the week. First finding: Gemini bills each turn for the instructions (about 5,000 tokens) and the whole conversation so far, audio included, so a long session costs more per turn the longer it runs. A session now carries at most about 16,000 tokens of conversation.
+- The recorded-session test (`pnpm --filter @yapped/engine record-test`) passes again: two of its checks were out of date and one read a file still being written.
+- Left, and it matters for streams: measure a long real session; shorten the instructions sent every turn; lift the 30-minute cap once the cost per hour is known.
+
 ## Rules that stay
 
 - Recording is the creator's.

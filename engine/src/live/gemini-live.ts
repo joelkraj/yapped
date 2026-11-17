@@ -7,6 +7,8 @@ import { UserError } from '../http-util.js';
 import type { LiveCohost, LiveCohostHandlers, LiveCohostOptions } from './grok-voice.js';
 
 const MODEL = 'gemini-3.8-live';
+/** How much conversation a session carries before the oldest of it is dropped. 0 keeps everything. */
+const CONTEXT_TOKENS = Math.max(0, Number(env('YAPPED_LIVE_CONTEXT_TOKENS') ?? 16000) || 0);
 const URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 const BYTES_PER_MS = (LIVE_SAMPLE_RATE * 2) / 1000;
 const REPLY_GIVE_UP_MS = 8000;
@@ -142,6 +144,11 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           realtimeInputConfig: { activityHandling: 'NO_INTERRUPTION' },
           // Ask for a handle to resume with; on a reconnect, hand back the last one.
           sessionResumption: resumeHandle ? { handle: resumeHandle } : {},
+          // Every turn is billed for the whole conversation so far, audio included, so a long session
+          // costs more per turn the longer it runs. Past this many tokens the oldest turns are dropped
+          // (the instructions are always kept). The cohost forgets the start of a long session; what
+          // it should remember for good is the game's job to tell it again.
+          ...(CONTEXT_TOKENS > 0 ? { contextWindowCompression: { triggerTokens: String(CONTEXT_TOKENS), slidingWindow: { targetTokens: String(Math.round(CONTEXT_TOKENS * 0.6)) } } } : {}),
         },
       });
     });
@@ -182,6 +189,8 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       }
       if (msg.sessionResumptionUpdate?.resumable && typeof msg.sessionResumptionUpdate.newHandle === 'string') resumeHandle = msg.sessionResumptionUpdate.newHandle;
       if (msg.goAway) handlers.onTrace?.('the service is about to close this connection');
+      // What Google has counted for the turn just finished. The cost of a session is built from these.
+      if (msg.usageMetadata && typeof msg.usageMetadata === 'object') handlers.onUsage?.(msg.usageMetadata as Record<string, unknown>);
       if (msg.toolCall?.functionCalls) {
         const responses = (msg.toolCall.functionCalls as { id: string; name: string; args?: Record<string, unknown> }[]).map((call) => {
           const raw = handlers.onToolCall?.(call.name, call.args ?? {}) ?? { ok: false, reason: 'No such action.' };
