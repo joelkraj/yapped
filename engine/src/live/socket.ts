@@ -14,6 +14,7 @@ import { think } from '../game/think.js';
 import { getSession } from '../project.js';
 import { LiveRecording } from './recording.js';
 import { LiveUsage, saveUsage } from './usage.js';
+import { MemoryDesk, rememberSession } from '../cohost/memory.js';
 import { getChannel, writeSessionInfo } from '../channels.js';
 import { produceLater } from '../produce.js';
 import { createReader } from './reader.js';
@@ -81,6 +82,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       recording.replyText(currentReply, event.delta);
     } else if (event.type === 'cohost-done') {
       log({ type: 'cohost-said', text: cohostSaid });
+      desk?.cohostSaid(cohostSaid);
       // A line that slipped out of character has been heard already; the cohost is told before its next one.
       const slip = personaUsed ? slipIn(cohostSaid, personaUsed) : null;
       if (slip) {
@@ -95,14 +97,24 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       log(event);
     } else if (event.type === 'game') {
       // The log and the recording get the game's own account of the board, which may hold more than the studio is shown.
-      keep({ type: 'game', ...(game?.logEntry() ?? { phase: event.state.phase }) });
+      const entry = game?.logEntry() ?? { phase: event.state.phase };
+      keep({ type: 'game', ...entry });
+      // Something new on the table: if the cohost remembers it, the producer says so before anyone speaks.
+      const shown = entry as { item?: string; cards?: Record<string, string | null> | null; secrets?: Record<string, string> | null };
+      desk?.onTable([shown.item ?? '', ...Object.values(shown.cards ?? {}).map((v) => v ?? ''), ...Object.values(shown.secrets ?? {})]);
     } else if (event.type === 'reader') keep({ type: 'reader', text: event.text, ms: Math.round(event.audio.length * 0.75 / (LIVE_SAMPLE_RATE * 2) * 1000) });
     else if (event.type === 'sound') keep(event);
-    else if (event.type === 'producer' || event.type === 'you-start' || event.type === 'you-stop' || event.type === 'you-text') keep(event);
+    else if (event.type === 'producer' || event.type === 'you-start' || event.type === 'you-stop' || event.type === 'you-text') {
+      keep(event);
+      // The producer's memory desk hears the creator, and may whisper something the cohost remembers.
+      if (event.type === 'you-text') desk?.creatorSaid(event.text);
+    }
     else log(event);
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event));
   };
   let cohost: LiveCohost | null = null;
+  /** The cohost's long memory for this session. Off for automated tests, which must not teach it anything. */
+  let desk: MemoryDesk | null = null;
   let game: Game | null = null;
   let ticker: NodeJS.Timeout | undefined;
   let creatorStartedAt = Date.now();
@@ -160,6 +172,13 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         await fs.promises.mkdir(path.dirname(file), { recursive: true });
         await fs.promises.writeFile(file, JSON.stringify(next, null, 2));
       })().catch(() => undefined);
+    }
+    // What is worth knowing weeks from now goes into the cohost's memory table.
+    if (desk && personaUsed) {
+      const sessionId = recording.dir ? path.basename(recording.dir) : undefined;
+      void rememberSession(personaUsed.id, desk.transcript, sessionId)
+        .then((added) => added.length && console.log(`[memory] ${personaUsed!.name} will remember ${added.length} thing${added.length === 1 ? '' : 's'} from this session`))
+        .catch(() => undefined);
     }
     // If the studio vanished without asking, still write what was recorded.
     if (recording.attached)
@@ -280,6 +299,13 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     // Friends use each other's names, but only when they are needling or delivering a verdict.
     if (creatorName) setup += `\nThe creator's name is ${creatorName}. Use it rarely, once or twice a game, and only to needle them or land a verdict: "Now you have four dollars left, ${creatorName}."`;
 
+    if (!isTest && env('YAPPED_MEMORY') !== 'off') {
+      desk = new MemoryDesk(persona.id, { creator: creatorName || 'Creator', cohost: persona.name }, (text) => (cohost?.remember ? cohost.remember(text) : cohost?.note(text)), log);
+      // What it remembers that matters here goes in with the instructions, so it is there from the first word.
+      const about = deckUsed ? [deckUsed.title, (deckUsed as { topic?: string }).topic, (deckUsed as { noun?: string }).noun].filter(Boolean).join(' ') : '';
+      const remembered = await desk.opening(about).catch(() => '');
+      if (remembered) setup += `\n\n${remembered}`;
+    }
     const model = url.searchParams.get('model') || 'grok';
     used.model = model;
     log({ type: 'model', model });

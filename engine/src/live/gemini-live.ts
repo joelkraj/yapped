@@ -316,6 +316,20 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       creatorStoppedAt = Date.now();
       ask(text);
     },
+    remember(text) {
+      if (!ready || closed) return;
+      // Added to the conversation as context, with the turn left open, so nothing is said in answer
+      // to it. While it is mid-reply the service is busy with that; it goes in the moment it is free.
+      const add = () => send({ clientContent: { turns: [{ role: 'user', parts: [{ text: `PRODUCER: ${text}` }] }], turnComplete: false } });
+      if (!speaking && !responding) return add();
+      const waitUntil = Date.now() + 20_000;
+      const timer = setInterval(() => {
+        if (closed || Date.now() > waitUntil) return clearInterval(timer);
+        if (speaking || responding) return;
+        clearInterval(timer);
+        add();
+      }, 250);
+    },
     note(text, respond = false, delayMs = 0) {
       if (!ready || closed) return;
       if (!respond) {

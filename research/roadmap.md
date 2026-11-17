@@ -133,6 +133,17 @@ Before any launch: a persona maker, so each customer has their own cohost, and w
 - The recorded-session test (`pnpm --filter @yapped/engine record-test`) passes again: two of its checks were out of date and one read a file still being written.
 - Left, and it matters for streams: measure a long real session; shorten the instructions sent every turn; lift the 30-minute cap once the cost per hour is known.
 
+## The cohost's long memory (2026-11-16)
+
+The creator's idea: keep memory outside the voice session, in tables the producer reads, and have the producer put the right memory in front of the cohost. Built in `engine/src/cohost/memory.ts`.
+
+- **The table.** One row per memory, per cohost, on this machine (`projects/_memory/<cohost>.table.jsonl`): something about the creator, something that happened, a running joke, or a position the cohost took. Written by a model when a live session ends (`pnpm remember <session>` does it for an old session). Gremlin has 12 from the two real sessions.
+- **Recall is instant.** Shared words, weighted by how rare each is in the table. No model is asked while people are talking.
+- **How memories reach the cohost:** the session opens with the positions it has taken lately, a running joke and anything about the game being played; a card or item appearing brings back what it remembers about it; what the creator says brings back a matching memory; being asked outright ("do you remember...") always does. In a session past eight minutes it is also told the story so far every five.
+- **The limit, found by testing:** the voice service only reports what the creator said once they have finished, the same moment the cohost starts to answer. So a memory matched to their words lands one reply late. Asked what grade Joel got in school, Gremlin first dodged, then answered right ("You averaged a B, Joel") when asked again. It is told never to invent a memory, so the late case is a dodge, not a wrong answer.
+- **A bug found on the way:** on Gemini, a producer note that does not ask for a reply was held until the next one that did, which in open conversation never comes. Memories now go in at once as silent context.
+- Left: hearing the creator's words as they are spoken (a small local transcriber on the microphone), so a memory arrives in time for the first answer; memory for chat and for things watched, when streams exist; a way for the creator to see and edit the table.
+
 ## Rules that stay
 
 - Recording is the creator's.

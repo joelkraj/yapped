@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+
+process.env.YAPPED_PROJECTS = fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-memory-'));
+const { MemoryDesk, keywords, loadMemories, recall, whisper } = await import('../src/cohost/memory.js');
+type Memory = import('../src/cohost/memory.js').Memory;
+
+const row = (id: string, text: string, extra: Partial<Memory> = {}): Memory => ({ id, kind: 'happened', text, at: '2026-11-10T12:00:00Z', uses: 0, ...extra });
+const table = [
+  row('thanos', 'You insisted Thanos can fly because the Gauntlet lets him warp space, and Joel never accepted it.', { kind: 'cohost-said' }),
+  row('luck', 'Joel beat you 3-0 at Guess Your Marvel Character and you called every win luck.'),
+  row('pizza', 'Joel paid nine dollars for anchovies in the pizza auction and regretted it.'),
+  row('app', 'Joel builds an app called LimeFire and gets defensive when you judge it.', { kind: 'about-creator' }),
+  ...Array.from({ length: 8 }, (_, i) => row(`filler-${i}`, `Joel played a game with you and the game was a close game number ${i}.`)),
+];
+const now = Date.parse('2026-11-16T12:00:00Z');
+
+test('what was just said brings back the memory about it, and small talk brings back nothing', () => {
+  assert.deepEqual(keywords("So, can Thanos actually FLY or not?"), ['thanos', 'actually', 'fly']);
+  assert.equal(recall('wait can Thanos fly though', table, new Set(), now)?.id, 'thanos');
+  assert.equal(recall('I am putting anchovies on this one', table, new Set(), now)?.id, 'pizza');
+  assert.equal(recall('my app LimeFire is doing great', table, new Set(), now)?.id, 'app');
+  // Words that are everywhere in the table are not a reason to bring anything up.
+  assert.equal(recall('okay let us play the game then', table, new Set(), now), null);
+  assert.equal(recall('yeah', table, new Set(), now), null);
+  // One game word in common is not a reason either, however rare it happens to be in a small table.
+  assert.equal(recall('alright, next round', [...table, row('round', 'Joel guessed Ant-Man to end the round.')], new Set(), now), null);
+  // Already used this session: not again.
+  assert.equal(recall('wait can Thanos fly though', table, new Set(['thanos']), now), null);
+});
+
+test('a memory is whispered as something remembered, with how long ago', () => {
+  assert.match(whisper(table[0]!, now), /^Something you remember from 6 days ago: You insisted Thanos can fly/);
+});
+
+test('the desk whispers once, not too soon and not too often', async () => {
+  const dir = path.join(process.env.YAPPED_PROJECTS!, '_memory');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'gremlin.table.jsonl'), table.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const notes: string[] = [];
+  const start = Date.parse('2026-11-16T12:00:00Z');
+  const desk = new MemoryDesk('gremlin', { creator: 'Joel', cohost: 'Gremlin' }, (text) => notes.push(text), () => undefined, start);
+  await new Promise((r) => setTimeout(r, 50)); // the table loads
+  desk.creatorSaid('seriously, can Thanos fly', start + 30_000);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0]!, /still your position/);
+  desk.creatorSaid('I want anchovies', start + 40_000); // too soon after the last one
+  assert.equal(notes.length, 1);
+  desk.creatorSaid('Thanos cannot fly, admit it', start + 200_000); // that memory was used already
+  assert.equal(notes.length, 1);
+  desk.creatorSaid('anchovies again', start + 210_000);
+  assert.equal(notes.length, 2);
+  await new Promise((r) => setTimeout(r, 50));
+  const kept = await loadMemories('gremlin');
+  assert.equal(kept.find((r) => r.id === 'thanos')!.uses, 1);
+  assert.equal(desk.transcript.length, 4);
+});
+
+test('a session opens with what matters for its game, and a card on the table brings back its memory at once', async () => {
+  const notes: string[] = [];
+  const start = Date.parse('2026-11-16T12:00:00Z');
+  // A cohost of its own, so what the test above used does not count here.
+  fs.writeFileSync(path.join(process.env.YAPPED_PROJECTS!, '_memory', 'parrot.table.jsonl'), table.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const desk = new MemoryDesk('parrot', { creator: 'Joel', cohost: 'Squawkbeard' }, (text) => notes.push(text), () => undefined, start);
+  const opening = await desk.opening('Guess your Marvel character', start);
+  assert.match(opening, /^Things you remember from before/);
+  assert.match(opening, /Guess Your Marvel Character and you called every win luck/);
+  // Its last position is in too, so it does not contradict itself.
+  assert.match(opening, /Thanos can fly/);
+  // Those are in mind already: the card showing Thanos does not whisper the same thing again.
+  desk.onTable(['Thanos', 'Captain America'], start + 30_000);
+  assert.equal(notes.length, 0);
+  desk.onTable(['anchovies'], start + 31_000);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0]!, /anchovies/);
+});

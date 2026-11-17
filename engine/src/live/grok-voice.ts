@@ -26,6 +26,11 @@ export interface LiveCohost {
    * It is context, not speech. With `respond`, the cohost then speaks.
    */
   note(text: string, respond?: boolean, delayMs?: number): void;
+  /**
+   * Put something the cohost remembers into its mind, without making it speak. Unlike a note, it must
+   * not wait for the producer's next cue: in open conversation there may never be one.
+   */
+  remember?(text: string): void;
   /** Make the cohost speak right now, over the creator if they are talking. */
   interject(text: string): void;
   /** How long the creator has been talking without a break, in ms. 0 when they are not. */
