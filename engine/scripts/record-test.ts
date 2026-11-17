@@ -69,7 +69,10 @@ async function findProject(): Promise<{ dir: string; timeline: Timeline } | null
     const raw = await fsp.readFile(path.join(dir, 'timeline.json'), 'utf8').catch(() => null);
     if (!raw) continue;
     const timeline = JSON.parse(raw) as Timeline;
-    if (timeline.tracks.some((track) => track.id === 'cohost-voice') && fs.existsSync(path.join(dir, 'preview.mp4'))) return { dir, timeline };
+    // The preview exists from the moment ffmpeg starts writing it. Wait until it has stopped growing,
+    // or the checks below read half a file.
+    const preview = await fsp.stat(path.join(dir, 'preview.mp4')).catch(() => null);
+    if (timeline.tracks.some((track) => track.id === 'cohost-voice') && preview && preview.size > 0 && Date.now() - preview.mtimeMs > 3000) return { dir, timeline };
   }
   return null;
 }

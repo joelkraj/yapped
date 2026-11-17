@@ -133,7 +133,10 @@ export async function listShorts(key: string): Promise<ShortVideo[]> {
     }
     let channel = 'main';
     try {
-      channel = (JSON.parse(await fsp.readFile(path.join(dir, 'session.json'), 'utf8')) as { channel?: string }).channel ?? 'main';
+      const info = JSON.parse(await fsp.readFile(path.join(dir, 'session.json'), 'utf8')) as { channel?: string; test?: boolean };
+      // What an automated test recorded is not a show: it is never offered for review.
+      if (info.test) continue;
+      channel = info.channel ?? 'main';
     } catch {
       // Recorded before channels existed.
     }

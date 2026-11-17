@@ -1,4 +1,6 @@
-import { getChannel } from './channels.js';
+import path from 'node:path';
+import { getChannel, sessionInfo } from './channels.js';
+import { projectsDir } from './config.js';
 import { approve, draftCaptions, listPosts, type Post } from './posting.js';
 import type { ProducedShort, Production } from './produce.js';
 
@@ -32,6 +34,8 @@ export const autoPostsToday = (posts: Post[], channel: string, now = Date.now())
 export async function autopost(sessionId: string, production: Production, log: (line: string) => void = () => undefined): Promise<Post[]> {
   const channel = await getChannel(production.channel);
   if (!channel.autopost?.on || production.status !== 'done') return [];
+  // A session an automated test recorded is never posted, whatever the channel's switch says.
+  if ((await sessionInfo(path.join(projectsDir, sessionId))).test) return [];
   const { posts } = await listPosts();
   const picks = autoPicks(production.shorts, autoPostsToday(posts, channel.id), channel.autopost.perDay);
   const sent: Post[] = [];

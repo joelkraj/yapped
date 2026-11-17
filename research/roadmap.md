@@ -86,6 +86,12 @@ Before any launch: a persona maker, so each customer has their own cohost, and w
 - Done since: a schedule in Today (what is waiting to go out, with Cancel), each posting time rated by how busy the audience is then (from what the platforms report through Upload-Post), a one-tap switch to the busiest times, and views per post by time of day.
 - Left: a real notification on a real iPhone; research on a schedule; choosing what to record from results; a real autopilot run (it has never posted anything).
 
+## Found by recording a real test session (2026-11-16)
+
+- A session with a game played for the first time lost its recording: the engine began listening for the studio only after preparing the game (seconds, for a new deck), so the studio's "this is being recorded" message was dropped, and the cohost's voice and the game's events were never saved. Three earlier sessions show it. Fixed in `engine/src/live/socket.ts`: early messages are kept and handled once the session is ready.
+- Proved end to end with a 100-second test session through the built studio: recording saved, the edit started by itself, a full episode was made, and autopilot posted nothing because it was a test.
+- Sessions recorded by automated tests are marked. They are not cut by themselves, never posted by autopilot, and not offered for review.
+
 ## Rules that stay
 
 - Recording is the creator's.

@@ -136,6 +136,8 @@ export async function getChannel(id?: string): Promise<Channel> {
 /** What a session was recorded as. Sessions from before channels existed belong to the first channel. */
 export interface SessionInfo {
   channel: string;
+  /** Recorded by an automated test, not by the creator: never cut by itself, and never posted by autopilot. */
+  test?: boolean;
   persona?: string;
   creator?: string;
 }

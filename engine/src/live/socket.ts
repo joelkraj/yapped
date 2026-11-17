@@ -62,6 +62,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   const recording = new LiveRecording();
   let currentReply = 0;
   let deckUsed: Deck | null = null;
+  // Automated tests ask for no memory. Their sessions are not shows: they are not cut by themselves
+  // (unless a test of the cutting asks for it), and autopilot never posts them.
+  const isTest = url.searchParams.get('memory') === 'off';
+  const cutsItself = () => !isTest || env('YAPPED_PRODUCE_TESTS') === '1';
   let personaUsed: Persona | null = null;
   let creatorUsed = '';
   /** Log something that belongs in the recording too. */
@@ -155,7 +159,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     if (recording.attached)
       void recording
         .save()
-        .then((saved) => saved?.onTimeline && produceLater(path.basename(saved.projectDir)))
+        .then((saved) => saved?.onTimeline && cutsItself() && produceLater(path.basename(saved.projectDir)))
         .catch(() => undefined);
     logStream.end();
   };
@@ -175,7 +179,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       const saved = await recording.save();
       if (saved) send({ type: 'saved', ...saved });
       // The session is on disk: start cutting its Shorts without being asked.
-      if (saved?.onTimeline) produceLater(path.basename(saved.projectDir));
+      if (saved?.onTimeline && cutsItself()) produceLater(path.basename(saved.projectDir));
     } catch (err) {
       send({ type: 'error', message: `The recording could not be saved: ${err instanceof Error ? err.message : err}` });
     }
@@ -183,6 +187,16 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   };
   ws.on('close', end);
   ws.on('error', end);
+
+  // The studio speaks as soon as the socket opens ("this session is being recorded"), but getting the
+  // game ready below can take seconds: a new deck's reader lines have to be made first. What it says
+  // in that time is kept and handled once the session is ready. Lost, the recording would never be
+  // tied to this session, and the cohost's voice and the game's events would not be saved.
+  const early: RawData[] = [];
+  const hold = (data: RawData, isBinary: boolean) => {
+    if (!isBinary && early.length < 50) early.push(data);
+  };
+  ws.on('message', hold);
 
   try {
     if (sessionsOpen > MAX_SESSIONS_AT_ONCE) throw new UserError('Too many live sessions are open at once. End one and try again.');
@@ -292,7 +306,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     return;
   }
 
-  ws.on('message', (data: RawData, isBinary: boolean) => {
+  const onMessage = (data: RawData, isBinary: boolean) => {
     const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as ArrayBuffer);
     if (isBinary) {
       const second = Math.floor(Date.now() / 1000);
@@ -332,7 +346,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         recording.attach(project.dir, command.startedAtEpochMs);
         // Which show this session belongs to, so everything made from it lands on the right channel.
         void getChannel(url.searchParams.get('channel') ?? undefined)
-          .then((channel) => writeSessionInfo(project.dir, { channel: channel.id, persona: personaUsed?.id ?? channel.persona, creator: creatorUsed || channel.creator }))
+          .then((channel) => writeSessionInfo(project.dir, { channel: channel.id, ...(isTest ? { test: true } : {}), persona: personaUsed?.id ?? channel.persona, creator: creatorUsed || channel.creator }))
           .catch(() => undefined);
         if (deckUsed) void fs.promises.writeFile(path.join(project.dir, 'deck', `${deckUsed.id}.json`), JSON.stringify(deckUsed, null, 2)).catch(() => undefined);
       }
@@ -343,5 +357,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     } else if (command.type === 'game' && command.action && typeof command.action.kind === 'string') {
       game?.onAction(command.action);
     }
-  });
+  };
+  ws.off('message', hold);
+  ws.on('message', onMessage);
+  for (const data of early) onMessage(data, false);
 }
