@@ -126,18 +126,25 @@ export async function startLive(
   /** Each producer ruling has its own short audio signature, made here so no sound files are needed. */
   const playGameSound = (name: Extract<LiveEvent, { type: 'sound' }>['name']) => {
     const at = player.currentTime + 0.02;
-    const notes: [number, number][] = name === 'sale' ? [[1975, 0], [2637, 0.09]] : name === 'lock' ? [[880, 0]] : [[1047, 0], [1319, 0.08], [1568, 0.16]];
+    const notes: [number, number][] = name === 'sale'
+      ? [[1975, 0], [2637, 0.09]]
+      : name === 'lock'
+        ? [[880, 0]]
+        : name === 'reveal'
+          ? [[659, 0], [523, 0.12]]
+          : [[1047, 0], [1319, 0.08], [1568, 0.16]];
+    const life = name === 'lock' ? 0.12 : name === 'reveal' ? 0.28 : 0.45;
     for (const [freq, delay] of notes) {
       const tone = player.createOscillator();
       const level = player.createGain();
-      tone.type = name === 'lock' ? 'square' : 'triangle';
+      tone.type = name === 'lock' ? 'square' : name === 'reveal' ? 'sine' : 'triangle';
       tone.frequency.value = freq;
       level.gain.setValueAtTime(0.0001, at + delay);
-      level.gain.exponentialRampToValueAtTime(name === 'lock' ? 0.12 : 0.22, at + delay + 0.008);
-      level.gain.exponentialRampToValueAtTime(0.0001, at + delay + (name === 'lock' ? 0.12 : 0.45));
+      level.gain.exponentialRampToValueAtTime(name === 'lock' ? 0.12 : name === 'reveal' ? 0.16 : 0.22, at + delay + 0.008);
+      level.gain.exponentialRampToValueAtTime(0.0001, at + delay + life);
       tone.connect(level).connect(player.destination);
       tone.start(at + delay);
-      tone.stop(at + delay + (name === 'lock' ? 0.14 : 0.5));
+      tone.stop(at + delay + life + 0.05);
     }
   };
 

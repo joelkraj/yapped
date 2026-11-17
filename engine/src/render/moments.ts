@@ -12,6 +12,8 @@ import { sessionSounds, sessionWords, type Word } from './words.js';
 const PICKER_MODEL = process.env.YAPPED_MOMENT_MODEL ?? 'anthropic/claude-sonnet-5.5';
 /** A cut the second reader scores below this, out of ten, is not made. */
 const WORTH_POSTING = 6.5;
+/** A Short cannot hide a weak opening, ending, or explanation behind one excellent score. */
+const ESSENTIAL_SCORE = 6;
 
 type Speaker = Word['speaker'];
 
@@ -64,7 +66,7 @@ export function pickerGameBeats(events: SessionEvent[]): PickerGameBeat[] {
   for (let i = 0; i < all.length; i++) {
     const event = all[i]!;
     if (isGameState(event)) state = event;
-    if (event.type !== 'sound' || (event.name !== 'sale' && event.name !== 'lock' && event.name !== 'win')) continue;
+    if (event.type !== 'sound' || (event.name !== 'sale' && event.name !== 'lock' && event.name !== 'win' && event.name !== 'reveal')) continue;
 
     // Games publish their settled state immediately after the sound. It adds the winner/item detail,
     // while the state before the sound remains the source of the format for sparse historical logs.
@@ -77,6 +79,12 @@ export function pickerGameBeats(events: SessionEvent[]): PickerGameBeat[] {
     // game state is sparse. The format checks below keep old `sale`-only recordings working.
     if (event.name === 'lock' || (event.name === 'sale' && (format === 'blind-ranking' || (!format && state?.phase === 'placing')))) {
       beats.push({ t: event.t, kind: 'ranking-lock', text: `--- ${item ?? 'the current item'} was locked into both rankings ---`, roundWon: false });
+      continue;
+    }
+
+    if (event.name === 'reveal') {
+      const hidden = format === 'who-am-i' ? 'cards' : format === 'guess-number' ? 'numbers' : 'secrets';
+      beats.push({ t: event.t, kind: 'round-reveal', text: `--- the round ended with no winner; the ${hidden} were revealed ---`, roundWon: false });
       continue;
     }
 
@@ -131,6 +139,20 @@ export interface Moment {
   /** The reviewer's marks did not clear the bar for posting. Kept and shown, ranked under the ones that did. */
   belowBar?: boolean;
   beats: Cut[];
+}
+
+type EditorialReview = NonNullable<Moment['review']>;
+
+/** The release gate is deliberately fail-closed: both the reviewer and the scores must approve. */
+export function passesEditorialGate(review: EditorialReview, post: boolean | undefined): boolean {
+  const scores = [review.hook, review.payoff, review.clarity, review.conflict];
+  const mark = (review.hook + review.payoff + review.clarity + review.conflict) / 4;
+  return post === true
+    && scores.every((score) => Number.isFinite(score) && score >= 0 && score <= 10)
+    && mark >= WORTH_POSTING
+    && review.hook >= ESSENTIAL_SCORE
+    && review.payoff >= ESSENTIAL_SCORE
+    && review.clarity >= ESSENTIAL_SCORE;
 }
 
 const FILLER = /^(?:(?:um+|uh+|er+|hm+|oh|so|and|like|okay|ok|all right|alright|well|i mean|you know)\b[\s,.…-]*)+$/i;
@@ -420,26 +442,26 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
       { role: 'user', content: `THE OPENING TITLE\n${gameName || 'the name of the game'}\n${(short.stake ?? '').slice(0, 30) || '(no line under it)'}\n\nTHE CUT ("${short.title ?? ''}")\n${kept.map((i) => `[${i}] ${who(units[i]!)}: ${units[i]!.text}`).join('\n')}\n\nTHE WHOLE SESSION\n${around.join('\n')}` },
     ]);
     const verdict = parse<{ hook?: number; payoff?: number; clarity?: number; conflict?: number; end_at?: number | null; setup?: [number, number] | null; drop?: [number, number][]; post?: boolean; note?: string }>(reviewed.text);
-    let review: Moment['review'];
-    let belowBar = false;
-    if (verdict) {
-      const next = new Set(kept);
-      if (typeof verdict.end_at === 'number' && next.has(verdict.end_at)) for (const i of kept) if (i > verdict.end_at) next.delete(i);
-      for (const [from, to] of verdict.drop ?? []) for (let i = Math.min(from, to); i <= Math.max(from, to); i++) next.delete(i);
-      // A setup is a short run from before the cut, not a second Short stapled on.
-      if (verdict.setup && verdict.setup[1] < kept[0]! && verdict.setup[1] - verdict.setup[0] < 8) for (let i = verdict.setup[0]; i <= verdict.setup[1]; i++) next.add(i);
-      kept = repair(units, [...next]);
-      review = { hook: verdict.hook ?? 0, payoff: verdict.payoff ?? 0, clarity: verdict.clarity ?? 0, conflict: verdict.conflict ?? 0, note: verdict.note ?? '' };
-      const mark = (review.hook + review.payoff + review.clarity + review.conflict) / 4;
-      // The bar marks a cut, it does not remove it: the creator chooses from all of them, and their Post
-      // and Skip are what teach the picker. Only a cut with nothing left in it is dropped.
-      if (kept.length < 2) {
-        console.log(`   dropped "${short.title}": nothing left of it after the review`);
-        continue;
-      }
-      belowBar = verdict.post === false && mark < WORTH_POSTING;
-      if (belowBar) console.log(`   below the bar "${short.title}": ${mark.toFixed(1)}/10. ${review.note}`);
+    if (!verdict) {
+      console.log(`   dropped "${short.title}": reviewer returned no usable verdict`);
+      continue;
     }
+    const next = new Set(kept);
+    if (typeof verdict.end_at === 'number' && next.has(verdict.end_at)) for (const i of kept) if (i > verdict.end_at) next.delete(i);
+    for (const [from, to] of verdict.drop ?? []) for (let i = Math.min(from, to); i <= Math.max(from, to); i++) next.delete(i);
+    // A setup is a short run from before the cut, not a second Short stapled on.
+    if (verdict.setup && verdict.setup[1] < kept[0]! && verdict.setup[1] - verdict.setup[0] < 8) for (let i = verdict.setup[0]; i <= verdict.setup[1]; i++) next.add(i);
+    kept = repair(units, [...next]);
+    const review: EditorialReview = { hook: verdict.hook ?? 0, payoff: verdict.payoff ?? 0, clarity: verdict.clarity ?? 0, conflict: verdict.conflict ?? 0, note: verdict.note ?? '' };
+    const mark = (review.hook + review.payoff + review.clarity + review.conflict) / 4;
+    // The bar marks a cut, it does not remove it: the creator chooses from all of them, and their Post
+    // and Skip are what teach the picker. Only a cut with nothing left in it is dropped.
+    if (kept.length < 2) {
+      console.log(`   dropped "${short.title}": nothing left of it after the review`);
+      continue;
+    }
+    const belowBar = !passesEditorialGate(review, verdict.post);
+    if (belowBar) console.log(`   below the bar "${short.title}": ${mark.toFixed(1)}/10. ${review.note}`);
     // Two cuts never share a sentence: the better one, which came first, keeps it.
     if (moments.some((moment) => moment.units.some((i) => kept.includes(i)))) continue;
 

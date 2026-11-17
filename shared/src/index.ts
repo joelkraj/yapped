@@ -37,7 +37,12 @@ export interface Caption {
   startSec: number;
   endSec: number;
   text: string;
-  speaker?: 'creator' | 'cohost';
+  speaker?: 'creator' | 'cohost' | 'producer';
+  /**
+   * The words on this caption card, on the session clock. The speaker renderer uses these timings to
+   * light the active word instead of flashing a whole phrase at once.
+   */
+  words?: { text: string; startSec: number; endSec: number }[];
 }
 
 /** Words that stay on screen for a stretch of the session: what is on each player's card, say. */
@@ -86,7 +91,41 @@ export interface Stamp {
 /** A sound effect laid over the voices. */
 export interface SoundCue {
   atSec: number;
-  name: 'ding' | 'buzzer' | 'pop' | 'win';
+  name: 'ding' | 'buzzer' | 'pop' | 'win' | 'reveal' | 'bid' | 'lock' | 'sale';
+}
+
+/** One owned/committed item on the persistent game board in a Short. */
+export interface GameBoardSlot {
+  label: string;
+  /** `<deck>/<item>.jpg` under games/decks/pictures. */
+  picture?: string;
+  /** A price, rank, score, or other compact receipt shown with the item. */
+  meta?: string;
+}
+
+/** One player's side of a persistent game board. */
+export interface GameBoardSide {
+  name: string;
+  /** Money, score, remaining slots, or another one-line state readout. */
+  stat?: string;
+  slots: GameBoardSlot[];
+}
+
+/**
+ * A format-aware board snapshot that survives camera cuts. The live game remains the source of truth;
+ * these are editorial snapshots derived from its event log for the rendered Short.
+ */
+export interface GameBoardFrame {
+  startSec: number;
+  endSec: number;
+  mode: 'auction' | 'ranking' | 'duel';
+  title: string;
+  progress?: string;
+  center?: GameBoardSlot & { owner?: Player };
+  sides: Record<Player, GameBoardSide>;
+  /** A final comparison or viewer prompt. */
+  footer?: string;
+  final?: boolean;
 }
 
 /** One Short, described as data against the session clock. */
@@ -96,6 +135,8 @@ export interface EditDecision {
   cuts: Cut[];
   captions: Caption[];
   labels?: Label[];
+  /** The game's persistent state, rebuilt from deterministic game events for post-production. */
+  boards?: GameBoardFrame[];
   poses?: PoseChange[];
   /**
    * How the frame is laid out. 'split' is the creator above the cohost. 'speaker' gives the whole frame
@@ -305,8 +346,8 @@ export type LiveEvent =
   | { type: 'producer'; text: string }
   /** The reader says a line. `audio` is the recording as base64 16-bit PCM at LIVE_SAMPLE_RATE. */
   | { type: 'reader'; text: string; audio: string }
-  /** A sound effect to play now. */
-  | { type: 'sound'; name: 'sale' }
+  /** A semantic result sound: auction sale, ranking lock, round win, or no-winner reveal. */
+  | { type: 'sound'; name: 'sale' | 'lock' | 'win' | 'reveal' }
   /** The game board changed. */
   | { type: 'game'; state: GameState }
   /** The session's recording was written into its project folder. */

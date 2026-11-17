@@ -7,9 +7,10 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { EditDecision, Shape, Timeline } from '@yapped/shared';
-import { projectsDir } from '../src/config.js';
+import { projectsDir, repoRoot } from '../src/config.js';
 import { ffmpeg, probe } from '../src/ffmpeg.js';
 import { LAYOUTS, renderShort } from '../src/render/render.js';
+import { renderSpeakerShort } from '../src/render/speaker.js';
 
 const projectDir = path.join(projectsDir, '_render-fixture');
 const SESSION_SEC = 20;
@@ -55,10 +56,60 @@ const edit: EditDecision = {
     { startSec: 10, endSec: 14 },
   ],
   captions: [
-    { startSec: 2.2, endSec: 4, text: 'Thor at number four?', speaker: 'creator' },
+    {
+      startSec: 2.2,
+      endSec: 4,
+      text: 'Thor at number four?',
+      speaker: 'creator',
+      words: [
+        { text: 'Thor', startSec: 2.2, endSec: 2.6 },
+        { text: 'at', startSec: 2.65, endSec: 2.8 },
+        { text: 'number', startSec: 2.85, endSec: 3.25 },
+        { text: 'four?', startSec: 3.3, endSec: 3.8 },
+      ],
+    },
     { startSec: 4.2, endSec: 5.8, text: "That's a rental-car ranking.", speaker: 'cohost' },
-    { startSec: 10.3, endSec: 13.5, text: 'Fine. FINE.\nBut I am noting this.', speaker: 'cohost' },
+    { startSec: 10.05, endSec: 10.9, text: 'Next: Iron Man.', speaker: 'producer' },
+    { startSec: 11, endSec: 13.5, text: 'Fine. FINE.\nBut I am noting this.', speaker: 'cohost' },
   ],
+  boards: [
+    {
+      startSec: 0,
+      endSec: 8,
+      mode: 'auction',
+      title: 'Strongest Marvel team',
+      progress: 'ITEM 2 / 4',
+      center: { label: 'Thor', picture: 'marvel-team/thor.jpg', meta: '$6 • JOEL', owner: 'creator' },
+      sides: {
+        creator: { name: 'Joel', stat: '$14 LEFT', slots: [{ label: 'Thor', picture: 'marvel-team/thor.jpg', meta: '$6' }, { label: 'OPEN' }, { label: 'OPEN' }, { label: 'OPEN' }] },
+        cohost: { name: 'Gremlin', stat: '$20 LEFT', slots: [{ label: 'OPEN' }, { label: 'OPEN' }, { label: 'OPEN' }, { label: 'OPEN' }] },
+      },
+    },
+    {
+      startSec: 8,
+      endSec: 20,
+      mode: 'auction',
+      title: 'Strongest Marvel team',
+      progress: 'ITEM 4 / 4',
+      sides: {
+        creator: { name: 'Joel', stat: '$4 LEFT', slots: [{ label: 'Thor', picture: 'marvel-team/thor.jpg', meta: '$6' }, { label: 'Iron Man', picture: 'marvel-team/iron-man.jpg', meta: '$10' }] },
+        cohost: { name: 'Gremlin', stat: '$8 LEFT', slots: [{ label: 'Hulk', picture: 'marvel-team/hulk.jpg', meta: '$12' }] },
+      },
+      footer: 'WHO WON? | WHICH BID THREW IT?',
+      final: true,
+    },
+  ],
+  layout: 'speaker',
+  shots: [
+    { startSec: 2, endSec: 4.1, on: 'creator' },
+    { startSec: 4.1, endSec: 6, on: 'cohost' },
+    { startSec: 10, endSec: 10.9, on: 'creator' },
+    { startSec: 10.9, endSec: 14, on: 'cohost' },
+  ],
+  poses: [{ atSec: 2, pose: 'suspicious' }, { atSec: 4.1, pose: 'smug' }, { atSec: 10.9, pose: 'outraged' }],
+  pops: [{ atSec: 10.05, picture: 'marvel-team/iron-man.jpg', name: 'Iron Man' }],
+  sounds: [{ atSec: 2.2, name: 'bid' }, { atSec: 10.05, name: 'pop' }, { atSec: 11, name: 'sale' }],
+  names: { creator: 'Joel', cohost: 'Gremlin' },
 };
 const expectedSec = edit.cuts.reduce((sum, c) => sum + (c.endSec - c.startSec), 0);
 
@@ -85,6 +136,38 @@ for (const shape of ['vertical', 'square'] as Shape[]) {
   await ffmpeg(['-ss', '5', '-i', outFile, '-frames:v', '1', still]);
 
   console.log(`\n${shape}: ${outFile}`);
+  console.log(`  rendered ${expectedSec} s of video in ${renderSec.toFixed(1)} s`);
+  for (const [name, pass, detail] of checks) {
+    console.log(`  ${pass ? 'PASS' : 'FAIL'}  ${name}: ${detail}`);
+    if (!pass) allPass = false;
+  }
+  console.log(`  still: ${still}`);
+}
+
+// The production renderer has different composition code: active-speaker shots, avatar, persistent
+// board, item art, word highlighting, producer captions and result sounds. Exercise that path too.
+{
+  const began = Date.now();
+  const outFile = await renderSpeakerShort({
+    projectDir,
+    timeline,
+    edit,
+    shape: 'vertical',
+    avatarDir: path.join(repoRoot, 'personas', 'gremlin-avatar'),
+    soundDir: path.join(projectsDir, '_sounds'),
+  });
+  const renderSec = (Date.now() - began) / 1000;
+  const info = await probe(outFile);
+  const video = info.streams.find((s) => s.codec_type === 'video');
+  const audio = info.streams.find((s) => s.codec_type === 'audio');
+  const checks: [string, boolean, string][] = [
+    ['speaker size', video?.width === 1080 && video?.height === 1920, `${video?.width}x${video?.height}`],
+    ['speaker length', Math.abs(info.durationSec - expectedSec) < 0.2, `${info.durationSec.toFixed(2)} s (expected ${expectedSec} s)`],
+    ['speaker audio', !!audio, audio ? `${audio.codec_name} ${audio.sample_rate} Hz` : 'missing'],
+  ];
+  const still = outFile.replace(/\.mp4$/, '.png');
+  await ffmpeg(['-ss', Math.max(0, expectedSec - 0.2).toFixed(2), '-i', outFile, '-frames:v', '1', still]);
+  console.log(`\nspeaker: ${outFile}`);
   console.log(`  rendered ${expectedSec} s of video in ${renderSec.toFixed(1)} s`);
   for (const [name, pass, detail] of checks) {
     console.log(`  ${pass ? 'PASS' : 'FAIL'}  ${name}: ${detail}`);

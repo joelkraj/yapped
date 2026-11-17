@@ -33,6 +33,21 @@ const POP_PICTURE = { size: 580, middleY: 680, growSec: 0.12 };
 /** Persistent game state lives below the faces and above the Shorts controls. */
 const GAME_BOARD = { top: 1110, bottom: 1715, pictureY: 1390, picture: 82 };
 
+/** One board slot's shared text/image geometry. Six to ten slots use a compact second row. */
+export function boardSlotLayout(player: Player, index: number, count: number): { x: number; y: number; labelY: number; size: number } {
+  const total = Math.max(1, Math.min(10, count));
+  const compact = total > 5;
+  const row = compact ? Math.floor(index / 5) : 0;
+  const column = compact ? index % 5 : index;
+  const columns = compact ? Math.min(5, total - row * 5) : total;
+  const size = compact ? 58 : GAME_BOARD.picture;
+  const width = 450;
+  const start = player === 'creator' ? 42 : 588;
+  const x = start + (columns <= 1 ? (width - size) / 2 : (column * (width - size)) / (columns - 1));
+  const y = compact ? 1350 + row * 135 : GAME_BOARD.pictureY;
+  return { x, y, labelY: y + size + (compact ? 24 : 30), size };
+}
+
 // ASS colours are blue-green-red.
 const WHITE = '&HFFFFFF&';
 const COLOUR = { creator: '&HFFD03F&', cohost: '&H1F8AFF&', producer: '&H3FD2FF&', yes: '&H4BE03B&', no: '&H303BFF&', title: '&H3FD2FF&' };
@@ -121,10 +136,9 @@ function buildAss(edit: EditDecision, shots: Shot[], den = false): string {
     const clean = text.replace(/[{}\\]/g, '').trim();
     return clean.length <= limit ? clean : `${clean.slice(0, limit - 1).trimEnd()}…`;
   };
-  const xFor = (player: Player, index: number, count: number) => {
-    const width = 450;
-    const start = player === 'creator' ? 42 : 588;
-    return start + (count <= 1 ? (width - GAME_BOARD.picture) / 2 : (index * (width - GAME_BOARD.picture)) / Math.max(1, count - 1)) + GAME_BOARD.picture / 2;
+  const boardCounts: Record<Player, number> = {
+    creator: Math.max(1, ...(edit.boards ?? []).map((board) => board.sides.creator.slots.length)),
+    cohost: Math.max(1, ...(edit.boards ?? []).map((board) => board.sides.cohost.slots.length)),
   };
   for (const board of captionsOnOutputClock(edit.boards ?? [], edit.cuts)) {
     add(board.startSec, board.endSec, 'BoardTitle', `{\\pos(${W / 2},${GAME_BOARD.top + 34})}${short(board.title.toUpperCase(), 36)}`);
@@ -137,10 +151,13 @@ function buildAss(edit: EditDecision, shots: Shot[], den = false): string {
       const side = board.sides[player];
       const x = player === 'creator' ? 270 : 810;
       add(board.startSec, board.endSec, player === 'creator' ? 'BoardCreator' : 'BoardCohost', `{\\pos(${x},${GAME_BOARD.top + 180})}${short(side.name.toUpperCase(), 16)}${side.stat ? `\\N{\\fs30\\c${WHITE}}${short(side.stat.toUpperCase(), 22)}` : ''}`);
-      side.slots.slice(0, 5).forEach((slot, i, shown) => {
-        const sx = xFor(player, i, shown.length);
-        const label = slot.label === 'OPEN' ? 'OPEN' : short(slot.label.toUpperCase(), 14);
-        add(board.startSec, board.endSec, slot.label === 'OPEN' ? 'BoardOpen' : 'BoardSlot', `{\\pos(${sx},${GAME_BOARD.pictureY + 112})}${slot.meta ? `{\\fs25\\c${COLOUR[player]}}${short(slot.meta.toUpperCase(), 9)}\\N` : ''}{\\fs24\\c${WHITE}}${label}`);
+      side.slots.slice(0, 10).forEach((slot, i) => {
+        const layout = boardSlotLayout(player, i, boardCounts[player]);
+        const sx = layout.x + layout.size / 2;
+        const compact = layout.size < GAME_BOARD.picture;
+        const label = slot.label === 'OPEN' ? 'OPEN' : short(slot.label.toUpperCase(), compact ? 8 : 14);
+        const font = compact ? 17 : 24;
+        add(board.startSec, board.endSec, slot.label === 'OPEN' ? 'BoardOpen' : 'BoardSlot', `{\\pos(${sx},${layout.labelY})}${slot.meta ? `{\\fs${font + 1}\\c${COLOUR[player]}}${short(slot.meta.toUpperCase(), compact ? 6 : 9)}\\N` : ''}{\\fs${font}\\c${WHITE}}${label}`);
       });
     }
     if (board.footer) add(board.startSec, board.endSec, 'BoardFooter', `{\\pos(${W / 2},${GAME_BOARD.bottom - 38})}${short(board.footer.toUpperCase(), 44)}`);
@@ -200,6 +217,7 @@ const SOUNDS: Record<SoundCue['name'], string[]> = {
   buzzer: ['-f', 'lavfi', '-i', 'sine=f=98:d=0.38', '-f', 'lavfi', '-i', 'sine=f=147:d=0.38', '-filter_complex', 'amix=inputs=2:normalize=0,volume=8,asoftclip=type=hard,volume=0.45,afade=t=out:st=0.3:d=0.08'],
   pop: ['-f', 'lavfi', '-i', "aevalsrc='sin(2*PI*t*(900-4000*t))*exp(-30*t)':d=0.12:s=48000", '-af', 'volume=1.2'],
   win: ['-f', 'lavfi', '-i', "aevalsrc='0.5*sin(2*PI*t*(1047*lt(t,0.1)+1319*between(t,0.1,0.2)+1568*between(t,0.2,0.3)+2093*gte(t,0.3)))*exp(-3.5*max(t-0.3,0))':d=1:s=48000"],
+  reveal: ['-f', 'lavfi', '-i', "aevalsrc='0.32*sin(2*PI*t*(659*lt(t,0.14)+523*gte(t,0.14)))*exp(-7*max(t-0.12,0))':d=0.5:s=48000"],
   bid: ['-f', 'lavfi', '-i', "aevalsrc='0.35*sin(2*PI*t*880)*exp(-45*t)':d=0.09:s=48000"],
   lock: ['-f', 'lavfi', '-i', "aevalsrc='0.45*(sin(2*PI*t*420)+0.5*sin(2*PI*t*840))*exp(-34*t)':d=0.16:s=48000"],
   sale: ['-f', 'lavfi', '-i', "aevalsrc='0.35*sin(2*PI*t*(1047*lt(t,0.11)+1568*between(t,0.11,0.23)+2093*gte(t,0.23)))*exp(-5*max(t-0.2,0))':d=0.55:s=48000"],
@@ -343,7 +361,7 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
   const boardPictures = new Map<string, { picture: string; player: Player; index: number; spans: { startSec: number; endSec: number }[] }>();
   for (const board of edit.boards ?? []) {
     for (const player of ['creator', 'cohost'] as Player[]) {
-      board.sides[player].slots.slice(0, 5).forEach((slot, index) => {
+      board.sides[player].slots.slice(0, 10).forEach((slot, index) => {
         if (!slot.picture) return;
         const key = `${player}|${index}|${slot.picture}`;
         const found = boardPictures.get(key) ?? { picture: slot.picture, player, index, spans: [] };
@@ -357,12 +375,11 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
     if (!file || !fs.existsSync(file)) continue;
     inputs.push('-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', file);
     const input = next++;
-    const inner = GAME_BOARD.picture - 8;
-    const count = Math.max(1, ...(edit.boards ?? []).map((board) => board.sides[player].slots.slice(0, 5).length));
-    const sideStart = player === 'creator' ? 42 : 588;
-    const x = sideStart + (count <= 1 ? (450 - GAME_BOARD.picture) / 2 : (index * (450 - GAME_BOARD.picture)) / (count - 1));
-    graph.push(`[${input}:v]format=rgba,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${GAME_BOARD.picture}:${GAME_BOARD.picture}:4:4:white[bp${input}]`);
-    overlay(`bp${input}`, `x=${x.toFixed(1)}:y=${GAME_BOARD.pictureY}`, during(captionsOnOutputClock(spans, edit.cuts)));
+    const count = Math.max(1, ...(edit.boards ?? []).map((board) => board.sides[player].slots.slice(0, 10).length));
+    const layout = boardSlotLayout(player, index, count);
+    const inner = layout.size - 8;
+    graph.push(`[${input}:v]format=rgba,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${layout.size}:${layout.size}:4:4:white[bp${input}]`);
+    overlay(`bp${input}`, `x=${layout.x.toFixed(1)}:y=${layout.y}`, during(captionsOnOutputClock(spans, edit.cuts)));
   }
   for (const pop of edit.pops ?? []) {
     const at = onOutput(pop.atSec, edit.cuts);

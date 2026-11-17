@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SessionEvent } from '../src/render/autoedit.js';
-import { pickerGameBeats, verdictFor } from '../src/render/moments.js';
+import { passesEditorialGate, pickerGameBeats, verdictFor } from '../src/render/moments.js';
 
 const events = (...entries: Record<string, unknown>[]) => entries as unknown as SessionEvent[];
 
@@ -45,7 +45,7 @@ test('only a real solved round becomes a round-win signal', () => {
       { t: 30, type: 'sound', name: 'win' },
       { t: 30, type: 'game', format: 'who-am-i', phase: 'solved', round: 1, lastResult: { winner: 'creator', creator: 'Thor', cohost: 'Hulk' } },
       { t: 40, type: 'game', format: 'who-am-i', phase: 'asking', round: 2, cards: { creator: 'Loki', cohost: 'Groot' } },
-      { t: 50, type: 'sound', name: 'win' },
+      { t: 50, type: 'sound', name: 'reveal' },
       { t: 50, type: 'game', format: 'who-am-i', phase: 'solved', round: 2, lastResult: { winner: null, creator: 'Loki', cohost: 'Groot' } },
     ),
   );
@@ -89,4 +89,17 @@ test('producer captions remain a distinct voice in picker feedback', () => {
     true,
   );
   assert.deepEqual(verdict.script, ['PRODUCER: Next up: steak.', 'JOEL: Five.', 'GREMLIN: Six.']);
+});
+
+test('the publishing gate rejects weak, vetoed, and unbalanced cuts', () => {
+  const strong = { hook: 8, payoff: 8, clarity: 8, conflict: 5, note: '' };
+  assert.equal(passesEditorialGate(strong, true), true);
+  assert.equal(passesEditorialGate(strong, undefined), false, 'approval must be explicit');
+  assert.equal(passesEditorialGate(strong, false), false, 'an explicit reviewer veto is final');
+  assert.equal(passesEditorialGate({ ...strong, hook: 11 }, true), false, 'scores outside the rubric are invalid');
+
+  assert.equal(passesEditorialGate({ hook: 6, payoff: 6, clarity: 6, conflict: 6, note: '' }, true), false, 'a low average cannot be posted');
+  assert.equal(passesEditorialGate({ hook: 5, payoff: 9, clarity: 9, conflict: 9, note: '' }, true), false, 'a weak hook cannot hide behind other scores');
+  assert.equal(passesEditorialGate({ hook: 9, payoff: 5, clarity: 9, conflict: 9, note: '' }, true), false, 'a weak payoff cannot hide behind other scores');
+  assert.equal(passesEditorialGate({ hook: 9, payoff: 9, clarity: 5, conflict: 9, note: '' }, true), false, 'confusing cuts cannot hide behind other scores');
 });

@@ -20,7 +20,7 @@ const TAIL = 0.14;
 /** A silence longer than this is cut out. */
 const LONGEST_GAP = 0.35;
 /** The last frame is held this long, so the ending lands. */
-const FINAL_HOLD = 0.75;
+const FINAL_HOLD = 2.5;
 /** A shot of the cohost longer than this gets a look at the creator's face in the middle of it. */
 const REACTION_AFTER = 3.5;
 const REACTION_SEC = 0.9;
@@ -68,6 +68,26 @@ const clip = (span: Span, to: Span): Span | null => {
   const endSec = Math.min(span.endSec, to.endSec);
   return endSec - startSec > 0.05 ? { startSec, endSec } : null;
 };
+
+/** Join the spoken stretches that must survive inside the editor's chosen beats. */
+export function cutsFromSpeech(beats: Cut[], spoken: Cut[]): Cut[] {
+  const cuts: Cut[] = [];
+  for (const beat of beats) {
+    const said = spoken
+      .map((span) => clip({ startSec: span.startSec - LEAD, endSec: span.endSec + TAIL }, beat))
+      .filter((span): span is Span => !!span)
+      .sort((a, b) => a.startSec - b.startSec);
+    let open: Cut | null = null;
+    for (const span of said) {
+      if (open && span.startSec - open.endSec <= LONGEST_GAP) open.endSec = Math.max(open.endSec, span.endSec);
+      else {
+        open = { ...span };
+        cuts.push(open);
+      }
+    }
+  }
+  return cuts;
+}
 
 /** Remove off-camera reader audio from the cohost's speaking spans without losing speech either side. */
 function without(spans: Span[], masks: Span[]): Span[] {
@@ -150,26 +170,13 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
     cohost: without(await talking(projectDir, voice), readerSpans),
   };
 
-  // Cuts: everything said inside each beat, with the silences taken out.
-  const cuts: Cut[] = [];
-  for (const beat of opts.beats) {
-    const said = [...spoke.creator, ...spoke.cohost]
-      .map((span) => clip({ startSec: span.startSec - LEAD, endSec: span.endSec + TAIL }, beat))
-      .filter((span): span is Span => !!span)
-      .sort((a, b) => a.startSec - b.startSec);
-    let open: Cut | null = null;
-    for (const span of said) {
-      if (open && span.startSec - open.endSec <= LONGEST_GAP) open.endSec = Math.max(open.endSec, span.endSec);
-      else {
-        open = { ...span };
-        cuts.push(open);
-      }
-    }
-  }
+  // Cuts: everything said inside each beat, with the silences taken out. Producer lines share the
+  // cohost WAV, but they remain editorial speech even though they never own an on-camera shot.
+  const cuts = cutsFromSpeech(opts.beats, [...spoke.creator, ...spoke.cohost, ...readerSpans]);
   if (!cuts.length) throw new Error('nobody says anything in those beats');
   // The hold must not run into whatever was said next.
   const lastCut = cuts.at(-1)!;
-  const nextWord = Math.min(timeline.durationSec, ...[...spoke.creator, ...spoke.cohost].map((span) => span.startSec).filter((start) => start > lastCut.endSec - TAIL + 0.02));
+  const nextWord = Math.min(timeline.durationSec, ...[...spoke.creator, ...spoke.cohost, ...readerSpans].map((span) => span.startSec).filter((start) => start > lastCut.endSec - TAIL + 0.02));
   lastCut.endSec = Math.max(lastCut.endSec, Math.min(lastCut.endSec + FINAL_HOLD, nextWord - 0.04));
   const kept = (at: number) => cuts.some((cut) => at >= cut.startSec && at < cut.endSec);
 
@@ -223,14 +230,17 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
   // The game's own record: what was on the board, and when a round was won.
   const game = events.filter((event) => event.type === 'game');
   const stateAt = (at: number) => game.filter((event) => event.t <= at + 0.15).at(-1);
-  const outcomeEvents = events.filter((event) => event.type === 'sound' && ['sale', 'lock', 'win'].includes(event.name ?? ''));
+  const outcomeEvents = events.filter((event) => event.type === 'sound' && ['sale', 'lock', 'win', 'reveal'].includes(event.name ?? ''));
+  const isRealWin = (event: SessionEvent) => {
+    const state = stateAt(event.t);
+    const result = state?.lastResult;
+    if (result && Object.prototype.hasOwnProperty.call(result, 'winner') && result.winner == null) return false;
+    if (event.name === 'win') return true;
+    if (event.name !== 'sale') return false;
+    return state?.format === 'who-am-i' || state?.format === 'scale-battle' || state?.format === 'guess-number' || !!state?.cards || !!state?.secrets;
+  };
   const wins = outcomeEvents
-    .filter((event) => {
-      if (event.name === 'win') return true;
-      if (event.name !== 'sale') return false;
-      const state = stateAt(event.t);
-      return state?.format === 'who-am-i' || state?.format === 'scale-battle' || state?.format === 'guess-number' || !!state?.cards || !!state?.secrets;
-    })
+    .filter(isRealWin)
     .map((event) => event.t);
   const playing = (at: number) => {
     const state = stateAt(at);
@@ -305,7 +315,8 @@ export async function buildEdit(opts: BuildOptions): Promise<EditDecision> {
   // Every format gets its own result sound family; the old live log deliberately reuses `sale`.
   for (const event of outcomeEvents) {
     const state = stateAt(event.t);
-    if (event.name === 'win') sounds.push({ atSec: event.t, name: 'win' });
+    if (event.name === 'reveal' || (event.name === 'win' && !isRealWin(event))) sounds.push({ atSec: event.t, name: 'reveal' });
+    else if (event.name === 'win') sounds.push({ atSec: event.t, name: 'win' });
     else if (event.name === 'lock') sounds.push({ atSec: event.t, name: 'lock' });
     else if (state?.format === 'blind-auction' || state?.budgets) sounds.push({ atSec: event.t, name: 'sale' });
     else if (state?.format === 'blind-ranking' || state?.boards) sounds.push({ atSec: event.t, name: 'lock' });
@@ -445,11 +456,17 @@ export function gameBoardsFor(
   const pictureOf = (name: string) => items.find((item) => formsOf(item).includes(norm(name)))?.picture || undefined;
   const owned = (name: string, meta?: string): GameBoardSlot => ({ label: name, picture: pictureOf(name), ...(meta ? { meta } : {}) });
   const open = (meta?: string): GameBoardSlot => ({ label: 'OPEN', ...(meta ? { meta } : {}) });
+  // Old auction logs did not record the configured slot count. Use the largest eventual lineup for
+  // every frame so the board does not visibly change width as purchases arrive.
+  const legacyAuctionCapacity = Math.max(
+    0,
+    ...events.map((event) => Math.max(event.lineups?.creator.length ?? 0, event.lineups?.cohost.length ?? 0)),
+  );
   const frameFor = (event: SessionEvent): GameBoardFrame | null => {
     const format = event.format ?? (event.budgets || event.lineups ? 'blind-auction' : event.boards ? 'blind-ranking' : event.secrets && event.tries ? 'scale-battle' : '');
     if (format === 'blind-auction') {
       const lineup = (player: OnCameraSpeaker) => event.lineups?.[player] ?? [];
-      const capacity = Math.min(5, Math.max(event.slots ?? 0, lineup('creator').length, lineup('cohost').length));
+      const capacity = Math.min(5, Math.max(event.slots ?? 0, legacyAuctionCapacity, lineup('creator').length, lineup('cohost').length));
       const slots = (player: OnCameraSpeaker) => {
         const filled = lineup(player).slice(0, 5).map((slot) => owned(slot.item, slot.price ? `$${slot.price}` : 'FREE'));
         return [...filled, ...Array.from({ length: Math.max(0, capacity - filled.length) }, () => open())];
@@ -478,7 +495,7 @@ export function gameBoardsFor(
           creator: { name: names.creator, stat: event.budgets ? `$${event.budgets.creator} LEFT` : undefined, slots: slots('creator') },
           cohost: { name: names.cohost, stat: event.budgets ? `$${event.budgets.cohost} LEFT` : undefined, slots: slots('cohost') },
         },
-        footer: final ? 'FINAL BUILDS • COMMENT WHO WON' : undefined,
+        footer: final ? 'WHO WON? | WHICH BID THREW IT?' : undefined,
         final,
       };
     }
@@ -498,7 +515,7 @@ export function gameBoardsFor(
           creator: { name: names.creator, stat: `${filled('creator')} / ${board('creator').length || event.itemCount || 5} LOCKED`, slots: slots('creator') },
           cohost: { name: names.cohost, stat: `${filled('cohost')} / ${board('cohost').length || event.itemCount || 5} LOCKED`, slots: slots('cohost') },
         },
-        footer: final ? 'FINAL RANKINGS • WHICH LIST WINS?' : undefined,
+        footer: final ? 'FINAL RANKINGS | WHICH LIST WINS?' : undefined,
         final,
       };
     }

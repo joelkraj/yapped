@@ -88,13 +88,14 @@ test('the reader opens the round and the creator is never shown their own card',
 });
 
 test('every line the reader can say is known before the game starts', () => {
-  const { game, read, state, wait } = play();
+  const { game, read, state, sounds, wait } = play();
   for (let i = 0; i < 10 && state().phase !== 'finished'; i++) {
     game.onAction({ kind: 'next' });
     wait(10_000);
   }
   assert.equal(state().phase, 'finished');
   assert.deepEqual(read, ['Guess your test card.', 'Round two.']);
+  assert.deepEqual(sounds, ['reveal', 'reveal'], 'skipped rounds reveal without a victory chime');
   for (const line of read) assert.ok(game.lines.includes(line), `"${line}" was not prepared`);
 });
 

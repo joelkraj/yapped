@@ -1,5 +1,7 @@
 # Makeshift Project: how they use graphics
 
+> Historical note: the “How Yapped compares” section below described the renderer before item pictures, the den, body motion, audio signals, and persistent format boards were implemented. The current full audit and build plan is in [makeshift-game-system.md](makeshift-game-system.md).
+
 A breakdown of four of their biggest Shorts, one per game type. Gemini watched each one at 5 frames per second on 2026-11-16 and logged every change to the graphics. Timestamps are approximate. Gemini's Avengers timeline runs past the end of the video, so treat its exact times as rough.
 
 Raw output: the `mk/` folder in this session's scratchpad. Earlier breakdowns of six auction Shorts are in `lab/research/makeshift/visual/`.
