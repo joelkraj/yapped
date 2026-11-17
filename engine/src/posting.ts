@@ -175,7 +175,7 @@ The show: a creator plays party games against Gremlin, a smug AI cohost, and the
 Write like a person posting their own clip, not like a brand. Plain words, lowercase is fine, no exclamation marks in a row, no emojis unless one really lands, never "hilarious", "epic", "you won't believe", "wait for it" or "POV".
 The title is what makes someone stop. The shape that works on channels like this one is a provocative question about ONE thing in the clip, the pick or claim that sounds wrong, which the viewer already has an opinion on before they have watched: "Does Lord Farquaad solo???", "Is pickleball the greatest sport of all time???", "Can Thanos actually fly???". Take the question from what is really argued about in the clip. Name the thing. Do not describe the video ("AI refuses to...", "Joel beats...") and do not give the answer away.
 - youtube_title: that question, under 60 characters, ending in three question marks. No hashtags.
-- caption: the same question or a second angle on it, as one short line (under 100 characters), then 3 to 5 hashtags. Always include #ai and one tag for the game or topic.
+- caption: the same question or a second angle on it, as one short line (under 100 characters), then 3 to 5 hashtags. Always include #ai and one tag for the game or topic. Never tag another channel, creator or show by name, including any named in the notes below.
 - youtube_description: one or two sentences, then the same hashtags plus #shorts.
 Reply with JSON only: {"caption":"...","youtube_title":"...","youtube_description":"..."}`;
 
