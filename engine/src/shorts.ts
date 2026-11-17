@@ -29,6 +29,9 @@ export interface ShortVideo {
   /** Where the picker put it among its session's Shorts (1 is best), and the score behind that. */
   rank?: number;
   score?: number;
+  /** The reviewer did not think it was good enough to post, and why. */
+  belowBar?: boolean;
+  why?: string;
 }
 
 const LINK_HOURS = 6;
@@ -107,10 +110,10 @@ export async function listShorts(key: string): Promise<ShortVideo[]> {
       // Recorded before channels existed.
     }
     // How the picker ranked this session's Shorts, if it was cut automatically.
-    const ranks = new Map<string, { rank: number; score: number }>();
+    const ranks = new Map<string, { rank: number; score: number; belowBar?: boolean; why?: string }>();
     try {
-      const made = JSON.parse(await fsp.readFile(path.join(dir, 'produce.json'), 'utf8')) as { shorts?: { id: string; rank: number; score: number }[] };
-      for (const short of made.shorts ?? []) ranks.set(short.id, { rank: short.rank, score: short.score });
+      const made = JSON.parse(await fsp.readFile(path.join(dir, 'produce.json'), 'utf8')) as { shorts?: { id: string; rank: number; score: number; belowBar?: boolean; why?: string }[] };
+      for (const short of made.shorts ?? []) ranks.set(short.id, { rank: short.rank, score: short.score, ...(short.belowBar ? { belowBar: true, why: short.why } : {}) });
     } catch {
       // Cut by hand, or not cut yet.
     }

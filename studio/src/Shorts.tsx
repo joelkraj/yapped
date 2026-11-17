@@ -12,6 +12,8 @@ interface ShortVideo {
   madeAt: string;
   url: string;
   channel?: string;
+  belowBar?: boolean;
+  why?: string;
   rank?: number;
   score?: number;
 }
@@ -194,6 +196,7 @@ export function ShortsFeed({ close, channel }: { close(): void; channel?: string
             {v.kind !== 'preview' && <PostActions post={postOf(v)} canSkip={v.kind === 'short'} open={(kind) => setSheet({ kind, video: v })} />}
             <div className="short-info">
               <strong>{v.title}</strong>
+              {v.belowBar && <em className="short-doubt">The reviewer's doubt: {v.why || 'it scored below the bar'}</em>}
               <span>
                 {v.kind === 'preview' ? 'Full session preview' : v.kind === 'episode' ? 'Full episode for YouTube' : v.rank ? `Pick ${v.rank} of its session` : v.layout} · {when(v.madeAt)} · {(v.bytes / 1e6).toFixed(1)} MB
               </span>
