@@ -548,6 +548,29 @@ export async function approveEpisode(req: EpisodeRequest, doFetch: Fetch = fetch
   });
 }
 
+/**
+ * Take a scheduled post back before it goes out. Upload-Post drops the job and the Short returns to
+ * the review queue, as if it had not been approved. A post that has already started cannot be stopped.
+ */
+export async function cancelScheduled(key: string, doFetch: Fetch = fetch): Promise<void> {
+  const posts = await load();
+  const post = posts[key];
+  if (!post) throw new UserError('That post is not on the schedule.', 404);
+  if (post.status !== 'scheduled' || !post.jobId) throw new UserError(post.status === 'posted' ? 'That one has already gone out.' : 'That one is not waiting to go out.');
+  const res = await doFetch(`${API}/uploadposts/schedule/${encodeURIComponent(post.jobId)}`, { method: 'DELETE', headers: { Authorization: `Apikey ${env('UPLOAD_POST_API_KEY')}` } });
+  // 404 means Upload-Post no longer has it: check whether that is because it went out.
+  if (!res.ok && res.status !== 404) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+    throw new UserError(body.error ?? body.message ?? `Upload-Post would not cancel it (${res.status}).`, 502);
+  }
+  if (res.status === 404 && post.at && new Date(post.at).getTime() <= Date.now() + 60_000) throw new UserError('Too late: it is going out now.');
+  await locked(async () => {
+    const fresh = await load();
+    delete fresh[key];
+    await save(fresh);
+  });
+}
+
 /** The creator passed on a Short. A reason other than "duplicate" teaches the picker. */
 export async function skip(req: { sessionId: string; editId: string; why?: string; duplicate?: boolean }): Promise<Post> {
   const { edit, dir } = await readEdit(req.sessionId, req.editId);

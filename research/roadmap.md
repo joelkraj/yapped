@@ -83,6 +83,7 @@ Before any launch: a persona maker, so each customer has their own cohost, and w
 
 - Done: autopilot, per channel and off by default (`engine/src/autopilot.ts`). When a channel has it on, each session's Shorts that cleared the reviewer's bar go to the next free posting times, best first, up to a limit a day. Doubted Shorts and full episodes wait for a tap. Autopilot's posts do not count as the creator's taste.
 - Done since: a notification on the creator's phone when a session has been cut (web push, no session data sent); near-copies of a Short hidden from the review queue; the phone's copy of the app rebuilt on every change.
+- Done since: a schedule in Today (what is waiting to go out, with Cancel), each posting time rated by how busy the audience is then (from what the platforms report through Upload-Post), a one-tap switch to the busiest times, and views per post by time of day.
 - Left: a real notification on a real iPhone; research on a schedule; choosing what to record from results; a real autopilot run (it has never posted anything).
 
 ## Rules that stay

@@ -24,6 +24,7 @@ import { makingOf, repaintLook, startArt, startMaking } from './cohost/maker.js'
 import { produceLater, productionOf, resumeProductions } from './produce.js';
 import { today } from './today.js';
 import { notify, pushKeys, subscribe } from './push.js';
+import { cancelScheduled, schedule } from './schedule.js';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -164,6 +165,12 @@ export function startEngine(port: number): Promise<Engine> {
       if (req.method === 'POST' && url.pathname === '/api/posts/episode') {
         if (guard.tooMany('posts', 10)) return sendJson(res, 429, { error: 'Too many posts in the last minute. Wait a moment.' });
         return sendJson(res, 200, await approveEpisode(await readJson<EpisodeRequest>(req)));
+      }
+      // The schedule: what is waiting to go out, whether the posting times are good ones, and taking a post back.
+      if (req.method === 'GET' && url.pathname === '/api/schedule') return sendJson(res, 200, await schedule());
+      if (req.method === 'POST' && url.pathname === '/api/posts/cancel') {
+        await cancelScheduled(String((await readJson<{ key?: string }>(req)).key ?? ''));
+        return sendJson(res, 200, { ok: true });
       }
       if (req.method === 'POST' && url.pathname === '/api/posts/skip') return sendJson(res, 200, await skip(await readJson<{ sessionId: string; editId: string; why?: string; duplicate?: boolean }>(req)));
       // The picture of a game item, for the studio's cards.

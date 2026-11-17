@@ -55,6 +55,16 @@ function useNotifications() {
   return { state, problem, turnOn };
 }
 
+interface ChannelSchedule {
+  id: string;
+  times: { time: string; busy: number | null }[];
+  suggested: string[];
+  basedOn: string[];
+  scheduled: { key: string; title: string; at: string; platforms: string[]; auto: boolean; episode: boolean }[];
+  results: { time: string; posts: number; averageViews: number }[];
+}
+
+const nice = (platform: string) => ({ tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram', facebook: 'Facebook' })[platform] ?? platform;
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
 /**
@@ -106,6 +116,20 @@ export function TodaySheet({
   }, [reload]);
 
   const notifications = useNotifications();
+  const [plans, setPlans] = useState<ChannelSchedule[]>([]);
+  const [planProblem, setPlanProblem] = useState('');
+  useEffect(() => {
+    void engineFetch('/api/schedule')
+      .then((r) => r.json())
+      .then((body: { channels?: ChannelSchedule[] }) => Array.isArray(body.channels) && setPlans(body.channels))
+      .catch(() => undefined);
+  }, [reload]);
+  const act = async (path: string, body: unknown) => {
+    setPlanProblem('');
+    const res = await engineFetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (!res.ok) setPlanProblem(((await res.json().catch(() => ({}))) as { error?: string }).error || 'That did not work.');
+    setReload((n) => n + 1);
+  };
   const retry = (sessionId: string) => void engineFetch(`/api/sessions/${sessionId}/produce`, { method: 'POST' });
 
   if (editing)
@@ -193,7 +217,45 @@ export function TodaySheet({
             ) : (
               <p className="today-note">Nothing waiting. Record a session and its Shorts show up here.</p>
             )}
-            <p className="today-note">{c.scheduled ? `${c.scheduled} scheduled. Next goes out ${when(c.nextPostAt!)}.` : 'Nothing scheduled.'}</p>
+            {(() => {
+              const plan = plans.find((p) => p.id === c.id);
+              const channel = settings.find((s) => s.id === c.id);
+              if (!plan) return <p className="today-note">{c.scheduled ? `${c.scheduled} scheduled. Next goes out ${when(c.nextPostAt!)}.` : 'Nothing scheduled.'}</p>;
+              const busy = (n: number | null) => (n === null ? '' : n >= 0.8 ? ' · busy' : n >= 0.5 ? ' · middling' : ' · quiet');
+              return (
+                <>
+                  <h2>Schedule</h2>
+                  {plan.scheduled.map((post) => (
+                    <div key={post.key} className="today-row schedule-row">
+                      <div>
+                        <strong>{when(post.at)}</strong>
+                        <span>
+                          {post.auto ? 'Autopilot · ' : ''}
+                          {post.episode ? 'Full episode · ' : ''}
+                          {post.title}
+                        </span>
+                      </div>
+                      <button className="pill" onClick={() => void act('/api/posts/cancel', { key: post.key })}>
+                        Cancel
+                      </button>
+                    </div>
+                  ))}
+                  {!plan.scheduled.length && <p className="today-note">Nothing scheduled.</p>}
+                  <p className="today-note">
+                    Posts go out at {plan.times.map((t) => `${t.time}${busy(t.busy)}`).join(', ') || 'no set times'}
+                    {plan.basedOn.length ? ` (how busy your ${plan.basedOn.map(nice).join(' and ')} audience is then)` : '. No platform has told us yet when your audience is around'}.
+                  </p>
+                  {plan.suggested.length > 0 && channel && (
+                    <button className="today-row" onClick={() => void act('/api/channels', { ...channel, posting: { ...channel.posting, times: plan.suggested } })}>
+                      <strong>Switch to {plan.suggested.join(', ')}</strong>
+                      <span>When your {plan.basedOn.map(nice).join(' and ')} audience is most online. Posts already scheduled keep their times.</span>
+                    </button>
+                  )}
+                  {plan.results.length > 0 && <p className="today-note">Views per post so far: {plan.results.map((r) => `${r.time} ${r.averageViews.toLocaleString()} (${r.posts})`).join(', ')}.</p>}
+                  {planProblem && <p className="today-note bad">{planProblem}</p>}
+                </>
+              );
+            })()}
             {c.autopost.on && (
               <p className="today-note">
                 Autopilot is on: {c.autopost.today} of {c.autopost.perDay} posted for you in the last day.
