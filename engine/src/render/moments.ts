@@ -330,16 +330,16 @@ A range is a run of consecutive sentence numbers, both ends included. One senten
 
 const REVIEW = `You are the second editor. Below is a Short exactly as the viewer will hear it: only these sentences, in this order, with nothing before or after. Under it is the whole session, numbered.
 
-Read the cut cold, the way a stranger scrolling past meets it. Two things to know first. The viewer sees both players' cards on screen for the whole video, so they always know who each player is. And jumps in time are normal in a Short: skipping from an early question to the end of the round is fine. A jump is only a fault if a kept line refers to something the viewer was not shown.
+Read the cut cold, the way a stranger scrolling past meets it. Three things to know first. The video opens with a big title on screen for its first seconds: the name of the game, and under it what is at stake in this cut (both are given to you as THE OPENING TITLE). So the viewer knows what game this is and what the argument is about before anyone speaks: do not mark the hook or the clarity down because the first line does not explain the game. The viewer also sees both players' cards on screen for the whole video, with a picture of each, so they always know who each player is. And jumps in time are normal in a Short: skipping from an early question to the end of the round is fine. A jump is only a fault if a kept line refers to something the viewer was not shown on screen or told.
 
-Mark it out of ten:
-- hook: does the first line pull a stranger in within two seconds?
+Decide your changes first (below), then mark the cut AS IT WILL BE once they are made, out of ten. If you move the ending to a stronger line, mark the payoff of that ending, not of the one you removed:
+- hook: do the opening title and the first line together pull a stranger in within two seconds?
 - payoff: does it end on its strongest line?
 - clarity: can a stranger follow every line?
 - conflict: is there something to take a side on, or a character worth watching?
 
 You may make three kinds of change, and no others:
-- end_at: the number of the sentence the Short should END on, if a stronger ending comes earlier than where it ends now. Everything after it goes. Use null to leave the ending alone.
+- end_at: the number of the sentence the Short should END on, if a stronger ending comes earlier than where it ends now. Everything after it goes. Use null to leave the ending alone. A cut that trails off after its best line is the commonest fault: look for the punchline, the win or the last real blow of the argument, and end there.
 - setup: one run of sentences from EARLIER in the session to open the Short with, if what they argue about or pay off was set up there (for example the question and answer an argument is about). Give [first, last]. Use null if nothing is missing.
 - drop: runs of sentences inside the cut that are a whole exchange adding nothing (a dull question with its answer, a repeat). Never drop one side of an exchange. Usually this is empty.
 Say "post": false only if no change could make it worth posting.
@@ -401,6 +401,11 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
   const proposed = parse<{ shorts?: { title?: string; stake?: string; why?: string; ranges?: [number, number][] }[] }>(first.text);
   if (!proposed) throw new Error(`the picker did not answer with JSON: ${first.text.slice(0, 200)}`);
 
+  // What the opening title will say: the deck's own name for the game.
+  const deckDir = path.join(projectDir, 'deck');
+  const deckFile = fs.existsSync(deckDir) ? fs.readdirSync(deckDir).find((name) => name.endsWith('.json')) : undefined;
+  const gameName = deckFile ? ((JSON.parse(fs.readFileSync(path.join(deckDir, deckFile), 'utf8')) as { title?: string }).title ?? '') : '';
+
   const moments: Moment[] = [];
   for (const short of proposed.shorts ?? []) {
     const chosen: number[] = [];
@@ -412,7 +417,7 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
     const around = script;
     const reviewed = await llm.complete(PICKER_MODEL, [
       { role: 'system', content: REVIEW },
-      { role: 'user', content: `THE CUT ("${short.title ?? ''}")\n${kept.map((i) => `[${i}] ${who(units[i]!)}: ${units[i]!.text}`).join('\n')}\n\nTHE WHOLE SESSION\n${around.join('\n')}` },
+      { role: 'user', content: `THE OPENING TITLE\n${gameName || 'the name of the game'}\n${(short.stake ?? '').slice(0, 30) || '(no line under it)'}\n\nTHE CUT ("${short.title ?? ''}")\n${kept.map((i) => `[${i}] ${who(units[i]!)}: ${units[i]!.text}`).join('\n')}\n\nTHE WHOLE SESSION\n${around.join('\n')}` },
     ]);
     const verdict = parse<{ hook?: number; payoff?: number; clarity?: number; conflict?: number; end_at?: number | null; setup?: [number, number] | null; drop?: [number, number][]; post?: boolean; note?: string }>(reviewed.text);
     let review: Moment['review'];
