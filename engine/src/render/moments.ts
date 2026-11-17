@@ -128,6 +128,8 @@ export interface Moment {
   units: number[];
   /** How many of its lines the audio and the game mark as hot (two or more signals agreeing). */
   hot?: number;
+  /** The reviewer's marks did not clear the bar for posting. Kept and shown, ranked under the ones that did. */
+  belowBar?: boolean;
   beats: Cut[];
 }
 
@@ -414,6 +416,7 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
     ]);
     const verdict = parse<{ hook?: number; payoff?: number; clarity?: number; conflict?: number; end_at?: number | null; setup?: [number, number] | null; drop?: [number, number][]; post?: boolean; note?: string }>(reviewed.text);
     let review: Moment['review'];
+    let belowBar = false;
     if (verdict) {
       const next = new Set(kept);
       if (typeof verdict.end_at === 'number' && next.has(verdict.end_at)) for (const i of kept) if (i > verdict.end_at) next.delete(i);
@@ -423,10 +426,14 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
       kept = repair(units, [...next]);
       review = { hook: verdict.hook ?? 0, payoff: verdict.payoff ?? 0, clarity: verdict.clarity ?? 0, conflict: verdict.conflict ?? 0, note: verdict.note ?? '' };
       const mark = (review.hook + review.payoff + review.clarity + review.conflict) / 4;
-      if ((verdict.post === false && mark < WORTH_POSTING) || kept.length < 2) {
-        console.log(`   dropped "${short.title}": ${mark.toFixed(1)}/10. ${review.note}`);
+      // The bar marks a cut, it does not remove it: the creator chooses from all of them, and their Post
+      // and Skip are what teach the picker. Only a cut with nothing left in it is dropped.
+      if (kept.length < 2) {
+        console.log(`   dropped "${short.title}": nothing left of it after the review`);
         continue;
       }
+      belowBar = verdict.post === false && mark < WORTH_POSTING;
+      if (belowBar) console.log(`   below the bar "${short.title}": ${mark.toFixed(1)}/10. ${review.note}`);
     }
     // Two cuts never share a sentence: the better one, which came first, keeps it.
     if (moments.some((moment) => moment.units.some((i) => kept.includes(i)))) continue;
@@ -434,7 +441,7 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
     const title = (short.title ?? 'Untitled').slice(0, 80);
     let id = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40).replace(/-$/, '') || `short-${moments.length + 1}`;
     while (moments.some((moment) => moment.id === id) || fs.existsSync(path.join(projectDir, 'edits', `${id}.json`))) id = `${id}-${moments.length + 2}`;
-    moments.push({ id, title, stake: (short.stake ?? '').slice(0, 30), why: short.why ?? '', review, units: kept, hot: kept.filter((i) => heat(signals[i]!) >= 2).length, beats: beatsFor(units, kept, timeline) });
+    moments.push({ id, title, stake: (short.stake ?? '').slice(0, 30), why: short.why ?? '', review, ...(belowBar ? { belowBar } : {}), units: kept, hot: kept.filter((i) => heat(signals[i]!) >= 2).length, beats: beatsFor(units, kept, timeline) });
   }
   // The order is the first reader's, who saw the whole session. The second reader's marks are shown, not
   // ranked on: marking the same cut twice gives different numbers.
