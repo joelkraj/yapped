@@ -1,0 +1,104 @@
+{
+  "id": "rank-fast-food-33f2",
+  "title": "Blind ranking: Fast food chains",
+  "format": "blind-ranking",
+  "topic": "fast food chains, best to worst",
+  "slots": 5,
+  "items": [
+    {
+      "id": "chick-fil-a",
+      "name": "Chick-fil-A",
+      "blurb": "Chicken sandwich chain, closed Sundays, very polite staff",
+      "aliases": [
+        "Chick-fil-A chicken"
+      ],
+      "picture": "rank-fast-food-33f2/chick-fil-a.jpg"
+    },
+    {
+      "id": "in-n-out",
+      "name": "In-N-Out",
+      "blurb": "West Coast burger chain with a short menu",
+      "aliases": [
+        "In and Out",
+        "In-N-Out Burger"
+      ],
+      "picture": "rank-fast-food-33f2/in-n-out.jpg"
+    },
+    {
+      "id": "subway",
+      "name": "Subway",
+      "blurb": "Build-your-own sandwich chain with footlongs",
+      "aliases": [
+        "Subway sandwiches"
+      ],
+      "picture": "rank-fast-food-33f2/subway.jpg"
+    },
+    {
+      "id": "jack-in-the-box",
+      "name": "Jack in the Box",
+      "blurb": "Burger chain with a clown-head mascot, open late",
+      "aliases": [
+        "Jack in the Box tacos"
+      ],
+      "picture": "rank-fast-food-33f2/jack-in-the-box.jpg"
+    },
+    {
+      "id": "mcdonald-s",
+      "name": "McDonald's",
+      "blurb": "Golden arches, Big Macs and famous fries",
+      "aliases": [
+        "McDonalds",
+        "Mickey D's",
+        "Micky D's"
+      ],
+      "picture": "rank-fast-food-33f2/mcdonald-s.jpg"
+    },
+    {
+      "id": "taco-bell",
+      "name": "Taco Bell",
+      "blurb": "Tex-Mex style chain with Crunchwraps and Baja Blast",
+      "aliases": [
+        "Taco Bell Crunchwrap"
+      ],
+      "picture": "rank-fast-food-33f2/taco-bell.jpg"
+    },
+    {
+      "id": "burger-king",
+      "name": "Burger King",
+      "blurb": "Home of the flame-grilled Whopper",
+      "aliases": [
+        "BK",
+        "Whopper place"
+      ],
+      "picture": "rank-fast-food-33f2/burger-king.jpg"
+    },
+    {
+      "id": "wendy-s",
+      "name": "Wendy's",
+      "blurb": "Red-haired mascot, square patties, Frosty shakes",
+      "aliases": [
+        "Wendys"
+      ],
+      "picture": "rank-fast-food-33f2/wendy-s.jpg"
+    },
+    {
+      "id": "kfc",
+      "name": "KFC",
+      "blurb": "Fried chicken buckets with Colonel Sanders on them",
+      "aliases": [
+        "Kentucky Fried Chicken"
+      ],
+      "picture": "rank-fast-food-33f2/kfc.jpg"
+    },
+    {
+      "id": "arby-s",
+      "name": "Arby's",
+      "blurb": "Roast beef sandwiches, curly fries, cowboy hat logo",
+      "aliases": [
+        "Arbys"
+      ],
+      "picture": "rank-fast-food-33f2/arby-s.jpg"
+    }
+  ],
+  "pictureWiki": "fastfood"
+}
