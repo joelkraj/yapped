@@ -138,8 +138,10 @@ const when = (iso: string, now = Date.now()) => {
 };
 
 /** How a memory is put to the cohost: as something it remembers, to use or not. */
-export const whisper = (memory: Memory, now = Date.now()) =>
+export const whisper = (memory: Memory, now = Date.now(), forStrangers = false) =>
   `Something you remember from ${when(memory.at, now)}: ${memory.text} ${
+    forStrangers ? `${STRANGERS} ` : ''
+  }${
     // This reaches the cohost just after it has answered, so a position it held may already have been contradicted.
     memory.kind === 'cohost-said' ? 'That is still your position. If you just said otherwise, take it back in character the next time you speak. ' : ''
   }Bring it up only if it fits what was just said, once, in your own words. Do not say you were reminded.`;
@@ -196,6 +198,14 @@ const ASKING = /\b(remember|last time|you (said|told|promised|claimed|swore)|i (
 // Long enough that the cohost is not forever bringing up the past, short enough to follow a conversation.
 const GAP_MS = 30_000;
 const MOST = 8;
+/**
+ * A game is cut into Shorts, and a Short is watched by someone who has never seen the channel. So in a
+ * game the cohost is whispered little, only what raises the stakes (how a game ended, a position it
+ * took), and is told to say it so a stranger follows.
+ */
+const MOST_IN_GAME = 2;
+const IN_GAME_KINDS: MemoryKind[] = ['happened', 'cohost-said'];
+const STRANGERS = 'This will be watched by people who have never seen you two before: if you bring it up, say in the same line what happened, so they follow it.';
 const SUMMARY_AFTER_MS = 8 * 60_000;
 const SUMMARY_EVERY_MS = 5 * 60_000;
 
@@ -220,6 +230,8 @@ export class MemoryDesk {
     private note: (text: string) => void,
     private log: (entry: Record<string, unknown>) => void,
     private startedAt = Date.now(),
+    /** A game is being played, to be cut into Shorts: see MOST_IN_GAME. */
+    private inGame = false,
   ) {
     void loadMemories(persona).then((rows) => (this.rows = rows));
   }
@@ -237,25 +249,36 @@ export class MemoryDesk {
     for (let i = 0; i < 2 && about; i++) take(recall(about, this.rows, new Set(picked.map((row) => row.id)), now));
     // Every position it has taken lately: a memory matched to what the creator says arrives one reply
     // too late to stop it contradicting itself, so these have to be in mind from the start.
-    for (const row of this.rows.filter((r) => r.kind === 'cohost-said').slice(-4)) take(row);
-    take(this.rows.filter((row) => row.kind === 'running-bit').at(-1));
+    for (const row of this.rows.filter((r) => r.kind === 'cohost-said').slice(this.inGame ? -2 : -4)) take(row);
+    // A running joke from another day is for people who were there, not for a Short.
+    if (!this.inGame) take(this.rows.filter((row) => row.kind === 'running-bit').at(-1));
     if (!picked.length) return '';
     for (const row of picked) this.touch(row, now);
     this.log({ type: 'memory-opening', ids: picked.map((row) => row.id) });
-    return `Things you remember from before, to have in mind. Stay consistent with anything you said then; bring one up only when it fits, in your own words:\n${picked.map((row) => `- (${when(row.at, now)}) ${row.text}`).join('\n')}\nThis is not everything you remember: more comes back to you as the talk goes on. If you are asked about something from before that is not here, never make a detail up. Dodge it your way (stall, turn it back on them, say it was not worth remembering) until it comes back to you.`;
+    return `Things you remember from before, to have in mind. Stay consistent with anything you said then; bring one up only when it fits, in your own words:\n${picked.map((row) => `- (${when(row.at, now)}) ${row.text}`).join('\n')}\n${this.inGame ? `${STRANGERS}\n` : ''}This is not everything you remember: more comes back to you as the talk goes on. If you are asked about something from before that is not here, never make a detail up. Dodge it your way (stall, turn it back on them, say it was not worth remembering) until it comes back to you.`;
   }
 
   /** The game has put something new in front of the players. If the cohost remembers it, say so now, before anyone speaks about it. */
   onTable(names: string[], now = Date.now()) {
     const about = names.filter(Boolean).join(' ');
-    if (!about || this.used.size >= MOST || now - this.lastAt < 20_000) return;
-    const found = recall(about, this.rows, this.used, now);
+    if (!about || this.whispered >= this.most || now - this.lastAt < 20_000) return;
+    const found = recall(about, this.open, this.used, now);
     if (!found) return;
     this.lastAt = now;
+    this.whispered += 1;
     this.touch(found, now);
-    this.note(whisper(found, now));
+    this.note(whisper(found, now, this.inGame));
     this.log({ type: 'memory', id: found.id, text: found.text, for: `on the table: ${about.slice(0, 80)}` });
   }
+
+  /** How many memories this session may be whispered, and which ones may come up unasked. */
+  private get most() {
+    return this.inGame ? MOST_IN_GAME : MOST;
+  }
+  private get open(): Memory[] {
+    return this.inGame ? this.rows.filter((row) => IN_GAME_KINDS.includes(row.kind)) : this.rows;
+  }
+  private whispered = 0;
 
   private touch(row: Memory, now: number) {
     this.used.add(row.id);
@@ -293,16 +316,18 @@ export class MemoryDesk {
   private consider(text: string, now: number) {
     // Asked outright what it remembers, it gets the answer whatever was whispered a moment ago.
     const asked = ASKING.test(text);
-    if (this.used.size >= MOST + (asked ? 4 : 0) || (!asked && now - this.lastAt < GAP_MS)) return;
-    // Asked for outright, a memory comes back even if it was used a moment ago or earlier in this session.
-    const found = recall(text, this.rows, asked ? new Set() : this.used, now, !asked);
+    if (this.whispered >= this.most + (asked ? 4 : 0) || (!asked && now - this.lastAt < GAP_MS)) return;
+    // Asked for outright, a memory comes back even if it was used a moment ago or earlier in this session,
+    // and whatever kind it is: the creator brought it up, so it is part of the scene.
+    const found = recall(text, asked ? this.rows : this.open, asked ? new Set() : this.used, now, !asked);
     // The same sentence is heard many times as it grows, and once more when it ends: one whisper is enough.
     if (!found || (this.lastId === found.id && now - this.lastAt < 30_000)) return;
     this.lastId = found.id;
     this.lastAt = now;
+    this.whispered += 1;
     this.touch(found, now);
     // A straight question about the past gets a straight memory: it was asked for, so it is used.
-    this.note(asked ? `They just asked you about this, and it has come back to you (from ${when(found.at, now)}): ${found.text} Use it in your very next line, in your own words, as if you knew all along.` : whisper(found, now));
+    this.note(asked ? `They just asked you about this, and it has come back to you (from ${when(found.at, now)}): ${found.text} Use it in your very next line, in your own words, as if you knew all along.${this.inGame ? ` ${STRANGERS}` : ''}` : whisper(found, now, this.inGame));
     this.log({ type: 'memory', id: found.id, text: found.text, for: text.slice(0, 120) });
   }
 

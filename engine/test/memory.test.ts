@@ -78,6 +78,32 @@ test('a session opens with what matters for its game, and a card on the table br
   assert.match(notes[0]!, /anchovies/);
 });
 
+test('in a game, which is cut into Shorts, little is whispered and it is said for strangers', async () => {
+  const notes: string[] = [];
+  const start = Date.parse('2026-11-16T12:00:00Z');
+  const rows = [...table, row('birds', 'Joel is scared of pigeons and denies it.', { kind: 'about-creator' }), row('bit', 'You call Joel the Anchovy King whenever he overpays.', { kind: 'running-bit' }), row('chess', 'Joel lost to you at chess in eleven moves.')];
+  fs.writeFileSync(path.join(process.env.YAPPED_PROJECTS!, '_memory', 'crow.table.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const desk = new MemoryDesk('crow', { creator: 'Joel', cohost: 'Crow' }, (text) => notes.push(text), () => undefined, start, true);
+  const opening = await desk.opening('', start);
+  assert.doesNotMatch(opening, /Anchovy King/);
+  assert.match(opening, /never seen you two before/);
+  // A fact about the creator does not come up unasked in a game...
+  desk.creatorSaid('there is a pigeon outside my window', start + 40_000);
+  assert.equal(notes.length, 0);
+  // ...but how a game ended does, told so a stranger follows.
+  desk.creatorSaid('I want anchovies', start + 80_000);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0]!, /never seen you two before/);
+  desk.creatorSaid('I could beat you at chess', start + 120_000);
+  assert.equal(notes.length, 2);
+  // Two is the most, unless the creator asks outright.
+  desk.creatorSaid('my app LimeFire is great', start + 160_000);
+  assert.equal(notes.length, 2);
+  desk.creatorSaid('do you remember what I am scared of? pigeons?', start + 200_000);
+  assert.equal(notes.length, 3);
+  assert.match(notes[2]!, /scared of pigeons/);
+});
+
 test('a memory is whispered while the creator is still talking, and only once for that sentence', async () => {
   const notes: string[] = [];
   const start = Date.parse('2026-11-16T12:00:00Z');
