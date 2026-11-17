@@ -92,6 +92,12 @@ Before any launch: a persona maker, so each customer has their own cohost, and w
 - Proved end to end with a 100-second test session through the built studio: recording saved, the edit started by itself, a full episode was made, and autopilot posted nothing because it was a test.
 - Sessions recorded by automated tests are marked. They are not cut by themselves, never posted by autopilot, and not offered for review.
 
+## The reviewer (2026-11-16)
+
+- The second reader was failing cuts for "no context" without knowing every Short opens with a title naming the game and the stake, and it marked a cut as it found it rather than as it left it. Both fixed. On the two real sessions: hook and clarity marks rose, endings land on stronger lines, and one more cut clears the bar. Two sessions is too few to call proven.
+- What it still says most: the middle sags and lines repeat. That is the picker keeping too much, and partly the sessions themselves.
+- `docs/engine-api.md` lists every call an agent can make.
+
 ## Rules that stay
 
 - Recording is the creator's.
