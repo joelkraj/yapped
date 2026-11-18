@@ -175,3 +175,15 @@ test('seen in the replay of the fixed build', () => {
   assert.equal(readCohostBid('Five, for that?'), null);
   assert.deepEqual(readSpokenMove('Five, five, five.'), { kind: 'bid', amount: 5, sure: true });
 });
+
+test('asking for the thing at a price is a bid', () => {
+  // Said to a cohost that had bid one, the first of these went unread until it was said again as "I bid $2".
+  assert.deepEqual(readSpokenMove('Alright, give it to me for two.'), { kind: 'bid', amount: 2, sure: true });
+  assert.deepEqual(readSpokenMove("The producer's not giving it to me. I'm saying two."), { kind: 'bid', amount: 2, sure: true });
+  assert.deepEqual(readSpokenMove('Mine for four.'), { kind: 'bid', amount: 4, sure: true });
+  assert.deepEqual(readSpokenMove('I guess I open at one.'), { kind: 'bid', amount: 1, sure: true });
+  // Handing it over, and talk about someone else, are still not bids.
+  assert.deepEqual(readSpokenMove('You can have it for two.'), { kind: 'let-go' });
+  assert.equal(readSpokenMove('Give it to him for two.'), null);
+  assert.equal(readSpokenMove("You're saying two?"), null);
+});

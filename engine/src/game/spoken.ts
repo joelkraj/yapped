@@ -47,7 +47,11 @@ export function numberInWords(n: number): string {
 
 /** Phrasings that are a bid by themselves: "I'll bid 20", "I'll take him for 14", "14 for him", "I'm at 30", or just "Forty!". */
 const CLEAR_BIDS = [
-  new RegExp(`\\b(?:bid|go|raise(?: it| you)?(?: to)?|make it|say)\\s+\\$?(${NUMBER})\\b`, 'g'),
+  new RegExp(`\\b(?:bid|go|raise(?: it| you)?(?: to)?|make it|say|i'm saying|i am saying|open(?: it)?(?: at| with)?|start(?: it)? at)\\s+\\$?(${NUMBER})\\b`, 'g'),
+  // "Give it to me for two." "I'll have it for six." "Mine for four." (Said to a cohost that had bid one,
+  // the first of these went unread for ten seconds: "The producer's not giving it to me.")
+  new RegExp(`\\b(?:give|sell|hand)\\s+(?:it|him|her|that|this|them)\\s+(?:to\\s+me|over|here)\\s+for\\s+\\$?(${NUMBER})\\b`, 'g'),
+  new RegExp(`\\b(?:i'll have|i will have|i want|mine|it's mine|it is mine)\\b[^.?!]{0,15}?\\bfor\\s+\\$?(${NUMBER})\\b`, 'g'),
   new RegExp(`\\b(?:take|grab|snag|claim)\\b[^.?!]{0,25}?\\bfor\\s+\\$?(${NUMBER})\\b`, 'g'),
   new RegExp(`\\b(${NUMBER})\\s+(?:for|on)\\s+(?:it|him|her|that|this|them)\\b`, 'g'),
   new RegExp(`\\bi(?:'m| am)\\s+(?:at|in for|in at)\\s+\\$?(${NUMBER})\\b`, 'g'),

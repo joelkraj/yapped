@@ -164,6 +164,9 @@ const readerLine = (item: GameItem, first: boolean) => `${first ? 'First up' : '
  * player is out of money, or the items run out, whatever is left is handed
  * out. Nobody, including the cohost's model, is told an item before its reveal.
  */
+/** A line about how little money the other one has or how badly they spend it. */
+const MONEY_JAB = /\b(?:broke|poor|desperate|bankrupt|out of (?:luck|money|cash)|wast(?:e|ing|ed)|overpa(?:y|id|ying)|run(?:ning)? out|no money|your (?:money|wallet|budget))\b/;
+
 export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: string, remembered: string[] = [], options: GameOptions = {}): Game {
   /**
    * Who names the items. On camera it is usually a third voice off to the side, but in about one
@@ -363,7 +366,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     // What it wants it pays for: half as much again for the thing it has to have, a little over half
     // for the thing it would not take for free.
     const keen = wantOf(current) ? 0.55 + wantOf(current)!.want / 11 : 1;
-    return Math.max(2, Math.min(me.budget, Math.round((me.budget / stillWanted) * 1.6 * keen)));
+    // (Measured over 99 items in fifteen Makeshift auctions: the price is five dollars of twenty at
+    // the median, after two bids. At 1.6 times an even share the cohost held on to ten and eleven
+    // dollars, a dollar at a time, and one item took forty seconds where theirs take ten.)
+    return Math.max(2, Math.min(me.budget, Math.round((me.budget / stillWanted) * 1.15 * keen)));
   }
 
   /**
@@ -406,8 +412,12 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     const last = lines.at(-1) ?? '';
     const echo = last.split(' ').length > 2 && lines.slice(0, -1).some((earlier) => alike(last, earlier) >= 0.7);
     const asked = last.trimEnd().endsWith('?');
+    // Their money, again: in one two-minute game it was "You'll be broke", "Enjoy being out of luck",
+    // "Stop wasting money", "You're getting desperate" and "I'm keeping you poor". On camera about one
+    // line in ten is a taunt, and the rest is about the thing and their own build.
+    const atThem = lines.filter((line) => MONEY_JAB.test(line)).length >= 2 ? 'You have gone on about their money enough. This one is about the thing itself or about what you are building. ' : '';
     // The worn words are not named back to it: naming a word is a good way to get it said again.
-    return `${echo ? 'You are repeating yourself. Come at it from a completely different angle. ' : worn ? 'You are leaning on the same few words. Fresh ones this time. ' : ''}${asked ? 'This reply ends on a statement, not a question. ' : ''}`;
+    return `${atThem}${echo ? 'You are repeating yourself. Come at it from a completely different angle. ' : worn ? 'You are leaning on the same few words. Fresh ones this time. ' : ''}${asked ? 'This reply ends on a statement, not a question. ' : ''}`;
   }
 
   /** Point the cohost at what the creator last said to it, once. The creator outranks the game. */
@@ -568,7 +578,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           // plan for this item goes with the item. (Without it eleven bids of twelve were "I'll go N",
           // every raise was a dollar, and it bid over itself.)
           (spoken
-            ? `Your bidding on this one, for your eyes only: when you bid, ${shuffle(BID_FORMS.filter((form) => !form.includes("I'll go")))[0]}, and never "I'll go". ${Math.random() < 0.35 ? 'If they bid and you want it, jump two or three dollars over them, once, to scare them off. ' : ''}Past about $${walkAway()} it is not worth it to you: say "Take it for" and their number. Once you hold the bid, say no number at all until they have said one. `
+            ? `Your bidding on this one, for your eyes only: when you bid, ${shuffle(BID_FORMS.filter((form) => !form.includes("I'll go")))[0]}, and never "I'll go". ${Math.random() < 0.35 ? 'If they bid and you want it, jump two or three dollars over them, once, to scare them off. ' : ''}Past about $${walkAway()} it is not worth it to you: say "Take it for" and their number. Two bids from you on one thing is plenty: where a third would be, either go straight to your top number or give it up, and never climb a dollar at a time. Once you hold the bid, say no number at all until they have said one. `
             : '') +
           (jumps
             ? `Get in first. ${gut}${openingOrder()}`
@@ -1030,7 +1040,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       cohostReads
         ? '- YOU read the items out. The producer puts each one on your laptop, privately, and you say its name to the creator ("Next up, we got ..."), then you play it like anyone else. You do not know what is coming either. There are no turns: whoever says a number first opens the bidding. Sometimes that is you, sometimes them.'
         : '- A reader names each item and says nothing else. There are no turns: whoever says a number first opens the bidding. Sometimes that is you, sometimes them.',
-      '- Bids are small and quick. Some are just the number ("Six."). More are a phrase ("Seven dollars." "One, and that is generous."). About four in ten carry a short reason or a jab in the same breath: why you need this one, or what they are up to. Opening bids run from one to five dollars. Raises go up one dollar at a time, with the odd jump to scare them off. Most items sell for about five dollars after two or three bids. Never "I would like to bid".',
+      '- Bids are small and quick. Some are just the number ("Six."). More are a phrase ("Seven dollars." "One, and that is generous."). About four in ten carry a short reason or a jab in the same breath: why you need this one, or what they are up to. Opening bids run from one to five dollars. Raises go up a dollar or two, with the odd jump to scare them off. Most items sell for about five dollars after two bids, and the whole thing takes ten seconds: nobody climbs a dollar at a time to ten. Never "I would like to bid".',
       '- You talk during the bidding as well as after it: a jab when they hesitate, calling out what they are doing, a reason riding on your bid. One short sentence at a time, never a speech.',
       '- The first thing said about a new item is a bid, not a review. Your opinion of it rides on a bid or comes after the sale ("Best one on the board." "Overrated since day one."), with one reason at most.',
       '- SAY YOUR PLAN OUT LOUD about once an item, the way players do: what you are saving your money for, what you still need, why you are letting this one go. ("I\'m saving my money, the good ones haven\'t come up yet." "I just need one more big one.")',
@@ -1057,6 +1067,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         ? '- You bid OUT LOUD, like a person at an auction: "Four." "Six, try me."'
         : '- You bid OUT LOUD, like a person at an auction. Every time you call place_bid, say the number to the creator in the same breath: "Four." "Six, try me." A bid you do not say does not exist for them.',
       `- That is the only game fact you ever say, apart from the price when you give something up. The on-screen board shows everything else. So never say what just happened: do not repeat the creator's bid, budgets, item counts or who won. Never explain the rules, never recap, never ask the creator what they are going to do${cohostReads ? '' : ', never announce the next item'}.`,
+      '- Most of what you say is about the thing on the block and about what YOU are building ("That goes straight in my bunker." "I only need one more big one."). About one line in five is a jab at them, and it is about what they just did, not about their money again.',
       '- What you do say is how you FEEL and what you WANT: that you need this one, that their pick is trash, that they are about to regret that price, that your lineup beats theirs. Talk about your lineup as yours. Brag about it, defend its weak spots, hold grudges about the ones they took from you.',
       '- Producer messages tell you how you feel and how big your reply is. Follow the size exactly: when it says a sound, make a sound; when it says nothing, say nothing. Your temper builds when you lose and blows when it has built enough.',
       '- Most of what you say is a short whole sentence of four to eight words, and it usually starts with "I", "I\'ll", "you" or "take". Some lines are two words. About one in six runs to ten or fifteen words, when you are explaining your plan or arguing. Do NOT put a noise in front of your lines: no "Heh.", "Pff.", "Ugh." or "Mm." openers.',

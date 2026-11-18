@@ -323,6 +323,29 @@ The mood the cohost carries from one game into the next (`cohost/character.ts`) 
 
 Checked by the type checker and the existing tests only. Not heard in a played game.
 
+## The auction against Makeshift's, line by line (2026-11-18)
+
+Fifteen Makeshift auction Shorts with every line marked by speaker (`lab/research/makeshift/labelled`, made by Gemini from the video, times to the second) were measured the same way as our own auction sessions of 15 to 18 November.
+
+| | Makeshift Shorts | Ours, live |
+|---|---|---|
+| Seconds per item | 10 | 39 |
+| Bids per item | 2 (median), 2.1 (mean) | up to 9 |
+| Sale price | $5 of $20 (median) | $10 and $11 on a contested item |
+| Turns a minute | 36 | 15 |
+| Words a turn | 5.7 | 7.4 (5.5 in the last game) |
+| Lines with "you" in them | 21% | 39% |
+
+Their raises are a dollar three times in four (99 items, 135 raises): what makes an item short is that one of them gives it up after two bids, not that they jump. Half their talk is bids; of the rest, reacting to the thing and saying their own plan are twice as common as taunts. Ours were cut Shorts against live sessions, so some of the turns a minute is their edit.
+
+Changed: what an item is worth to the cohost came down from 1.6 to 1.15 times an even share of its money (about $6 on an ordinary item with $20 and four slots); it is told two bids on one thing is plenty; it is told most of what it says is about the thing and its own build; and when two of its last six lines were about the creator's money it is told to leave that. The creator's "Give it to me for two", "I'm saying two", "Mine for four" and "I open at one" are now read as bids (the first went unread for ten seconds in the game of 18 November).
+
+A scripted game against the real voice afterwards: 9.3 s an item, 2.8 bids an item, median price $4. The cohost bought one thing and was handed three, with $16 unspent, which may be too timid; a played game will say.
+
+Not fixed: in that game the cohost said "Three dollars" on an item that had just been given to it. The game refused the bid and it was told so, but the words were heard. Stopping them would mean holding every reply until its first sentence is checked, which slows every bid.
+
+**OpenAI's voice.** With `OPENAI_API_KEY` set, the same scripted game ran from start to finish on `gpt-realtime-2.1`. On this prompt it bought nothing, said its stage directions ("Okay, I'm jumping in first on this one", "let me lay down the verdict") and ran long more often (26% of turns of ten words or more against 8%). Replies to typed lines started in about 0.8 s on both, which says nothing about speech. It needs its own pass on the prompt before a fair comparison.
+
 ## How to check it
 
 - Replays are best run against an engine of their own, so that editing the code (which restarts the usual one) does not cut them off: `YAPPED_PORT=4750 YAPPED_PROJECTS=<an empty folder> npx tsx src/main.ts` in `engine/`, then `YAPPED_PORT=4750 pnpm replay-test <sessionId>`. Its logs are in that folder's `_live-logs`.
