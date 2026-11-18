@@ -21,6 +21,7 @@ import { LiveRecording } from './recording.js';
 import { LiveUsage, saveUsage } from './usage.js';
 import { characterOf, loadStanding, moodLine, moodNow, saveStanding, type Standing } from '../cohost/character.js';
 import { loadMemories, MemoryDesk, rememberSession } from '../cohost/memory.js';
+import { loadMurmurs, murmurDue, murmurFor } from '../cohost/murmurs.js';
 import { chatGate, videoIdFrom, watchYouTubeChat } from './chat.js';
 import { watchRestreamChat } from './restream.js';
 
@@ -313,6 +314,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       desk?.onTable([shown.item ?? '', ...Object.values(shown.cards ?? {}).map((v) => v ?? ''), ...Object.values(shown.secrets ?? {})]);
     } else if (event.type === 'reader') keep({ type: 'reader', text: event.text, ms: Math.round(event.audio.length * 0.75 / (LIVE_SAMPLE_RATE * 2) * 1000) });
     else if (event.type === 'sound') keep(event);
+    // (Its small sounds are logged where they are made, by name: the sound itself is not written down again each time.)
+    else if (event.type === 'murmur') void 0;
     else if (event.type === 'producer' || event.type === 'you-start' || event.type === 'you-stop' || event.type === 'you-text') {
       keep(event);
       // The producer's memory desk hears the creator, and may whisper something the cohost remembers.
@@ -561,6 +564,25 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     if (now < audibleUntil || now < readerUntil || isEcho(only, speechStartedAt)) return;
     log({ type: 'trace', what: `took "${only.slice(0, 40)}" at their first pause, ahead of the final reading` });
     game.onCreatorSaid(only, Math.max(speechStartedAt, now - 2500));
+  };
+  /**
+   * They have been talking for a while and have just taken a breath: now and then the cohost makes a
+   * small sound under them, the way a listener does (see cohost/murmurs.ts). Not while anything else
+   * is sounding, not when what they said is a move, and not when the game is waiting on them for one.
+   */
+  let murmurs = new Map<string, Buffer>();
+  let murmuredAt = 0;
+  let lastMurmur = '';
+  const murmurAtBreath = (soFar: string) => {
+    const now = Date.now();
+    if (!murmurs.size || ended || now < audibleUntil + 500 || now < readerUntil || isMove(sentencesOf(soFar).at(-1) ?? '')) return;
+    if (!murmurDue({ talkingMs: now - speechStartedAt, sinceLastMs: now - murmuredAt, soFar, dice: Math.random() })) return;
+    const name = murmurFor(soFar, [...murmurs.keys()], lastMurmur, Math.random());
+    if (!name) return;
+    murmuredAt = now;
+    lastMurmur = name;
+    send({ type: 'murmur', name, audio: murmurs.get(name)!.toString('base64') });
+    log({ type: 'murmur', name, under: soFar.slice(-80) });
   };
   const endEarly = () => {
     if (!moveHeard || !cohost?.endOfTurn) return;
@@ -948,6 +970,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       setup = game.rules;
     }
     // Friends use each other's names, but only when they are needling or delivering a verdict.
+    // Whether it makes small sounds while they talk: asked for by the studio, and only if this cohost has any recorded.
+    if (url.searchParams.get('murmurs') === 'on') murmurs = await loadMurmurs(persona.id);
     // Whether it may see them. (Asked for by the studio, and only kept if the voice model can.)
     sees = url.searchParams.get('sees') === 'on' && (url.searchParams.get('model') || 'grok') === 'gemini';
     if (sees) setup += `\n${SEES}`;
@@ -1013,6 +1037,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           desk?.hearing(text);
           hearingMoves(text);
           if (timing?.pause) moveAtPause(text);
+          if (timing?.pause) murmurAtBreath(text);
           endEarly();
         }
       },

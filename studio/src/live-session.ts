@@ -72,12 +72,12 @@ export async function startLive(
   personaId: string,
   setup: string,
   deckId: string,
-  settings: { model: string; voice: string; pace: number; name: string; reads: string; channel: string; /** Where the cohost hears the stream's chat from: 'restream', or '' for nowhere. */ chat?: string; /** The camera's video, when the cohost may see the creator: a still of it is sent every few seconds. */ sees?: MediaStreamTrack | null; recording: { sessionId: string; startedAtEpochMs: number } | null },
+  settings: { model: string; voice: string; pace: number; name: string; reads: string; channel: string; /** Where the cohost hears the stream's chat from: 'restream', or '' for nowhere. */ chat?: string; /** Whether the cohost makes small sounds ("mm", a short laugh) while the creator talks. */ murmurs?: boolean; /** The camera's video, when the cohost may see the creator: a still of it is sent every few seconds. */ sees?: MediaStreamTrack | null; recording: { sessionId: string; startedAtEpochMs: number } | null },
   mic: MediaStream | null,
   onEvent: (event: LiveEvent) => void,
   onClose: () => void,
 ): Promise<LiveHandle> {
-  const ws = new WebSocket(await engineSocketUrl('/ws/live', { persona: personaId, setup, deck: deckId, model: settings.model, voice: settings.voice, pace: String(settings.pace), name: settings.name, reads: settings.reads, channel: settings.channel, ...(settings.chat?.trim() ? { chat: settings.chat.trim() } : {}), ...(settings.sees ? { sees: 'on' } : {}), ...(new URLSearchParams(location.search).has('livetest') ? { memory: 'off' } : {}) }));
+  const ws = new WebSocket(await engineSocketUrl('/ws/live', { persona: personaId, setup, deck: deckId, model: settings.model, voice: settings.voice, pace: String(settings.pace), name: settings.name, reads: settings.reads, channel: settings.channel, ...(settings.chat?.trim() ? { chat: settings.chat.trim() } : {}), ...(settings.sees ? { sees: 'on' } : {}), ...(settings.murmurs ? { murmurs: 'on' } : {}), ...(new URLSearchParams(location.search).has('livetest') ? { memory: 'off' } : {}) }));
   ws.binaryType = 'arraybuffer';
 
   const player = new AudioContext({ sampleRate: LIVE_SAMPLE_RATE });
@@ -180,7 +180,8 @@ export async function startLive(
   };
 
   /** The reader's line. It is not the cohost, so talking over it does not cut it off. */
-  const playReader = (base64: string) => {
+  // (Also the cohost's small sounds while the creator talks: quieter, and like the reader not something talking cuts off.)
+  const playReader = (base64: string, level = 1) => {
     const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
     const pcm = new Int16Array(bytes.buffer, 0, bytes.byteLength >> 1);
     if (pcm.length === 0) return;
@@ -189,7 +190,12 @@ export async function startLive(
     for (let i = 0; i < pcm.length; i++) out[i] = pcm[i]! / 32768;
     const node = player.createBufferSource();
     node.buffer = buffer;
-    node.connect(player.destination);
+    if (level === 1) node.connect(player.destination);
+    else {
+      const quiet = player.createGain();
+      quiet.gain.value = level;
+      node.connect(quiet).connect(player.destination);
+    }
     node.start();
   };
   /** Each producer ruling has its own short audio signature, made here so no sound files are needed. */
@@ -291,6 +297,7 @@ export async function startLive(
       again = false;
     } else if (event.type === 'cohost-done') replyOpen = false;
     else if (event.type === 'reader') playReader(event.audio);
+    else if (event.type === 'murmur') playReader(event.audio, 0.5);
     else if (event.type === 'sound') playGameSound(event.name);
     else if (event.type === 'saved') onSaved?.(event);
     onEvent(event);

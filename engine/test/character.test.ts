@@ -110,3 +110,34 @@ test('in an auction it goes for what it wants and pays more for it, and says why
   // And what it wanted is kept for the next game.
   assert.equal(keen.game.character!().wants['item a']!.want, 10);
 });
+
+const { MURMUR_AFTER_MS, MURMUR_EVERY_MS, loadMurmurs, murmurDue, murmurFor } = await import('../src/cohost/murmurs.js');
+
+test('a small sound is made under a long stretch of talk, at a breath, and not often', () => {
+  const long = 'so the thing about that movie is that nobody in it ever makes a decision that';
+  const now = { talkingMs: MURMUR_AFTER_MS + 500, sinceLastMs: MURMUR_EVERY_MS + 1000, soFar: long, dice: 0.2 };
+  assert.ok(murmurDue(now));
+  assert.ok(!murmurDue({ ...now, talkingMs: 1500 })); // they have only just started
+  assert.ok(!murmurDue({ ...now, sinceLastMs: 4000 })); // it made one a moment ago
+  assert.ok(!murmurDue({ ...now, dice: 0.9 })); // and not at every breath
+  assert.ok(!murmurDue({ ...now, soFar: 'so what do you think I should do about the doctor then?' })); // a question wants an answer
+  assert.ok(!murmurDue({ ...now, soFar: 'okay so listen' })); // a few words are not a stretch of talk
+});
+
+test('the sound fits what is being said, and is never the one made last', () => {
+  const have = ['mm', 'mhm', 'hm', 'ha', 'pff', 'oh'];
+  assert.equal(murmurFor('and it was so funny because he just fell over', have, '', 0), 'ha');
+  assert.equal(murmurFor('trust me I never lose at this', have, '', 0), 'pff');
+  assert.equal(murmurFor('trust me I never lose at this', have, 'pff', 0), 'hm');
+  assert.equal(murmurFor('and then guess what happened at the store', have, '', 0), 'oh');
+  // Otherwise the sounds of following along, in turn.
+  assert.equal(murmurFor('I went to the store and bought some bread and', have, '', 0), 'mm');
+  assert.equal(murmurFor('I went to the store and bought some bread and', have, 'mm', 0), 'mhm');
+  assert.equal(murmurFor('I went to the store and bought some bread and', have, '', 0.99), 'hm');
+  // A persona with nothing recorded listens in silence.
+  assert.equal(murmurFor('I went to the store', [], '', 0), null);
+});
+
+test('a persona with no sounds recorded has none', async () => {
+  assert.equal((await loadMurmurs('nobody-at-all')).size, 0);
+});

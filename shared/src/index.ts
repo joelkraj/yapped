@@ -351,6 +351,8 @@ export type LiveEvent =
   | { type: 'producer'; text: string }
   /** The reader says a line. `audio` is the recording as base64 16-bit PCM at LIVE_SAMPLE_RATE. */
   | { type: 'reader'; text: string; audio: string }
+  /** A small sound from the cohost while the creator is talking ("mm", a short laugh). `audio` as for `reader`; played quietly, under them. */
+  | { type: 'murmur'; name: string; audio: string }
   /** A semantic result sound: auction sale, ranking lock, round win, or no-winner reveal. */
   | { type: 'sound'; name: 'sale' | 'lock' | 'win' | 'reveal' }
   /** The game board changed. */

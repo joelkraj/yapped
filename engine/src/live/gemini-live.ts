@@ -644,7 +644,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       const unfinished = open !== -1 && !/[>}]/.test(heldText.slice(open)) && !content.turnComplete;
       // (And now and then it writes a word of its own English line in another script: "canned beans" and
       // then two Chinese characters for "any". The voice said it in English; the stray letters go.)
-      const said = unfinished ? '' : heldText.replace(/<[^>]*>|\{[^}]*\}/g, '').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Arabic}\p{Script=Devanagari}\p{Script=Thai}]+/gu, '');
+      const said = unfinished ? '' : heldText.replace(/<[^>]*>|\{[^}]*\}/g, '').replace(/[(\[*]\s*(?:scoffs?|laughs?|laughing|chuckles?|groans?|sighs?|gasps?|snorts?|grunts?|hmph)\s*[)\]*]\s*/gi, '').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Arabic}\p{Script=Devanagari}\p{Script=Thai}]+/gu, '');
       if (!unfinished) heldText = '';
       const words = said && !/^[.\u2026\s]*$/.test(said) ? said : '';
       if (words && !wordsAt) wordsAt = Date.now();

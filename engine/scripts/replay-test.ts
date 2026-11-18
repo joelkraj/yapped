@@ -56,7 +56,7 @@ if (!pcm.length) throw new Error('ffmpeg could not read the recording');
 const seconds = pcm.length / (LIVE_SAMPLE_RATE * 2);
 console.log(`Replaying ${seconds.toFixed(0)} s of ${sessionId}${deckId ? ` into a game of ${deckId}` : ' in open talk'} on ${model}.`);
 
-const ws = new WebSocket(`ws://127.0.0.1:${defaultPort}/ws/live?${new URLSearchParams({ persona: 'gremlin', ...(deckId ? { deck: deckId } : {}), ...(played.length ? { order: played.join(',') } : {}), model, memory: 'off', name: 'Joel', token: await engineToken(defaultPort) })}`);
+const ws = new WebSocket(`ws://127.0.0.1:${defaultPort}/ws/live?${new URLSearchParams({ persona: 'gremlin', ...(deckId ? { deck: deckId } : {}), ...(played.length ? { order: played.join(',') } : {}), model, memory: 'off', name: 'Joel', ...(process.env.REPLAY_MURMURS === 'on' ? { murmurs: 'on' } : {}), token: await engineToken(defaultPort) })}`);
 const t0 = Date.now();
 const log = (s: string) => console.log(`${((Date.now() - t0) / 1000).toFixed(1).padStart(6)}  ${s}`);
 let cohost = '';

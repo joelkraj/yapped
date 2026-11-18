@@ -91,6 +91,9 @@ export interface PhoneProps {
   cohostSees: boolean;
   setCohostSees(on: boolean): void;
   canSee: boolean;
+  /** Whether the cohost makes small sounds ("mm", a short laugh) while the creator talks. */
+  murmurs: boolean;
+  setMurmurs(on: boolean): void;
   setup: string;
   setSetup(setup: string): void;
   ease: number;
@@ -318,6 +321,10 @@ export function PhoneLive(p: PhoneProps) {
               <input value={p.creatorName} maxLength={24} onChange={(e) => p.setCreatorName(e.target.value)} disabled={busy} placeholder="A name or nickname" />
             </label>
             <ChatSource value={p.chatSource} onChange={p.setChatSource} disabled={busy} cohost={p.cohostName} />
+            <label className="check">
+              <input type="checkbox" checked={p.murmurs} onChange={(e) => p.setMurmurs(e.target.checked)} disabled={busy} />
+              <span>{p.cohostName} makes small sounds while you talk ("mm", a short laugh)</span>
+            </label>
             {p.canSee && (
               <label className="check">
                 <input type="checkbox" checked={p.cohostSees} onChange={(e) => p.setCohostSees(e.target.checked)} disabled={busy} />

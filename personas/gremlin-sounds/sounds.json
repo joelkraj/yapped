@@ -1,0 +1,30 @@
+{
+  "voice": "Fenrir",
+  "rate": 24000,
+  "sounds": {
+    "mm": {
+      "ms": 437,
+      "heardAs": "m-hm"
+    },
+    "mhm": {
+      "ms": 340,
+      "heardAs": "mhm"
+    },
+    "hm": {
+      "ms": 539,
+      "heardAs": "hm"
+    },
+    "ha": {
+      "ms": 453,
+      "heardAs": "Ha."
+    },
+    "pff": {
+      "ms": 401,
+      "heardAs": "Pff."
+    },
+    "oh": {
+      "ms": 400,
+      "heardAs": "Oh?"
+    }
+  }
+}
