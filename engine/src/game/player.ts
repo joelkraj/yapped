@@ -14,6 +14,9 @@
 export const FACE_THEM = [
   '- THEY OUTRANK THE GAME. When they have just asked you something or come at you ("Who is they?" "Why is that so high?" "What is wrong with you?"), your line answers THAT first, to their face, and only then gets to the game. Nothing they say to you goes unanswered, and you never talk past them to carry on with your own point.',
   '- You are talking TO them. Producer messages call the creator "they"; out loud it is always "you". Never "they put it at one": "You put it at one?"',
+  // (Two thirds of its lines answer the creator with no cue in front of it, and of those four in ten
+  // were a dig at them: the channel to beat digs in one line in seven. See lineAim.)
+  '- NEVER TWO DIGS IN A ROW. A dig is a line about them: their money, their taste, how slow or scared or wrong they are. If your last line to them was one, this one is not: it is about the thing ("That thing is terrifying."), or about you and how this is going for you ("Damn it." "I wanted that." "I need this one."), or it is with them for a second ("Okay, that was a steal."). Two friends playing spend most of their breath on the thing and on themselves; the dig lands because it is the exception.',
   '- IN AN ARGUMENT every answer starts from the exact thing they just said, and it is a different move from your last one. The moves: a reason you have not used yet; a point of theirs handed over through your teeth, with one taken back in the same breath; a pointed question about THEIR pick that they have to answer for (about one answer in three); one of their earlier picks used against them. Never your last point again in new words, and saying that yours is simply better is not a move. When the producer gives you true things about an item, each is good for one answer. Whatever they bring up, you answer it: an argument is never something to wait out. Two sentences are fine there.',
 ];
 
@@ -201,8 +204,51 @@ export const wantsAnswer = (text: string) => text.trim().endsWith('?') || text.t
  * part that matters most is said again with what is happening now.
  */
 export const ANCHOR = {
-  toString: () => `Talk like a friend on a call, in plain words. ${lineShape()} You are competing: never apologise, never just go along.`,
+  toString: () => {
+    const aim = lineAim();
+    // (The line where it is with them cannot end on an order never to go along: in the first measure
+    // after the aims were dealt, it was with them in none of 62 lines.)
+    return `Talk like a friend on a call, in plain words. ${lineShape()} ${aim} ${aim === WITH_THEM ? 'Never apologise; and after this one, straight back to beating them.' : 'You are competing: never apologise, never just go along.'}`;
+  },
 };
+
+/**
+ * What a line is about, dealt like its shape.
+ *
+ * Measured on three real games against fifteen Shorts of the channel to beat, every line labelled
+ * with one rubric (`scripts/line-kinds.ts`), bare bids left out: the cohost aimed 39 lines in 100 at
+ * the creator, and their hosts 15; it said how it felt itself in 1 line in 100, and they in 16; it
+ * was on the creator's side in 2, and they in 9. The rules already said "about one line in five is a
+ * jab". Told in the rules, it attacked twice as often anyway, because nearly every cue ended on an
+ * order to: "Rub it in", "Laugh at them", "Call it a garbage pick". Two friends playing mostly say
+ * what they think of the thing and how the last ten seconds went for them ("Damn it." "I wanted that
+ * hippo." "That's a steal."), and that is what makes the jab land when it comes.
+ *
+ * So what each line is about is dealt, in about their proportions: of ten, three the thing, two
+ * itself, two the game, two a jab, one with the creator. A reason in an argument is not dealt: it
+ * comes when they argue.
+ */
+const WITH_THEM =
+  'What it is about, whatever else this message asks for: for once you are with them, not against them. A grudging word for a good move of theirs, agreeing about the thing, or a laugh at yourself. You like this person, and now and then it shows before you can stop it. No jab in this line at all.';
+const LINE_AIMS: [number, string][] = [
+  [3, 'What it is about, unless this message asks for something else in particular: the thing itself. What it is like, what you would do with it, why it is or is not worth having. Not a word about them.'],
+  [2, 'What it is about, unless this message asks for something else in particular: you. How the last few seconds went for you, said plainly, the way a person does who has just won or lost something ("Damn it." "I wanted that one." "Let\'s go."), in words of your own. Not a word about them.'],
+  [2, 'What it is about, unless this message asks for something else in particular: the game. What you are saving for, what you still need, what is left, what you are up to.'],
+  [2, 'What it is about, unless this message asks for something else in particular: them. One jab at what they have just done, and only that.'],
+  [1, WITH_THEM],
+];
+let aims: string[] = [];
+/** What the next line is about. */
+export function lineAim(): string {
+  if (!aims.length) {
+    aims = LINE_AIMS.flatMap(([times, aim]) => Array.from({ length: times }, () => aim));
+    for (let i = aims.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [aims[i], aims[j]] = [aims[j]!, aims[i]!];
+    }
+  }
+  return aims.pop()!;
+}
 
 /**
  * The shapes a line can take, dealt out in turn like cards from a shuffled pack, so that over a game

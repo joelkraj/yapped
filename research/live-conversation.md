@@ -346,6 +346,37 @@ Not fixed: in that game the cohost said "Three dollars" on an item that had just
 
 **OpenAI's voice.** With `OPENAI_API_KEY` set, the same scripted game ran from start to finish on `gpt-realtime-2.1`. On this prompt it bought nothing, said its stage directions ("Okay, I'm jumping in first on this one", "let me lay down the verdict") and ran long more often (26% of turns of ten words or more against 8%). Replies to typed lines started in about 0.8 s on both, which says nothing about speech. It needs its own pass on the prompt before a fair comparison.
 
+## Against the channel to beat, line by line
+
+The Makeshift Project's Shorts had already been transcribed turn by turn (`lab/research/makeshift/labelled`, fifteen Shorts, 879 turns). Their two hosts' lines and the cohost's lines from three real games were labelled with one rubric by the small model (`scripts/line-kinds.ts`): a bare move, the thing, the speaker's own feeling, a jab at the other, with the other, an echo, the game, a reason in an argument.
+
+What the lines are about, bare bids and ranks left out:
+
+| | The thing | Own feeling | Jab | With them | Echo | The game | Argument | n |
+|---|---|---|---|---|---|---|---|---|
+| Makeshift's hosts | 24% | 16% | 15% | 9% | 3% | 15% | 11% | 425 |
+| The cohost, three real games | 24% | 1% | 39% | 2% | 4% | 12% | 17% | 95 |
+| The creator, same games | 12% | 9% | 18% | 17% | 0% | 17% | 17% | 110 |
+
+The cohost talks about the thing as much as they do. What sets it apart is that four lines in ten are aimed at the creator (theirs: one in seven), that it almost never says how the last ten seconds went for it ("Damn it." "I wanted that hippo." "Let's go!" are a sixth of what their hosts say), and that it is almost never on the creator's side ("That's a steal." "I knew you wanted it, take it."). The creator, playing against it, is warmer than either.
+
+Other measures: their lines are a median 5 words and a third are three words or fewer; the cohost's are now 7 and a quarter, close enough. Their Shorts run at 45 turns and 250 words a minute and are a whole game in 60 to 100 seconds, about ten seconds an item, four lines in ten a bid. A real game here takes about a minute an item and the Shorts cut from it are 20 to 55 seconds of one argument at 170 to 220 words a minute.
+
+What was changed, and what it did, measured on two replayed auctions each time (57 to 62 lines, so a few points either way is nothing):
+
+| | Own feeling | Jab | With them |
+|---|---|---|---|
+| Before | 1% | 39% | 2% |
+| What each line is about is dealt with its shape (three in ten the thing, two itself, two the game, two a jab, one with them); the orders to attack are out of the sale cues | 6% | 32% | 0% |
+| The persona's example lines get what they lacked (losing one, winning one, a good buy of theirs, a bad bid of its own); three jabs it said word for word go | 4% | 37% | 4% |
+| A standing rule: never two digs in a row | 7% | 41% | 3% |
+
+So it now says how it feels a little, and the jab share has not moved. Where the jabs are explains why: a line that answers a cue follows what the cue deals (asked to be with them it said "Good call letting that one go."; asked about itself, "Let's go, that is exactly the warm meal I was needing."), but two lines in three answer the creator with no cue in front of it, and of those 42 in 100 are a jab. Nothing can be put in front of it between the creator's sentence and its answer, and rules about proportions in the standing instructions are not followed: "about one line in five is a jab" was already there. The replays also understate any change, because the recorded creator is answering the old cohost.
+
+What would move it, and has not been done: the character itself. Its drive is "petty", its limits say "be mean the way a best friend is mean", and every one of its comedy moves is a way of going at the creator. That is who it has been told to be, and it is the creator's character to change. A version that wants to win as badly and likes the person it is playing would be written there, not in the cues.
+
+For the clips: the format the channel to beat posts is the whole game, compressed. An edit of that kind (each item's read, bids and first reaction, six to ten seconds; then the two lineups and one line each) does not exist here yet.
+
 ## How to check it
 
 - Replays are best run against an engine of their own, so that editing the code (which restarts the usual one) does not cut them off: `YAPPED_PORT=4750 YAPPED_PROJECTS=<an empty folder> npx tsx src/main.ts` in `engine/`, then `YAPPED_PORT=4750 pnpm replay-test <sessionId>`. Its logs are in that folder's `_live-logs`.

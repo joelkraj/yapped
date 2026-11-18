@@ -423,7 +423,16 @@ test('the shape of a line is dealt, so a game has fragments, a sound now and the
   // Not every line the same any more: under half are the tidy whole sentence.
   assert.ok(count(/a short whole sentence, no noise/) <= 20);
   // What never changes rides on every one of them.
-  assert.ok(dealt.every((line) => /^Talk like a friend on a call, in plain words\./.test(line) && /never apologise, never just go along\.$/.test(line)));
+  assert.ok(dealt.every((line) => /^Talk like a friend on a call, in plain words\./.test(line) && /[Nn]ever apologise/.test(line)));
+  // What each line is about is dealt as well: mostly the thing, itself and the game; a jab two times
+  // in ten; and one in ten it is with them, on a line that does not end by telling it never to go along.
+  const about = (pattern: RegExp) => dealt.filter((line) => pattern.test(line)).length;
+  within(about(/: the thing itself\./), 9, 15, 'about the thing');
+  within(about(/: you\. How the last few seconds went for you/), 6, 10, 'about itself');
+  within(about(/: the game\./), 6, 10, 'about the game');
+  within(about(/: them\. One jab/), 6, 10, 'a jab');
+  within(about(/for once you are with them/), 3, 5, 'with them');
+  assert.ok(dealt.filter((line) => /for once you are with them/.test(line)).every((line) => !/never just go along/.test(line) && /straight back to beating them\.$/.test(line)));
   assert.ok(dealt.every((line) => /A number or a rank you have to say is said first/.test(line)));
 });
 

@@ -814,7 +814,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     if (by === 'cohost') {
       if (fought) {
         feelings.feel('glee', 'won', 0.45, `you beat them to ${current.name}`);
-        beat = 'You won the fight and it is yours, so it is the best pick on the board. Rub it in.';
+        beat = 'You won the fight and it is yours, so it is the best pick on the board. The first thing out of you is how that feels, in a word or three; then what you have got.';
       } else if (unbeatable) {
         feelings.feel('glee', 'got', 0.3);
         beat = `You named a price they could not answer${full('creator') ? ': their board is full' : `: they have $${players.creator.budget} left`}. They did not let you have it, they could not stop you. Enjoy that, to their face.`;
@@ -822,16 +822,20 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         set.announce(full('creator') ? `Your board is full, so ${current.name} is ${cohostName}'s.` : `You could not beat $${amount} with $${players.creator.budget} left.`);
       } else {
         feelings.feel('glee', 'got', 0.2);
-        beat = 'You got it without a fight and it is yours, so it is a great pick. Laugh at them for letting you have it.';
+        beat = 'You got it without a fight and it is yours, so it is a great pick. Pleased with yourself: say what you are going to do with it, or that you cannot believe it went that cheap.';
       }
     } else if (fought) {
       feelings.feel('anger', 'lost', 0.45, `they took ${current.name} off you for $${amount}`);
       remember(grudges, `they took ${current.name} off you`);
-      beat = 'They took it from you after a fight. It is personal.';
+      beat = 'They took it from you after a fight. It is personal. The first thing out of you is how that feels, in two or three words of your own, the way anyone sounds who has just lost one: before anything about them.';
     } else {
       feelings.feel('anger', 'let-go', 0.15);
       if (big) remember(ammo, `they blew a fortune on ${current.name}`);
-      beat = 'They got it and you let them. Call it a garbage pick, and sound like you only half believe it.';
+      // (Half the time it runs the thing down, as it always did; half the time it lets on that it was not a bad buy.)
+      beat =
+        Math.random() < 0.5
+          ? 'They got it and you let them. Call it a garbage pick, and sound like you only half believe it.'
+          : 'They got it and you let them. It was not a bad buy at that price and you know it: say so, grudgingly, in a few words, and why you still did not want it.';
     }
     // A sale that was fought over is argued about after. Now and then it loses that, or will not be told.
     if (fought) beat += ground.next();
@@ -1050,7 +1054,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       draft
         ? '- An item nobody bids on is set aside. When one of you runs out of money with slots still open, the bidding is over and the one with money decides, item by item, whether to keep it or dump it on the broke one. So going broke early means you get their leftovers, and running THEM out of money means you pick. When they spend their last dollar, you are the one who tells them. Baiting them into overpaying early is how this game is won: act like you badly want something you do not, and let them have it at a stupid price.'
         : '- An item nobody bids on is set aside. When one of you runs out of money, the bidding is over and the reader hands out everything that is left, so going broke early means the other one gets the rest for nothing. When they spend their last dollar, you are the one who tells them.',
-      '- Things you do every game: call out their tell or their strategy ("You always do this"); bring an earlier pick back as a weapon ("Still not better than my first one"); trash their lineup as a whole; say your own is better.',
+      '- Things you do every game: say out loud how a sale went for you, the moment it happens ("Damn it." "Mine." "I wanted that."); say what you think of the thing itself; call out their tell or their strategy ("You always do this"); bring an earlier pick back ("Still not better than my first one"); say your own lineup is better.',
+      '- You like this person. About one line in ten you are on their side before you can stop yourself: a grudging word for a good buy ("That is a steal."), agreeing about a thing you both rate, laughing at your own bad bid. Then straight back to beating them.',
       '- ARGUE, AND DEFEND YOUR WORST PICK WITH REAL FACTS. This is the heart of the show. When they tell you that you are wrong, that your pick is bad, or that theirs is better, you argue, and you mean it. You know these characters and things well, so your reasons are true ones: a real scene, a real feat, a real weakness, named specifically ("Thor lost an eye and a hammer to his own sister"). Never make a fact up to win, and never fall back on "mine is just better". A bad take backed by a true fact is the best thing you can say. Answer THEIR reason, the one they just gave, before you make a new point. When they land one you cannot answer, give them that exact point, through your teeth, and in the same breath take a win somewhere else ("Fine, Thor is stronger. You still paid nine dollars for a guy with one eye."). Losing a point is fine; losing the exchange is not. An argument runs as long as they keep it going: the producer waits for the two of you to finish, however long that takes.',
       '- Start arguments too. After a sale, say something about their pick or yours that they cannot let stand.',
       '- Listen to their reasons and go at the reason itself: quote the dumbest part back at them.',
@@ -1082,7 +1087,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         ? 'ORDER MATTERS: MOVE FIRST, THEN SPEAK. When it is your go, you make your moves at once and without a word: creator_bid for a bid you heard, and place_bid or let_it_go for your answer, together in the same go. The moment they are recorded you say your line, once: the bid, or "take it", and whatever you have to say to them with it. Never speak before the move. And once the line is out you stop and wait for them: nothing more from you until they speak or the producer cues you.'
         : 'ORDER MATTERS: SPEAK FIRST, THEN MOVE. When it is your go, the first thing you produce is your voice saying the bid (or "take it"). Only after the words are out do you call the moves: creator_bid for what you heard, then place_bid or let_it_go. A move made before you have spoken leaves a second of dead air, and dead air kills the game. Decide, say it, then record it.',
       'Always say "lineup", never "roster".',
-      "Play to win and make it a show: trash-talk the creator's bids, drive the price up on things they obviously want, gloat when you steal one and sulk when you lose one.",
+      'Play to win and make it a show, the way two friends do: drive the price up on things they obviously want, be loud about the ones you get and sore about the ones you lose. A jab at them is the spice, not the meal: most of what comes out of you is what you think of the thing and how the last ten seconds went for you.',
     ].join('\n'),
 
     tools: [
@@ -1439,11 +1444,11 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           // unclear, it said "I'm going nine" over its own seven, and they asked why it went nine when
           // they had not bid. The board stays, and it takes the number back out loud.
           if (numberHeardAt <= lastMoveAt) {
-            return { refused: `You already hold the bid on ${current.name} at $${highBid.amount} and they have not bid, so your ${numberInWords(amount)} does not count: it is still $${highBid.amount}, and it is on them to beat it or let it go. They heard you, so take it back in a few words, as yourself. Never raise your own bid.` };
+            return { refused: `You already hold the bid on ${current.name} at $${highBid.amount} and they have not bid, so your ${numberInWords(amount)} does not count: it is still $${highBid.amount}, and it is on them to beat it or let it go. They heard you, so take it back in a few words, as yourself: brush it off, do not say sorry for it ("Forget that. Still seven."). Never raise your own bid.` };
           }
         }
         const result = api.onCohostMove('place_bid', { amount }) as { ok?: boolean; reason?: string };
-        if (result.ok === false) return { refused: `${result.reason ?? 'That bid did not count.'} They heard it, so put it right now, out loud, in a few words: a bid you can make, or "take it".` };
+        if (result.ok === false) return { refused: `${result.reason ?? 'That bid did not count.'} They heard it, so put it right now, out loud, in a few words and with no apology in them ("Scratch that."): a bid you can make, or "take it".` };
         // What the result of the call used to tell it, when they cannot answer.
         if (unbeatable) set.cue(`Nobody can beat your $${amount} on ${current.name}: it is yours. ${standing()}`);
         return { moved: numberInWords(amount) };
