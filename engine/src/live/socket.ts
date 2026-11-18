@@ -1105,8 +1105,23 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       recording.cut(reply, heardMs);
       // Only the reply the cohost is on now needs correcting in its memory; an older one is already behind it.
       if (reply === currentReply) cohost?.interrupted(heardMs);
+    } else if (command.type === 'held' && Number.isInteger(command.reply)) {
+      // The studio stopped the reply as it began, under the creator's voice, and will start it again
+      // when they finish (or report it cut off if they do not). Until then it is still the cohost's line.
+      if (command.reply === currentReply && currentReply !== cutReply) {
+        talkedOverAt = Date.now(); // the voice in the microphone now is the creator's, not an echo
+        audibleUntil = Math.max(audibleUntil, Date.now() + 1500);
+        cohost?.heldBack?.(false);
+      }
     } else if (command.type === 'played' && Number.isInteger(command.reply) && Number.isFinite(command.atEpochMs)) {
-      recording.played(command.reply, command.atEpochMs);
+      recording.played(command.reply, command.atEpochMs, command.again === true);
+      if (command.again === true && command.reply === currentReply && currentReply !== cutReply) {
+        // Starting again from its first sound: everything timed from the start of the line starts again too.
+        audibleFrom = Date.now();
+        audibleUntil = Date.now() + replyAudioMs;
+        cohost?.heldBack?.(true);
+        log({ type: 'trace', what: 'the reply was held under their voice and has started again' });
+      }
     } else if (command.type === 'recording' && typeof command.sessionId === 'string') {
       const project = getSession(command.sessionId);
       // The start time comes from this machine's own clock a moment ago; anything else is nonsense.

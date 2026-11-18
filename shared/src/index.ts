@@ -362,7 +362,9 @@ export type LiveCommand =
   /** This session is being recorded into a project whose camera started at this instant (epoch ms). */
   | { type: 'recording'; sessionId: string; startedAtEpochMs: number }
   /** The studio began playing this reply at this instant (epoch ms). */
-  | { type: 'played'; reply: number; atEpochMs: number }
+  | { type: 'played'; reply: number; atEpochMs: number; /** It had been stopped under the creator's voice (see `held`) and is starting again from its first sound. */ again?: boolean }
+  /** The creator talked over this reply as it began: the studio has stopped it and is waiting for them to finish, to start it again. */
+  | { type: 'held'; reply: number }
   /** End the session and write its recording. */
   | { type: 'finalize' }
   /** How fast the producer moves the game along: 1 slowest, 100 fastest. */

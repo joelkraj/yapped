@@ -52,6 +52,12 @@ export interface LiveCohost {
   endOfTurn?(): boolean;
   /** The creator talked over the cohost after hearing only `playedMs` of its current reply. */
   interrupted(playedMs: number): void;
+  /**
+   * The studio stopped the reply under the creator's voice as it began and is waiting to start it again
+   * (`again` false), or has now started it again from its first sound (`again` true). Either way it
+   * will be sounding for longer than its length: the floor stays the cohost's until it is over.
+   */
+  heldBack?(again: boolean): void;
   /** True while the creator is speaking, the cohost is composing a reply, or its reply is still playing. */
   floorBusy(): boolean;
   /** When the floor last went quiet (epoch ms). Only meaningful when floorBusy() is false. */

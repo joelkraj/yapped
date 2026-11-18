@@ -103,8 +103,10 @@ export class LiveRecording {
   replyText(id: number, delta: string): void {
     this.reply(id).text += delta;
   }
-  played(id: number, atEpochMs: number): void {
-    this.reply(id).playedAt ??= atEpochMs;
+  /** `again`: it was stopped under the creator's voice as it began and has started again; where it starts again is where it is heard. */
+  played(id: number, atEpochMs: number, again = false): void {
+    if (again) this.reply(id).playedAt = atEpochMs;
+    else this.reply(id).playedAt ??= atEpochMs;
   }
   cut(id: number, heardMs: number): void {
     const reply = this.replies.get(id);

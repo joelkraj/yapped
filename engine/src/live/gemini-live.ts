@@ -851,6 +851,12 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       );
       passing.add(heldNotes.at(-1)!); // about "your last reply": untrue once it has spoken again
     },
+    heldBack(again) {
+      // Waiting to start again: a second and a half is the longest it waits. Started again: its whole
+      // length from now.
+      if (again) replyStartedAt = Date.now();
+      playbackEndsAt = again ? replyStartedAt + replyBytes / BYTES_PER_MS : Math.max(playbackEndsAt, Date.now() + 1500);
+    },
     unheard(text) {
       if (!ready || closed) return false;
       // (Whether the service heard the sentence is the caller's to judge: it knows when the sentence was

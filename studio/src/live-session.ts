@@ -1,3 +1,4 @@
+import { holdStep, holdsReply, type Held } from './hold';
 import type { GameAction, LiveCommand, LiveEvent } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { engineSocketUrl } from './engine';
@@ -116,12 +117,36 @@ export async function startLive(
   };
   /** Cut the cohost off and tell the engine how much of the reply was actually heard. */
   const interrupt = () => {
-    if (playing.size > 0 && replyStart !== null && ws.readyState === WebSocket.OPEN) {
+    if (held && ws.readyState === WebSocket.OPEN) {
+      // It was waiting to start again and will not: what was heard of it is what was heard before it stopped.
+      ws.send(JSON.stringify({ type: 'interrupted', reply: currentReply, playedMs: heldAfterMs } satisfies LiveCommand));
+    } else if (playing.size > 0 && replyStart !== null && ws.readyState === WebSocket.OPEN) {
       const command: LiveCommand = { type: 'interrupted', reply: currentReply, playedMs: Math.max(0, Math.round((player.currentTime - replyStart) * 1000)) };
       ws.send(JSON.stringify(command));
     }
+    held = null;
     flushPlayback(FADE_MS);
     muted = true;
+  };
+  // A reply talked over as it starts is stopped and kept, to start again when the creator has
+  // finished (see hold.ts). Everything of the reply that has arrived is kept for that.
+  let replySound: ArrayBuffer[] = [];
+  let held: Held | null = null;
+  let heldBefore = false; // this reply has been held once already
+  let heldAfterMs = 0; // how much of it had sounded when it was stopped
+  let again = false; // the next sound played is the reply starting again
+  const hold = () => {
+    heldAfterMs = replyStart === null ? 0 : Math.max(0, Math.round((player.currentTime - replyStart) * 1000));
+    heldBefore = true;
+    held = { talkMs: 0, quietMs: 0 };
+    flushPlayback(FADE_MS);
+    replyStart = null;
+    send({ type: 'held', reply: currentReply });
+  };
+  const resume = () => {
+    held = null;
+    again = true;
+    for (const piece of replySound) play(piece);
   };
   // After an interruption, whatever is left of the old reply is thrown away
   // until the engine says a new reply has started.
@@ -145,7 +170,8 @@ export async function startLive(
     if (replyStart === null) {
       replyStart = nextStart;
       // Tell the engine the moment this reply is heard, so a recording can place it exactly.
-      send({ type: 'played', reply: currentReply, atEpochMs: Math.round(Date.now() + (nextStart - player.currentTime + (player.outputLatency || 0)) * 1000) });
+      send({ type: 'played', reply: currentReply, atEpochMs: Math.round(Date.now() + (nextStart - player.currentTime + (player.outputLatency || 0)) * 1000), ...(again ? { again: true } : {}) });
+      again = false;
     }
     node.start(nextStart);
     nextStart += buffer.duration;
@@ -228,7 +254,12 @@ export async function startLive(
   };
 
   ws.onmessage = (msg) => {
-    if (typeof msg.data !== 'string') return play(msg.data as ArrayBuffer);
+    if (typeof msg.data !== 'string') {
+      if (muted) return;
+      replySound.push(msg.data as ArrayBuffer);
+      // While the reply is held, the rest of it is kept, not played.
+      return held ? undefined : play(msg.data as ArrayBuffer);
+    }
     const event = JSON.parse(msg.data) as LiveEvent;
     // The rest of a reply that was cut off was never heard, so its words are not shown either. They
     // used to arrive as a new subtitle that began in the middle of a sentence nobody had said.
@@ -253,6 +284,10 @@ export async function startLive(
       replyOpen = true;
       replyStart = null;
       currentReply = event.reply;
+      replySound = [];
+      held = null;
+      heldBefore = false;
+      again = false;
     } else if (event.type === 'cohost-done') replyOpen = false;
     else if (event.type === 'reader') playReader(event.audio);
     else if (event.type === 'sound') playGameSound(event.name);
@@ -278,6 +313,20 @@ export async function startLive(
     let overMs = 0; // how long the creator has been talking over the reply now playing
     let gapMs = 0; // how long since their voice last carried
     const onLevel = (level: number) => {
+      if (held) {
+        // The reply is waiting for them to finish: it starts again in their first real pause, or is
+        // dropped if they go on.
+        const speaking = level >= Math.max(talkOver.minLevel, quietLevel * 4);
+        if (!speaking) quietLevel = quietLevel * 0.95 + level * 0.05;
+        const next = holdStep(held, speaking, 20);
+        if (next === 'resume') resume();
+        else if (next === 'drop') {
+          replyOpen = false;
+          interrupt();
+          onEvent({ type: 'you-start' });
+        }
+        return;
+      }
       if (level < Math.max(talkOver.minLevel, quietLevel * 4)) {
         quietLevel = quietLevel * 0.95 + level * 0.05;
         gapMs += 20;
@@ -296,6 +345,8 @@ export async function startLive(
       overMs += 20;
       if (overMs >= talkOver.holdMs && performance.now() > immuneUntil) {
         overMs = 0;
+        // Barely begun: it is held, to start again when they stop, instead of being thrown away.
+        if (holdsReply(player.currentTime - replyStart!, heldBefore)) return hold();
         replyOpen = false;
         interrupt();
         onEvent({ type: 'you-start' });
