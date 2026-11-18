@@ -1,7 +1,7 @@
 import type { GameAction, GameItem, Player, RankingDeck, RankingState } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
-import { ANCHOR, CALLS_NEXT, PLAYER_LAYER, PRODUCER_VOICE, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue, wantsAnswer } from './player.js';
+import { ANCHOR, CALLS_NEXT, PLAYER_LAYER, PRODUCER_VOICE, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue, wantsAnswer, talkingPast } from './player.js';
 import { numberInWords } from './spoken.js';
 import { argueAhead, argueFrom, prepareArguments } from './arguments.js';
 
@@ -158,6 +158,9 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
   /** An item they agreed on, or the last one: there is nothing to wait out, so the reader moves on at the first breath. */
   let quickTail = false;
   let owedAt = 0; // when the creator last said something an answer is owed to
+  /** They are talking about the item and their rank has not been taken (see talkingPast). Said once an item. */
+  const stuck = talkingPast();
+  let stuckSaid = false;
   /** Which of them had only one rank left for the item on the table, and so did not choose it. */
   let forced: Record<Player, boolean> = { creator: false, cohost: false };
   /** The creator ranked out loud and the cohost was left to answer what it heard. If it turns out to say nothing, it is asked. */
@@ -237,6 +240,8 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     quickTail = false;
     reactionOwed = null;
     rankOwed = null;
+    stuck.reset();
+    stuckSaid = false;
     forced = { creator: false, cohost: false };
     index += 1;
     const item = sealed[index];
@@ -510,6 +515,8 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
       const heardAs = MISHEARD.exec(text.trim())?.[1]?.toLowerCase();
       const rank = spokenRank(text, slots) ?? (heardAs && SOUNDS_LIKE[heardAs]! <= slots && open('creator').includes(SOUNDS_LIKE[heardAs]!) ? SOUNDS_LIKE[heardAs]! : null);
       if (rank === null) {
+        // Talk, with their rank still owed and nothing in the way of it (it is their go, or the cohost has placed).
+        if (phase === 'placing' && placed.creator === null && (placed.cohost !== null || !cohostDueAt)) stuck.said(text);
         if (MAYBE_RANK.test(text.trim()) && maybeAsked !== index) {
           maybeAsked = index;
           const item = index;
@@ -635,6 +642,13 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
         // It is the cohost's go and it has not placed: it talked about the item and forgot the move, or said nothing.
         cohostProdded = true;
         set.cue(`${current.name} is still waiting on you. ${moveFirst ? 'Call place_item now, then say your rank out loud.' : 'Say your rank out loud now and call place_item.'} Your open ranks: ${open('cohost').join(', ')}. ${ANCHOR}`, true);
+      } else if (placed.creator === null && !stuckSaid && stuck.due(now, quiet, pace)) {
+        // They have been talking about it and no rank of theirs is in: not made, or made and not heard.
+        // Either way they are told, where they can see it, and the cohost asks.
+        stuckSaid = true;
+        needled = true; // one nudge an item is enough
+        set.announce(`Say your rank for ${current.name}, or tap it.`);
+        set.cue(`They are talking about ${current.name} and have not ranked it, or the producer did not hear it. Ask them where it goes, in a few words of your own ("So where is it going?"), and nothing else. Do not place anything. ${ANCHOR}`, true);
       } else if (placed.creator === null && !needled && quiet >= NEEDLE_AFTER * pace && (placed.cohost !== null || !cohostDueAt)) {
         // They are agonising over it. Leave them to it for a good while, then lean on them, once.
         needled = true;

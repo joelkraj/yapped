@@ -1,7 +1,7 @@
 import type { AuctionDeck, AuctionState, GameAction, GameItem, Player } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
-import { ANCHOR, CALLS_NEXT, FACE_THEM, PRODUCER_VOICE, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue, wantsAnswer } from './player.js';
+import { ANCHOR, CALLS_NEXT, FACE_THEM, PRODUCER_VOICE, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue, wantsAnswer, talkingPast } from './player.js';
 import { cohostGivesUp, numberInWords, readCohostBid, readSpokenMove, numbersIn } from './spoken.js';
 import { argueFrom, prepareArguments } from './arguments.js';
 
@@ -235,6 +235,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   let openingCue = ''; // what the cohost was asked to open the game with
   let openingAskedAgain = false;
   let needled = false; // the cohost has already needled the creator for hesitating on this item
+  /** They are talking while the cohost's bid stands, and no bid or pass of theirs has been taken (see talkingPast). */
+  const stuck = talkingPast();
+  let stuckAt = -1; // the move (by its time) this was last said for
+  let stuckFor = -1; // the move their talk is being counted since
   const feelings = createFeelings();
   /** Specific things the creator did to the cohost, to be thrown back at them later. Each is used once. */
   const grudges: string[] = [];
@@ -1139,6 +1143,14 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         else if (highBid.by === 'cohost') letGo('creator');
         return;
       }
+      // Talk, or a number that was not plainly a bid, while the cohost's bid stands.
+      if (highBid?.by === 'cohost' && (!move || (move.kind === 'bid' && !move.sure))) {
+        if (stuckFor !== lastMoveAt) {
+          stuckFor = lastMoveAt;
+          stuck.reset();
+        }
+        stuck.said(text);
+      }
       if (!move) return;
       if (move.kind === 'let-go') {
         // "You go." with a bid on the table is talk, not a pass: only the opening can be handed over that way.
@@ -1315,6 +1327,13 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       const sinceMove = now - lastMoveAt;
       if (sinceMove < 0) return; // the reader is still naming the item
       const idle = Math.min(quiet, sinceMove);
+      // The cohost holds the bid and they are talking, with no bid or pass of theirs taken: they are
+      // told where it stands and what to say. ("I'll pass. You can have Wi-Fi for five." was read as
+      // talk, and they argued for half a minute over an item they thought was gone.)
+      if (highBid?.by === 'cohost' && !unbeatable && stuckAt !== lastMoveAt && stuckFor === lastMoveAt && stuck.due(now, quiet, pace)) {
+        stuckAt = lastMoveAt;
+        set.announce(`${cohostName} holds ${current.name} at $${highBid.amount}. Bid higher, or say "pass".`);
+      }
       if (!highBid) {
         if ((!askedToOpen || (jumped && !openReasked)) && idle >= COHOST_OPENS_AFTER * pace) {
           if (askedToOpen) openReasked = true;

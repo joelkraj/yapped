@@ -124,6 +124,37 @@ export function nextItemDue(o: { since: number; quiet: number; pace: number; ask
   if (o.since >= o.atLatest * o.pace) return o.quiet >= (o.owed ? ANSWER_ROOM : SHORT_BREATH) || o.since >= (o.atLatest + 20_000) * o.pace;
   return false;
 }
+/**
+ * The creator talking about the thing on the table while the game waits on a move of theirs that it
+ * has not got. Either they have not made it, or they made it and it was not heard: a rank said at the
+ * head of an argument once sat untaken for a minute, with nothing on screen to say so, and a pass
+ * that was read as talk left an item unsold for 38 seconds. Silence already has its own nudge; this is
+ * for when they are not silent. After two things said and a while gone, in their first pause, the
+ * producer says what it is waiting for.
+ */
+export const STUCK_AFTER_MS = 8000;
+export const STUCK_PAUSE_MS = 1200;
+export function talkingPast() {
+  let lines: string[] = [];
+  let since = 0;
+  const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return {
+    reset() {
+      lines = [];
+      since = 0;
+    },
+    /** Something they said that was not a move. The same sentence comes more than once as it is heard, and once more whole: it counts once. */
+    said(text: string, now = Date.now()) {
+      const line = plain(text);
+      if (line.split(' ').length < 3 || lines.some((had) => had.includes(line) || line.includes(had))) return;
+      lines.push(line);
+      since ||= now;
+    },
+    /** Whether it is time to say so: `quiet` is how long nobody has been talking. */
+    due: (now: number, quiet: number, pace = 1) => lines.length >= 2 && now - since >= STUCK_AFTER_MS * pace && quiet >= STUCK_PAUSE_MS,
+  };
+}
+
 /** How long the reader leaves for an answer to start, after the creator has spoken last. */
 export const ANSWER_ROOM = 2200;
 /** Whether a line of the creator's is one an answer is owed to: a question, or a sentence of some length. */

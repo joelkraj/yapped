@@ -367,3 +367,76 @@ test('a sealed rank that opens and is not said out loud is asked for, once', asy
   assert.equal(chased.length, 1);
   assert.match(chased[0]!, /open on the board at 2.*as your first word \("two"\)/);
 });
+
+test('the producer says so when they talk about the thing on the table and no move of theirs is taken', async () => {
+  // Ranking: they argue about the item, on their go, and no rank is in.
+  {
+    const deck = { ...ranking, slots: 3, items: ['a', 'b', 'c'].map((id) => ({ id, name: `Thing ${id.toUpperCase()}` })) } as Deck;
+    const { set, asked } = table();
+    const shown: string[] = [];
+    set.announce = (text) => void shown.push(text);
+    let quiet = 0;
+    set.quietFor = () => quiet;
+    const game = createGame(deck, set, 'Gremlin', [], { moveFirst: true, order: ['a', 'b', 'c'] });
+    game.start();
+    quiet = 60_000;
+    ahead += 30_000;
+    game.tick(); // the first item is read: their go
+    quiet = 0;
+    asked.length = 0;
+    game.onCreatorSaid('I am pretty sure you can turn that off.', Date.now());
+    game.onCreatorSaid('I am pretty sure you can turn that off.', Date.now()); // heard again as it settles: one thing said
+    ahead += 5000;
+    game.onCreatorSaid('You are making up rules for things you know nothing about.', Date.now());
+    ahead += 2000;
+    quiet = 2000;
+    game.tick();
+    assert.deepEqual(shown, []); // not yet: it has not been long
+    ahead += 2000;
+    quiet = 0;
+    game.tick();
+    assert.deepEqual(shown, []); // and not while they are mid-sentence
+    quiet = 1500;
+    game.tick();
+    assert.deepEqual(shown, ['Say your rank for Thing A, or tap it.']);
+    assert.equal(asked.filter((cue) => /have not ranked it.*Ask them where it goes/.test(cue)).length, 1);
+    // Once an item.
+    ahead += 20_000;
+    game.onCreatorSaid('And another thing about that power.', Date.now());
+    game.tick();
+    assert.equal(shown.length, 1);
+    // A rank said plainly never gets this far.
+    game.onCreatorSaid('Two.', Date.now());
+    assert.equal((game.state() as RankingState).placed.creator, 2);
+  }
+  // Auction: the cohost holds the bid, and what they say is not read as a bid or a pass.
+  {
+    const random = Math.random;
+    Math.random = () => 0.99;
+    try {
+      const { set } = table();
+      const shown: string[] = [];
+      set.announce = (text) => void shown.push(text);
+      let quiet = 60_000;
+      set.quietFor = () => quiet;
+      const game = createGame(auction, set, 'Gremlin', [], { moveFirst: true });
+      game.start();
+      ahead += 3000;
+      game.tick();
+      const item = nameOf((game.state() as AuctionState).current);
+      game.onCohostMove('place_bid', { amount: 5 });
+      quiet = 0;
+      game.onCreatorSaid('That is nuts, nobody needs that in a bunker.', Date.now());
+      ahead += 5000;
+      game.onCreatorSaid('What are you even going to do with it?', Date.now());
+      ahead += 4000;
+      quiet = 1500;
+      game.tick();
+      assert.deepEqual(shown, [`Gremlin holds ${item} at $5. Bid higher, or say "pass".`]);
+      game.tick();
+      assert.equal(shown.length, 1); // once for that bid
+    } finally {
+      Math.random = random;
+    }
+  }
+});
