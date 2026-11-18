@@ -168,7 +168,7 @@ ws.on('message', (data: Buffer, isBinary: boolean) => {
     } else if (round && round.endedAt === undefined && (state.phase === 'solved' || state.phase === 'finished')) {
       round.endedAt = sec();
       round.winner = state.lastResult?.winner ?? null;
-      log(`  board: ${round.winner ?? 'nobody'} got it. Creator was ${state.lastResult?.cards.creator.name}, Gremlin was ${state.lastResult?.cards.cohost.name}. Score ${state.score.creator}-${state.score.cohost}`);
+      log(`  board: ${round.winner ?? 'nobody'} got it. Creator was ${state.lastResult?.cards.creator?.name}, Gremlin was ${state.lastResult?.cards.cohost?.name}. Score ${state.score.creator}-${state.score.cohost}`);
       if (state.phase === 'finished') setTimeout(finished, 8000); // leave time for the closing line
     }
   }

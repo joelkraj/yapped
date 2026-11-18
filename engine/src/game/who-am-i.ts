@@ -40,21 +40,21 @@ const PUSH_AGAIN_AFTER = 45_000;
 
 
 /** A yes-or-no question a player asks about the card on their own head. */
-const ASKS_ABOUT_SELF = /\b(am i|do i|did i|have i|can i|could i|would i|was i|is my|are my|does my|do my|is mine|does mine)\b/i;
+export const ASKS_ABOUT_SELF = /\b(am i|do i|did i|have i|can i|could i|would i|was i|is my|are my|does my|do my|is mine|does mine)\b/i;
 /** The cohost guessing at its own card without making the move. */
-const GUESSES_SELF = /\b(am i|i'm|i am|is it|it's|i'm guessing|my guess)\b/i;
+export const GUESSES_SELF = /\b(am i|i'm|i am|is it|it's|i'm guessing|my guess)\b/i;
 /** The cohost telling the creator they got it. */
 const SAYS_YES = /\b(yes|yeah|yep|yup|correct|right|got it|you got|lucky|finally)\b/i;
 
-const tokens = (text: string) => text.toLowerCase().replace(/['’]/g, '').match(/[a-z0-9]+/g) ?? [];
+export const tokens = (text: string) => text.toLowerCase().replace(/['’]/g, '').match(/[a-z0-9]+/g) ?? [];
 
-type Answer = 'yes' | 'no' | 'kind of';
-const ANSWERS: Answer[] = ['yes', 'no', 'kind of'];
+export type Answer = 'yes' | 'no' | 'kind of';
+export const ANSWERS: Answer[] = ['yes', 'no', 'kind of'];
 /** What the cohost does next about its own card: ask this, or guess this name. */
-type Move = { ask: string } | { guess: string };
+export type Move = { ask: string } | { guess: string };
 
 /** A spoken answer as yes, no or in between, from its first words. Null when it is not an answer. */
-function readAnswer(text: string): Answer | null {
+export function readAnswer(text: string): Answer | null {
   const said = text.trim().toLowerCase().replace(/^[^a-z]+/, '');
   if (/^(kind of|kinda|sort of|sorta|part\b|partly|sometimes|maybe|technically|depends|half)/.test(said)) return 'kind of';
   if (/^(yes|yeah|yep|yup|ya\b|yea\b|mhm|mm-hmm|uh-huh|correct|right\b|absolutely|definitely|of course|sure\b|obviously)/.test(said)) return 'yes';
@@ -62,7 +62,7 @@ function readAnswer(text: string): Answer | null {
   return null;
 }
 
-function asMove(raw: unknown): Move | null {
+export function asMove(raw: unknown): Move | null {
   if (!raw || typeof raw !== 'object') return null;
   const { ask, guess } = raw as { ask?: unknown; guess?: unknown };
   if (typeof guess === 'string' && guess.trim()) return { guess: guess.trim().slice(0, 60) };
@@ -71,23 +71,23 @@ function asMove(raw: unknown): Move | null {
 }
 
 /** How a question about your own card starts. */
-const SELF_STARTS = ['am i ', 'do i ', 'did i ', 'can i ', 'was i ', 'have i ', 'is my ', 'does my '];
+export const SELF_STARTS = ['am i ', 'do i ', 'did i ', 'can i ', 'was i ', 'have i ', 'is my ', 'does my '];
 
 /** The yes-or-no question about its own card in a line of the cohost's, if there is one. */
-function questionIn(line: string): string {
+export function questionIn(line: string): string {
   const asked = line.split(/(?<=[.!?])\s+/).map((sentence) => sentence.trim()).filter((sentence) => sentence.endsWith('?') && sentence.split(/\s+/).length >= 3);
   return asked.filter((sentence) => ASKS_ABOUT_SELF.test(sentence) || /^(is it|does it|is this|does this|is there|are there|can you|do you)\b/i.test(sentence)).at(-1) ?? '';
 }
 
 /** Either player asking for the next round. */
-const WANTS_CARDS = /\b(deal|next round|next one|next game|go next|new cards|round (?:two|three|four|five|2|3|4|5)|go again|let'?s go again|run it back)\b/i;
+export const WANTS_CARDS = /\b(deal|next round|next one|next game|go next|new cards|round (?:two|three|four|five|2|3|4|5)|go again|let'?s go again|run it back)\b/i;
 
 /** A question that cannot be answered yes or no: it asks for a clue. */
-const OPEN_QUESTION = /\b(what|which|who|where|how many|how much)\b[^.?!]*\b(am i|do i|is my|is mine|are my|does my|did i|was i|letter|colou?r)\b/i;
+export const OPEN_QUESTION = /\b(what|which|who|where|how many|how much)\b[^.?!]*\b(am i|do i|is my|is mine|are my|does my|did i|was i|letter|colou?r)\b/i;
 
 /** The creator is pushing back or picking a fight, not taking a turn. */
 const ARGUES = /\b(why|how (?:is|are|was|do|does|did|can|could|come|so)|explain|what do you mean|what are you talking|you said|you just said|that'?s (?:wrong|not true|not right|a lie|insane|crazy|ridiculous)|this is (?:insane|crazy|ridiculous)|no way|no he|no she|no they|are you sure|are you kidding|doesn'?t count|does that count|does it count|prove it|tell me|hold on|hang on|you'?re (?:wrong|lying)|liar|lying|cheat)/i;
-const argues = (line: string) => ARGUES.test(line) && !ASKS_ABOUT_SELF.test(line);
+export const argues = (line: string) => ARGUES.test(line) && !ASKS_ABOUT_SELF.test(line);
 /**
  * The creator doing something human: a slip, a swear, changing their mind, or the humans-versus-AI bit.
  * In the recorded games these got "Okay." and the next question, and they are the best moments there are.
@@ -98,7 +98,7 @@ const HUMAN_MOMENT =
 const momentIn = (line: string) => HUMAN_MOMENT.test(line) && !ASKS_ABOUT_SELF.test(line);
 
 /** Whether two questions are the same question, give or take a word. */
-function sameQuestion(a: string, b: string): boolean {
+export function sameQuestion(a: string, b: string): boolean {
   const [x, y] = [new Set(tokens(a)), new Set(tokens(b))];
   if (!x.size || !y.size) return false;
   const shared = [...x].filter((word) => y.has(word)).length;
@@ -106,7 +106,7 @@ function sameQuestion(a: string, b: string): boolean {
 }
 
 /** What the question-picker is told. It plays the guesser and knows nothing about either card. */
-const PICKER = (noun: string, names: string[]) =>
+export const PICKER = (noun: string, names: string[]) =>
   [
     `You are the guesser in a game of Who Am I (twenty questions). The hidden card is a ${noun}, one of these: ${names.join(', ')}. You are given the questions asked so far with the answers they got, and any names already guessed wrong. You decide the next move.`,
     'A move is one of two things.',
@@ -117,7 +117,7 @@ const PICKER = (noun: string, names: string[]) =>
   ].join('\n');
 
 /** Whether a line has a real question in it: a sentence of three words or more that ends in a question mark, or one about the speaker's own card. An echo ("No?") is not one. */
-const asksSomething = (line: string) => ASKS_ABOUT_SELF.test(line) || line.split(/(?<=[.!?])\s+/).some((sentence) => sentence.trim().endsWith('?') && sentence.trim().split(/\s+/).length >= 3);
+export const asksSomething = (line: string) => ASKS_ABOUT_SELF.test(line) || line.split(/(?<=[.!?])\s+/).some((sentence) => sentence.trim().endsWith('?') && sentence.trim().split(/\s+/).length >= 3);
 
 function shuffle<T>(items: T[]): T[] {
   const out = [...items];
@@ -758,7 +758,7 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
         guess: guess && { name: guess.name, right: guess.right },
         // What the cohost has found out about its own card, for the edit.
         learned: facts.map((fact) => `${fact.q} ${fact.a}`),
-        lastResult: lastResult && { winner: lastResult.winner, creator: lastResult.cards.creator.name, cohost: lastResult.cards.cohost.name },
+        lastResult: lastResult && { winner: lastResult.winner, creator: lastResult.cards.creator?.name, cohost: lastResult.cards.cohost?.name },
       };
     },
 

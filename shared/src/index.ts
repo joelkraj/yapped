@@ -542,8 +542,15 @@ export interface WhoAmIState {
   questions: Record<Player, number>;
   /** Rounds won. */
   score: Record<Player, number>;
-  /** How the last round ended. A null winner means it was skipped. */
-  lastResult: { winner: Player | null; cards: Record<Player, GameItem> } | null;
+  /** How the last round ended. A null winner means it was skipped, or the one guessing gave up. */
+  lastResult: { winner: Player | null; cards: Partial<Record<Player, GameItem>> } | null;
+  /**
+   * Played a turn at a time (one card, one guesser, the other only answers): whose turn it is to
+   * guess. Missing when both have a card at once.
+   */
+  guesser?: Player | null;
+  /** In a game played a turn at a time: each card a player has had, how many questions it took, and whether they gave up on it. */
+  tally?: Record<Player, { card: string; questions: number; gaveUp: boolean }[]>;
 }
 
 /** A duel of secrets (Guessing Scale Battle, Guess the Number): each player knows their own and is after the other's. */
@@ -601,6 +608,8 @@ export type GameAction =
   | { kind: 'got-it'; by: Player }
   /** Blind ranking: lock the current item into this rank (1-based). */
   | { kind: 'place'; rank: number }
+  /** Who Am I, a turn at a time: the one guessing gives up on their card. */
+  | { kind: 'give-up' }
   /** A draft where the cohost is out of money: keep the item, or dump it on the cohost. */
   | { kind: 'keep' }
   | { kind: 'give' }

@@ -813,6 +813,53 @@ function WhoAmIBoard({ game, cohostName, live, act }: { game: WhoAmIState; cohos
         <span className="muted">{game.round > 0 ? `Round ${game.round} of ${game.rounds}` : `${game.rounds} rounds`}</span>
       </header>
 
+  if (game.tally) {
+    // A turn at a time: one card, on whoever is guessing, and a tally of what each card took.
+    const mine = game.guesser === 'creator';
+    const shown = mine ? cards.creator : cards.cohost;
+    const who = mine ? 'You' : cohostName;
+    const tallyOf = (list: { card: string; questions: number; gaveUp: boolean }[]) => list.map((one) => (one.gaveUp ? `gave up on ${one.card} (${one.questions})` : `${one.card} in ${one.questions}`)).join(', ') || 'nothing yet';
+    const line =
+      phase === 'intro'
+        ? 'First card coming up…'
+        : phase === 'asking'
+          ? mine
+            ? `Your turn: ask yes-or-no questions about your card. ${game.questions.creator} asked.`
+            : `${cohostName}'s turn: answer its questions. ${game.questions.cohost} asked.`
+          : `${lastResult?.winner ? `${who} got it` : `${who} gave up`}${phase === 'finished' ? '. Game over.' : ''}`;
+    return (
+      <section className="panel board">
+        <header className="board-top">
+          <h2>{game.title}</h2>
+          <span className="muted">{game.round > 0 ? `Round ${game.round} of ${game.rounds}` : `${game.rounds} cards each`}</span>
+        </header>
+        <div className="heads">
+          <div className={`block ${over && lastResult?.winner ? 'sold' : phase === 'asking' ? 'bidding' : ''}`}>
+            <div className="muted">{phase === 'intro' ? 'No card yet' : mine ? 'On your head' : `On ${cohostName}'s head`}</div>
+            <div className="item-name">{phase === 'intro' ? '' : (shown?.name ?? '?')}</div>
+          </div>
+        </div>
+        <p className="headline" style={{ textAlign: 'center' }}>
+          {line}
+        </p>
+        <p className="muted" style={{ textAlign: 'center' }}>
+          You: {tallyOf(game.tally.creator)} · {cohostName}: {tallyOf(game.tally.cohost)}
+        </p>
+        <div className="row">
+          <span className="muted">Producer controls:</span>
+          <button type="button" className="ghost" disabled={!asking} onClick={() => act({ kind: 'got-it', by: mine ? 'creator' : 'cohost' })}>
+            {mine ? 'I got it' : `${cohostName} got it`}
+          </button>
+          <button type="button" className="ghost" disabled={!asking} onClick={() => act({ kind: 'give-up' })}>
+            {mine ? 'I give up' : `${cohostName} gives up`}
+          </button>
+          <button type="button" className="ghost" disabled={!live || phase === 'finished' || phase === 'asking'} onClick={() => act({ kind: 'next' })}>
+            Next card
+          </button>
+        </div>
+      </section>
+    );
+  }
       <div className="heads">
         {heads.map(({ who, label, name }) => (
           <div key={who} className={`block ${over && lastResult?.winner === who ? 'sold' : phase === 'asking' ? 'bidding' : ''}`}>

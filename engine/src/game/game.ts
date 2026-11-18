@@ -5,6 +5,7 @@ import { createBlindAuction } from './blind-auction.js';
 import { createBlindRanking } from './blind-ranking.js';
 import { createDuel } from './secret-duel.js';
 import { createWhoAmI } from './who-am-i.js';
+import { createWhoAmITurns } from './who-am-i-turns.js';
 
 /**
  * What the producer can do on the set while it runs a game. The game never
@@ -144,7 +145,10 @@ export function createGame(deck: Deck, set: Set, cohostName: string, remembered:
     case 'blind-auction':
       return createBlindAuction(deck, set, cohostName, remembered, options);
     case 'who-am-i':
-      return createWhoAmI(deck, set, remembered);
+      // A turn at a time: one card, one of them guessing, the other only answering, and a tally of how
+      // many questions each card took. (With a card on each head at once, every line was an answer and
+      // a question together, and it was hard to follow. YAPPED_WHO_TOGETHER=on plays it that way.)
+      return process.env.YAPPED_WHO_TOGETHER?.trim() === 'on' ? createWhoAmI(deck, set, remembered) : createWhoAmITurns(deck, set, cohostName, remembered);
     case 'scale-battle':
     case 'guess-number':
       return createDuel(deck, set, remembered);

@@ -131,6 +131,9 @@ export interface SessionEvent {
   secrets?: Record<OnCameraSpeaker, string> | null;
   questions?: Record<OnCameraSpeaker, number>;
   cards?: Record<OnCameraSpeaker, string | null> | null;
+  /** Who Am I a turn at a time: who is guessing, and each card they have had (how many questions, or given up on). */
+  guesser?: OnCameraSpeaker | null;
+  tally?: Record<OnCameraSpeaker, { card: string; questions: number; gaveUp: boolean }[]>;
   score?: Record<OnCameraSpeaker, number> | null;
   name?: string;
   text?: string;
@@ -257,11 +260,28 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   const boards = gameBoardsFor(game, items, opts.names, timeline.durationSec);
   const labels: Label[] = [];
   for (const event of game) {
-    if (!event.cards?.creator || !event.cards.cohost) continue;
+    const score = event.score ? { creator: event.score.creator ?? 0, cohost: event.score.cohost ?? 0 } : undefined;
     const last = labels.at(-1);
+    if (event.guesser) {
+      // A turn at a time: one card, over the head of the one guessing it, with how many questions they
+      // are in. Over the other one, the tally so far.
+      const card = event.cards?.[event.guesser];
+      if (!card) continue;
+      const wearer = event.guesser;
+      const asked = event.questions?.[wearer] ?? 0;
+      const short = (who: OnCameraSpeaker) => (event.tally?.[who] ?? []).map((one) => (one.gaveUp ? 'GAVE UP' : String(one.questions))).join(', ') || '-';
+      const worn = `${opts.names[wearer].toUpperCase()}'S CARD: ${asked} ASKED\n${card.toUpperCase()}`;
+      const tallied = `QUESTIONS IT TOOK\n${opts.names.creator.toUpperCase()} ${short('creator')}  |  ${opts.names.cohost.toUpperCase()} ${short('cohost')}`;
+      const creator = wearer === 'creator' ? worn : tallied;
+      const cohost = wearer === 'cohost' ? worn : tallied;
+      if (last && last.creator === creator && last.cohost === cohost) continue;
+      if (last) last.endSec = event.t;
+      labels.push({ startSec: event.t, endSec: timeline.durationSec, creator, cohost, ...(wearer === 'creator' ? { creatorPicture: pictureOf(card) } : { cohostPicture: pictureOf(card) }), score });
+      continue;
+    }
+    if (!event.cards?.creator || !event.cards.cohost) continue;
     const creator = `${opts.names.creator.toUpperCase()}'S CARD\n${event.cards.creator.toUpperCase()}`;
     const cohost = `${opts.names.cohost.toUpperCase()}'S CARD\n${event.cards.cohost.toUpperCase()}`;
-    const score = event.score ? { creator: event.score.creator ?? 0, cohost: event.score.cohost ?? 0 } : undefined;
     if (last && last.creator === creator && last.cohost === cohost && last.score?.creator === score?.creator && last.score?.cohost === score?.cohost) continue;
     if (last) last.endSec = event.t;
     labels.push({ startSec: event.t, endSec: timeline.durationSec, creator, cohost, creatorPicture: pictureOf(event.cards.creator), cohostPicture: pictureOf(event.cards.cohost), score });

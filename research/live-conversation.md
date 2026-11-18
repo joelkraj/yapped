@@ -274,6 +274,18 @@ A YouTube stream's chat can also be read directly (`engine/src/live/chat.ts`, a 
 
 Not done: neither reader has run against the real service, because there are no keys on this machine yet; both are tested against stand-ins in the shape the documentation gives, and Restream's documentation gives the shape of its events only as type definitions. Twitch bits and subscriptions have no event of their own in the feed. The same person under different names in two places is two people. The stream's own log lives in the session: a stream that is stopped and started again begins a new one.
 
+## Who Am I, a turn at a time
+
+The clips of this game that do best ("Heads up", 18M views) are not played the way ours was. One card is on one head; the one wearing it asks question after question until they name it or give up, and everyone else only answers, heckles and hints. Ours had a card on each head at once, so every line was an answer to their question and a question of one's own, and it was hard to follow.
+
+It is now played a turn at a time (`engine/src/game/who-am-i-turns.ts`): the creator's card first, then the cohost's, three each. What is kept is a tally: for each card, how many questions it took (a wrong name and a hint each count as one), or that it was given up on. More cards worked out wins; between equals, fewer questions. The tally is on both screens and over the frame in the cut video, with the card and the running count over whoever is guessing.
+
+On the creator's turn the cohost has no card: it answers, and reports a name they guess or their giving up ("I give up", "just tell me"), which the producer's ears also catch. On its own turn its questions still come from the small model that has seen no card, now told that a wrong guess costs a question. It gives up after twelve questions or five wrong names. The game with a card on each head is still there (`YAPPED_WHO_TOGETHER=on`).
+
+Played twice from start to finish against the real voice, with a scripted creator (`scripts/who-turns-test.ts`). The first game showed the picker guessing after three questions every time ("Am I Thor?" on four cards of six) and the cohost giving up on all three of its cards, a bare "Wrong." after every miss, and two reactions when the creator gave up. After those were put right: the creator got two cards in five questions each and gave up on one; the cohost got Thanos in five, Hulk in seven and Rocket Raccoon in five; it never said the name on the creator's card.
+
+Not done: not yet played by a person, so the hints, the heckling of a stuck creator and the arguing between cards are untried; the two screens were only checked to load; no Short has been cut from such a game, so the tally over the frame has not been looked at.
+
 ## How to check it
 
 - Replays are best run against an engine of their own, so that editing the code (which restarts the usual one) does not cut them off: `YAPPED_PORT=4750 YAPPED_PROJECTS=<an empty folder> npx tsx src/main.ts` in `engine/`, then `YAPPED_PORT=4750 pnpm replay-test <sessionId>`. Its logs are in that folder's `_live-logs`.

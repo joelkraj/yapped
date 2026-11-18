@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Deck, WhoAmIState } from '@yapped/shared';
+import type { Deck, WhoAmIDeck, WhoAmIState } from '@yapped/shared';
 import { createGame, type Set } from '../src/game/game.js';
-import { namesCard } from '../src/game/who-am-i.js';
+import { createWhoAmI, namesCard } from '../src/game/who-am-i.js';
 import { buildSystemPrompt } from '../src/cohost/persona.js';
 
 const deck: Deck = {
@@ -46,7 +46,8 @@ function play(remembered: string[] = [], think?: (system: string, user: string) 
     judgeBid: async () => null,
     ...(think ? { think } : {}),
   };
-  const game = createGame(theDeck, set, 'Gremlin', remembered);
+  // The game with a card on each head at once, which is still there behind YAPPED_WHO_TOGETHER. (The one played a turn at a time has its own tests.)
+  const game = createWhoAmI(theDeck as WhoAmIDeck, set, remembered);
   game.start();
   ahead += 3000;
   game.tick(); // the opening line has had its moment, so the cards go on
