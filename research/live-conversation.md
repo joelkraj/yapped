@@ -242,6 +242,28 @@ Not done, in the order it would pay:
 - Memories are written from the live ears' finals, which can be worse than the partial before them ("you know I love to do that" for "you're not allowed to do that"). Rows h066cm, bmsqsj, 3fa224 are wrong and still in the table.
 - The ears' first reading of a one-word bid arrives 0.5 to 1.1 s after the word in a live session, not 0.2 s, so the early end of turn could not have been tried fairly.
 
+## Memory, for Shorts now and for streams later
+
+The cohost's memory is a table the producer keeps (`engine/src/cohost/memory.ts`), not the voice session's own context: a live session is billed for the whole conversation on every turn, answers slower the more it holds, drops old turns anyway, and is gone when it ends. The session keeps the last few minutes word for word; everything older reaches the cohost as a note, when it fits.
+
+How the table is kept:
+
+| | |
+|---|---|
+| Tags | A row from a game carries the kind of game and the deck. A row about someone other than the creator carries their name as the chat writes it. |
+| Merging | The same thing learned again brings its row up to date and keeps the row's place and count. Two sessions in an evening no longer leave two rows about one argument. |
+| Ageing | What happened in a game goes after 45 days unused, a position after 90, a joke after 60 or once it has come up six times. What is known about the creator stays; about a person, a year. Over 400 rows, the never-used and oldest go first. |
+| Another game | In a game, a row about an earlier game is handed over with "that was another game: nothing bought, ranked or said in it is part of this one". The opening of a game brings back only the score from earlier games on the same deck, not what was bought. |
+| This session | Every line is kept with its time. "What did I say earlier about the flamethrower?" in hour three is answered from hour one, and never from another day's game. |
+| Long sessions | The writer reads a finished session 350 lines at a time (the last twelve pieces), so a four-hour stream is remembered from its start. |
+| People | A chat message or a donation reaches a session as `{type: 'chat', who, text, gift?}`. What people say about themselves is written as `about-person` rows, with `open` on something to ask after. The first time someone the cohost knows speaks in a session, it is told what it remembers and greets them once. In a quiet stretch with no game on (20 s of nobody talking, at most every eight minutes) it asks after something left open: "leetgamer5, how did the exams go?". Asked once, then closed. In a game nobody is greeted, except someone who has just sent money. |
+
+The memory screen on the phone lists people with the rest, and a row about a person can be added by hand.
+
+Checked: unit tests for each row of the table above, and the writer run on a made-up stream (`scripts/memory-write-probe.ts`, into a scratch folder) gave one row each for three chatters, with the exams marked open.
+
+Not done: nothing feeds the chat in yet. The session takes chat messages, but no YouTube or Twitch chat is read, so greeting and asking after people has only run in tests. The stream's own log lives in the session: a stream that is stopped and started again begins a new one.
+
 ## How to check it
 
 - Replays are best run against an engine of their own, so that editing the code (which restarts the usual one) does not cut them off: `YAPPED_PORT=4750 YAPPED_PROJECTS=<an empty folder> npx tsx src/main.ts` in `engine/`, then `YAPPED_PORT=4750 pnpm replay-test <sessionId>`. Its logs are in that folder's `_live-logs`.

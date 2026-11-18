@@ -173,8 +173,8 @@ export function startEngine(port: number): Promise<Engine> {
       if (memory && req.method === 'GET' && !memory[2]) return sendJson(res, 200, (await loadMemories(memory[1]!)).reverse());
       if (memory && req.method === 'POST' && memory[2] === 'forget') return sendJson(res, 200, { ok: await forgetMemory(memory[1]!, String((await readJson<{ id?: string }>(req)).id ?? '')) });
       if (memory && req.method === 'POST' && !memory[2]) {
-        const body = await readJson<{ kind?: string; text?: string }>(req);
-        return sendJson(res, 200, await addMemory(memory[1]!, (body.kind ?? 'about-creator') as MemoryKind, String(body.text ?? '')));
+        const body = await readJson<{ kind?: string; text?: string; who?: string }>(req);
+        return sendJson(res, 200, await addMemory(memory[1]!, (body.kind ?? 'about-creator') as MemoryKind, String(body.text ?? ''), String(body.who ?? '')));
       }
       // New games to record: write a few for a channel, and how that is going.
       if (req.method === 'GET' && url.pathname === '/api/plan/restock') return sendJson(res, 200, (await restockState()) ?? { status: 'none' });

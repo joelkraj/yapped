@@ -20,6 +20,9 @@ import { getSession } from '../project.js';
 import { LiveRecording } from './recording.js';
 import { LiveUsage, saveUsage } from './usage.js';
 import { MemoryDesk, rememberSession } from '../cohost/memory.js';
+
+/** How long nobody has to have spoken before the cohost may bring something up by itself. */
+const QUIET_BEFORE_PIPING_UP_MS = 20_000;
 import { openEars, type Ears } from './ears.js';
 import { getChannel, writeSessionInfo } from '../channels.js';
 import { produceLater } from '../produce.js';
@@ -690,7 +693,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     // What is worth knowing weeks from now goes into the cohost's memory table.
     if (desk && personaUsed) {
       const sessionId = recording.dir ? path.basename(recording.dir) : undefined;
-      void rememberSession(personaUsed.id, desk.transcript, sessionId)
+      void rememberSession(personaUsed.id, desk.transcript, sessionId, new Date().toISOString(), deckUsed ? { game: deckUsed.format, deck: deckUsed.title } : {})
         .then((added) => added.length && console.log(`[memory] ${personaUsed!.name} will remember ${added.length} thing${added.length === 1 ? '' : 's'} from this session`))
         .catch(() => undefined);
     }
@@ -833,7 +836,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       // digression to a viewer who was not there ("Last time you put mind reading first", to open a
       // doomsday-bunker auction).
       const today = [deckUsed.title, (deckUsed as { topic?: string }).topic].filter(Boolean).map((name) => String(name).toLowerCase());
-      const fitsToday = (text: string) => /\b(beat|beaten|won|win|lost|lose|lucky)\b/i.test(text) || today.some((name) => text.toLowerCase().includes(name));
+      // (And of this very game, only the score: what was bought or ranked last time on the same deck
+      // came back as if it were in this one, a fire in "my bunker" and a karate guy disarming people.)
+      const fitsToday = (text: string) => /\b(beat|beaten|won|win|lost|lose|lucky)\b/i.test(text) && (today.some((name) => text.toLowerCase().includes(name)) || !/\b(bought|paid|ranked|put|placed|bid)\b/i.test(text));
       const recalled = (past?.memories ?? []).filter((m) => !m.uses && !m.text.includes('$') && fitsToday(m.text)).slice(-2);
       if (past && memoryFile && recalled.length) {
         for (const memory of recalled) memory.uses = 1;
@@ -860,6 +865,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         (entry) => (entry.type === 'memory' || entry.type === 'memory-opening' ? keep(entry) : log(entry)),
         Date.now(),
         Boolean(deckUsed),
+        // A greeting, or a question to someone in the chat, is something to say now.
+        (text) => cohost?.note(text, true),
       );
       // What it remembers that matters here goes in with the instructions, so it is there from the first word.
       const about = deckUsed ? [deckUsed.title, (deckUsed as { topic?: string }).topic, (deckUsed as { noun?: string }).noun].filter(Boolean).join(' ') : '';
@@ -912,6 +919,14 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           else if (event.type === 'ready' && game) {
             game.start();
             ticker = setInterval(() => game?.tick(), TICK_MS);
+          }
+          // With no game on, a quiet stretch is when something it remembers about someone in the chat
+          // can cross its mind (see MemoryDesk.idle).
+          else if (event.type === 'ready' && !game && !ticker) {
+            ticker = setInterval(() => {
+              if (!cohost || cohost.floorBusy() || Date.now() < audibleUntil) return;
+              if (Date.now() - Math.max(cohost.quietSince(), micLoudAt, audibleUntil) > QUIET_BEFORE_PIPING_UP_MS) desk?.idle();
+            }, 2000);
           }
         },
         onUsage: (usage) => {
@@ -1055,6 +1070,18 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           .catch(() => undefined);
         if (deckUsed) void fs.promises.writeFile(path.join(project.dir, 'deck', `${deckUsed.id}.json`), JSON.stringify(deckUsed, null, 2)).catch(() => undefined);
       }
+    } else if (command.type === 'chat' && typeof command.who === 'string' && typeof command.text === 'string' && command.who.trim() && command.text.trim()) {
+      // The chat, and money sent with a message. What a person says about themselves is remembered, and
+      // someone the cohost knows is greeted when they turn up (see MemoryDesk.personSpoke).
+      const who = command.who.trim().slice(0, 40);
+      const text = command.text.trim().slice(0, 300);
+      const gift = typeof command.gift === 'string' ? command.gift.trim().slice(0, 20) : '';
+      recording.note({ from: 'chat', who, text, ...(gift ? { gift } : {}) });
+      // The cohost has it in front of it: money is answered now, talk when it fits (never in a game,
+      // where a line said to the chat is a line cut out of a Short).
+      if (gift) cohost?.note(`${who} in the chat has just sent ${gift} with this message: "${text}". Thank them by name and answer the message, in one line of your own.`, !game);
+      else if (!game) (cohost?.remember ?? cohost?.note)?.call(cohost, `In the chat, ${who} says: "${text}". Answer it if it is to you or worth a line; otherwise carry on.`);
+      desk?.personSpoke(who, text, Date.now(), gift);
     } else if (command.type === 'finalize') {
       void finalize();
     } else if (command.type === 'pace' && Number.isFinite(command.value)) {

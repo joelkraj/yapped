@@ -134,3 +134,128 @@ test('one common word in what the creator says is not a reason to remember somet
   assert.equal(recall('Okay, Thanos though', rows, new Set(), now, true, true)?.id, 'thanos');
   assert.equal(recall('I paid nine for anchovies', rows, new Set(), now, true, true)?.id, 'pizza');
 });
+
+const { mergeMemories, tidy } = await import('../src/cohost/memory.js');
+
+test('the same thing learned again brings its row up to date, and a person is one person', () => {
+  const rows: Memory[] = [
+    row('mind', 'You argued mind reading is weak because it cannot be turned off and only brings noise.', { kind: 'cohost-said', uses: 3 }),
+    row('leet', 'leetgamer5 has university exams this week and is nervous about maths.', { kind: 'about-person', who: 'leetgamer5', open: true }),
+  ];
+  const changed = mergeMemories(
+    rows,
+    [
+      { kind: 'cohost-said', text: 'You argued mind reading is weak because it cannot be turned off, only brings noise and gives no control.' },
+      { kind: 'about-person', who: 'LeetGamer5', text: 'leetgamer5 passed the maths exam after being nervous about exams.' },
+      { kind: 'about-person', who: 'someone_else', text: 'someone_else is learning to drive and failed the first test.', open: true },
+      { kind: 'about-person', text: 'A fact about nobody in particular that names no one at all.' },
+      { kind: 'happened', text: 'Joel beat you at the bunker auction with a doctor and ten years of food.' },
+    ],
+    '2026-11-17T20:00:00Z',
+    { sessionId: 's1', game: 'blind-auction', deck: 'Build your doomsday bunker' },
+  );
+  assert.equal(rows.length, 4); // two brought up to date, two new, one thrown out
+  assert.equal(changed.length, 4);
+  const mind = rows.find((r) => r.id === 'mind')!;
+  assert.match(mind.text, /gives no control/);
+  assert.equal(mind.uses, 3); // it keeps its count
+  assert.equal(mind.game, 'blind-auction');
+  assert.match(rows.find((r) => r.id === 'leet')!.text, /passed the maths exam/);
+  const other = rows.find((r) => r.who === 'someone_else')!;
+  assert.equal(other.open, true);
+  assert.equal(other.game, undefined); // a person is not a game
+  assert.equal(rows.find((r) => r.kind === 'happened')!.deck, 'Build your doomsday bunker');
+});
+
+test('rows age by kind, a told joke retires, and what is known about people outlasts the rest', () => {
+  const at = Date.parse('2026-11-17T12:00:00Z');
+  const days = (n: number) => new Date(at - n * 86_400_000).toISOString();
+  const rows: Memory[] = [
+    row('fact', 'Joel hates anchovies.', { kind: 'about-creator', at: days(400) }),
+    row('old-game', 'Joel lost the pizza auction.', { at: days(60) }),
+    row('old-game-used', 'Joel lost the bunker auction.', { at: days(60), lastUsedAt: days(5), uses: 2 }),
+    row('new-game', 'Joel won the ranking.', { at: days(10) }),
+    row('told', 'The two of you call it the anchovy tax.', { kind: 'running-bit', at: days(3), uses: 6 }),
+    row('person', 'leetgamer5 has exams.', { kind: 'about-person', who: 'leetgamer5', at: days(40), open: true }),
+  ];
+  const kept = tidy(rows, at);
+  assert.deepEqual(kept.map((r) => r.id), ['fact', 'old-game-used', 'new-game', 'person']);
+  assert.equal(kept.find((r) => r.id === 'person')!.open, false); // too long ago to ask after
+  // Over the ceiling, what was never needed goes first and people go last.
+  assert.deepEqual(tidy(rows, at, 2).map((r) => r.id), ['fact', 'person']);
+});
+
+test('someone the cohost knows is greeted once when they turn up, and asked after in a quiet moment', async () => {
+  const dir = path.join(process.env.YAPPED_PROJECTS!, '_memory');
+  fs.mkdirSync(dir, { recursive: true });
+  const start = Date.parse('2026-11-20T18:00:00Z');
+  fs.writeFileSync(
+    path.join(dir, 'streamer.table.jsonl'),
+    [
+      row('leet-mod', 'leetgamer5 is a regular who always backs Joel against you.', { kind: 'about-person', who: 'leetgamer5', at: '2026-11-17T20:00:00Z' }),
+      row('leet-exam', 'leetgamer5 has university exams this week and is nervous about maths.', { kind: 'about-person', who: 'leetgamer5', at: '2026-11-17T21:00:00Z', open: true }),
+    ]
+      .map((r) => JSON.stringify(r))
+      .join('\n') + '\n',
+  );
+  const said: string[] = [];
+  const desk = new MemoryDesk('streamer', { creator: 'Joel', cohost: 'Gremlin' }, () => undefined, () => undefined, start, false, (text) => said.push(text));
+  await new Promise((r) => setTimeout(r, 50));
+  desk.personSpoke('newbie42', 'first time here, hi', start + 60_000);
+  assert.equal(said.length, 0); // nobody it knows
+  desk.personSpoke('LeetGamer5', 'yo I am back', start + 120_000);
+  assert.equal(said.length, 1);
+  assert.match(said[0]!, /LeetGamer5 is back in the chat\. They were last here 2 days ago, and you remember: leetgamer5 is a regular/);
+  assert.match(said[0]!, /leave the rest for later/);
+  desk.personSpoke('leetgamer5', 'what are we watching', start + 300_000);
+  assert.equal(said.length, 1); // greeted once
+  // A quiet moment: the thing left open is asked after, once, and then it is closed.
+  assert.equal(desk.idle(start + 400_000), true);
+  assert.match(said[1]!, /A quiet moment, and leetgamer5 is in the chat\..*exams this week.*Ask them how it went, by name/);
+  assert.equal(desk.idle(start + 2_000_000), false);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal((await loadMemories('streamer')).find((r) => r.id === 'leet-exam')!.open, false);
+  // What they said is in the record the session's memories are written from.
+  assert.ok(desk.transcript.some((line) => line === 'CHAT LeetGamer5: yo I am back'));
+  // Someone who is not here is not asked after.
+  const later = new MemoryDesk('streamer', { creator: 'Joel', cohost: 'Gremlin' }, () => undefined, () => undefined, start, false, (text) => said.push(text));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(later.idle(start + 400_000), false);
+});
+
+test('in a game a chatter is not greeted, but someone who sends money is', async () => {
+  const start = Date.parse('2026-11-21T18:00:00Z');
+  const said: string[] = [];
+  const dir = path.join(process.env.YAPPED_PROJECTS!, '_memory');
+  fs.writeFileSync(path.join(dir, 'gamer.table.jsonl'), JSON.stringify(row('d', 'bigdonor sent ten dollars last stream and asked for the bunker game.', { kind: 'about-person', who: 'bigdonor', at: '2026-11-19T20:00:00Z' })) + '\n');
+  const desk = new MemoryDesk('gamer', { creator: 'Joel', cohost: 'Gremlin' }, () => undefined, () => undefined, start, true, (text) => said.push(text));
+  await new Promise((r) => setTimeout(r, 50));
+  desk.personSpoke('bigdonor', 'hello again', start + 10_000);
+  assert.equal(said.length, 0);
+  desk.personSpoke('bigdonor', 'play the bunker one', start + 20_000, '$5');
+  assert.equal(said.length, 1);
+  assert.match(said[0]!, /bigdonor is back in the chat and has just sent \$5/);
+  assert.equal(desk.idle(start + 900_000), false); // nothing is brought up unasked in a game
+});
+
+test('"earlier" is answered from what was said in this session, hours back, not from another day', async () => {
+  const start = Date.parse('2026-11-22T18:00:00Z');
+  const notes: { text: string; urgent?: boolean }[] = [];
+  const desk = new MemoryDesk('nobody', { creator: 'Joel', cohost: 'Gremlin' }, (text, urgent) => notes.push({ text, urgent }), () => undefined, start, true);
+  await new Promise((r) => setTimeout(r, 50));
+  desk.creatorSaid('I am never paying more than five dollars for a flamethrower.', start + 60_000);
+  desk.cohostSaid('Bold words from a man with no fire insurance.', start + 65_000);
+  for (let i = 0; i < 30; i++) desk.creatorSaid(`filler line number ${i} about nothing in particular`, start + 120_000 + i * 60_000);
+  notes.length = 0;
+  const hour3 = start + 3 * 3_600_000;
+  desk.creatorSaid('What did I say earlier about the flamethrower?', hour3);
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0]!.urgent, true);
+  assert.match(notes[0]!.text, /About 3 hours ago this was said: "JOEL: I am never paying more than five dollars for a flamethrower\."/);
+  // The same sentence heard again as it grows is one note, and something said a moment ago is not "earlier".
+  desk.creatorSaid('What did I say earlier about the flamethrower?', hour3 + 500);
+  assert.equal(notes.length, 1);
+  desk.creatorSaid('Zebras are the best animal.', hour3 + 10_000);
+  desk.creatorSaid('What did I say a second ago about zebras?', hour3 + 20_000);
+  assert.equal(notes.length, 1);
+});

@@ -1,17 +1,22 @@
 import { useEffect, useState } from 'react';
 import { engineFetch } from './engine';
 
-type Kind = 'about-creator' | 'happened' | 'running-bit' | 'cohost-said';
+type Kind = 'about-creator' | 'about-person' | 'happened' | 'running-bit' | 'cohost-said';
 interface Memory {
   id: string;
   kind: Kind;
   text: string;
   at: string;
   uses: number;
+  /** The deck of the game it came from, the person it is about, and whether it is still to be asked after. */
+  deck?: string;
+  who?: string;
+  open?: boolean;
 }
 
 const KINDS: [Kind, string, string][] = [
   ['about-creator', 'About you', 'Lasting facts about you'],
+  ['about-person', 'People in the chat', 'What it knows about your regulars, to greet them with'],
   ['cohost-said', 'Positions it took', 'What it has argued, and stays consistent with'],
   ['running-bit', 'Running jokes', 'Bits between the two of you'],
   ['happened', 'What happened', 'How past games and moments ended'],
@@ -31,6 +36,7 @@ export function MemorySheet({ persona, name, close }: { persona: string; name: s
   const [problem, setProblem] = useState('');
   const [kind, setKind] = useState<Kind>('about-creator');
   const [text, setText] = useState('');
+  const [who, setWho] = useState('');
   const [busy, setBusy] = useState(false);
 
   const load = () =>
@@ -87,8 +93,11 @@ export function MemorySheet({ persona, name, close }: { persona: string; name: s
                   <div>
                     <strong className="memory-text">{row.text}</strong>
                     <span>
+                      {row.who ? `${row.who} · ` : ''}
                       {ago(row.at)}
+                      {row.deck ? ` · ${row.deck}` : ''}
                       {row.uses ? ` · brought up ${row.uses} time${row.uses === 1 ? '' : 's'}` : ''}
+                      {row.open ? ' · will ask them about it' : ''}
                     </span>
                   </div>
                   <button className="pill" disabled={busy} onClick={() => void post(`/api/memory/${persona}/forget`, { id: row.id })} aria-label={`Forget: ${row.text}`} title={hint}>
@@ -108,15 +117,21 @@ export function MemorySheet({ persona, name, close }: { persona: string; name: s
             </button>
           ))}
         </div>
+        {kind === 'about-person' && (
+          <label className="field">
+            <span>Who it is about: their name as it shows in the chat</span>
+            <input value={who} maxLength={40} onChange={(e) => setWho(e.target.value)} placeholder="leetgamer5" />
+          </label>
+        )}
         <label className="field">
           <span>One plain sentence, written to {name} as "you"</span>
-          <textarea rows={2} value={text} maxLength={240} onChange={(e) => setText(e.target.value)} placeholder={`Joel is scared of birds and will deny it.`} />
+          <textarea rows={2} value={text} maxLength={240} onChange={(e) => setText(e.target.value)} placeholder={kind === 'about-person' ? 'leetgamer5 has exams this week and is nervous about maths.' : 'Joel is scared of birds and will deny it.'} />
         </label>
         <button
           className="pill on"
-          disabled={busy || text.trim().length < 8}
+          disabled={busy || text.trim().length < 8 || (kind === 'about-person' && !who.trim())}
           onClick={() =>
-            void post(`/api/memory/${persona}`, { kind, text }).then((ok) => {
+            void post(`/api/memory/${persona}`, { kind, text, ...(kind === 'about-person' ? { who } : {}) }).then((ok) => {
               if (ok) setText('');
             })
           }

@@ -29,9 +29,21 @@ import { getLlm } from '../llm/llm.js';
  * - in a long session, the story so far is boiled down to a few lines every few minutes and whispered
  *   too, so the cohost keeps the thread after the early turns are gone;
  * - when a session ends, what is worth remembering from it is written into the table.
+ *
+ * How the table is kept:
+ * - a row is tagged with the game and deck it came from, and with the person it is about when that is
+ *   not the creator (someone in the chat, someone who sent money);
+ * - the same thing learned again replaces the row it had, so the table holds what is true now;
+ * - rows age by kind: what happened in a game fades in weeks unless it keeps coming up, a joke retires
+ *   once it has been told a few times, and what is known about a person stays;
+ * - everything said in the session is kept with its time, so "what did I say earlier?" in hour four is
+ *   answered from hour one;
+ * - a person who turns up again is greeted with what is remembered about them, and something left
+ *   open about them ("has exams this week") is asked after in a quiet moment.
  */
 
-export type MemoryKind = 'about-creator' | 'happened' | 'running-bit' | 'cohost-said';
+export type MemoryKind = 'about-creator' | 'about-person' | 'happened' | 'running-bit' | 'cohost-said';
+export const MEMORY_KINDS: MemoryKind[] = ['about-creator', 'about-person', 'happened', 'running-bit', 'cohost-said'];
 
 export interface Memory {
   id: string;
@@ -44,6 +56,36 @@ export interface Memory {
   /** Times it has been whispered, and when last. */
   uses: number;
   lastUsedAt?: string;
+  /** The kind of game it came from ("blind-auction"), and the deck, when it came from a game. */
+  game?: string;
+  deck?: string;
+  /** Who it is about, when that is not the creator: a name from the chat, exactly as it is written there. */
+  who?: string;
+  /** Something left hanging that is worth asking after ("has exams this week"). Asked once, then closed. */
+  open?: boolean;
+}
+
+const DAY_MS = 86_400_000;
+/** How many days a row of each kind is kept after it was last written or used. What is known about people stays. */
+const KEEP_DAYS: Record<MemoryKind, number> = { 'about-creator': Infinity, 'about-person': 365, happened: 45, 'running-bit': 60, 'cohost-said': 90 };
+/** A joke that has been brought up this often has been told. */
+const BIT_RETIRES_AFTER = 6;
+
+/**
+ * The table as it should be kept: rows nobody has needed for too long are gone, and when it is still
+ * over its ceiling the least needed go first (never used and oldest), facts about people last.
+ */
+export function tidy(rows: Memory[], now = Date.now(), most = 400): Memory[] {
+  const days = (iso?: string) => (iso ? (now - new Date(iso).getTime()) / DAY_MS : Infinity);
+  const idle = (row: Memory) => Math.min(days(row.at), days(row.lastUsedAt));
+  const kept = rows
+    .filter((row) => idle(row) <= (KEEP_DAYS[row.kind] ?? 45) && !(row.kind === 'running-bit' && row.uses >= BIT_RETIRES_AFTER))
+    // Something left open a month ago is no longer worth asking after.
+    .map((row) => (row.open && days(row.at) > 30 ? { ...row, open: false } : row));
+  if (kept.length <= most) return kept;
+  const worth = (row: Memory) => (row.kind === 'about-creator' ? 1000 : row.kind === 'about-person' ? 500 : 0) + row.uses * 20 - idle(row);
+  const out = new Set([...kept].sort((a, b) => worth(a) - worth(b)).slice(0, kept.length - most).map((row) => row.id));
+  return kept.filter((row) => !out.has(row.id));
 }
 
 const file = (persona: string) => path.join(projectsDir, '_memory', `${persona}.table.jsonl`);
@@ -74,15 +116,20 @@ export async function forgetMemory(persona: string, id: string): Promise<boolean
 }
 
 /** Put a memory in by hand: something the creator wants the cohost to know. */
-export async function addMemory(persona: string, kind: MemoryKind, text: string): Promise<Memory> {
+export async function addMemory(persona: string, kind: MemoryKind, text: string, who = ''): Promise<Memory> {
   const clean = text.trim().replace(/\s+/g, ' ').slice(0, 240);
   if (clean.length < 8) throw new UserError('Say a little more: one plain sentence.');
-  if (!(['about-creator', 'happened', 'running-bit', 'cohost-said'] as string[]).includes(kind)) throw new UserError('Unknown kind of memory.');
+  if (!(MEMORY_KINDS as string[]).includes(kind)) throw new UserError('Unknown kind of memory.');
+  const name = who.trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (kind === 'about-person' && !name) throw new UserError('Say who it is about: their name as it shows in the chat.');
   const at = new Date().toISOString();
-  const row: Memory = { id: `${at.slice(0, 10)}-${Math.random().toString(36).slice(2, 8)}`, kind, text: /[.!?]$/.test(clean) ? clean : `${clean}.`, at, uses: 0 };
-  await saveMemories(persona, [...(await loadMemories(persona)), row].slice(-400));
+  const row: Memory = { id: newId(at), kind, text: /[.!?]$/.test(clean) ? clean : `${clean}.`, at, uses: 0, ...(kind === 'about-person' ? { who: name } : {}) };
+  await saveMemories(persona, tidy([...(await loadMemories(persona)), row]));
   return row;
 }
+
+const newId = (at: string) => `${at.slice(0, 10)}-${Math.random().toString(36).slice(2, 8)}`;
+const sameName = (a?: string, b?: string) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
 const STOP = new Set(
   'the a an and or but so of to in on at for with from by is are was were be been am do does did have has had i you he she it we they me my your his her its our their this that these those what which who how why when where not no yes can could would should will just like really very about into than then them there here out up down over got get go going know think say said one two all any some more most much many too also only even still back off well right okay yeah gonna wanna let lets told tell tells said says saying remember remembers asked ask asks every time times happens happen happened thing things something anything'.split(
@@ -154,6 +201,10 @@ export const whisper = (memory: Memory, now = Date.now(), forStrangers = false) 
   `Something you remember from ${when(memory.at, now)}: ${memory.text} ${
     forStrangers ? `${STRANGERS} ` : ''
   }${
+    // (It told a creator who had shape-shifting at two, on screen, that they "gave it a four before",
+    // and argued about a fire in a bunker that was last game's.)
+    forStrangers && (memory.kind === 'happened' || memory.kind === 'cohost-said') ? `${OTHER_GAME} ` : ''
+  }${
     // This reaches the cohost just after it has answered, so a position it held may already have been contradicted.
     memory.kind === 'cohost-said' ? 'That is still your position, but they have heard that case: if it comes up, make it with a different reason and in different words. If you just said otherwise, take it back in character the next time you speak. ' : ''
   }Bring it up only if it fits what was just said, once, in your own words. Do not say you were reminded.`;
@@ -163,50 +214,89 @@ const WRITE = `You keep the long-term memory of an AI cohost who plays games aga
 - happened: how something ended, with the detail that makes it usable later ("lost 3-0 at Guess Your Marvel Character and called it luck").
 - running-bit: a joke or phrase between the two of them that could come back.
 - cohost-said: a position the cohost took and must stay consistent with ("insisted Thanos can fly because of the Gauntlet"). State the position and its reason in plain neutral words. Never keep the cohost's own phrasing: a line stored word for word is a line it says again, word for word, next game.
+- about-person: a lasting fact about someone else who was there, a name in the chat (lines marked CHAT or DONATION): what they said about themselves, what they sent, what they are in the middle of ("leetgamer5 has university exams this week and is nervous about maths"). Give "who": their name exactly as written. Set "open": true when it is something to ask after next time (an exam, a trip, a job interview, a game they are stuck on). Only what they said themselves; nothing guessed, nothing private they did not offer, no more than two per person.
 Rules: at most 6, fewer if little happened. Each is ONE plain sentence, written to the cohost as "you" and naming the creator. It must make sense with no other context, weeks later. Never invent: only what is in the session. Skip the mechanics of the game (who asked what) unless that is the story. Skip anything about the recording itself: glitches, screenshots, the app, the microphone, a test, "the coder", words that were misheard or said in another language.
-Reply with JSON only: {"memories":[{"kind":"about-creator","text":"..."}]}`;
+Reply with JSON only: {"memories":[{"kind":"about-creator","text":"..."},{"kind":"about-person","who":"leetgamer5","open":true,"text":"..."}]}`;
 
 /** Write what is worth keeping from a finished session into the table. Returns the rows added. */
-export async function rememberSession(persona: string, lines: string[], sessionId?: string, at = new Date().toISOString()): Promise<Memory[]> {
+export type Found = { kind?: string; text?: string; who?: string; open?: boolean };
+
+/**
+ * Put what a session taught into the table. Something already known is not added again: the row it
+ * had is brought up to date and keeps its place and its count, so the table says what is true now
+ * (two sessions in one evening left two rows about the same argument, a day apart in wording).
+ * Returns the rows that are new or changed.
+ */
+export function mergeMemories(rows: Memory[], found: Found[], at: string, tags: { sessionId?: string; game?: string; deck?: string } = {}): Memory[] {
+  const changed: Memory[] = [];
+  for (const entry of found) {
+    const text = String(entry.text ?? '').trim().replace(/\s+/g, ' ').slice(0, 240);
+    const kind = entry.kind as MemoryKind;
+    const who = String(entry.who ?? '').trim().slice(0, 40);
+    if (!text || !MEMORY_KINDS.includes(kind) || (kind === 'about-person' && !who)) continue;
+    const mine = keywords(text);
+    const overlap = (row: Memory) => mine.filter((word) => keywords(row.text).includes(word)).length;
+    // About a person, half the words is the same fact told again; otherwise most of them.
+    const old = rows.find((row) =>
+      kind === 'about-person' ? row.kind === kind && sameName(row.who, who) && overlap(row) >= Math.max(2, mine.length * 0.5) : row.kind !== 'about-person' && overlap(row) >= Math.max(3, mine.length * 0.7),
+    );
+    const fromGame = kind === 'happened' || kind === 'cohost-said' ? { ...(tags.game ? { game: tags.game } : {}), ...(tags.deck ? { deck: tags.deck } : {}) } : {};
+    if (old) {
+      // Said the same way again, there is nothing to bring up to date.
+      if (old.text === text) continue;
+      Object.assign(old, { text, at, ...(tags.sessionId ? { sessionId: tags.sessionId } : {}), ...fromGame, ...(kind === 'about-person' && entry.open === true ? { open: true } : {}) });
+      if (!changed.includes(old)) changed.push(old);
+      continue;
+    }
+    const row: Memory = { id: newId(at), kind, text, at, ...(tags.sessionId ? { sessionId: tags.sessionId } : {}), uses: 0, ...fromGame, ...(kind === 'about-person' ? { who, ...(entry.open === true ? { open: true } : {}) } : {}) };
+    rows.push(row);
+    changed.push(row);
+  }
+  return changed;
+}
+
+/** How many lines of a session go to the writer at once, and how many such pieces of a long one are read. */
+const WRITE_LINES = 350;
+const WRITE_PIECES = 12;
+
+/** Write what is worth keeping from a finished session into the table. Returns the rows added or brought up to date. */
+export async function rememberSession(persona: string, lines: string[], sessionId?: string, at = new Date().toISOString(), tags: { game?: string; deck?: string } = {}): Promise<Memory[]> {
   if (lines.length < 12) return [];
   const llm = getLlm();
   if (!llm) return [];
-  const reply = await llm.complete(process.env.YAPPED_MEMORY_MODEL ?? 'anthropic/claude-sonnet-5.5', [
-    { role: 'system', content: WRITE },
-    { role: 'user', content: lines.slice(-400).join('\n') },
-  ]);
-  let found: { kind?: string; text?: string }[] = [];
-  try {
-    found = (JSON.parse(reply.text.match(/\{[\s\S]*\}/)?.[0] ?? '') as { memories?: typeof found }).memories ?? [];
-  } catch {
-    return [];
+  // A four-hour stream is thousands of lines: it is read a piece at a time, the latest pieces if there
+  // are too many, so what happened in the first hour is remembered too.
+  const pieces: string[][] = [];
+  for (let from = 0; from < lines.length; from += WRITE_LINES) pieces.push(lines.slice(from, from + WRITE_LINES));
+  const found: Found[] = [];
+  for (const piece of pieces.slice(-WRITE_PIECES)) {
+    if (piece.length < 12 && pieces.length > 1) continue;
+    try {
+      const reply = await llm.complete(process.env.YAPPED_MEMORY_MODEL ?? 'anthropic/claude-sonnet-5.5', [
+        { role: 'system', content: WRITE },
+        { role: 'user', content: piece.join('\n') },
+      ]);
+      found.push(...(((JSON.parse(reply.text.match(/\{[\s\S]*\}/)?.[0] ?? '') as { memories?: Found[] }).memories ?? []).slice(0, 6)));
+    } catch {
+      // That piece is lost; the others are still worth having.
+    }
   }
-  const kinds: MemoryKind[] = ['about-creator', 'happened', 'running-bit', 'cohost-said'];
+  if (!found.length) return [];
   const rows = await loadMemories(persona);
-  const added: Memory[] = [];
-  for (const entry of found.slice(0, 6)) {
-    const text = String(entry.text ?? '').trim().slice(0, 240);
-    if (!text || !kinds.includes(entry.kind as MemoryKind)) continue;
-    // The same thing remembered twice is one memory: most of its words already in a row.
-    const mine = keywords(text);
-    const same = rows.some((row) => {
-      const theirs = keywords(row.text);
-      return mine.filter((word) => theirs.includes(word)).length >= Math.max(3, mine.length * 0.7);
-    });
-    if (same) continue;
-    const row: Memory = { id: `${at.slice(0, 10)}-${Math.random().toString(36).slice(2, 8)}`, kind: entry.kind as MemoryKind, text, at, ...(sessionId ? { sessionId } : {}), uses: 0 };
-    rows.push(row);
-    added.push(row);
-  }
-  // The table is kept to a size that can be searched instantly; the least used old rows go first.
-  if (added.length) await saveMemories(persona, rows.slice(-400));
-  return added;
+  const changed = mergeMemories(rows, found, at, { ...(sessionId ? { sessionId } : {}), ...tags });
+  // Kept to a size that can be searched instantly, and to what is still worth knowing.
+  if (changed.length) await saveMemories(persona, tidy(rows, new Date(at).getTime()));
+  return changed;
 }
 
 /** The creator asking the cohost what it remembers. */
 /** In a game "I said three" and "you said five" are about the last ten seconds, not the past: only a plain look back counts. */
 const ASKING_IN_GAME = /\b(remember|last time|last game|the other day|yesterday|earlier today)\b/i;
 const ASKING = /\b(remember|last time|you (said|told|promised|claimed|swore)|i (told|said)|did i say|we (played|talked|said)|the other day|yesterday)\b/i;
+/** Looking back at this session, not at another day: answered from what was said in it. */
+const ASKING_EARLIER = /\b(earlier|a (?:minute|second|moment|while|bit) ago|(?:an|one|two|three|a couple of|a few) hours? ago|at the (?:start|beginning)|before the break)\b/i;
+/** How far back a line has to be before it counts as "earlier": the last couple of minutes are still in the conversation. */
+const EARLIER_MS = 120_000;
 
 /** Ceilings on what the producer whispers in one session. */
 // Long enough that the cohost is not forever bringing up the past, short enough to follow a conversation.
@@ -220,6 +310,13 @@ const MOST = 8;
 const MOST_IN_GAME = 2;
 const IN_GAME_KINDS: MemoryKind[] = ['happened', 'cohost-said'];
 const STRANGERS = 'This will be watched by people who have never seen you two before: if you bring it up, say in the same line what happened, so they follow it.';
+const OTHER_GAME = 'That was another game: nothing that was bought, ranked, scored or said in it is part of this one, so never say it as if it were.';
+/** A person is greeted once a session, and two greetings are kept this far apart. */
+const GREET_GAP_MS = 45_000;
+/** Someone who has said nothing for this long is taken to have left. */
+const HERE_FOR_MS = 30 * 60_000;
+/** How often, at most, the cohost pipes up to ask after something. */
+const PIPE_UP_EVERY_MS = 8 * 60_000;
 const SUMMARY_AFTER_MS = 8 * 60_000;
 const SUMMARY_EVERY_MS = 5 * 60_000;
 
@@ -237,6 +334,12 @@ export class MemoryDesk {
   private summarisedTo = 0;
   private summary = '';
   private busy = false;
+  /** Everything said, with when: the stream's own log, for "what did I say earlier?". */
+  private said: { at: number; line: string }[] = [];
+  /** Who has spoken in the chat this session, when last, and whether they have been greeted. */
+  private here = new Map<string, { name: string; lastAt: number; greeted: boolean }>();
+  private greetedAt = 0;
+  private pipedAt = 0;
 
   constructor(
     private persona: string,
@@ -247,6 +350,8 @@ export class MemoryDesk {
     private startedAt = Date.now(),
     /** A game is being played, to be cut into Shorts: see MOST_IN_GAME. */
     private inGame = false,
+    /** How the cohost is asked to say something now (a greeting, a question to someone in the chat). Without it, such things go as notes. */
+    private say: (text: string) => void = (text) => note(text, true),
   ) {
     void loadMemories(persona).then((rows) => (this.rows = rows));
   }
@@ -271,7 +376,7 @@ export class MemoryDesk {
     if (!picked.length) return '';
     for (const row of picked) this.touch(row, now);
     this.log({ type: 'memory-opening', ids: picked.map((row) => row.id), texts: picked.map((row) => row.text) });
-    return `Things you remember from before, to have in mind. Stay consistent with anything you said then, but as a position, not a script: you have made those cases to them before, so hold them with new reasons and new words. Bring one up only when it fits:\n${picked.map((row) => `- (${when(row.at, now)}) ${row.text}`).join('\n')}\n${this.inGame ? `${STRANGERS}\n` : ''}This is not everything you remember: more comes back to you as the talk goes on. If you are asked about something from before that is not here, never make a detail up. Dodge it your way (stall, turn it back on them, say it was not worth remembering) until it comes back to you.`;
+    return `Things you remember from before, to have in mind.${this.inGame ? ` ${OTHER_GAME}` : ''} Stay consistent with anything you said then, but as a position, not a script: you have made those cases to them before, so hold them with new reasons and new words. Bring one up only when it fits:\n${picked.map((row) => `- (${when(row.at, now)}) ${row.text}`).join('\n')}\n${this.inGame ? `${STRANGERS}\n` : ''}This is not everything you remember: more comes back to you as the talk goes on. If you are asked about something from before that is not here, never make a detail up. Dodge it your way (stall, turn it back on them, say it was not worth remembering) until it comes back to you.`;
   }
 
   /** The game has put something new in front of the players. If the cohost remembers it, say so now, before anyone speaks about it. */
@@ -308,14 +413,78 @@ export class MemoryDesk {
     return this.lines;
   }
 
-  cohostSaid(text: string) {
-    if (text.trim()) this.lines.push(`${this.names.cohost.toUpperCase()}: ${text.trim()}`);
+  private keep(line: string, now: number) {
+    this.lines.push(line);
+    this.said.push({ at: now, line });
+  }
+
+  cohostSaid(text: string, now = Date.now()) {
+    if (text.trim()) this.keep(`${this.names.cohost.toUpperCase()}: ${text.trim()}`, now);
+  }
+
+  /**
+   * Someone in the chat said something, or sent money with a message. It goes into the session's
+   * record, so what they say about themselves is remembered. The first time a person the cohost
+   * knows speaks in a session, it is told who they are and what it remembers, and asked to greet
+   * them: once, by name, the way a regular is greeted. In a game only for someone who has sent money.
+   */
+  personSpoke(who: string, text: string, now = Date.now(), gift = '') {
+    const name = who.trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (!name || !text.trim()) return;
+    this.keep(`${gift ? `DONATION from ${name} (${gift.slice(0, 20)})` : `CHAT ${name}`}: ${text.trim().slice(0, 300)}`, now);
+    const key = name.toLowerCase();
+    const seen = this.here.get(key) ?? { name, lastAt: now, greeted: false };
+    seen.lastAt = now;
+    this.here.set(key, seen);
+    if (seen.greeted || (this.inGame && !gift) || now - this.greetedAt < GREET_GAP_MS) return;
+    const theirs = this.rows.filter((row) => row.kind === 'about-person' && sameName(row.who, name)).sort((a, b) => b.at.localeCompare(a.at));
+    if (!theirs.length) return void (seen.greeted = true); // nobody it knows: nothing to greet them with
+    seen.greeted = true;
+    this.greetedAt = now;
+    // What is settled about them goes with the greeting; what is open is kept for a quiet moment,
+    // unless that is all there is.
+    const known = theirs.find((row) => !row.open) ?? theirs[0]!;
+    this.touch(known, now);
+    if (known.open) known.open = false;
+    this.say(
+      `${name} is back in the chat${gift ? ` and has just sent ${gift}` : ''}. They were last here ${when(theirs[0]!.at, now)}, and you remember: ${known.text} Greet them by name in your next line, once, the way you would a regular who has just walked in${
+        theirs[0] === known && !theirs.some((row) => row.open) ? '' : ', and leave the rest for later'
+      }. One sentence in your own words, then back to what you were doing. Do not say you were reminded.`,
+    );
+    this.log({ type: 'memory', id: known.id, text: known.text, for: `${name} is back` });
+  }
+
+  /**
+   * Nobody has said anything for a while and no game is on. If someone who is here left something
+   * open last time (an exam, a trip), the cohost asks after it now, as a thing that has just crossed
+   * its mind. Returns whether it was asked to.
+   */
+  idle(now = Date.now()): boolean {
+    if (this.inGame || now - this.pipedAt < PIPE_UP_EVERY_MS || now - this.greetedAt < GREET_GAP_MS) return false;
+    const present = [...this.here.values()].filter((person) => now - person.lastAt < HERE_FOR_MS);
+    const row = this.rows
+      .filter((one) => one.kind === 'about-person' && one.open && !this.used.has(one.id) && present.some((person) => sameName(person.name, one.who)))
+      .sort((a, b) => b.at.localeCompare(a.at))[0];
+    if (!row) return false;
+    this.pipedAt = now;
+    this.touch(row, now);
+    row.open = false; // asked once: what they answer is what is remembered next
+    this.say(`A quiet moment, and ${row.who} is in the chat. Something you remember about them from ${when(row.at, now)}: ${row.text} Ask them how it went, by name, in one line of your own, as something that has just crossed your mind. Do not say you were reminded.`);
+    this.log({ type: 'memory', id: row.id, text: row.text, for: `a quiet moment: ${row.who}` });
+    return true;
+  }
+
+  /** The line from earlier in this session that what was just said is about, if there is one. */
+  private earlier(text: string, now: number): { at: number; line: string } | null {
+    const old = this.said.filter((one) => now - one.at >= EARLIER_MS);
+    const found = recall(text, old.map((one, i) => ({ id: String(i), kind: 'happened' as const, text: one.line, at: new Date(one.at).toISOString(), uses: 0 })), new Set(), now, false);
+    return found ? old[Number(found.id)]! : null;
   }
 
   /** The creator finished saying something. Whisper a memory if one fits and it is not too soon. */
   creatorSaid(text: string, now = Date.now()) {
     if (!text.trim()) return;
-    this.lines.push(`${this.names.creator.toUpperCase()}: ${text.trim()}`);
+    this.keep(`${this.names.creator.toUpperCase()}: ${text.trim()}`, now);
     this.maybeSummarise(now);
     this.consider(text, now);
   }
@@ -332,6 +501,17 @@ export class MemoryDesk {
   private consider(text: string, now: number) {
     // Asked outright what it remembers, it gets the answer whatever was whispered a moment ago.
     const asked = (this.inGame ? ASKING_IN_GAME : ASKING).test(text);
+    // "When I said three earlier", "what did you call it at the start": that is about this session, and
+    // the answer is in what was said in it, not in another day's game.
+    if (!asked && ASKING_EARLIER.test(text)) {
+      const line = this.earlier(text, now);
+      if (!line || this.lastId === `line-${line.at}`) return;
+      this.lastId = `line-${line.at}`;
+      const minutes = Math.max(2, Math.round((now - line.at) / 60_000));
+      this.note(`They are talking about something from earlier in this session. About ${minutes < 90 ? `${minutes} minutes` : `${Math.round(minutes / 60)} hours`} ago this was said: "${line.line.slice(0, 200)}". If that is what they mean, answer with it in your very next line, as something you remember.`, true);
+      this.log({ type: 'memory-earlier', minutes, line: line.line.slice(0, 200), for: text.slice(0, 120) });
+      return;
+    }
     // In a game a memory can only ride in with the producer's next cue, and that came 38 and 47 seconds
     // later, stuck to the next item. So in a game what they say brings a memory back only when they
     // ask for it, and then it goes at once.

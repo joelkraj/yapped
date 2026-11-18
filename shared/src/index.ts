@@ -368,7 +368,9 @@ export type LiveCommand =
   /** How fast the producer moves the game along: 1 slowest, 100 fastest. */
   | { type: 'pace'; value: number }
   /** The creator acting on the game by hand instead of by voice. */
-  | { type: 'game'; action: GameAction };
+  | { type: 'game'; action: GameAction }
+  /** Someone in the stream's chat said something; with `gift`, they sent money with it ("$5"). */
+  | { type: 'chat'; who: string; text: string; gift?: string };
 
 export const LIVE_SAMPLE_RATE = 24000;
 
