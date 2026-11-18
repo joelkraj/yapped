@@ -83,6 +83,9 @@ export interface PhoneProps {
   setRecord(record: string): void;
   creatorName: string;
   setCreatorName(name: string): void;
+  /** The link of the live stream this session is going out on, so the cohost hears its chat. */
+  streamLink: string;
+  setStreamLink(link: string): void;
   setup: string;
   setSetup(setup: string): void;
   ease: number;
@@ -308,6 +311,10 @@ export function PhoneLive(p: PhoneProps) {
             <label className="field">
               <span>What it calls you</span>
               <input value={p.creatorName} maxLength={24} onChange={(e) => p.setCreatorName(e.target.value)} disabled={busy} placeholder="A name or nickname" />
+            </label>
+            <label className="field">
+              <span>Live stream link, so it hears the chat</span>
+              <input value={p.streamLink} maxLength={200} onChange={(e) => p.setStreamLink(e.target.value)} disabled={busy} placeholder="https://youtube.com/live/…" inputMode="url" />
             </label>
             <label className="field">
               <span>Voice model</span>

@@ -20,6 +20,7 @@ import { getSession } from '../project.js';
 import { LiveRecording } from './recording.js';
 import { LiveUsage, saveUsage } from './usage.js';
 import { MemoryDesk, rememberSession } from '../cohost/memory.js';
+import { chatGate, videoIdFrom, watchYouTubeChat } from './chat.js';
 
 /** How long nobody has to have spoken before the cohost may bring something up by itself. */
 const QUIET_BEFORE_PIPING_UP_MS = 20_000;
@@ -658,6 +659,29 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     };
     setTimeout(() => check(0), 1500).unref();
   };
+  /**
+   * Someone in the stream's chat said something, or sent money with a message. All of it is kept (what
+   * a person says about themselves is remembered, and someone the cohost knows is greeted when they
+   * turn up: see MemoryDesk.personSpoke). Only some of it is put in front of the cohost: money always,
+   * a line with its name in it, and otherwise one line every so often. In a game only money is, where
+   * a line said to the chat is a line cut out of a Short.
+   */
+  let passesGate: ((message: { text: string; gift?: string }) => boolean) | null = null;
+  let chatReader: { stop(): void } | null = null;
+  const chatSaid = (from: string, said: string, sent = '') => {
+    const who = from.trim().replace(/\s+/g, ' ').slice(0, 40);
+    const text = said.trim().replace(/\s+/g, ' ').slice(0, 300);
+    const gift = sent.trim().slice(0, 40);
+    if (ended || !who || !text) return;
+    log({ type: 'chat', who, text, ...(gift ? { gift } : {}) });
+    recording.note({ from: 'chat', who, text, ...(gift ? { gift } : {}) });
+    passesGate ??= chatGate(personaUsed?.name ?? '');
+    if (passesGate({ text, gift })) {
+      if (gift) cohost?.note(`${who} in the chat has just sent ${gift} with this message: "${text}". Thank them by name and answer the message, in one line of your own.`, !game);
+      else if (!game) (cohost?.remember ?? cohost?.note)?.call(cohost, `In the chat, ${who} says: "${text}". Answer it if it is to you or worth a line; otherwise carry on.`);
+    }
+    desk?.personSpoke(who, text, Date.now(), gift);
+  };
   let readerLines = 0;
   let memoryFile: string | null = null;
   // How much live voice this session used: the largest cost of a session, and until now a guess.
@@ -668,6 +692,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     ended = true;
     clearTimeout(heldTimer);
     clearTimeout(outputTimer);
+    chatReader?.stop();
     ears?.close();
     const usage = used.total(Date.now() - startedAt);
     log({ type: 'usage', ...usage });
@@ -873,6 +898,25 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       const remembered = await desk.opening(about).catch(() => '');
       if (remembered) setup += `\n\n${remembered}`;
     }
+    // The stream's own chat, when the session was started with the stream's link.
+    const stream = (url.searchParams.get('chat') ?? '').trim();
+    if (stream && !isTest) {
+      const key = env('YOUTUBE_API_KEY');
+      if (!key) {
+        log({ type: 'trace', what: 'chat: no YOUTUBE_API_KEY in .env, so the chat is not being read' });
+        send({ type: 'producer', text: 'The chat is not being read: there is no YOUTUBE_API_KEY in .env.' });
+      } else if (!videoIdFrom(stream)) {
+        send({ type: 'producer', text: 'The chat is not being read: that is not a YouTube stream link.' });
+      } else {
+        chatReader = watchYouTubeChat(stream, key, (message) => chatSaid(message.who, message.text, message.gift ?? ''), {
+          log: (what) => {
+            log({ type: 'trace', what });
+            // When it stops for a reason the creator can do something about, they are told on screen.
+            if (!ended && /refused|quota|no video|never went live|giving up/.test(what)) send({ type: 'producer', text: `The chat is not being read: ${what.replace(/^chat: /, '')}.` });
+          },
+        });
+      }
+    }
     // Hear the creator as they speak: a memory can reach the cohost before it answers, and the game
     // gets their moves even when the voice service misses them.
     void openEars(
@@ -1071,17 +1115,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         if (deckUsed) void fs.promises.writeFile(path.join(project.dir, 'deck', `${deckUsed.id}.json`), JSON.stringify(deckUsed, null, 2)).catch(() => undefined);
       }
     } else if (command.type === 'chat' && typeof command.who === 'string' && typeof command.text === 'string' && command.who.trim() && command.text.trim()) {
-      // The chat, and money sent with a message. What a person says about themselves is remembered, and
-      // someone the cohost knows is greeted when they turn up (see MemoryDesk.personSpoke).
-      const who = command.who.trim().slice(0, 40);
-      const text = command.text.trim().slice(0, 300);
-      const gift = typeof command.gift === 'string' ? command.gift.trim().slice(0, 20) : '';
-      recording.note({ from: 'chat', who, text, ...(gift ? { gift } : {}) });
-      // The cohost has it in front of it: money is answered now, talk when it fits (never in a game,
-      // where a line said to the chat is a line cut out of a Short).
-      if (gift) cohost?.note(`${who} in the chat has just sent ${gift} with this message: "${text}". Thank them by name and answer the message, in one line of your own.`, !game);
-      else if (!game) (cohost?.remember ?? cohost?.note)?.call(cohost, `In the chat, ${who} says: "${text}". Answer it if it is to you or worth a line; otherwise carry on.`);
-      desk?.personSpoke(who, text, Date.now(), gift);
+      chatSaid(command.who, command.text, typeof command.gift === 'string' ? command.gift : '');
     } else if (command.type === 'finalize') {
       void finalize();
     } else if (command.type === 'pace' && Number.isFinite(command.value)) {

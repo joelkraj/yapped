@@ -58,6 +58,8 @@ export function Live() {
   const [writing, setWriting] = useState(false);
   const [record, setRecord] = useSaved('recordSession', 'on');
   const [creatorName, setCreatorName] = useSaved('creatorName', '');
+  // The link of the live stream this session is going out on, so the cohost hears its chat.
+  const [streamLink, setStreamLink] = useSaved('streamLink', '');
   const [model, setModel] = useSaved('liveModelV2', 'gemini');
   const [models, setModels] = useState<LiveModelInfo[]>([]);
   const [cameraId, setCameraId] = useSaved('cameraId', '');
@@ -262,7 +264,7 @@ export function Live() {
       setNote('No microphone available here, so this session is typed only. Allow the microphone for this page to talk.');
     }
     try {
-      handle.current = await startLive(personaId, setup, deck, { model: models.some((m) => m.id === model && m.ready) ? model : (models.find((m) => m.ready)?.id ?? 'grok'), voice: model === 'grok' ? voice : '', pace, name: creatorName, reads, channel: channelId, recording: recordingInfo }, mic, onEvent, () => {
+      handle.current = await startLive(personaId, setup, deck, { model: models.some((m) => m.id === model && m.ready) ? model : (models.find((m) => m.ready)?.id ?? 'grok'), voice: model === 'grok' ? voice : '', pace, name: creatorName, reads, channel: channelId, chat: streamLink, recording: recordingInfo }, mic, onEvent, () => {
         handle.current = null;
         // If the session dropped while recording, still stop the camera and keep what was recorded.
         if (capture.current) void end();
@@ -352,6 +354,8 @@ export function Live() {
         setRecord={setRecord}
         creatorName={creatorName}
         setCreatorName={setCreatorName}
+        streamLink={streamLink}
+        setStreamLink={setStreamLink}
         setup={setup}
         setSetup={setSetup}
         ease={ease}
@@ -472,6 +476,10 @@ export function Live() {
           <label className="field">
             <span>What the cohost calls you (optional)</span>
             <input className="say" value={creatorName} maxLength={24} onChange={(e) => setCreatorName(e.target.value)} disabled={status !== 'idle'} placeholder="A name or nickname" />
+          </label>
+          <label className="field">
+            <span>Live stream link, so the cohost hears the chat (optional)</span>
+            <input className="say" value={streamLink} maxLength={200} onChange={(e) => setStreamLink(e.target.value)} disabled={status !== 'idle'} placeholder="https://youtube.com/live/…" />
           </label>
           <label className="field">
             <span>Camera</span>

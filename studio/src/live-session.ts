@@ -71,12 +71,12 @@ export async function startLive(
   personaId: string,
   setup: string,
   deckId: string,
-  settings: { model: string; voice: string; pace: number; name: string; reads: string; channel: string; recording: { sessionId: string; startedAtEpochMs: number } | null },
+  settings: { model: string; voice: string; pace: number; name: string; reads: string; channel: string; /** The link of the live stream whose chat the cohost should hear, or ''. */ chat?: string; recording: { sessionId: string; startedAtEpochMs: number } | null },
   mic: MediaStream | null,
   onEvent: (event: LiveEvent) => void,
   onClose: () => void,
 ): Promise<LiveHandle> {
-  const ws = new WebSocket(await engineSocketUrl('/ws/live', { persona: personaId, setup, deck: deckId, model: settings.model, voice: settings.voice, pace: String(settings.pace), name: settings.name, reads: settings.reads, channel: settings.channel, ...(new URLSearchParams(location.search).has('livetest') ? { memory: 'off' } : {}) }));
+  const ws = new WebSocket(await engineSocketUrl('/ws/live', { persona: personaId, setup, deck: deckId, model: settings.model, voice: settings.voice, pace: String(settings.pace), name: settings.name, reads: settings.reads, channel: settings.channel, ...(settings.chat?.trim() ? { chat: settings.chat.trim() } : {}), ...(new URLSearchParams(location.search).has('livetest') ? { memory: 'off' } : {}) }));
   ws.binaryType = 'arraybuffer';
 
   const player = new AudioContext({ sampleRate: LIVE_SAMPLE_RATE });

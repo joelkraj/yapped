@@ -262,7 +262,9 @@ The memory screen on the phone lists people with the rest, and a row about a per
 
 Checked: unit tests for each row of the table above, and the writer run on a made-up stream (`scripts/memory-write-probe.ts`, into a scratch folder) gave one row each for three chatters, with the exams marked open.
 
-Not done: nothing feeds the chat in yet. The session takes chat messages, but no YouTube or Twitch chat is read, so greeting and asking after people has only run in tests. The stream's own log lives in the session: a stream that is stopped and started again begins a new one.
+The chat itself is read by `engine/src/live/chat.ts`: paste the stream's link into the session's settings and the YouTube chat is polled through the Data API with `YOUTUBE_API_KEY` from `.env`. Only what is written after the session starts is passed on; the creator's own messages are left out; Super Chats, stickers and memberships arrive as money sent. A request costs 5 of the day's 10,000 units, so it asks no more often than every eight seconds, which is a little under four and a half hours of stream a day on the default quota. Everything goes to memory; the cohost itself is shown money always, a line with its name in it at most every six seconds, and otherwise one line in twenty seconds, so a busy chat is not all it hears. When the reading stops for a reason (no key, a refused key, the quota spent), the screen says so.
+
+Not done: the reader has only run against made-up answers in the shape the documentation gives, because there is no key on this machine yet; the documentation does not say whether a key alone may read a public chat, though that is how it is commonly done. No Twitch. The stream's own log lives in the session: a stream that is stopped and started again begins a new one.
 
 ## How to check it
 
