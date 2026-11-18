@@ -125,6 +125,8 @@ export interface SessionEvent {
   budgets?: Record<OnCameraSpeaker, number>;
   lineups?: Record<OnCameraSpeaker, { item: string; price: number }[]>;
   boards?: Record<OnCameraSpeaker, (string | null)[]>;
+  /** Blind ranking: the cohost's rank for the item on the table is locked and not yet shown. */
+  sealed?: boolean;
   tries?: Record<OnCameraSpeaker, { text: string; score: number | null }[]>;
   secrets?: Record<OnCameraSpeaker, string> | null;
   questions?: Record<OnCameraSpeaker, number>;
@@ -676,16 +678,20 @@ export function gameBoardsFor(
       const slots = (player: OnCameraSpeaker) => board(player).map((name, i) => (name ? owned(name, `#${i + 1}`) : open(`#${i + 1}`)));
       const filled = (player: OnCameraSpeaker) => board(player).filter(Boolean).length;
       const final = event.phase === 'finished';
+      // The cohost's rank was locked when the item was read, before the creator said theirs. The viewer
+      // is shown that it is in, and not where: it is the answer to "you copied me".
+      const sealed = event.sealed === true && !final && event.phase === 'placing';
       return {
         startSec: event.t,
         endSec: durationSec,
         mode: 'ranking',
+        ...(sealed ? { sealed: 'cohost' as const } : {}),
         title: event.topic || event.title || 'BLIND RANKING',
         progress: event.itemCount ? `PICK ${Math.max(1, event.itemNumber ?? 1)} / ${event.itemCount}` : undefined,
         center: !final && event.item ? owned(event.item, 'LOCK IT IN') : undefined,
         sides: {
           creator: { name: names.creator, stat: `${filled('creator')} / ${board('creator').length || event.itemCount || 5} LOCKED`, slots: slots('creator') },
-          cohost: { name: names.cohost, stat: `${filled('cohost')} / ${board('cohost').length || event.itemCount || 5} LOCKED`, slots: slots('cohost') },
+          cohost: { name: names.cohost, stat: sealed ? 'RANK SEALED' : `${filled('cohost')} / ${board('cohost').length || event.itemCount || 5} LOCKED`, slots: slots('cohost') },
         },
         footer: final ? 'FINAL RANKINGS | WHICH LIST WINS?' : undefined,
         final,

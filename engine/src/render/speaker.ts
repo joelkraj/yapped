@@ -90,7 +90,7 @@ function captionText(cap: Caption, names: { creator: string; cohost: string }): 
   return `{\\fs42\\c${COLOUR[who]}}${name}\\N{\\fs80\\c${WHITE}}${words}`;
 }
 
-function buildAss(edit: EditDecision, shots: Shot[], den = false): string {
+export function buildAss(edit: EditDecision, shots: Shot[], den = false): string {
   const names = edit.names ?? { creator: 'Me', cohost: 'Cohost' };
   const hasBoard = (edit.boards?.length ?? 0) > 0;
   const pop = '\\fscx82\\fscy82\\t(0,80,\\fscx100\\fscy100)';
@@ -151,6 +151,11 @@ function buildAss(edit: EditDecision, shots: Shot[], den = false): string {
       const side = board.sides[player];
       const x = player === 'creator' ? 270 : 810;
       add(board.startSec, board.endSec, player === 'creator' ? 'BoardCreator' : 'BoardCohost', `{\\pos(${x},${GAME_BOARD.top + 180})}${short(side.name.toUpperCase(), 16)}${side.stat ? `\\N{\\fs30\\c${WHITE}}${short(side.stat.toUpperCase(), 22)}` : ''}`);
+      if (board.sealed === player) {
+        // A padlock beside "RANK SEALED", drawn as a shape on a 100-unit square so no machine needs a
+        // font with one in it: the body, and the shackle over it.
+        add(board.startSec, board.endSec, 'Stamp', `{\\an7\\pos(${x - 126},${GAME_BOARD.top + 216})\\c${COLOUR[player]}\\fscx30\\fscy30\\bord2\\shad0\\p1}m 12 44 l 88 44 88 100 12 100 m 26 44 l 26 30 b 26 -8 74 -8 74 30 l 74 44 60 44 60 30 b 60 10 40 10 40 30 l 40 44{\\p0}`);
+      }
       side.slots.slice(0, 10).forEach((slot, i) => {
         const layout = boardSlotLayout(player, i, boardCounts[player]);
         const sx = layout.x + layout.size / 2;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { GameItem } from '@yapped/shared';
 import { cutsFromSpeech, gameBoardsFor, type SessionEvent, withCohostLines } from '../src/render/autoedit.js';
-import { boardSlotLayout } from '../src/render/speaker.js';
+import { boardSlotLayout, buildAss } from '../src/render/speaker.js';
 import type { Word } from '../src/render/words.js';
 
 const names = { creator: 'Joel', cohost: 'Gremlin' };
@@ -89,4 +89,33 @@ test('large boards use two stable rows instead of dropping ranks six through ten
   assert.ok(sixth.y > first.y);
   assert.ok(tenth.x > sixth.x);
   assert.equal(first.size, sixth.size);
+});
+
+test('a sealed rank is a padlock on the cohost\'s side of the board until the creator\'s rank is in', () => {
+  const boards = { creator: [null, null, null], cohost: [null, null, null] };
+  const frames = gameBoardsFor(
+    [
+      event({ t: 1, format: 'blind-ranking', phase: 'placing', topic: 'pizzas', item: 'Pizza', itemNumber: 1, itemCount: 3, sealed: true, boards }),
+      event({ t: 4, format: 'blind-ranking', phase: 'placed', topic: 'pizzas', item: 'Pizza', itemNumber: 1, itemCount: 3, boards: { creator: ['Pizza', null, null], cohost: [null, 'Pizza', null] } }),
+    ],
+    items,
+    names,
+    8,
+  );
+  assert.equal(frames.length, 2);
+  assert.equal(frames[0]!.sealed, 'cohost');
+  assert.equal(frames[0]!.sides.cohost.stat, 'RANK SEALED');
+  assert.equal(frames[0]!.sides.creator.stat, '0 / 3 LOCKED');
+  assert.ok(frames[0]!.sides.cohost.slots.every((slot) => slot.label === 'OPEN')); // where it is, nobody is shown
+  // Theirs is in: the lock is gone and its rank is on its board.
+  assert.equal(frames[1]!.sealed, undefined);
+  assert.equal(frames[1]!.sides.cohost.stat, '1 / 3 LOCKED');
+  assert.equal(frames[1]!.sides.cohost.slots[1]!.label, 'Pizza');
+
+  // In the video it is a shape drawn beside "RANK SEALED", for as long as the seal lasts and no longer.
+  const ass = buildAss({ id: 't', title: 't', layout: 'speaker', cuts: [{ startSec: 0, endSec: 8 }], captions: [], boards: frames } as never, []);
+  const locks = ass.split('\n').filter((line) => line.includes('\\p1}m 12 44'));
+  assert.equal(locks.length, 1);
+  assert.match(locks[0]!, /^Dialogue: \d+,0:00:00\.00,0:00:04\.00,Stamp/);
+  assert.match(ass, /RANK SEALED/);
 });

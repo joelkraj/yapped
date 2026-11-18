@@ -126,6 +126,11 @@ export interface GameBoardFrame {
   /** A final comparison or viewer prompt. */
   footer?: string;
   final?: boolean;
+  /**
+   * This player has locked a place for the thing in the middle and it is sealed: it was fixed before
+   * the other one said theirs, and is shown when theirs is in. Drawn as a padlock on their side.
+   */
+  sealed?: Player;
 }
 
 /** One Short, described as data against the session clock. */
