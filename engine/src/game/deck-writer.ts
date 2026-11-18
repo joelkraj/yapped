@@ -219,7 +219,13 @@ export async function writeDeck(req: DeckRequest): Promise<DeckSummary> {
       await fsp.mkdir(decksDir, { recursive: true });
       await fsp.writeFile(path.join(decksDir, `${id}.json`), `${JSON.stringify(deck, null, 2)}\n`);
       // Pictures are a nice-to-have: a deck that cannot get them still plays, with names on the cards.
-      await addPictures(deck).catch((err) => console.error('[decks] pictures failed:', err instanceof Error ? err.message : err));
+      // They are found behind the creator's back, not in front of them: looking up and checking a
+      // picture for each of ten things takes a minute or two, and the button said "Writing the game…"
+      // for all of it, long after the game was written. The deck is playable now; its pictures are on
+      // the cards of whichever game starts after they are in.
+      void addPictures(deck)
+        .then((found) => console.log(`[decks] ${deck.id}: ${found} of ${deck.items.length} pictures found`))
+        .catch((err) => console.error('[decks] pictures failed:', err instanceof Error ? err.message : err));
       return summarise(deck);
     } catch (err) {
       problem = err;
