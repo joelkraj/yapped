@@ -1,7 +1,7 @@
 import type { GameAction, GameItem, Player, TopTenDeck, TopTenState, TopTenTally } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
-import { ANCHOR, PLAYER_LAYER } from './player.js';
+import { ANCHOR, PLAYER_LAYER, givingGround } from './player.js';
 import { numberInWords } from './spoken.js';
 import { givesUp } from './who-am-i-turns.js';
 import { WANTS_CARDS, namesCard, tokens } from './who-am-i.js';
@@ -93,6 +93,10 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
   let hinted = false;
   const stung = new Set<number>();
   const feelings = createFeelings();
+  // It walks in the way its last game left it (see cohost/character.ts).
+  if (options.character?.mood) feelings.seed(options.character.mood);
+  // Now and then it loses the argument about a list outright, or will not be told (see givingGround).
+  const ground = givingGround();
   /** The creator's lines waiting to be looked at for guesses, by when they began. */
   const pending = new Map<number, { text: string; timer: ReturnType<typeof setTimeout> }>();
 
@@ -215,12 +219,12 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
     const rest = stillOut();
     let beat: string;
     if (by === 'cohost') {
-      feelings.feel(swept ? 'glee' : 'anger', swept ? 'won' : 'lost', swept ? 0.5 : 0.3);
+      feelings.feel(swept ? 'glee' : 'anger', swept ? 'won' : 'lost', swept ? 0.5 : 0.3, swept ? `you named all ${numberInWords(size)} of the ${list.title}` : `you only found ${got} of the top ${numberInWords(size)} ${list.title}`);
       beat = swept
         ? `That is all ${numberInWords(size)}: you swept the list${misses.length ? `, with ${numberInWords(misses.length)} wrong on the way` : ' without one wrong name'}. Rub it in, in one line.`
         : `Your turn is over: ${gaveUp ? 'nothing more is coming to you, so you give up, out loud' : `that was wrong name number ${numberInWords(MISSES_ALLOWED)}, which is all you get`}, with ${got} of ${size} found. What you never got: ${rest}. Pick the one that annoys you most and say why it has no business being on the list, or why you should have had it, in one line.`;
     } else {
-      feelings.feel(swept ? 'anger' : 'glee', swept ? 'lost' : 'won', swept ? 0.4 : 0.3);
+      feelings.feel(swept ? 'anger' : 'glee', swept ? 'lost' : 'won', swept ? 0.4 : 0.3, swept ? `they named all ${numberInWords(size)} of the ${list.title}` : `they only found ${got} of the top ${numberInWords(size)} ${list.title}`);
       beat = swept
         ? `They got all ${numberInWords(size)}${misses.length ? `, with ${numberInWords(misses.length)} wrong on the way` : ' without one wrong name'}. Tell them so in a few sore words: the list was easy.`
         : `Their turn is over: ${gaveUp ? 'they gave up' : `that was wrong name number ${numberInWords(MISSES_ALLOWED)}, which is all they get`}, with ${got} of ${size} found. What they never got: ${rest}. Tell them the one they will kick themselves for, by name and number, and rub it in, in one line.`;
@@ -229,7 +233,7 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
     const feeling = feelings.direction(ahead !== 'creator');
     const ending = lastList
       ? `That was the last list. ${tallyText()} On the tally ${ahead === 'cohost' ? 'you won' : ahead === 'creator' ? 'they won, and you do not accept it' : 'it is a tie, and you do not accept that either'}. After your reaction, end the game with ONE biased verdict on the whole thing, eight words or fewer. No summary, no thanks, no sign-off.`
-      : `${tallyText()} They can see the tally and the whole list now, so do not read either out. The next list is ${by === 'creator' ? 'YOURS to guess' : 'THEIRS to guess'}, but not while you two are still talking: if they want to argue about what was on that list or where, argue it properly. Do not guess anything until the new list is read out.`;
+      : `${tallyText()} They can see the tally and the whole list now, so do not read either out. The next list is ${by === 'creator' ? 'YOURS to guess' : 'THEIRS to guess'}, but not while you two are still talking: if they want to argue about what was on that list or where, argue it properly.${ground.next()} Do not guess anything until the new list is read out.`;
     set.sound(swept ? 'win' : 'reveal');
     set.publish();
     return `${beat} ${ending} ${feeling.text ? `${feeling.text} ` : ''}${ANCHOR}`;
@@ -483,6 +487,12 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
         missesAllowed: MISSES_ALLOWED,
         tally: { creator: [...tally.creator], cohost: [...tally.cohost] },
       };
+    },
+
+    character() {
+      // Nothing in this game is wanted or not (there is nothing to buy or to rank), but how it went is
+      // how the cohost walks into its next game.
+      return { wants: {}, mood: feelings.leave() };
     },
 
     memories() {

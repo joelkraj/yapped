@@ -232,10 +232,16 @@ Completed in the first pass:
 - publishing now fails closed when the reviewer vetoes a cut, returns no valid verdict, scores it below 6.5 overall, or gives its hook, payoff, or clarity less than 6.
 - board geometry stays fixed as receipts accumulate, and legal six-to-ten-slot rankings use a compact second row rather than silently losing slots.
 
+Added since, on 2026-11-18 (details in `research/live-conversation.md`):
+
+- Who Am I is played two ways, a turn at a time with a tally of questions (the default) or with a card on each head, chosen per session and written into the session's record so the Shorts from each can be compared;
+- Guess the Top 10, with its own board on both screens and in the cut video;
+- every game now takes the cohost's mood in from its last game and hands it on (`character()`), not only the auction and the ranking.
+
 Next build order:
 
 1. A dedicated build-composition asset model (base canvas, named layers/slots, continuity preflight).
 2. A real final-reveal/receipt phase guaranteed by the game state rather than dependent on clip selection.
 3. Deck QA for polarity, visual distinction, reveal contrast, balance, recognizability, and argument density.
-4. Three low-explanation primitives: Top List, Pick a Case, and Higher/Lower.
+4. Three low-explanation primitives: Top List, Pick a Case, and Higher/Lower. Top List is built (2026-11-18) as Guess the Top 10 (`engine/src/game/top-ten.ts`, deck `games/decks/top10-starter.json`); Pick a Case and Higher/Lower are not started.
 5. One declared strategic token and one disclosed twist per flagship mode, validated in cold-viewer tests.

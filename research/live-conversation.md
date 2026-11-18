@@ -317,6 +317,12 @@ Played twice from start to finish against the real voice with a scripted creator
 
 Not done: not yet played by a person. In that game the cohost once said a name it had not been handed and one line came out as garbled text. The lists a writer makes are only as true as the model that writes them, and nothing checks them. The hints with two left are untried. The screens were checked to load, and the board in the cut video is tested but has not been looked at in a rendered Short.
 
+## The cohost's mood in every game
+
+The mood the cohost carries from one game into the next (`cohost/character.ts`) and the lines that let it lose an argument outright or refuse to be told (`givingGround` in `game/player.ts`) were first wired into the auction and the ranking only. Now all six games take the mood in at the start and hand it on at the end, and what stung or pleased it is named ("they worked out Batman in four questions"), so the next game can open on it. The two new games, Who Am I a turn at a time and Guess the Top 10, also get the lose-it or dig-in line in the argument after each card or list. What it wants (the things it would overpay for or rank high) stays with the auction and the ranking, since nothing in the other games is wanted.
+
+Checked by the type checker and the existing tests only. Not heard in a played game.
+
 ## How to check it
 
 - Replays are best run against an engine of their own, so that editing the code (which restarts the usual one) does not cut them off: `YAPPED_PORT=4750 YAPPED_PROJECTS=<an empty folder> npx tsx src/main.ts` in `engine/`, then `YAPPED_PORT=4750 pnpm replay-test <sessionId>`. Its logs are in that folder's `_live-logs`.

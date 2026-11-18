@@ -156,11 +156,11 @@ export function createGame(deck: Deck, set: Set, cohostName: string, remembered:
       // head at once, where every line is an answer and a question. Both are kept, chosen for each game
       // in the studio, and which one was played is in the record (`style`).
       return options.whoStyle === 'together' || (!options.whoStyle && process.env.YAPPED_WHO_TOGETHER?.trim() === 'on')
-        ? createWhoAmI(deck, set, remembered)
-        : createWhoAmITurns(deck, set, cohostName, remembered);
+        ? createWhoAmI(deck, set, remembered, options)
+        : createWhoAmITurns(deck, set, cohostName, remembered, options);
     case 'scale-battle':
     case 'guess-number':
-      return createDuel(deck, set, remembered);
+      return createDuel(deck, set, remembered, options);
     case 'blind-ranking':
       return createBlindRanking(deck, set, remembered, options);
     case 'top-ten':

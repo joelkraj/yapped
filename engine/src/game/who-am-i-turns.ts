@@ -1,7 +1,7 @@
 import type { GameAction, GameItem, Player, WhoAmIDeck, WhoAmIState } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
-import type { Game, Set } from './game.js';
-import { ANCHOR, PLAYER_LAYER } from './player.js';
+import type { Game, GameOptions, Set } from './game.js';
+import { ANCHOR, PLAYER_LAYER, givingGround } from './player.js';
 import { numberInWords } from './spoken.js';
 import { ANSWERS, GUESSES_SELF, PICKER, SELF_STARTS, WANTS_CARDS, argues, asMove, asksSomething, namesCard, questionIn, readAnswer, sameQuestion, tokens, type Answer, type Move } from './who-am-i.js';
 
@@ -83,7 +83,7 @@ export function leader(tally: Record<Player, Tally[]>): Player | null {
  * is never told: its questions come from a second small model that has seen no card at all (see the
  * question-picker in who-am-i.ts), so they cannot leak what it is looking at.
  */
-export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string, remembered: string[] = []): Game {
+export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string, remembered: string[] = [], options: GameOptions = {}): Game {
   const rounds = Math.max(1, Math.min(deck.rounds ?? 3, Math.floor(deck.items.length / 2)));
   const turns = rounds * 2;
   const sealed = shuffle(deck.items).slice(0, turns);
@@ -106,6 +106,10 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
   const counted = new Set<number>();
   const stung = new Set<number>();
   const feelings = createFeelings();
+  // It walks in the way its last game left it (see cohost/character.ts).
+  if (options.character?.mood) feelings.seed(options.character.mood);
+  // Now and then it loses the argument about a card outright, or will not be told (see givingGround).
+  const ground = givingGround();
   let last: { by: Player | 'nobody'; asked: boolean; text: string } = { by: 'nobody', asked: false, text: '' };
   let prodded = 0;
   let prodAt = 0;
@@ -251,23 +255,23 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
     const quick = solved && asked <= 4;
     let beat: string;
     if (by === 'cohost' && solved) {
-      feelings.feel('glee', 'won', quick ? 0.5 : 0.35);
+      feelings.feel('glee', 'won', quick ? 0.5 : 0.35, `you worked out you were ${dealt.name} in ${many(asked)}`);
       beat = `You were right: you are ${dealt.name}, and it took you ${many(asked)}. Rub it in, to their face, in one line${quick ? ', and make sure they know how few that is' : ''}.`;
     } else if (by === 'cohost') {
-      feelings.feel('anger', 'lost', 0.4);
+      feelings.feel('anger', 'lost', 0.4, `you could not work out you were ${dealt.name}`);
       beat = `You are out: ${many(asked)} and you could not get it. Give up out loud, sore about it, in a few words of your own ("Fine. I give up. What am I?"). You were ${dealt.name}. When they tell you, one line on why nobody could have got that from their answers.`;
     } else if (solved) {
-      feelings.feel('anger', 'lost', quick ? 0.5 : 0.3);
+      feelings.feel('anger', 'lost', quick ? 0.5 : 0.3, `they worked out ${dealt.name} in ${many(asked)}`);
       beat = `They got it: they are ${dealt.name}, in ${many(asked)}. Tell them yes in one word, then ONE sore line in your own words. The idea behind your excuse this time, put your own way and never in these words: ${excuses[(tally.creator.length - 1) % excuses.length]}.`;
     } else {
-      feelings.feel('glee', 'won', 0.4);
+      feelings.feel('glee', 'won', 0.4, `they gave up on ${dealt.name}`);
       beat = `They gave up, after ${many(asked)}. Their card was ${dealt.name}: tell them what it was, and rub it in, in one line. You can say how obvious it was from your answers.`;
     }
     const feeling = feelings.direction(leader(tally) !== 'creator');
     const ahead = leader(tally);
     const ending = lastCard
       ? `That was the last card. ${tallyText()} On the tally ${ahead === 'cohost' ? 'you won' : ahead === 'creator' ? 'they won, and you do not accept it' : 'it is a tie, and you do not accept that either'}. After your reaction, end the game with ONE biased verdict on the whole thing, eight words or fewer. No summary, no thanks, no sign-off.`
-      : `${tallyText()} They can see the tally, so do not read it out. The next card goes on ${by === 'creator' ? 'YOUR head: your turn to guess is next' : 'THEIR head: their turn to guess is next'}, but not while you two are still talking: if they want to argue about that card or your answers, argue it properly, from what is actually true of it. Do not ask a game question until the new card is on.`;
+      : `${tallyText()} They can see the tally, so do not read it out. The next card goes on ${by === 'creator' ? 'YOUR head: your turn to guess is next' : 'THEIR head: their turn to guess is next'}, but not while you two are still talking: if they want to argue about that card or your answers, argue it properly, from what is actually true of it.${ground.next()} Do not ask a game question until the new card is on.`;
     set.sound(solved ? 'win' : 'reveal');
     set.publish();
     return `${beat} ${ending} ${feeling.text ? `${feeling.text} ` : ''}${ANCHOR}`;
@@ -673,6 +677,12 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
         learned: facts.map((fact) => `${fact.q} ${fact.a}`),
         lastResult: lastResult && { winner: lastResult.winner, creator: lastResult.cards.creator?.name, cohost: lastResult.cards.cohost?.name },
       };
+    },
+
+    character() {
+      // Nothing in this game is wanted or not (there is nothing to buy or to rank), but how it went is
+      // how the cohost walks into its next game.
+      return { wants: {}, mood: feelings.leave() };
     },
 
     memories() {

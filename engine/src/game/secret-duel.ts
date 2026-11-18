@@ -1,6 +1,6 @@
 import type { DuelDeck, DuelState, GameAction, GameItem, Player } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
-import type { Game, Set } from './game.js';
+import type { Game, GameOptions, Set } from './game.js';
 import { ANCHOR, PLAYER_LAYER } from './player.js';
 import { numberInWords, numbersIn, spokenValue } from './spoken.js';
 import { namesCard } from './who-am-i.js';
@@ -83,7 +83,7 @@ export function exactGuess(text: string): number | null {
  * cohost's model is told its own secret and never the creator's, the studio shows the creator their own
  * and never the cohost's, and the recording keeps both for the viewer.
  */
-export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = []): Game {
+export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], options: GameOptions = {}): Game {
   const scale = deck.format === 'scale-battle';
   const gameName = scale ? 'Guessing Scale Battle' : 'Guess the Number';
   const rounds = Math.max(1, Math.min(deck.rounds ?? 2, Math.floor(deck.items.length / 2)));
@@ -105,6 +105,8 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = []):
   let lastLineSeen = '';
   const stung = new Set<number>();
   const feelings = createFeelings();
+  // It walks in the way its last game left it (see cohost/character.ts).
+  if (options.character?.mood) feelings.seed(options.character.mood);
   /** Whose move it is, from who spoke last. The producer waits a long time for the creator and hardly at all for the cohost. */
   let last: { by: Player | 'nobody'; text: string } = { by: 'nobody', text: '' };
   let prodded = 0;
@@ -575,6 +577,12 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = []):
         score: { ...score },
         lastResult: lastResult && { winner: lastResult.winner, creator: lastResult.secrets.creator.name, cohost: lastResult.secrets.cohost.name },
       };
+    },
+
+    character() {
+      // Nothing in this game is wanted or not (there is nothing to buy or to rank), but how it went is
+      // how the cohost walks into its next game.
+      return { wants: {}, mood: feelings.leave() };
     },
 
     memories() {

@@ -1,6 +1,6 @@
 import type { GameAction, GameItem, Player, WhoAmIDeck, WhoAmIState } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
-import type { Game, Set } from './game.js';
+import type { Game, GameOptions, Set } from './game.js';
 import { ANCHOR, PLAYER_LAYER } from './player.js';
 import { numberInWords } from './spoken.js';
 
@@ -168,7 +168,7 @@ const readerLine = (noun: string, round: number) => (round === 1 ? `Guess your $
  * note that does not ask for a reply is not delivered until the next one that does. So anything the
  * cohost must know before it next speaks is either a cue that asks it to speak, or the result of a move.
  */
-export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = []): Game {
+export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = [], options: GameOptions = {}): Game {
   const rounds = Math.max(1, Math.min(deck.rounds ?? 3, Math.floor(deck.items.length / 2)));
   const sealed = shuffle(deck.items).slice(0, rounds * 2);
   let phase: WhoAmIState['phase'] = 'intro';
@@ -188,6 +188,8 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
   const counted = new Set<number>(); // the creator's lines already counted as a question
   const stung = new Set<number>(); // the creator's lines already felt as an insult
   const feelings = createFeelings();
+  // It walks in the way its last game left it (see cohost/character.ts).
+  if (options.character?.mood) feelings.seed(options.character.mood);
   /** How each round went, for what the cohost remembers afterwards. */
   const history: { winner: Player | null; cards: Record<Player, GameItem>; questions: Record<Player, number> }[] = [];
   /** Wrong guesses this round, so the cohost can be told what it has already tried. */
@@ -762,6 +764,12 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
         learned: facts.map((fact) => `${fact.q} ${fact.a}`),
         lastResult: lastResult && { winner: lastResult.winner, creator: lastResult.cards.creator?.name, cohost: lastResult.cards.cohost?.name },
       };
+    },
+
+    character() {
+      // Nothing in this game is wanted or not (there is nothing to buy or to rank), but how it went is
+      // how the cohost walks into its next game.
+      return { wants: {}, mood: feelings.leave() };
     },
 
     memories() {
