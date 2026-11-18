@@ -578,6 +578,12 @@ export interface RankingState {
   boards: Record<Player, (GameItem | null)[]>;
   /** The rank each player gave the current item, 1-based. Null until they have placed it. */
   placed: Record<Player, number | null>;
+  /**
+   * The cohost has locked its rank for the current item and it is sealed: the creator goes first on
+   * this one, and the cohost's rank was fixed when the item was read, before they said a word. It is
+   * shown the moment theirs is in.
+   */
+  sealed?: boolean;
 }
 
 export type GameState = AuctionState | WhoAmIState | DuelState | RankingState;

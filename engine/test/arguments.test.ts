@@ -272,3 +272,65 @@ test('when the cohost reports their rank itself, the notes for its side go back 
   const noted = game.onCohostMove('creator_placed', { rank: 3 }) as { result?: string };
   assert.match(noted.result ?? '', new RegExp(`Both are in.*If they argue about ${item}, true things in its favour.*use of ${item}`));
 });
+
+test('where the creator goes first, the cohost\'s rank is locked when the item is read, sealed, and opens when theirs lands', async () => {
+  const deck = { ...ranking, slots: 3, items: ['a', 'b', 'c'].map((id) => ({ id, name: `Thing ${id.toUpperCase()}` })) } as Deck;
+  // Its own order, written before the game: C best, then A, then B.
+  const think = async (system: string) => (/Give YOUR order/.test(system) ? '1. Thing C\n2. Thing A\n3. Thing B' : null);
+  const { set, cues } = table(think);
+  const game = createGame(deck, set, 'Gremlin', [], { moveFirst: true, order: ['a', 'b', 'c'] });
+  await flush();
+  await flush();
+  game.start();
+  ahead += 30_000;
+  game.tick();
+  let shown = game.state() as RankingState;
+  assert.equal(nameOf(shown.current), 'Thing A');
+  // Locked, and nobody can see where: not on its board, not in what was placed.
+  assert.equal(shown.sealed, true);
+  assert.equal(shown.placed.cohost, null);
+  assert.ok(shown.boards.cohost.every((slot) => slot === null));
+  assert.match(cues.at(-1)!, /already locked, before they have said a word: 2\. It is sealed/);
+  assert.match(cues.at(-1)!, /call nothing for it/);
+  // It cannot move it, and placing it itself changes nothing.
+  const tried = game.onCohostMove('place_item', { rank: 1 }) as { ok: boolean; result: string };
+  assert.match(tried.result, /already locked at 2 for you, sealed/);
+  assert.equal((game.state() as RankingState).placed.cohost, null);
+  // Their rank lands, at the same place as it happens: the seal opens on its own rank, not theirs.
+  game.onCreatorSaid('Two.', Date.now());
+  shown = game.state() as RankingState;
+  assert.equal(shown.sealed, undefined);
+  assert.deepEqual(shown.placed, { creator: 2, cohost: 2 });
+  assert.equal(nameOf(shown.boards.cohost[1]), 'Thing A');
+  assert.equal(shown.phase, 'placed');
+  assert.match(cues.at(-1)!, /your sealed rank is open, and it shows Thing A at 2/);
+  // They agree, and neither copied the other: it is told so, not that "they only copied you".
+  assert.match(cues.at(-1)!, /Yours was sealed before they said a word.*nobody copied anybody/);
+  assert.doesNotMatch(cues.at(-1)!, /they only copied you/);
+
+  // The next one is the cohost's to place first: nothing is sealed.
+  ahead += 30_000;
+  game.tick();
+  shown = game.state() as RankingState;
+  assert.equal(nameOf(shown.current), 'Thing B');
+  assert.equal(shown.sealed, undefined);
+  game.onCohostMove('place_item', { rank: 3 });
+  game.onAction({ kind: 'place', rank: 1 });
+  // The last one has only one rank left for it: that is not a choice, and nothing is sealed either.
+  ahead += 30_000;
+  game.tick();
+  assert.equal((game.state() as RankingState).sealed, undefined);
+});
+
+test('with no order of its own to go by, the cohost places after the creator as it always did', () => {
+  const deck = { ...ranking, slots: 3, items: ['a', 'b', 'c'].map((id) => ({ id, name: `Thing ${id.toUpperCase()}` })) } as Deck;
+  const game = createGame(deck, table().set, 'Gremlin', [], { moveFirst: true, order: ['a', 'b', 'c'] });
+  game.start();
+  ahead += 30_000;
+  game.tick();
+  assert.equal((game.state() as RankingState).sealed, undefined);
+  game.onCreatorSaid('Two.', Date.now());
+  assert.deepEqual((game.state() as RankingState).placed, { creator: 2, cohost: null });
+  game.onCohostMove('place_item', { rank: 1 });
+  assert.deepEqual((game.state() as RankingState).placed, { creator: 2, cohost: 1 });
+});

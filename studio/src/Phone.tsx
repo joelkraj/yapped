@@ -590,7 +590,9 @@ function RankingHud({ game, cohostName }: { game: RankingState; cohostName: stri
           ? `You ${placed.creator} · ${cohostName} ${placed.cohost}`
           : placed.creator !== null
             ? `Yours is at ${placed.creator}`
-            : 'Say a rank, or tap one';
+            : game.sealed
+              ? `🔒 ${cohostName} has locked a rank. Say yours`
+              : 'Say a rank, or tap one';
   return (
     <div className="hud">
       <div className="hud-row">

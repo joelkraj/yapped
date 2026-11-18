@@ -927,7 +927,7 @@ function RankingBoard({ game, cohostName, live, act }: { game: RankingState; coh
           ? `You: ${placed.creator} · ${cohostName}: ${placed.cohost}`
           : placed.creator !== null
             ? `Locked in at ${placed.creator}. Waiting on ${cohostName}.`
-            : `Say a rank, or press one. It can never move.${placed.cohost !== null ? ` ${cohostName} has it at ${placed.cohost}.` : ''}`;
+            : `Say a rank, or press one. It can never move.${placed.cohost !== null ? ` ${cohostName} has it at ${placed.cohost}.` : game.sealed ? ` 🔒 ${cohostName} has already locked a rank, sealed until yours is in.` : ''}`;
 
   return (
     <section className="panel board">

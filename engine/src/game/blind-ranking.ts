@@ -203,6 +203,22 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     return free.reduce((best, rank) => (Math.abs(rank - ideal) < Math.abs(best - ideal) ? rank : best));
   };
   let decided: number | null = null; // its rank for the current item, where it was set before they spoke
+  /**
+   * That rank, locked by the game itself when the item is read and kept off both boards until the
+   * creator's is in. Told only to "keep it to yourself and place it after them", the cohost did, but
+   * nobody could see that it had not simply followed them: "you copied me" had no answer. Now the
+   * screen shows a sealed rank from the moment the item is read, and it opens when theirs lands.
+   */
+  let sealedRank: number | null = null;
+  /** Open the seal: the cohost's rank goes on its board. Called with the creator's rank just placed. */
+  const unseal = () => {
+    const rank = sealedRank;
+    sealedRank = null;
+    if (rank === null || !current || placed.cohost !== null || boards.cohost[rank - 1]) return;
+    boards.cohost[rank - 1] = current;
+    placed.cohost = rank;
+    forced.cohost = false;
+  };
   const privately = () => `For your eyes only. Your board: ${boardText('cohost')}. Their board: ${boardText('creator')}.`;
   /** How far apart the two of them put the item that was just placed. */
   const gap = () => Math.abs((placed.creator ?? 0) - (placed.cohost ?? 0));
@@ -230,6 +246,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     const lastOne = open('cohost').length === 1;
     const blurb = item.blurb ? ` (${item.blurb})` : '';
     decided = cohostFirst || lastOne ? null : ownRank(item.name);
+    sealedRank = decided;
     cohostDueAt = cohostFirst ? readAt : 0;
     set.cue(
       `The reader just read out the next one: ${item.name}${blurb}. ${privately()} Your open ranks: ${open('cohost').join(', ')}. ` +
@@ -240,7 +257,9 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
               ? 'You commit first on this one. Call place_item with your rank first, without a word. Then, in one breath: a reaction to it in a few words, where you put it, and why. You do not know what is still to come, and that is the whole problem: say so if this one scares you.'
               : 'You commit first on this one. React to it in a few words, then say where it goes and why in the same breath, and call place_item. You do not know what is still to come, and that is the whole problem: say so if this one scares you.'
             : `They commit first on this one, so do NOT place yours yet. React to it, to them, in two or three words of your own (${shuffle(['"Oh no."', '"Easy."', '"That one hurts."', '"Finally."', '"Here we go."', '"You will get this wrong."', '"Careful."', '"Big one."']).slice(0, 3).join(' ')}: that sort of thing, not those words), and stop there.${
-                decided === null ? '' : ` Your own rank for it is settled now, before they have said a word: ${decided}. Keep it to yourself until they have placed theirs, then place it at ${decided} whatever they chose, and argue for it. If they land on ${decided} too, you had it there first: say so.`
+                decided === null
+                  ? ''
+                  : ` Your own rank for it is already locked, before they have said a word: ${decided}. It is sealed: they can see that you have one, not what it is. Do not say it or hint at it yet, and call nothing for it. On this item you make NO calls at all, not place_item and not creator_placed: the producer hears their rank, and the moment it is in, your seal opens by itself. When you hear them say their rank, answer at once, out loud: your first word is your rank ("${numberInWords(decided)}"), then why, then go at where they put it. If they land on ${decided} too, you had it there first, and the screen shows it: say so.${argueAhead(material.of(item), item.name, open('creator').some((free) => free > decided!), open('creator').some((free) => free < decided!))}`
               }`) +
         ` ${ANCHOR}`,
       // Always asked, not just noted: a note waits for the next thing that is asked, and until then the
@@ -266,6 +285,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     // A first or last place is the kind of thing that gets thrown back at someone.
     if (by === 'creator' && (rank === 1 || rank === slots)) notable.push(`they put ${item.name} ${rank === 1 ? 'at number one' : 'dead last'} in a blind ranking of ${deck.topic}`);
 
+    if (by === 'creator' && sealedRank !== null) unseal();
     if (placed[other(by)] !== null) return bothPlaced(by, source);
 
     set.publish();
@@ -313,12 +333,17 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     const lastItem = index >= sealed.length - 1;
     quickTail = apart === 0 || lastItem;
     const feeling = feelings.direction(true);
+    // (Where its rank was sealed, it has not said it yet: nothing it called put it there.)
+    const wasSealed = last === 'creator' && decided === mine && source !== 'cohost';
     const told =
-      `Both in: you have ${item.name} at ${mine}, they have it at ${theirs}. ${privately()} ` +
+      `Both in: ${wasSealed ? `your sealed rank is open, and it shows ${item.name} at ${mine}; they put it at ${theirs}. Say yours out loud first ("${numberInWords(mine)}"), then the rest.` : `you have ${item.name} at ${mine}, they have it at ${theirs}.`} ${privately()} ` +
       // A rank that was the only one left was not a choice, and arguing with it as one misses the moment.
       (forced.creator && !forced.cohost ? `They did not choose ${theirs}: it was the only rank they had left, and they know it is wrong. Do not argue as if they picked it: rub in what they spent the better rank on. ` : '') +
       (apart === 0
-        ? last === 'creator'
+        ? wasSealed
+          ? // Its rank was in before theirs and they could not see it: nobody copied anybody, and the screen showed as much.
+            'You agree, which is no fun. Yours was sealed before they said a word, and they saw the lock: you had it there first, so nobody copied anybody. One short line saying so, and why it belongs there.'
+          : last === 'creator'
           ? 'You agree, which is no fun: one short line on why you are both right, or why they only copied you.'
           : // They went first. "Two. You just can't stop copying me." was said to a creator who had said two before it had.
             `You agree, which is no fun. They said theirs first, so never say they copied you. One short line${decided === mine ? ': you had it there before they opened their mouth, and say why it belongs there' : ' on why it belongs there, in your own reason, not theirs'}.`
@@ -379,6 +404,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     current,
     boards: { creator: [...boards.creator], cohost: [...boards.cohost] },
     placed: { ...placed },
+    ...(sealedRank !== null && placed.cohost === null && phase === 'placing' ? { sealed: true } : {}),
   });
 
   const api: Game = {
@@ -500,9 +526,12 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
           const item = current;
           const result = place('creator', rank, 'voice');
           if (!result.ok) return { ok: true, result: `That did not count: ${result.reason} Tell them so in a few words.` };
-          return { ok: true, result: placed.cohost === null ? `Noted: they have it at ${rank}. ${moveFirst ? 'Now place yours: call place_item first, then say your rank and why.' : 'Now place yours: say your rank and why, then call place_item.'} Your open ranks: ${open('cohost').join(', ')}.` : `Noted. Both are in: say what you think of where they put it.${!item || placed.cohost === rank ? '' : argueFrom(material.of(item), item.name, placed.cohost! < rank ? 'for' : 'against', true)}` };
+          return { ok: true, result: placed.cohost === null ? `Noted: they have it at ${rank}. ${moveFirst ? 'Now place yours: call place_item first, then say your rank and why.' : 'Now place yours: say your rank and why, then call place_item.'} Your open ranks: ${open('cohost').join(', ')}.` : `Noted. Both are in${decided !== null && placed.cohost === decided ? `: your sealed rank is open and shows ${placed.cohost}. Say it out loud ("${numberInWords(placed.cohost!)}") and why, then` : ':'} say what you think of where they put it.${!item || placed.cohost === rank ? '' : argueFrom(material.of(item), item.name, placed.cohost! < rank ? 'for' : 'against', true)}`, ...(decided !== null && placed.cohost === decided ? { mustSay: saysRank(placed.cohost!), sayIt: `Your sealed rank for ${item?.name ?? 'it'} is open at ${placed.cohost}, but you have not said it. Say it now, once, and why.` } : {}) };
         }
         if (move !== 'place_item') return { ok: false, reason: 'No such move.' };
+        if (sealedRank !== null && placed.cohost === null && phase === 'placing') {
+          return { ok: true, result: `${current?.name ?? 'It'} is already locked at ${sealedRank} for you, sealed, and it cannot move. Nothing to call. Say nothing of your rank until theirs is in.`, quiet: true };
+        }
         // The same rank again is not a new move, and not a mistake either: the voice service repeats a move now and then.
         if (current && placed.cohost === rank && (phase === 'placing' || phase === 'placed')) return { ok: true, result: `${current.name} is already locked in at ${rank}.`, quiet: true };
         return place('cohost', rank, 'cohost');
@@ -611,6 +640,8 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
         itemCount: sealed.length,
         item: current?.name,
         placed: { ...placed },
+        // Kept with the recording: whoever cuts the Short can show that its rank was in first.
+        ...(sealedRank !== null && placed.cohost === null && phase === 'placing' ? { sealed: true } : {}),
         boards: { creator: names('creator'), cohost: names('cohost') },
       };
     },
