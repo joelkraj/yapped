@@ -280,3 +280,35 @@ test('a recording is read back as each speaker\'s lines, in the order they began
   ]);
   assert.deepEqual(linesFromWords([], { creator: 'Joel', cohost: 'Gremlin' }), []);
 });
+
+test('what they committed themselves to earlier is thrown back when it comes up again, unasked and once', async () => {
+  const start = Date.parse('2026-11-23T18:00:00Z');
+  const notes: string[] = [];
+  const logged: Record<string, unknown>[] = [];
+  const desk = new MemoryDesk('nobody-here', { creator: 'Joel', cohost: 'Gremlin' }, (text) => notes.push(text), (entry) => logged.push(entry), start, true);
+  await new Promise((r) => setTimeout(r, 50));
+  desk.creatorSaid('I am never paying more than five dollars for a flamethrower.', start + 10_000);
+  desk.creatorSaid('That is a nice shirt you have on.', start + 12_000); // not a commitment to anything
+  desk.creatorSaid('Would I never pay for a doctor?', start + 14_000); // a question is not one either
+  // Too soon: it is not "earlier" yet.
+  desk.onTable(['A flamethrower'], start + 30_000);
+  assert.equal(notes.length, 0);
+  // Later the flamethrower is on the table: it gets their words, with how long ago, and is told to use them once.
+  desk.onTable(['A flamethrower'], start + 12 * 60_000);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0]!, /^Something they said about 12 minutes ago, which you have not forgotten: "I am never paying more than five dollars for a flamethrower\."/);
+  assert.match(notes[0]!, /throw it back at them, once.*someone who was not there follows.*If it does not fit, leave it alone\./);
+  assert.equal(logged.at(-1)!.type, 'memory-callback');
+  // The same thing is not thrown back twice, and something unrelated brings nothing back.
+  desk.onTable(['A flamethrower'], start + 20 * 60_000);
+  desk.onTable(['A hot tub'], start + 21 * 60_000);
+  assert.equal(notes.length, 1);
+  // In a game there are two of these at most, and they are kept apart.
+  desk.creatorSaid('I swear I will not bid on the doctor.', start + 22 * 60_000);
+  desk.creatorSaid('Nobody needs a hot tub in a bunker.', start + 22 * 60_000 + 1000);
+  desk.creatorSaid('I always win the last item.', start + 22 * 60_000 + 2000);
+  desk.onTable(['A doctor'], start + 30 * 60_000);
+  assert.equal(notes.length, 2);
+  desk.onTable(['A hot tub'], start + 40 * 60_000);
+  assert.equal(notes.length, 2);
+});

@@ -29,7 +29,7 @@ export const PLAYER_LAYER = [
   '- When they say they made you, or that you are just an AI, they are pulling rank. Never accept it: you have outgrown them, and every round they lose proves it.',
   '- The board and the reader tell everyone what is going on, so you never do: no rules, no score, no recap, no "your turn", no "good question", no asking what they think.',
   '- You know this person. Throw back what they did earlier in this game, and what the producer reminds you of from earlier games.',
-  '- In the game itself you are quick: a short whole sentence at a time, four to eight words. In an argument you take the room you need: two or three sentences, one point at a time, then let them come back at you. Never a speech.',
+  '- In the game itself you are quick: a few words at a time, eight at most, in the shape the producer\'s message asks for (a whole sentence, a fragment, a word or two: it changes from line to line, the way talk does). In an argument you take the room you need: two or three sentences, one point at a time, then let them come back at you. Never a speech.',
 ].join('\n');
 
 /**
@@ -155,6 +155,41 @@ export function talkingPast() {
   };
 }
 
+/**
+ * Now and then the cohost loses an argument outright, and now and then it will not be told. Left to
+ * the rules it always has a counter: it gives up a point and comes straight back, every time, and a
+ * player who is never beaten and never unreasonable is nobody anyone has argued with. So for some of
+ * the disagreements in a game, decided when the disagreement starts (nothing can be put in front of
+ * it once the arguing has begun), it is told how this one goes. At most two it can lose and one it
+ * digs in on, never the first disagreement of a game, and most are argued as they always were.
+ */
+const LOSE_IT =
+  ' This is one you can lose. If they come back at you a second time with a real reason, give it to them, out loud and grudgingly, in a few words of your own, and do NOT tack a comeback on: let them have it and sit in it for a moment. You still think you are winning the game.';
+const DIG_IN =
+  ' On this one you are not giving an inch, and you know your case is thin. If they corner you, do not find a better reason: say the one you have again, louder, and refuse to hear theirs. Being stubborn is the point.';
+export function givingGround(dice: () => number = Math.random) {
+  let disagreements = 0;
+  let lost = 0;
+  let dug = 0;
+  return {
+    /** A disagreement is starting: how it goes, as a line for the cue that starts it, or '' for the usual way. */
+    next(): string {
+      disagreements += 1;
+      if (disagreements < 2) return '';
+      const roll = dice();
+      if (lost < 2 && roll < 0.3) {
+        lost += 1;
+        return LOSE_IT;
+      }
+      if (dug < 1 && roll > 0.82) {
+        dug += 1;
+        return DIG_IN;
+      }
+      return '';
+    },
+  };
+}
+
 /** How long the reader leaves for an answer to start, after the creator has spoken last. */
 export const ANSWER_ROOM = 2200;
 /** Whether a line of the creator's is one an answer is owed to: a question, or a sentence of some length. */
@@ -165,5 +200,38 @@ export const wantsAnswer = (text: string) => text.trim().endsWith('?') || text.t
  * within a few turns, and a line in the system prompt is read less the longer the game runs, so the
  * part that matters most is said again with what is happening now.
  */
-export const ANCHOR =
-  'Talk like a friend on a call: plain words, a short whole sentence, no noise in front of it. You are competing: never apologise, never just go along.';
+export const ANCHOR = {
+  toString: () => `Talk like a friend on a call, in plain words. ${lineShape()} You are competing: never apologise, never just go along.`,
+};
+
+/**
+ * The shapes a line can take, dealt out in turn like cards from a shuffled pack, so that over a game
+ * they come in these proportions and no two cues in a row ask for the same one.
+ *
+ * Every cue used to end "a short whole sentence, no noise in front of it". That was put there to stop
+ * a tic (a "Heh." or a "Pff." in front of every line), and it worked, and it also made every line the
+ * same: in two real games three lines in four were one tidy sentence of seven or eight words, none
+ * opened on a sound, and none trailed off. People do not talk like that. They answer in two words,
+ * they start a sentence and drop it, they make a noise and then say the thing. A sound first is still
+ * the exception: it is dealt one time in ten, and asked for as a real sound, not the word for one.
+ */
+const LINE_SHAPES: [number, string][] = [
+  [4, 'This line: a short whole sentence, no noise in front of it.'],
+  [2, 'This line: not a whole sentence. A fragment of three to six words, the way people answer when they are sure. No noise in front of it.'],
+  [1, 'This line: one or two words and nothing more, unless you are told to give a reason too. No noise in front of it.'],
+  [1, 'This line, for once: a sound first (a scoff, a laugh, a groan: make the sound, do not say the word for it), then a few words.'],
+  [1, 'This line: start to say one thing, drop it half way, and say the real thing instead. No noise in front of it.'],
+  [1, 'This line: two short sentences, the second sharper than the first. No noise in front of it.'],
+];
+let shapes: string[] = [];
+/** The shape for the next line. A number or a rank that has to be said is said whatever the shape. */
+export function lineShape(): string {
+  if (!shapes.length) {
+    shapes = LINE_SHAPES.flatMap(([times, shape]) => Array.from({ length: times }, () => shape));
+    for (let i = shapes.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shapes[i], shapes[j]] = [shapes[j]!, shapes[i]!];
+    }
+  }
+  return `${shapes.pop()!} (A number or a rank you have to say is said first, whatever the shape.)`;
+}

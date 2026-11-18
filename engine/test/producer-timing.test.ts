@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AuctionState, Deck, RankingState } from '@yapped/shared';
 import { createGame, type Set } from '../src/game/game.js';
-import { WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue } from '../src/game/player.js';
+import { ANCHOR, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, givingGround, nextIsLastWord, nextItemDue } from '../src/game/player.js';
 
 // The games read the clock, so the tests own it: time only moves when a test says so.
 const realNow = Date.now;
@@ -406,4 +406,38 @@ test('the reader leaves room for an answer when the creator spoke last', () => {
   assert.ok(nextItemDue({ ...at, quiet: 1000 }));
   assert.ok(!nextItemDue({ ...at, quiet: 1000, owed: true }));
   assert.ok(nextItemDue({ ...at, quiet: 2300, owed: true }));
+});
+
+test('the shape of a line is dealt, so a game has fragments, a sound now and then, and no shape twice running by rule', () => {
+  const dealt = Array.from({ length: 40 }, () => `${ANCHOR}`);
+  const count = (pattern: RegExp) => dealt.filter((line) => pattern.test(line)).length;
+  // Packs of ten: four whole sentences, two fragments and one each of the rest in every pack. (Forty
+  // in a row is three whole packs and the ends of two more, since other tests have drawn from it.)
+  const within = (n: number, low: number, high: number, what: string) => assert.ok(n >= low && n <= high, `${what}: ${n}`);
+  within(count(/a short whole sentence, no noise/), 12, 20, 'whole sentences');
+  within(count(/not a whole sentence\. A fragment/), 6, 10, 'fragments');
+  within(count(/one or two words and nothing more/), 3, 5, 'a word or two');
+  within(count(/for once: a sound first/), 3, 5, 'a sound first');
+  within(count(/drop it half way/), 3, 5, 'a dropped start');
+  within(count(/two short sentences/), 3, 5, 'two sentences');
+  // Not every line the same any more: under half are the tidy whole sentence.
+  assert.ok(count(/a short whole sentence, no noise/) <= 20);
+  // What never changes rides on every one of them.
+  assert.ok(dealt.every((line) => /^Talk like a friend on a call, in plain words\./.test(line) && /never apologise, never just go along\.$/.test(line)));
+  assert.ok(dealt.every((line) => /A number or a rank you have to say is said first/.test(line)));
+});
+
+test('now and then it can lose an argument or dig in: never the first of a game, and not often', () => {
+  const rolls = (values: number[]) => {
+    const left = [...values];
+    return () => left.shift() ?? 0.5;
+  };
+  const plan = givingGround(rolls([0.1, 0.1, 0.1, 0.9, 0.9, 0.5]));
+  assert.equal(plan.next(), ''); // the first disagreement is argued as it always was
+  assert.match(plan.next(), /This is one you can lose\..*do NOT tack a comeback on/);
+  assert.match(plan.next(), /This is one you can lose/);
+  assert.equal(plan.next(), ''); // it has lost two: no more
+  assert.match(plan.next(), /not giving an inch.*Being stubborn is the point/);
+  assert.equal(plan.next(), ''); // and dug in once
+  assert.equal(plan.next(), '');
 });

@@ -1,8 +1,8 @@
-import { readWants, thing, wantsAsk, WANTS_WRITER, type Want } from '../cohost/character.js';
+import { readWants, reasonFor, thing, wantsAsk, WANTS_WRITER, type Want } from '../cohost/character.js';
 import type { GameAction, GameItem, Player, RankingDeck, RankingState } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
-import { ANCHOR, CALLS_NEXT, PLAYER_LAYER, PRODUCER_VOICE, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue, wantsAnswer, talkingPast } from './player.js';
+import { ANCHOR, CALLS_NEXT, PLAYER_LAYER, PRODUCER_VOICE, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue, wantsAnswer, talkingPast, givingGround } from './player.js';
 import { numberInWords } from './spoken.js';
 import { argueAhead, argueFrom, prepareArguments } from './arguments.js';
 
@@ -158,6 +158,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
   let nextNoted = -1; // the item on which the creator was last told to rank it before asking for the next
   /** An item they agreed on, or the last one: there is nothing to wait out, so the reader moves on at the first breath. */
   let quickTail = false;
+  const ground = givingGround();
   let owedAt = 0; // when the creator last said something an answer is owed to
   let owedText = ''; // and what it was
   /** They are talking about the item and their rank has not been taken (see talkingPast). Said once an item. */
@@ -283,7 +284,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
             : `They commit first on this one, so do NOT place yours yet. React to it, to them, in two or three words of your own (${shuffle(['"Oh no."', '"Easy."', '"That one hurts."', '"Finally."', '"Here we go."', '"You will get this wrong."', '"Careful."', '"Big one."']).slice(0, 3).join(' ')}: that sort of thing, not those words), and stop there.${
                 decided === null
                   ? ''
-                  : ` Your own rank for it is already locked, before they have said a word: ${decided}. It is sealed: they can see that you have one, not what it is. Do not say it or hint at it yet, and call nothing for it. On this item you make NO calls at all, not place_item and not creator_placed: the producer hears their rank, and the moment it is in, your seal opens by itself. When you hear them say their rank, answer at once, out loud: your first word is your rank ("${numberInWords(decided)}"), then why, then go at where they put it. ${wants[thing(item.name)]?.why ? `Why it is there, to put in words of your own: ${wants[thing(item.name)]!.why}. ` : ''}If they land on ${decided} too, you had it there first, and the screen shows it: say so.${argueAhead(material.of(item), item.name, open('creator').some((free) => free > decided!), open('creator').some((free) => free < decided!))}`
+                  : ` Your own rank for it is already locked, before they have said a word: ${decided}. It is sealed: they can see that you have one, not what it is. Do not say it or hint at it yet, and call nothing for it. On this item you make NO calls at all, not place_item and not creator_placed: the producer hears their rank, and the moment it is in, your seal opens by itself. When you hear them say their rank, answer at once, out loud: your first word is your rank ("${numberInWords(decided)}"), then why, then go at where they put it. ${wants[thing(item.name)]?.why ? `Why it is there: ${reasonFor(wants[thing(item.name)])}. ` : ''}If they land on ${decided} too, you had it there first, and the screen shows it: say so.${argueAhead(material.of(item), item.name, open('creator').some((free) => free > decided!), open('creator').some((free) => free < decided!))}`
               }`) +
         ` ${ANCHOR}`,
       // Always asked, not just noted: a note waits for the next thing that is asked, and until then the
@@ -387,6 +388,8 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
             'You are a place apart, and a place is worth fighting for. Say why yours is the right one, with a real reason. They will argue, and that is the point.') +
       // Which side it is on is known now: it has the thing higher than they do, or lower.
       (apart === 0 || (forced.creator && !forced.cohost) ? '' : argueFrom(material.of(item), item.name, mine < theirs ? 'for' : 'against')) +
+      // Now and then it loses one, or will not be told (see givingGround).
+      (apart === 0 || forced.cohost ? '' : ground.next()) +
       ` They can see both boards, so do not read them out. ${lastItem ? '' : 'Nothing happens until the two of you are done, so there is no hurry. The next one has not been read yet, so do not rank anything. '}${feeling.text ? `${feeling.text} ` : ''}${ANCHOR}`;
     set.sound('lock');
     set.publish();

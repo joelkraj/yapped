@@ -382,6 +382,19 @@ const MOST_IN_GAME = 2;
 const IN_GAME_KINDS: MemoryKind[] = ['happened', 'cohost-said'];
 const STRANGERS = 'This will be watched by people who have never seen you two before: if you bring it up, say in the same line what happened, so they follow it.';
 const OTHER_GAME = 'That was another game: nothing that was bought, ranked, scored or said in it is part of this one, so never say it as if it were.';
+/**
+ * Something the creator committed themselves to: a thing they would never do, always do, bet on or
+ * swore to. These are what a friend throws back an hour later ("you said you'd never pay more than
+ * five, and here we are"), and the cohost only ever did it when asked what it remembered.
+ */
+const CLAIM =
+  /\b(i (?:would |will |am |'m |'d |'ll )?never\b|i(?:'m| am) not (?:going to|gonna|paying|spending|buying|putting|ranking)|i (?:won't|will not|refuse to|would not|wouldn't)\b|no way (?:i|am i|i'm)|i (?:always|only ever)\b|i (?:hate|can't stand|don't need|do not need|don't want|do not want|don't care about)\b|nobody (?:needs|wants)\b|i (?:bet|promise|swear|guarantee)\b|mark my words|i(?:'m| am) saving)/i;
+/** How long ago a thing has to have been said before throwing it back is a callback and not an echo. */
+const CLAIM_AGES_MS = 60_000;
+/** How many are thrown back in a session, and how far apart. */
+const CALLBACKS = 2;
+const CALLBACKS_IN_TALK = 6;
+const CALLBACK_GAP_MS = 90_000;
 /** A person is greeted once a session, and two greetings are kept this far apart. */
 const GREET_GAP_MS = 45_000;
 /** Someone who has said nothing for this long is taken to have left. */
@@ -411,6 +424,10 @@ export class MemoryDesk {
   private here = new Map<string, { name: string; lastAt: number; greeted: boolean }>();
   private greetedAt = 0;
   private pipedAt = 0;
+  /** What the creator has committed themselves to in this session, to be thrown back (see CLAIM). */
+  private claims: { at: number; line: string; thrown: boolean }[] = [];
+  private thrownAt = 0;
+  private thrown = 0;
 
   constructor(
     private persona: string,
@@ -453,7 +470,11 @@ export class MemoryDesk {
   /** The game has put something new in front of the players. If the cohost remembers it, say so now, before anyone speaks about it. */
   onTable(names: string[], now = Date.now()) {
     const about = names.filter(Boolean).join(' ');
-    if (!about || this.whispered >= this.most || now - this.lastAt < 20_000) return;
+    if (!about) return;
+    // What they said about it earlier in this session, if they committed themselves to something.
+    const back = this.throwBack(about, now);
+    if (back) return void this.note(back);
+    if (this.whispered >= this.most || now - this.lastAt < 20_000) return;
     const found = recall(about, this.open, this.used, now);
     if (!found) return;
     this.lastAt = now;
@@ -461,6 +482,30 @@ export class MemoryDesk {
     this.touch(found, now);
     this.note(whisper(found, now, this.inGame));
     this.log({ type: 'memory', id: found.id, text: found.text, for: `on the table: ${about.slice(0, 80)}` });
+  }
+
+  /**
+   * Something has come up (an item on the table, a thing they have just said). If, earlier in this
+   * session, they committed themselves to something it bears on, the cohost is handed their words to
+   * throw back: unasked, the way a friend does. Rarely, and each thing once. Returns the note, or ''.
+   */
+  throwBack(about: string, now = Date.now()): string {
+    if (this.thrown >= (this.inGame ? CALLBACKS : CALLBACKS_IN_TALK) || now - this.thrownAt < CALLBACK_GAP_MS) return '';
+    const old = this.claims.filter((claim) => !claim.thrown && now - claim.at >= CLAIM_AGES_MS);
+    if (!old.length) return '';
+    // The one that what has come up is about: a word of some weight in common (there are too few of
+    // these to weigh words by how rare they are, as the table of memories does), the most first.
+    const asked = keywords(about).filter((word) => word.length >= 4 && !GAME_WORDS.has(word));
+    const shared = (line: string) => asked.filter((word) => keywords(line).includes(word)).length;
+    const claim = [...old].sort((a, b) => shared(b.line) - shared(a.line) || b.at - a.at)[0]!;
+    if (!shared(claim.line)) return '';
+    claim.thrown = true;
+    this.thrown += 1;
+    this.thrownAt = now;
+    const minutes = Math.max(1, Math.round((now - claim.at) / 60_000));
+    const text = `Something they said about ${minutes < 90 ? `${minutes} minute${minutes === 1 ? '' : 's'}` : `${Math.round(minutes / 60)} hours`} ago, which you have not forgotten: "${claim.line.slice(0, 200)}". If what is happening now goes against it, or proves it, throw it back at them, once, in your own words${this.inGame ? ', saying what they said so that someone who was not there follows' : ''}. If it does not fit, leave it alone.`;
+    this.log({ type: 'memory-callback', minutes, line: claim.line.slice(0, 200), for: about.slice(0, 80) });
+    return text;
   }
 
   /** How many memories this session may be whispered, and which ones may come up unasked. */
@@ -556,6 +601,11 @@ export class MemoryDesk {
   creatorSaid(text: string, now = Date.now()) {
     if (!text.trim()) return;
     this.keep(`${this.names.creator.toUpperCase()}: ${text.trim()}`, now);
+    const words = text.trim().split(/\s+/).length;
+    if (words >= 4 && words <= 40 && CLAIM.test(text) && !text.trim().endsWith('?') && !this.claims.some((claim) => claim.line === text.trim())) {
+      this.claims.push({ at: now, line: text.trim(), thrown: false });
+      if (this.claims.length > 40) this.claims.shift();
+    }
     this.maybeSummarise(now);
     this.consider(text, now);
   }
@@ -587,6 +637,10 @@ export class MemoryDesk {
     // later, stuck to the next item. So in a game what they say brings a memory back only when they
     // ask for it, and then it goes at once.
     if (this.inGame && !asked) return;
+    if (!asked && !this.inGame) {
+      const back = this.throwBack(text, now);
+      if (back) return void this.note(back);
+    }
     if (this.whispered >= this.most + (asked ? 4 : 0) || (!asked && now - this.lastAt < GAP_MS)) return;
     // Asked for outright, a memory comes back even if it was used a moment ago or earlier in this session,
     // and whatever kind it is: the creator brought it up, so it is part of the scene.

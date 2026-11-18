@@ -1,8 +1,8 @@
-import { readWants, thing, wantsAsk, WANTS_WRITER, type Want } from '../cohost/character.js';
+import { readWants, reasonFor, thing, wantsAsk, WANTS_WRITER, type Want } from '../cohost/character.js';
 import type { AuctionDeck, AuctionState, GameAction, GameItem, Player } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
-import { ANCHOR, CALLS_NEXT, FACE_THEM, PRODUCER_VOICE, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue, wantsAnswer, talkingPast } from './player.js';
+import { ANCHOR, CALLS_NEXT, FACE_THEM, PRODUCER_VOICE, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue, wantsAnswer, talkingPast, givingGround } from './player.js';
 import { cohostGivesUp, numberInWords, readCohostBid, readSpokenMove, numbersIn } from './spoken.js';
 import { argueFrom, prepareArguments } from './arguments.js';
 
@@ -241,6 +241,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   let stuckAt = -1; // the move (by its time) this was last said for
   let stuckFor = -1; // the move their talk is being counted since
   const feelings = createFeelings();
+  const ground = givingGround();
   if (options.character?.mood) feelings.seed(options.character.mood);
   /**
    * How much the cohost wants each thing, 1 to 10, and why: decided as the character it is, and the
@@ -558,9 +559,9 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           (!want
             ? ''
             : want.want >= 8
-              ? `You want this one badly${want.why ? `: ${want.why}` : ''}. It shows, and you fight for it. `
+              ? `You want this one badly${want.why ? ` (${reasonFor(want)})` : ''}. It shows, and you fight for it. `
               : want.want <= 3
-                ? `You do not want this${want.why ? `: ${want.why}` : ''}. Let them have it, or bid once or twice only to make them pay more, and say what you think of it. `
+                ? `You do not want this${want.why ? ` (${reasonFor(want)})` : ''}. Let them have it, or bid once or twice only to make them pay more, and say what you think of it. `
                 : '') +
           // Where it bids by saying so, nothing reaches it between their bid and its answer: the order
           // to answer (how to say it, when to walk away) used to ride on the result of a call. So the
@@ -822,6 +823,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       if (big) remember(ammo, `they blew a fortune on ${current.name}`);
       beat = 'They got it and you let them. Call it a garbage pick, and sound like you only half believe it.';
     }
+    // A sale that was fought over is argued about after. Now and then it loses that, or will not be told.
+    if (fought) beat += ground.next();
     // The trap: one player bids an item up, then gives it up so the other is stuck paying for it.
     // It is rare on camera, so it is never asked for; it is only recognised when it happens.
     const steep = amount >= deck.budget * 0.4;

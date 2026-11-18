@@ -99,10 +99,10 @@ test('in an auction it goes for what it wants and pays more for it, and says why
   };
   const all = (first: string) => `Item A | ${first}\nItem B | 5 | fine\nItem C | 6 | fine too\nItem D | 4 | not much`;
   const keen = await play(all('10 | the only thing that matters down there'));
-  assert.match(keen.cue, /You want this one badly: the only thing that matters down there\. It shows, and you fight for it\./);
+  assert.match(keen.cue, /You want this one badly \(what it comes down to for you is this, and you put it in words of your own, never these: the only thing that matters down there\)\. It shows, and you fight for it\./);
   assert.match(keen.cue, /Get in first/); // it goes for what it wants
   const cold = await play(all('1 | a waste of floor'));
-  assert.match(cold.cue, /You do not want this: a waste of floor\./);
+  assert.match(cold.cue, /You do not want this \(what it comes down to.*never these: a waste of floor\)\./);
   assert.match(cold.cue, /Let them open this one/); // and hangs back from what it does not
   // What it is willing to pay follows: about half as much again for the thing it has to have.
   const price = (cue: string) => Number(/Past about \$(\d+)/.exec(cue)?.[1]);

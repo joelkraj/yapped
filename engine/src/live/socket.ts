@@ -20,7 +20,7 @@ import { getSession } from '../project.js';
 import { LiveRecording } from './recording.js';
 import { LiveUsage, saveUsage } from './usage.js';
 import { characterOf, loadStanding, moodLine, moodNow, saveStanding, type Standing } from '../cohost/character.js';
-import { MemoryDesk, rememberSession } from '../cohost/memory.js';
+import { loadMemories, MemoryDesk, rememberSession } from '../cohost/memory.js';
 import { chatGate, videoIdFrom, watchYouTubeChat } from './chat.js';
 import { watchRestreamChat } from './restream.js';
 
@@ -915,7 +915,18 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       // Who it is between games: what it has wanted before, and the mood it left its last game in.
       standing = await loadStanding(persona.id).catch(() => null);
       const mood = moodNow(standing?.mood ?? null);
-      game = createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who: characterOf(persona), wants: standing?.wants ?? {}, mood }, cohostReads, moveFirst: model === 'gemini', spokenMoves: model === 'gemini' && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
+      // Positions it took in earlier games on the things in this one are part of who it is by now: what
+      // it wants here is decided with them in view (it had ranked mind reading low, and argued for
+      // that, before it was ever asked how much it wanted it).
+      const things = deckUsed.items.map((item) => item.name.toLowerCase());
+      const argued = isTest
+        ? []
+        : (await loadMemories(persona.id).catch(() => []))
+            .filter((row) => row.kind === 'cohost-said' && things.some((name) => row.text.toLowerCase().includes(name.replace(/^(?:a|an|the)\s+/, ''))))
+            .slice(-6)
+            .map((row) => `- ${row.text}`);
+      const who = `${characterOf(persona)}${argued.length ? `\nWhat ${persona.name} has argued in earlier games (written to it as "you"):\n${argued.join('\n')}` : ''}`;
+      game = createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, moveFirst: model === 'gemini', spokenMoves: model === 'gemini' && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
       log({ type: 'reads', who: cohostReads ? 'cohost' : 'reader' });
       log({ type: 'remembered', memories: recalled.map((m) => m.text) });
       // Record the reader's lines before anyone is on air. The first game on a deck waits a few seconds for this.

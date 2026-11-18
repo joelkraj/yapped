@@ -88,6 +88,12 @@ export function moodLine(mood: Mood | null, now = Date.now()): string {
     : `You walk into this still pleased with yourself${about}. It shows from your first line: a little too relaxed, a little too sure. You do not explain the mood unless they ask.`;
 }
 
+/**
+ * A want's reason, as it is put to the cohost: what it is about, not words to say. Handed the reason
+ * as written it said it as written, twice in one game ("Two. To undo every stupid mistake made.").
+ */
+export const reasonFor = (want: Want | null | undefined) => (want?.why ? `what it comes down to for you is this, and you put it in words of your own, never these: ${want.why.toLowerCase()}` : '');
+
 /** Who the cohost is, for a writer that has to decide things as it would. */
 export function characterOf(persona: Pick<Persona, 'name' | 'drive' | 'takes'>): string {
   const takes = persona.takes.slice(0, 12).map((take) => `- ${take.topic}: ${take.stance}`).join('\n');
