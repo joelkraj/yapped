@@ -739,6 +739,15 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     // What is worth knowing weeks from now goes into the cohost's memory table.
     if (desk && personaUsed) {
       const sessionId = recording.dir ? path.basename(recording.dir) : undefined;
+      // Whose memories these are goes with the recording, so they can be written again from its own
+      // transcript once that exists (see rememberRecording).
+      if (recording.dir && sessionId) {
+        const note = { persona: personaUsed.id, names: { creator: creatorUsed || 'Creator', cohost: personaUsed.name }, sessionId, ...(deckUsed ? { game: deckUsed.format, deck: deckUsed.title } : {}), done: false };
+        void fs.promises
+          .mkdir(path.join(recording.dir, 'events'), { recursive: true })
+          .then(() => fs.promises.writeFile(path.join(recording.dir!, 'events', 'memory.json'), JSON.stringify(note, null, 2)))
+          .catch(() => undefined);
+      }
       void rememberSession(personaUsed.id, desk.transcript, sessionId, new Date().toISOString(), deckUsed ? { game: deckUsed.format, deck: deckUsed.title } : {})
         .then((added) => added.length && console.log(`[memory] ${personaUsed!.name} will remember ${added.length} thing${added.length === 1 ? '' : 's'} from this session`))
         .catch(() => undefined);

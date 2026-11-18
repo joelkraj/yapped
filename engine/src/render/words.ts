@@ -1,3 +1,4 @@
+import { rememberRecording } from '../cohost/memory.js';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -186,7 +187,42 @@ export async function sessionWords(projectDir: string, timeline: Timeline): Prom
   await fsp.writeFile(cache, JSON.stringify(words));
   await fsp.writeFile(path.join(projectDir, 'events', 'words-by.json'), JSON.stringify({ by, at: new Date().toISOString() }));
   await fsp.writeFile(path.join(projectDir, 'events', 'sounds.json'), JSON.stringify(sounds));
+  // The recording has its own account of what was said now, and it is a better one than was heard
+  // live: the cohost's memories of this session are written again from it. Nothing waits on that.
+  void rememberFromTranscript(projectDir, words).catch((err: unknown) => console.log(`[memory] could not rewrite this session's memories from its recording: ${err instanceof Error ? err.message.slice(0, 160) : err}`));
   return words;
+}
+
+/**
+ * Write a session's memories again from the recording's transcript, once. The session left a note of
+ * whose they are (`events/memory.json`); a session with no such note (a test, a session with memory
+ * off, one recorded before this) is left alone.
+ */
+export async function rememberFromTranscript(projectDir: string, words: Word[]): Promise<boolean> {
+  const file = path.join(projectDir, 'events', 'memory.json');
+  let note: { persona?: string; names?: { creator: string; cohost: string }; sessionId?: string; game?: string; deck?: string; done?: boolean };
+  try {
+    note = JSON.parse(await fsp.readFile(file, 'utf8')) as typeof note;
+  } catch {
+    return false;
+  }
+  if (note.done || !note.persona || !note.names || !note.sessionId) return false;
+  // The reader names each item on the cohost's own track: that is nobody's talk.
+  const read: { startSec: number; endSec: number }[] = [];
+  try {
+    for (const line of (await fsp.readFile(path.join(projectDir, 'events', 'session.jsonl'), 'utf8')).split(/\r?\n/)) {
+      if (!line.includes('"reader"')) continue;
+      const event = JSON.parse(line) as { type?: string; t?: number; ms?: number };
+      if (event.type === 'reader' && typeof event.t === 'number') read.push({ startSec: event.t, endSec: event.t + (event.ms ?? 1500) / 1000 + 0.3 });
+    }
+  } catch {
+    // No log of the reader: its lines stay in, as the cohost's.
+  }
+  const result = await rememberRecording(note.persona, words, note.names, note.sessionId, { ...(note.game ? { game: note.game } : {}), ...(note.deck ? { deck: note.deck } : {}) }, read);
+  if (!result) return false;
+  await fsp.writeFile(file, JSON.stringify({ ...note, done: true, at: new Date().toISOString(), removed: result.removed.map((row) => row.text), written: result.written.map((row) => row.text) }, null, 2));
+  console.log(`[memory] rewrote this session's memories from its recording: ${result.removed.length} taken out, ${result.written.length} written`);
+  return true;
 }
 
 /**

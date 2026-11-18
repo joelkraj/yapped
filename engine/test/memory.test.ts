@@ -259,3 +259,24 @@ test('"earlier" is answered from what was said in this session, hours back, not 
   desk.creatorSaid('What did I say a second ago about zebras?', hour3 + 20_000);
   assert.equal(notes.length, 1);
 });
+
+const { linesFromWords } = await import('../src/cohost/memory.js');
+
+test('a recording is read back as each speaker\'s lines, in the order they began, without the reader', () => {
+  const word = (speaker: string, text: string, startSec: number, endSec = startSec + 0.3) => ({ speaker, text, startSec, endSec });
+  const words = [
+    word('cohost', 'Next,', 10), word('cohost', 'glowing', 10.3), word('cohost', 'in', 10.6), word('cohost', 'the', 10.8), word('cohost', 'dark.', 11), // the reader, on the cohost's track
+    word('cohost', 'That', 12), word('cohost', 'is', 12.3), word('cohost', 'useless.', 12.6),
+    // They talk over each other: each one's sentence is kept whole, not cut up by the other's words.
+    word('creator', 'You', 13), word('cohost', 'Five,', 13.2), word('creator', 'copied', 13.3), word('cohost', 'easily.', 13.5), word('creator', 'me.', 13.6),
+    // A pause of more than a second starts a new line for the same speaker.
+    word('creator', 'You', 16), word('creator', 'are', 16.3), word('creator', 'not', 16.6), word('creator', 'allowed.', 16.9),
+    word('producer', 'ignored', 17),
+  ];
+  assert.deepEqual(linesFromWords(words, { creator: 'Joel', cohost: 'Gremlin' }, [{ startSec: 10, endSec: 11.6 }]), [
+    'GREMLIN: That is useless. Five, easily.',
+    'JOEL: You copied me.',
+    'JOEL: You are not allowed.',
+  ]);
+  assert.deepEqual(linesFromWords([], { creator: 'Joel', cohost: 'Gremlin' }), []);
+});

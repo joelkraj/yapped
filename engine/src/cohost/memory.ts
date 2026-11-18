@@ -259,8 +259,8 @@ export function mergeMemories(rows: Memory[], found: Found[], at: string, tags: 
 const WRITE_LINES = 350;
 const WRITE_PIECES = 12;
 
-/** Write what is worth keeping from a finished session into the table. Returns the rows added or brought up to date. */
-export async function rememberSession(persona: string, lines: string[], sessionId?: string, at = new Date().toISOString(), tags: { game?: string; deck?: string } = {}): Promise<Memory[]> {
+/** What the writer finds worth keeping in a session's lines. Empty when there is no model to ask, or too little was said. */
+async function findMemories(lines: string[]): Promise<Found[]> {
   if (lines.length < 12) return [];
   const llm = getLlm();
   if (!llm) return [];
@@ -281,12 +281,83 @@ export async function rememberSession(persona: string, lines: string[], sessionI
       // That piece is lost; the others are still worth having.
     }
   }
+  return found;
+}
+
+/** Write what is worth keeping from a finished session into the table. Returns the rows added or brought up to date. */
+export async function rememberSession(persona: string, lines: string[], sessionId?: string, at = new Date().toISOString(), tags: { game?: string; deck?: string } = {}): Promise<Memory[]> {
+  const found = await findMemories(lines);
   if (!found.length) return [];
   const rows = await loadMemories(persona);
   const changed = mergeMemories(rows, found, at, { ...(sessionId ? { sessionId } : {}), ...tags });
   // Kept to a size that can be searched instantly, and to what is still worth knowing.
   if (changed.length) await saveMemories(persona, tidy(rows, new Date(at).getTime()));
   return changed;
+}
+
+/** One word of a recording's transcript: what was said, by whom, and when (seconds into the session). */
+export interface SaidWord {
+  text: string;
+  startSec: number;
+  endSec: number;
+  speaker: string;
+}
+
+/**
+ * A recording's word-by-word transcript as the lines the memory writer reads: each speaker's words
+ * run together until they stop for a moment, in the order the lines began. `skip` are stretches (the
+ * reader naming an item, on the cohost's own track) that are nobody's talk.
+ */
+export function linesFromWords(words: SaidWord[], names: { creator: string; cohost: string }, skip: { startSec: number; endSec: number }[] = []): string[] {
+  const out: { at: number; line: string }[] = [];
+  for (const speaker of ['creator', 'cohost'] as const) {
+    let run: SaidWord[] = [];
+    const close = () => {
+      if (run.length) out.push({ at: run[0]!.startSec, line: `${names[speaker].toUpperCase()}: ${run.map((word) => word.text).join(' ')}` });
+      run = [];
+    };
+    for (const word of words.filter((one) => one.speaker === speaker).sort((a, b) => a.startSec - b.startSec)) {
+      if (skip.some((span) => word.startSec >= span.startSec - 0.1 && word.startSec < span.endSec)) continue;
+      if (run.length && word.startSec - run.at(-1)!.endSec > 1.2) close();
+      run.push(word);
+    }
+    close();
+  }
+  return out.sort((a, b) => a.at - b.at).map((one) => one.line);
+}
+
+/**
+ * Write a session's memories again, from its recording. The first writing is done the moment the
+ * session ends, from what was heard live: quick, and wrong in ways the recording is not. A sentence
+ * the live ears got wrong ("you know I love to do that" for "you're not allowed to do that") became
+ * "Joel claims he loves copying you", and seven rows from two evenings had to be taken out by hand.
+ * The recording's own transcript is made later, word by word from each voice track, and when it
+ * exists the session's memories are written from it instead.
+ *
+ * The rows the session left that have never been brought up are taken out and written afresh. Rows
+ * that have been brought up stay (they are part of what the two of them have said to each other by
+ * now), and so does what is known about people in the chat, who are not on the recording.
+ */
+export async function rememberRecording(
+  persona: string,
+  words: SaidWord[],
+  names: { creator: string; cohost: string },
+  sessionId: string,
+  tags: { game?: string; deck?: string } = {},
+  skip: { startSec: number; endSec: number }[] = [],
+): Promise<{ removed: Memory[]; written: Memory[] } | null> {
+  const found = await findMemories(linesFromWords(words, names, skip));
+  // Nothing found is not a reason to forget what there is: the writer may be out of reach.
+  if (!found.length) return null;
+  const rows = await loadMemories(persona);
+  const stale = (row: Memory) => row.sessionId === sessionId && row.uses === 0 && row.kind !== 'about-person';
+  const removed = rows.filter(stale);
+  const kept = rows.filter((row) => !stale(row));
+  // Dated when the session was, not when its recording was read.
+  const at = removed.map((row) => row.at).sort()[0] ?? rows.filter((row) => row.sessionId === sessionId).map((row) => row.at).sort()[0] ?? new Date().toISOString();
+  const written = mergeMemories(kept, found.filter((entry) => entry.kind !== 'about-person'), at, { sessionId, ...tags });
+  await saveMemories(persona, tidy(kept, Date.now()));
+  return { removed, written };
 }
 
 /** The creator asking the cohost what it remembers. */
