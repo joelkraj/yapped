@@ -20,6 +20,8 @@ export interface ChatMessage {
   gift?: string;
   /** When it was written (epoch ms). */
   at: number;
+  /** Where it was written, when the chat is several chats in one ("Twitch", "Kick"). */
+  platform?: string;
 }
 
 type Fetch = (url: string) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;

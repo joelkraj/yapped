@@ -8,6 +8,7 @@ import './env.js';
 import { projectsDir, repoRoot, studioDist } from './config.js';
 import { createGuard } from './guard.js';
 import { readJson, sendJson, UserError } from './http-util.js';
+import { restreamSignedIn, restreamSignIn, restreamSignOut, restreamStatus } from './live/restream.js';
 import { handleLab } from './lab/routes.js';
 import { listDecks } from './game/decks.js';
 import { writeDeck, type DeckRequest } from './game/deck-writer.js';
@@ -70,6 +71,21 @@ export function startEngine(port: number): Promise<Engine> {
     try {
       if (url.pathname === '/api/health') return sendJson(res, 200, { ok: true });
 
+      // Back from signing in to Restream. A browser arriving from another site carries no token, so
+      // what proves the sign-in was begun here is the random word it was sent out with.
+      if (req.method === 'GET' && url.pathname === '/restream/callback') {
+        const page = (title: string, line: string) => {
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+          res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font:16px system-ui;margin:15vh auto;max-width:28rem;padding:0 1rem"><h1 style="font-size:1.3rem">${title}</h1><p>${line}</p>`);
+        };
+        try {
+          await restreamSignedIn(url.searchParams.get('code') ?? '', url.searchParams.get('state') ?? '');
+          return page('Restream is connected', 'The cohost can hear your chat now. You can close this tab and go back to the studio.');
+        } catch (err) {
+          return page('Restream is not connected', (err instanceof UserError ? err.message : 'Something went wrong signing in.').replace(/[<>&]/g, ''));
+        }
+      }
+
       // Finished videos, for a <video> element: it cannot send the token, so the link is signed with it instead.
       if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/media/')) {
         const refused = guard.refuse(req);
@@ -109,6 +125,10 @@ export function startEngine(port: number): Promise<Engine> {
         return sendJson(res, 200, await writeDeck(await readJson<DeckRequest>(req)));
       }
       if (req.method === 'GET' && url.pathname === '/api/live/models') return sendJson(res, 200, liveModels());
+      // The chat of a stream sent out through Restream: whether it can be read, signing in, signing out.
+      if (req.method === 'GET' && url.pathname === '/api/restream') return sendJson(res, 200, await restreamStatus());
+      if (req.method === 'POST' && url.pathname === '/api/restream/sign-in') return sendJson(res, 200, { url: restreamSignIn() });
+      if (req.method === 'POST' && url.pathname === '/api/restream/sign-out') return sendJson(res, 200, (await restreamSignOut(), await restreamStatus()));
       if (req.method === 'GET' && url.pathname === '/api/shorts') return sendJson(res, 200, await listShorts(guard.token));
       // Making a new cohost: its personality and one picture first, then (on a yes) the rest of its art.
       if (req.method === 'POST' && url.pathname === '/api/personas/make') {

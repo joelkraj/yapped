@@ -21,6 +21,7 @@ import { LiveRecording } from './recording.js';
 import { LiveUsage, saveUsage } from './usage.js';
 import { MemoryDesk, rememberSession } from '../cohost/memory.js';
 import { chatGate, videoIdFrom, watchYouTubeChat } from './chat.js';
+import { watchRestreamChat } from './restream.js';
 
 /** How long nobody has to have spoken before the cohost may bring something up by itself. */
 const QUIET_BEFORE_PIPING_UP_MS = 20_000;
@@ -668,17 +669,18 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
    */
   let passesGate: ((message: { text: string; gift?: string }) => boolean) | null = null;
   let chatReader: { stop(): void } | null = null;
-  const chatSaid = (from: string, said: string, sent = '') => {
+  const chatSaid = (from: string, said: string, sent = '', place = '') => {
     const who = from.trim().replace(/\s+/g, ' ').slice(0, 40);
     const text = said.trim().replace(/\s+/g, ' ').slice(0, 300);
     const gift = sent.trim().slice(0, 40);
     if (ended || !who || !text) return;
-    log({ type: 'chat', who, text, ...(gift ? { gift } : {}) });
-    recording.note({ from: 'chat', who, text, ...(gift ? { gift } : {}) });
+    const on = place ? ` on ${place}` : '';
+    log({ type: 'chat', who, text, ...(gift ? { gift } : {}), ...(place ? { platform: place } : {}) });
+    recording.note({ from: 'chat', who, text, ...(gift ? { gift } : {}), ...(place ? { platform: place } : {}) });
     passesGate ??= chatGate(personaUsed?.name ?? '');
     if (passesGate({ text, gift })) {
-      if (gift) cohost?.note(`${who} in the chat has just sent ${gift} with this message: "${text}". Thank them by name and answer the message, in one line of your own.`, !game);
-      else if (!game) (cohost?.remember ?? cohost?.note)?.call(cohost, `In the chat, ${who} says: "${text}". Answer it if it is to you or worth a line; otherwise carry on.`);
+      if (gift) cohost?.note(`${who} in the chat${on} has just sent ${gift} with this message: "${text}". Thank them by name and answer the message, in one line of your own.`, !game);
+      else if (!game) (cohost?.remember ?? cohost?.note)?.call(cohost, `In the chat${on}, ${who} says: "${text}". Answer it if it is to you or worth a line; otherwise carry on.`);
     }
     desk?.personSpoke(who, text, Date.now(), gift);
   };
@@ -898,9 +900,17 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       const remembered = await desk.opening(about).catch(() => '');
       if (remembered) setup += `\n\n${remembered}`;
     }
-    // The stream's own chat, when the session was started with the stream's link.
+    // The stream's chat. "restream" is every chat Restream gathers, in one; anything else is the link
+    // of a YouTube stream, read directly.
     const stream = (url.searchParams.get('chat') ?? '').trim();
-    if (stream && !isTest) {
+    const chatLog = (what: string) => {
+      log({ type: 'trace', what });
+      // When it stops for a reason the creator can do something about, they are told on screen.
+      if (!ended && /refused|quota|no video|never went live|giving up|not signed in/.test(what)) send({ type: 'producer', text: `The chat is not being read: ${what.replace(/^chat: /, '')}.` });
+    };
+    if (stream === 'restream' && !isTest) {
+      chatReader = watchRestreamChat((message) => chatSaid(message.who, message.text, message.gift ?? '', message.platform ?? ''), { log: chatLog });
+    } else if (stream && !isTest) {
       const key = env('YOUTUBE_API_KEY');
       if (!key) {
         log({ type: 'trace', what: 'chat: no YOUTUBE_API_KEY in .env, so the chat is not being read' });
@@ -908,13 +918,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       } else if (!videoIdFrom(stream)) {
         send({ type: 'producer', text: 'The chat is not being read: that is not a YouTube stream link.' });
       } else {
-        chatReader = watchYouTubeChat(stream, key, (message) => chatSaid(message.who, message.text, message.gift ?? ''), {
-          log: (what) => {
-            log({ type: 'trace', what });
-            // When it stops for a reason the creator can do something about, they are told on screen.
-            if (!ended && /refused|quota|no video|never went live|giving up/.test(what)) send({ type: 'producer', text: `The chat is not being read: ${what.replace(/^chat: /, '')}.` });
-          },
-        });
+        chatReader = watchYouTubeChat(stream, key, (message) => chatSaid(message.who, message.text, message.gift ?? ''), { log: chatLog });
       }
     }
     // Hear the creator as they speak: a memory can reach the cohost before it answers, and the game

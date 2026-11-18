@@ -1,3 +1,4 @@
+import { ChatSource } from './Chat';
 import { useEffect, useRef, useState } from 'react';
 import type { AuctionState, CaptureReport, DeckSummary, DuelState, GameAction, GameState, LiveModelInfo, Persona, RankingState, WhoAmIState } from '@yapped/shared';
 import { LIVE_VOICES } from '@yapped/shared';
@@ -83,9 +84,9 @@ export interface PhoneProps {
   setRecord(record: string): void;
   creatorName: string;
   setCreatorName(name: string): void;
-  /** The link of the live stream this session is going out on, so the cohost hears its chat. */
-  streamLink: string;
-  setStreamLink(link: string): void;
+  /** Where the cohost hears the stream's chat from: '' for nowhere, 'restream' for every chat Restream gathers. */
+  chatSource: string;
+  setChatSource(source: string): void;
   setup: string;
   setSetup(setup: string): void;
   ease: number;
@@ -312,10 +313,7 @@ export function PhoneLive(p: PhoneProps) {
               <span>What it calls you</span>
               <input value={p.creatorName} maxLength={24} onChange={(e) => p.setCreatorName(e.target.value)} disabled={busy} placeholder="A name or nickname" />
             </label>
-            <label className="field">
-              <span>Live stream link, so it hears the chat</span>
-              <input value={p.streamLink} maxLength={200} onChange={(e) => p.setStreamLink(e.target.value)} disabled={busy} placeholder="https://youtube.com/live/…" inputMode="url" />
-            </label>
+            <ChatSource value={p.chatSource} onChange={p.setChatSource} disabled={busy} cohost={p.cohostName} />
             <label className="field">
               <span>Voice model</span>
               <select value={p.model} onChange={(e) => p.setModel(e.target.value)} disabled={busy}>

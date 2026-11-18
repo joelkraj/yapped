@@ -71,7 +71,7 @@ export async function startLive(
   personaId: string,
   setup: string,
   deckId: string,
-  settings: { model: string; voice: string; pace: number; name: string; reads: string; channel: string; /** The link of the live stream whose chat the cohost should hear, or ''. */ chat?: string; recording: { sessionId: string; startedAtEpochMs: number } | null },
+  settings: { model: string; voice: string; pace: number; name: string; reads: string; channel: string; /** Where the cohost hears the stream's chat from: 'restream', or '' for nowhere. */ chat?: string; recording: { sessionId: string; startedAtEpochMs: number } | null },
   mic: MediaStream | null,
   onEvent: (event: LiveEvent) => void,
   onClose: () => void,
