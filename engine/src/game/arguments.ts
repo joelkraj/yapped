@@ -40,17 +40,17 @@ FOR USE: the plainest practical thing it does for its owner.
 FOR SCENE: one moment where having it is great: a place, and something happening in it.
 FOR SPARES: one chore, worry or cost its owner no longer has.
 AGAINST LIMIT: the catch in the description, and what it means for its owner. A catch is anything in the description that holds the item back or makes it less than it sounds: once, only, no, short, closed, loud, nobody else, says he does, eats a lot. Write the single word NONE only when the description has no catch in it at all.
-AGAINST SCENE: one moment where it is no use, because the trouble there is not the kind it deals with: a place, and something happening in it. The item is working fine in that moment. It is simply the wrong tool.
+AGAINST COST: what having it asks of its owner, or how narrow its use is: room, feeding, upkeep, someone to work it, or how seldom the thing it is for comes up. True of every such thing, or plain from the description. No place, no moment, nothing going wrong. For an imaginary thing, only how seldom it would matter or what it is no help with: never a new limit, flaw or side effect of it.
 AGAINST STILL: one thing its owner still has to sort out some other way, even with it.
-ASK FAN: a question to put to the OTHER player when they want this item. It puts them on the spot about their choice.
-ASK HATER: a question to put to the OTHER player when they turn this item down. It puts them on the spot about their choice.
+ASK FAN: what to press the OTHER player on when they want this item: the weak spot in wanting it. A note, not a question.
+ASK HATER: what to press the OTHER player on when they turn this item down: what they are left without. A note, not a question.
 
 Rules:
 - Each FOR and AGAINST line is a note of four to ten words in words a twelve-year-old uses: no full sentence, no "you", no "I", no "we", no joke, no insult, nothing in the words of an advert.
 - FACTS ARE NEVER NEW. Every fact in a note is in your KNOWN line. The item works exactly as described and as well as described, no better and no worse: "very good" is not "never misses", "stocked once" is not "always full". Write "never", "always", "every" or "forever" about it only where the description does. It never goes wrong, hurts anyone, wears out, runs out, takes time or leaves anything behind unless the description says so. A scene adds a place and a moment, never a new fact about the item, and never a power cut, a breakage or a disaster that stops the item working.
 - The six notes are six different points. No two rest on the same fact.
 - Name no other item, person or brand in a note.
-- The two questions are whole spoken questions of at most twelve words, end with a question mark, can be answered in a few words, do not start with "why", and are about this item and what the other player did with it. The two are built differently from each other.
+- The two ASK lines are notes like the others, four to ten words with no question mark: the thing to ask about, never the words to ask it in. They are about this item and what the other player did with it, they do not say "you" or "your", and the two are different points.
 - Plain nouns and verbs. Never use: ultimate, literally, basically, essential, game changer, arguably, might, maybe, probably, kind of, perfect, amazing.
 - No exclamation marks, no quotation marks, no emoji.
 
@@ -65,10 +65,10 @@ FOR USE: gets two people across water
 FOR SCENE: sunrise, flat lake, out in the middle, nobody else can get there
 FOR SPARES: no walking the long way round the lake
 AGAINST LIMIT: one paddle for two seats, so one rows and one sits
-AGAINST SCENE: rain all weekend, canoe upside down on the grass
+AGAINST COST: has to be hauled to the water and back
 AGAINST STILL: still nowhere dry to sleep
-ASK FAN: Two seats and one paddle, so which of you is rowing?
-ASK HATER: What's your plan when the fish are on the far side?
+ASK FAN: which of the two ends up doing the rowing
+ASK HATER: getting to the fish on the far side
 
 Game: blind ranking. Each player ranks things to be able to do, 1 is best and 5 is worst. The other player either ranks an item high or ranks it low.
 Item: Breathing underwater
@@ -79,10 +79,10 @@ FOR USE: cannot drown
 FOR SCENE: bottom of the deep end, everyone else coming up for air
 FOR SPARES: no tank, no counting seconds
 AGAINST LIMIT: NONE
-AGAINST SCENE: Monday morning, tenth floor office, nearest water is the cooler
+AGAINST COST: no use anywhere there is no water
 AGAINST STILL: still has to swim to get anywhere
-ASK FAN: When were you last underwater for more than a minute?
-ASK HATER: So the boat goes down, and then what do you do?`;
+ASK FAN: how often they are under water at all
+ASK HATER: what happens to them when the boat goes down`;
 
 const LINE = /^[\s*#>\-\d.)]*\**\s*([A-Z][A-Z ]+?)\s*\**\s*[:\-]\s*\**\s*(.+?)\s*$/;
 const ABSOLUTE = /\b(never|always|every|forever|infinite|unlimited|endless|limitless|bottomless)\b/gi;
@@ -94,6 +94,12 @@ const MONEY = /\$|\d|\bdollars?\b/i;
  * say: a number (digits are ranks and bids in these games), an "always" or "infinite" the description
  * does not have, or the item breaking down. Returns null when too little is left to argue either way.
  */
+/** Notes to argue from, on the side with fewer. */
+const sides = (m: Material) => [m.for.length, m.against.length + (m.flaw ? 1 : 0)];
+/** Fewer than two notes on a side. */
+export const isThin = (m: Material) => Math.min(...sides(m)) < 2;
+const weight = (m: Material) => Math.min(...sides(m)) * 10 + sides(m)[0]! + sides(m)[1]! + (m.askFan ? 1 : 0) + (m.askHater ? 1 : 0);
+
 /** How a scene is marked in the notes the cohost is given. */
 export const WHAT_IF = 'a what-if to paint once, not a fact: ';
 
@@ -117,21 +123,26 @@ export function parseMaterial(reply: string | null, blurb = ''): Material | null
     if (!text || /^(none|n\/?a|nothing|no (catch|limit))\b/i.test(text) || text.includes('=') || text.split(/\s+/).length > 14 || MONEY.test(text)) return null;
     // The catch is tied to the description, and is often put as "never refills": it keeps its absolutes.
     if (label !== 'AGAINST LIMIT' && inflated(text)) return null;
-    if (label === 'AGAINST SCENE' && BREAKS.test(text)) return null;
+    if (label === 'AGAINST COST' && BREAKS.test(text)) return null;
     return text;
   };
+  // What to press them on: a note of what to ask about. (It used to be a finished question, and a
+  // finished question is said as written: "How much space do those cans take in your bag?", with the
+  // writer's own slip in it.) A whole question from an older writer is kept as its gist.
   const question = (label: string): string | null => {
-    const text = lines.get(label);
-    if (!text || !text.endsWith('?') || /^why\b/i.test(text) || text.split(/\s+/).length > 16 || MONEY.test(text) || inflated(text)) return null;
+    const text = lines.get(label)?.replace(/\?+$/, '').trim();
+    // (Four words at least: "What do you", from a reply cut off in the middle, is not about anything.)
+    if (!text || text.split(/\s+/).length < 4 || text.split(/\s+/).length > 14 || MONEY.test(text) || inflated(text)) return null;
     return text;
   };
   const material: Material = {
     // A scene is a picture, and under "true things" it was said as a fact about the game: "He'll disarm
-    // them in those narrow hallways", three times, to "What hallways?". It is marked as a what-if. The
-    // scene against is an invented trouble by design (a stuck door, an earthquake), and came out as
-    // something happening: it is no longer sent.
+    // them in those narrow hallways", three times, to "What hallways?". It is marked as a what-if. There
+    // used to be a scene against as well, an invented trouble by design (a stuck door, an earthquake),
+    // and it came out as something happening. In its place the writer gives what the thing costs its
+    // owner, which is true of it, so the side against has a second point to argue from.
     for: ['FOR USE', 'FOR SCENE', 'FOR SPARES'].map((label) => { const text = note(label); return text && label === 'FOR SCENE' ? `${WHAT_IF}${text}` : text; }).filter((text): text is string => !!text),
-    against: ['AGAINST STILL'].map(note).filter((text): text is string => !!text),
+    against: ['AGAINST COST', 'AGAINST STILL'].map(note).filter((text): text is string => !!text),
     flaw: note('AGAINST LIMIT'),
     askFan: question('ASK FAN'),
     askHater: question('ASK HATER'),
@@ -150,7 +161,14 @@ export function prepareArguments(set: Set, items: GameItem[], game: string): { o
   if (think) {
     const write = async (item: GameItem) => {
       const user = `${game}\nItem: ${item.name}\nDescription: ${item.blurb?.trim() || '(none: go on what everybody knows about it)'}`;
-      const material = parseMaterial(await think(ARGUMENT_WRITER, user).catch(() => null), item.blurb ?? '');
+      let material = parseMaterial(await think(ARGUMENT_WRITER, user).catch(() => null), item.blurb ?? '');
+      // One note on a side is one point made twice: the only real argument of a game ran on "still
+      // cannot change what people think", said at 90 s and again at 116 s. A thin side is asked for
+      // once more, and the fuller of the two is kept.
+      if (material && isThin(material)) {
+        const again = parseMaterial(await think(ARGUMENT_WRITER, user).catch(() => null), item.blurb ?? '');
+        if (again && weight(again) > weight(material)) material = again;
+      }
       if (material) notes.set(item.id, material);
     };
     const queue = [...items];
@@ -195,7 +213,7 @@ export function argueFrom(m: Material | null, name: string, side: Side, brief = 
       : m.for[0]
         ? ` What is true on their side: ${m.for[0]}. When they say so, admit it in a word and come straight back with one of these: handing over one point is not going along.`
         : '') +
-    (ask ? ` One question to put to them when they push back, in your own words: ${ask}` : '') +
+    (ask ? ` One thing to press them on when they push back, as a question of your own: ${ask}.` : '') +
     onlyFor(name)
   );
 }

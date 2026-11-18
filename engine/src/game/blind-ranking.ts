@@ -373,9 +373,10 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
             `You agree, which is no fun. They said theirs first, so never say they copied you. One short line${decided === mine ? ': you had it there before they opened their mouth, and say why it belongs there' : ' on why it belongs there, in your own reason, not theirs'}.`
         : apart >= 2
           ? `You are ${numberInWords(apart)} places apart, so one of you is badly wrong, and it is them. Tell them why, with a real reason you fully believe, the more specific the better. They will argue, and that is the point.`
-          : 'You are a place apart. One line on why yours is the right one.') +
+          : // (In a list of five most disagreements are one place, and they are argued like any other.)
+            'You are a place apart, and a place is worth fighting for. Say why yours is the right one, with a real reason. They will argue, and that is the point.') +
       // Which side it is on is known now: it has the thing higher than they do, or lower.
-      (apart === 0 || (forced.creator && !forced.cohost) ? '' : argueFrom(material.of(item), item.name, mine < theirs ? 'for' : 'against', apart < 2 || lastItem)) +
+      (apart === 0 || (forced.creator && !forced.cohost) ? '' : argueFrom(material.of(item), item.name, mine < theirs ? 'for' : 'against')) +
       ` They can see both boards, so do not read them out. ${lastItem ? '' : 'Nothing happens until the two of you are done, so there is no hurry. The next one has not been read yet, so do not rank anything. '}${feeling.text ? `${feeling.text} ` : ''}${ANCHOR}`;
     set.sound('lock');
     set.publish();
