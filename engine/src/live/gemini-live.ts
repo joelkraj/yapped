@@ -172,6 +172,38 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
    * breath is over.
    */
   let lead: Buffer[] = [];
+  /**
+   * When the reply now arriving first had words written for it, and when its first sound was let out.
+   * Now and then the service speaks with nothing written at all: the creator's own line said back to
+   * them, a stray "Okay.", the start of its last line again. Whether such a reply can be stopped
+   * before it is heard depends on whether the words of a real one reliably come before its sound, so
+   * both moments are logged for every reply.
+   */
+  let wordsAt = 0;
+  let soundAt = 0;
+  /**
+   * Measured over two replayed games: of 64 replies with words, every one had its first words written
+   * before its first sound was let out, and the one reply with none was 2.3 s of voice. So a reply is
+   * not let out on the strength of its sound alone: it waits for a word. One that never gets a word is
+   * not played, and the creator's last line is put to the cohost again. (YAPPED_WORDLESS=play lets
+   * them through as before.)
+   */
+  const playsWordless = env('YAPPED_WORDLESS') === 'play';
+  /** How much voice a wordless reply has to have had to be more than its opening breath (ms). */
+  const WORDLESS_VOICE_MS = 300;
+  let wordlessAt = 0;
+  const wordless = () => {
+    handlers.onTrace?.('a reply had a voice and no words (their own line said back, or a stray sound): not played');
+    // Once: if the next one is wordless too, asking a third time will not help.
+    if (Date.now() - wordlessAt < 10_000) return;
+    wordlessAt = Date.now();
+    const said = options.creatorSaidSince?.(Date.now() - 10_000).trim() ?? '';
+    ask(
+      said
+        ? `PRODUCER: They just said to you: "${said.slice(0, 200)}". You gave them nothing back, and they are waiting. Answer it now, to their face, in one short sentence.`
+        : 'PRODUCER: You gave them nothing back just then. If they said something to you, answer it now, to their face, in one short sentence. If not, say nothing.',
+    );
+  };
   let nudgedAt = 0; // when the service was last told that a turn with no sound in it was over
   const startLead = () => {
     const chunks = lead;
@@ -180,12 +212,15 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   };
   const dropLead = () => {
     if (!lead.length || speaking || Date.now() - lastAudioAt < 900) return;
+    const voiced = !wordsAt && loudMs(lead) >= WORDLESS_VOICE_MS;
     lead = [];
-    handlers.onTrace?.('a reply stopped before there was a sound in it; not waiting for it');
+    if (!voiced) handlers.onTrace?.('a reply stopped before there was a sound in it; not waiting for it');
     // Over, as far as anyone can hear, with nothing said: a move whose line this was is taken back, and
     // whatever was waiting for the reply to end goes now.
     const asked = askedAt;
     receive({ serverContent: { turnComplete: true } });
+    // It was a voice with no words to it: nothing of it was played, and they are answered properly.
+    if (voiced) return wordless();
     // If nothing was waiting, nothing has told the service that its turn is over, and until something
     // does it is not listening: a remark of the creator's went unanswered and a rank had to be passed
     // on by the producer, five seconds into such a turn. One line of text ends the turn. It is not
@@ -348,6 +383,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       replyBytes = 0;
       replyLoud = 0;
       replyStartedAt = Date.now();
+      soundAt = replyStartedAt;
       const since = Math.max(creatorStoppedAt, askedAt);
       lineDueBy = 0;
       // The line that says a move holds the floor for a moment, like a cut-in: the creator often says
@@ -597,7 +633,8 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         else if (speaking) hear(pcm);
         else {
           lead.push(pcm);
-          if (loudMs(lead) >= 60) startLead();
+          // (Sound alone does not start a reply: see playsWordless.)
+          if (loudMs(lead) >= 60 && (wordsAt || playsWordless)) startLead();
         }
       }
       // Placeholders such as "<no speech detected>", "{pause}" or "..." are the service describing silence, not words.
@@ -610,6 +647,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       const said = unfinished ? '' : heldText.replace(/<[^>]*>|\{[^}]*\}/g, '').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Arabic}\p{Script=Devanagari}\p{Script=Thai}]+/gu, '');
       if (!unfinished) heldText = '';
       const words = said && !/^[.\u2026\s]*$/.test(said) ? said : '';
+      if (words && !wordsAt) wordsAt = Date.now();
       if (words && lead.length) startLead(); // words for it: it is a reply
       if (muted) muted.text += words;
       else if (suspect) {
@@ -651,6 +689,8 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       if (owed && speaking && (owed.mustSay.length ? owed.mustSay.some((word) => makes(replyText, word, !!content.turnComplete)) : !!replyText.trim())) moveSaid();
       if (content.turnComplete) {
         handlers.onTrace?.('turnComplete');
+        // A whole turn of voice with no word written for it was never let out.
+        const unworded = !speaking && !wordsAt && loudMs(lead) >= WORDLESS_VOICE_MS;
         lead = []; // a turn that ended on its opening breath said nothing
         creatorStopped();
         const spoke = speaking;
@@ -757,7 +797,19 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           cutAt = null;
         }
         if (spoke && replyText.trim()) lastLine = { text: replyText, at: Date.now() };
+        if (soundAt) {
+          const loud = Math.round(replyLoud);
+          handlers.onTrace?.(
+            wordsAt
+              ? `reply timing: words ${wordsAt - soundAt} ms after its first sound, ${loud} ms of voice, ${replyText.trim().length} letters`
+              : `reply timing: sound and no words, ${loud} ms of voice`,
+          );
+        }
+        wordsAt = soundAt = 0;
         replyText = ''; // the next turn starts with nothing said
+        // (Unless something else is about to be asked of it anyway.)
+        if (unworded && !waiting.length) wordless();
+        else if (unworded) handlers.onTrace?.('a reply had a voice and no words: not played');
         // Anything that came in while it was talking is delivered now, together, as one cue.
         if (waiting.length) ask(waiting.pop()!);
       }
