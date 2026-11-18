@@ -334,3 +334,36 @@ test('with no order of its own to go by, the cohost places after the creator as 
   game.onCohostMove('place_item', { rank: 1 });
   assert.deepEqual((game.state() as RankingState).placed, { creator: 2, cohost: 1 });
 });
+
+test('a sealed rank that opens and is not said out loud is asked for, once', async () => {
+  const deck = { ...ranking, slots: 3, items: ['a', 'b', 'c'].map((id) => ({ id, name: `Thing ${id.toUpperCase()}` })) } as Deck;
+  const think = async (system: string) => (/Give YOUR order/.test(system) ? '1. Thing C\n2. Thing A\n3. Thing B' : null);
+  const play = async (linesAfter: string[]) => {
+    const { set, asked } = table(think);
+    const said = ['Ready to lose?'];
+    set.recentLines = () => said;
+    set.quietFor = () => 700;
+    const game = createGame(deck, set, 'Gremlin', [], { moveFirst: true, order: ['a', 'b', 'c'] });
+    await flush();
+    await flush();
+    game.start();
+    ahead += 30_000;
+    game.tick();
+    game.onCreatorSaid('One.', Date.now());
+    asked.length = 0;
+    game.tick(); // nothing said yet: nothing to chase
+    for (const line of linesAfter) {
+      said.push(line);
+      game.tick();
+    }
+    game.tick();
+    return asked.filter((cue) => /have not said it out loud/.test(cue));
+  };
+  // It answers with its rank: nothing is asked.
+  assert.equal((await play(['Two. You wasted your one.'])).length, 0);
+  assert.equal((await play(['Second, and it is not close.'])).length, 0);
+  // It talks about theirs and never says its own ("One? No, I am saving one."): asked, once.
+  const chased = await play(['One? No, I am saving one.', 'You always do this.']);
+  assert.equal(chased.length, 1);
+  assert.match(chased[0]!, /open on the board at 2.*as your first word \("two"\)/);
+});

@@ -210,6 +210,13 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
    * screen shows a sealed rank from the moment the item is read, and it opens when theirs lands.
    */
   let sealedRank: number | null = null;
+  /**
+   * The seal has opened and the cohost has yet to say its rank out loud. They can see it; a viewer of
+   * the Short should hear it too, and told only once, at the reveal, it said it one time in two. Its
+   * next line is looked at: if the number is not in it, it is asked for, once.
+   */
+  let rankOwed: { rank: number; item: number; lines: number; last: string; unsaid: boolean } | null = null;
+  const saidRank = (line: string, rank: number) => new RegExp(`\\b(?:${saysRank(rank).join('|')})\\b`, 'i').test(line);
   /** Open the seal: the cohost's rank goes on its board. Called with the creator's rank just placed. */
   const unseal = () => {
     const rank = sealedRank;
@@ -229,6 +236,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     lastCohostPlace = null;
     quickTail = false;
     reactionOwed = null;
+    rankOwed = null;
     forced = { creator: false, cohost: false };
     index += 1;
     const item = sealed[index];
@@ -285,8 +293,15 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     // A first or last place is the kind of thing that gets thrown back at someone.
     if (by === 'creator' && (rank === 1 || rank === slots)) notable.push(`they put ${item.name} ${rank === 1 ? 'at number one' : 'dead last'} in a blind ranking of ${deck.topic}`);
 
-    if (by === 'creator' && sealedRank !== null) unseal();
-    if (placed[other(by)] !== null) return bothPlaced(by, source);
+    const opening = by === 'creator' && sealedRank !== null;
+    if (opening) unseal();
+    if (placed[other(by)] !== null) {
+      const result = bothPlaced(by, source);
+      // Its rank is on the board now and it has not said it. (Where it reported their rank itself,
+      // what it got back for that asks for the number, and chases it.)
+      if (opening && !inCohostMove && placed.cohost !== null) rankOwed = { rank: placed.cohost, item: index, lines: set.recentLines().length, last: set.recentLines().at(-1) ?? '', unsaid: false };
+      return result;
+    }
 
     set.publish();
     if (by === 'creator') {
@@ -583,6 +598,23 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
           else if (now - reactionOwed.at >= 2500 && quiet >= 1200) {
             set.cue(reactionOwed.cue, true);
             reactionOwed = null;
+          }
+        }
+        if (rankOwed) {
+          const lines = set.recentLines();
+          const last = lines.at(-1) ?? '';
+          if (rankOwed.item !== index || !current) rankOwed = null;
+          else {
+            if (lines.length !== rankOwed.lines || last !== rankOwed.last) {
+              // It has said a line since. With the number in it, that is that.
+              if (saidRank(last, rankOwed.rank)) rankOwed = null;
+              else Object.assign(rankOwed, { lines: lines.length, last, unsaid: true });
+            }
+            if (rankOwed?.unsaid && quiet >= 500) {
+              const { rank } = rankOwed;
+              rankOwed = null;
+              set.cue(`Your sealed rank for ${current.name} is open on the board at ${rank}, and you have not said it out loud: whoever watches this later hears a rank from them and none from you. Say it now, once, as your first word ("${numberInWords(rank)}"), with your reason in the same breath. Not a word about having forgotten.`, true);
+            }
           }
         }
         const due =
