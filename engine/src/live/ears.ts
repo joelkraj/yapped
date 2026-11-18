@@ -28,7 +28,16 @@ const SCRIPT = path.join(repoRoot, 'engine', 'scripts', 'whisper-live.py');
  * Start listening. `onHeard` gets the sentence so far while the creator talks (`final` false) and the
  * whole of it when they stop. Returns null when this computer cannot do it.
  */
-export async function openEars(onHeard: (text: string, final: boolean, ms: number) => void, onTrace?: (what: string) => void): Promise<Ears | null> {
+/** Where the time went for one reading (all in ms): its run, the sound it read, how long the voice had been quiet when it began, and the sound waiting unread behind it. */
+export interface EarsTiming {
+  ms: number;
+  audio?: number;
+  quiet?: number;
+  behind?: number;
+  pause?: boolean;
+}
+
+export async function openEars(onHeard: (text: string, final: boolean, ms: number, timing?: EarsTiming) => void, onTrace?: (what: string) => void): Promise<Ears | null> {
   if (env('YAPPED_EARS') === 'off' || !(await localWhisper())) return null;
   let child: ChildProcessWithoutNullStreams;
   try {
@@ -46,11 +55,11 @@ export async function openEars(onHeard: (text: string, final: boolean, ms: numbe
     for (const line of lines) {
       if (!line.trim()) continue;
       try {
-        const said = JSON.parse(line) as { ready?: boolean; device?: string; model?: string; text?: string; final?: boolean; ms?: number };
+        const said = JSON.parse(line) as { ready?: boolean; device?: string; model?: string; text?: string; final?: boolean; ms?: number; audio?: number; quiet?: number; behind?: number; pause?: boolean; warm?: number };
         if (said.ready) {
           ready = true;
           onTrace?.(`ears ready (${said.model} on ${said.device})`);
-        } else if (typeof said.text === 'string' && said.text.trim()) onHeard(said.text.trim(), said.final === true, said.ms ?? 0);
+        } else if (typeof said.text === 'string' && said.text.trim()) onHeard(said.text.trim(), said.final === true, said.ms ?? 0, { ms: said.ms ?? 0, audio: said.audio, quiet: said.quiet, behind: said.behind, ...(said.pause ? { pause: true } : {}) });
       } catch {
         // Not a line of ours.
       }

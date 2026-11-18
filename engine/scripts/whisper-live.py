@@ -97,11 +97,32 @@ def main() -> None:
     last_text = ""
     end_read = False  # this pause in their voice has been read already
     read_now = False
+    # A reading made after the graphics card has sat idle runs three times slower than the next one:
+    # measured on a replayed game, about 300 ms for the first reading of "Seven." and 110 ms for the
+    # final a moment later, on the same sound. That first one is the reading that matters for a
+    # one-word move, and it arrived barely ahead of the final. So the card is woken the moment they
+    # start to speak, on a reading nobody uses, and is quick by the time the word is over.
+    warm_now = False
+    last_decode_at = 0.0
+
+    def timing(began: float, audio) -> dict:
+        """Where the time went for one reading: how long it ran, how much sound it read, how long their
+        voice had been quiet when it was started, and how much sound had piled up unread behind it."""
+        with lock:
+            waiting = len(incoming) / 2 / rate_in
+        return {
+            "ms": int((time.time() - began) * 1000),
+            "audio": int(len(audio) / RATE * 1000),
+            "quiet": quiet_frames * 100,
+            "behind": int((waiting + len(pending) / RATE) * 1000),
+        }
 
     def transcribe(audio) -> str:
         # One pass at temperature 0 and a cap on length. Left to its defaults the decoder retries a hard
         # stretch (a shout) at rising temperatures, and one slow decode stops everything behind it: the
         # ears once went quiet for 17 seconds and then delivered two stale sentences.
+        nonlocal last_decode_at
+        last_decode_at = time.time()
         segments, _ = model.transcribe(
             audio[-RATE * 20 :],
             language="en",
@@ -130,6 +151,7 @@ def main() -> None:
                 loud_frames = loud_frames + 1 if loud else 0
                 if loud_frames >= 2:
                     talking, quiet_frames, utterance, last_len, last_text = True, 0, lead.copy(), 0, ""
+                    warm_now = time.time() - last_decode_at > 1.0
             else:
                 utterance = np.concatenate([utterance, frame])
                 quiet_frames = 0 if loud else quiet_frames + 1
@@ -145,8 +167,13 @@ def main() -> None:
                     began = time.time()
                     text = transcribe(utterance) if len(utterance) > RATE * 0.4 else ""
                     if text:
-                        say(text=text, final=True, ms=int((time.time() - began) * 1000))
+                        say(text=text, final=True, **timing(began, utterance))
                     talking, loud_frames, lead, read_now = False, 0, np.zeros(0, dtype=np.float32), False
+        if warm_now:
+            warm_now = False
+            began = time.time()
+            transcribe(np.concatenate([utterance, np.zeros(RATE // 2, dtype=np.float32)]))
+            say(warm=int((time.time() - began) * 1000))
         if read_now and talking and len(utterance) > RATE * 0.4:
             read_now = False
             last_read_at, last_len = time.time(), len(utterance)
@@ -155,7 +182,7 @@ def main() -> None:
             if text:
                 # Sent even when it reads the same as before: what matters is that it is the end of what they said.
                 last_text = text
-                say(text=text, final=False, ms=int((time.time() - began) * 1000), pause=True)
+                say(text=text, final=False, pause=True, **timing(began, utterance))
         read_now = False
         # While they are still talking: read the sentence so far, about twice a second.
         if talking and len(utterance) - last_len >= RATE * 0.5 and time.time() - last_read_at >= 0.45 and len(utterance) > RATE * 0.8:
@@ -164,7 +191,7 @@ def main() -> None:
             text = transcribe(utterance)
             if text and text != last_text:
                 last_text = text
-                say(text=text, final=False, ms=int((time.time() - began) * 1000))
+                say(text=text, final=False, **timing(began, utterance))
         time.sleep(0.02)
 
 

@@ -527,6 +527,25 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     if (state?.format === 'blind-ranking' && state.phase === 'placing' && state.placed?.creator === null) return spokenRank(sentence, state.boards?.creator.length ?? 0) !== null;
     return false;
   };
+  /**
+   * Their voice has just stopped, and all they have said is one plain move: "Seven." "Number two."
+   * "Pass." It used to wait for the final reading, half a second of quiet and then the reading itself,
+   * so their bid reached the board one to two seconds after they said it, sometimes as the cohost was
+   * already answering it. The reading made at their first pause is the same words a third of a second
+   * sooner, and it goes to the game now. Only a line that is nothing but the move and reads as
+   * finished, only when nobody else is sounding (so it cannot be the cohost's own "Four." in a phone's
+   * microphone), and the game takes no notice when the final says it again.
+   */
+  const moveAtPause = (text: string) => {
+    if (!game) return;
+    const all = sentencesOf(text);
+    const only = all.length === 1 ? all[0]!.trim() : '';
+    if (!only || only.split(/\s+/).length > 4 || /(?:-|\.\.\.|…|,|\?)$/.test(only) || !isMove(only)) return;
+    const now = Date.now();
+    if (now < audibleUntil || now < readerUntil || isEcho(only, speechStartedAt)) return;
+    log({ type: 'trace', what: `took "${only.slice(0, 40)}" at their first pause, ahead of the final reading` });
+    game.onCreatorSaid(only, Math.max(speechStartedAt, now - 2500));
+  };
   const endEarly = () => {
     if (!moveHeard || !cohost?.endOfTurn) return;
     const now = Date.now();
@@ -924,8 +943,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     // Hear the creator as they speak: a memory can reach the cohost before it answers, and the game
     // gets their moves even when the voice service misses them.
     void openEars(
-      (text, final) => {
-        log({ type: final ? 'ears-heard' : 'ears-hearing', text });
+      (text, final, _ms, timing) => {
+        // With where the time went, so a slow first reading of a one-word move can be traced to its cause.
+        log({ type: final ? 'ears-heard' : 'ears-hearing', text, ...(timing ? { timing } : {}) });
         if (final) {
           hearing = { text: '', done: 0 };
           moveHeard = null; // by the time the sentence is final the service is about to move by itself
@@ -934,6 +954,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           earsSaying = { text, at: Date.now() };
           desk?.hearing(text);
           hearingMoves(text);
+          if (timing?.pause) moveAtPause(text);
           endEarly();
         }
       },
