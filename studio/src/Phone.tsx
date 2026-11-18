@@ -412,19 +412,12 @@ export function PhoneLive(p: PhoneProps) {
   );
 }
 
-function WhoAmIHud({ game, cohostName }: { game: WhoAmIState; cohostName: string }) {
-  const over = game.phase === 'solved' || game.phase === 'finished';
-  const won = game.lastResult?.winner;
-  return (
-    <div className="hud">
-      <div className="hud-row">
-        <div className={over && won === 'cohost' ? 'card won' : 'card'}>
 /** A player's tally in a game played a turn at a time: the questions each card took, or that it was given up on. */
 const tallyOf = (list: { questions: number; gaveUp: boolean }[] | undefined) => (list ?? []).map((one) => (one.gaveUp ? 'gave up' : String(one.questions))).join(', ') || '–';
 
-          <Picture item={game.cards.cohost} />
-          <span>{cohostName} is</span>
-          <strong>{game.cards.cohost?.name ?? '?'}</strong>
+function WhoAmIHud({ game, cohostName }: { game: WhoAmIState; cohostName: string }) {
+  const over = game.phase === 'solved' || game.phase === 'finished';
+  const won = game.lastResult?.winner;
   if (game.tally) {
     // A turn at a time: one card, on whoever is guessing. Theirs is shown; the creator's own is not until it is settled.
     const mine = game.guesser === 'creator';
@@ -448,6 +441,13 @@ const tallyOf = (list: { questions: number; gaveUp: boolean }[] | undefined) => 
       </div>
     );
   }
+  return (
+    <div className="hud">
+      <div className="hud-row">
+        <div className={over && won === 'cohost' ? 'card won' : 'card'}>
+          <Picture item={game.cards.cohost} />
+          <span>{cohostName} is</span>
+          <strong>{game.cards.cohost?.name ?? '?'}</strong>
         </div>
         <div className={over && won === 'creator' ? 'card won' : 'card'}>
           <Picture item={game.cards.creator} />
@@ -468,13 +468,6 @@ const tallyOf = (list: { questions: number; gaveUp: boolean }[] | undefined) => 
 function WhoAmIControls({ game, cohostName, act }: { game: WhoAmIState; cohostName: string; act: (action: GameAction) => void }) {
   const asking = game.phase === 'asking';
   if (game.phase === 'finished') return null;
-  return (
-    <div className="chips">
-      {asking && <button onClick={() => act({ kind: 'got-it', by: 'creator' })}>I got mine</button>}
-      {asking && <button onClick={() => act({ kind: 'got-it', by: 'cohost' })}>{cohostName} got it</button>}
-      <button onClick={() => act({ kind: 'next' })}>{asking ? 'Skip' : 'Deal the cards'}</button>
-    </div>
-  );
   if (game.tally) {
     const mine = game.guesser === 'creator';
     return (
@@ -485,6 +478,13 @@ function WhoAmIControls({ game, cohostName, act }: { game: WhoAmIState; cohostNa
       </div>
     );
   }
+  return (
+    <div className="chips">
+      {asking && <button onClick={() => act({ kind: 'got-it', by: 'creator' })}>I got mine</button>}
+      {asking && <button onClick={() => act({ kind: 'got-it', by: 'cohost' })}>{cohostName} got it</button>}
+      <button onClick={() => act({ kind: 'next' })}>{asking ? 'Skip' : 'Deal the cards'}</button>
+    </div>
+  );
 }
 
 function AuctionHud({ game, cohostName }: { game: AuctionState; cohostName: string }) {

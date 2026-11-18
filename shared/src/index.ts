@@ -608,10 +608,10 @@ export type GameState = AuctionState | WhoAmIState | DuelState | RankingState;
 export type GameAction =
   /** Who Am I: this player named their card, and the producer missed it. */
   | { kind: 'got-it'; by: Player }
-  /** Blind ranking: lock the current item into this rank (1-based). */
-  | { kind: 'place'; rank: number }
   /** Who Am I, a turn at a time: the one guessing gives up on their card. */
   | { kind: 'give-up' }
+  /** Blind ranking: lock the current item into this rank (1-based). */
+  | { kind: 'place'; rank: number }
   /** A draft where the cohost is out of money: keep the item, or dump it on the cohost. */
   | { kind: 'keep' }
   | { kind: 'give' }

@@ -813,14 +813,6 @@ function WhoAmIBoard({ game, cohostName, live, act }: { game: WhoAmIState; cohos
     { who: 'cohost', label: `On ${cohostName}'s head`, name: cards.cohost?.name ?? '?' },
     { who: 'creator', label: 'On your head', name: cards.creator?.name ?? '?' },
   ];
-
-  return (
-    <section className="panel board">
-      <header className="board-top">
-        <h2>{game.title}</h2>
-        <span className="muted">{game.round > 0 ? `Round ${game.round} of ${game.rounds}` : `${game.rounds} rounds`}</span>
-      </header>
-
   if (game.tally) {
     // A turn at a time: one card, on whoever is guessing, and a tally of what each card took.
     const mine = game.guesser === 'creator';
@@ -868,6 +860,14 @@ function WhoAmIBoard({ game, cohostName, live, act }: { game: WhoAmIState; cohos
       </section>
     );
   }
+
+  return (
+    <section className="panel board">
+      <header className="board-top">
+        <h2>{game.title}</h2>
+        <span className="muted">{game.round > 0 ? `Round ${game.round} of ${game.rounds}` : `${game.rounds} rounds`}</span>
+      </header>
+
       <div className="heads">
         {heads.map(({ who, label, name }) => (
           <div key={who} className={`block ${over && lastResult?.winner === who ? 'sold' : phase === 'asking' ? 'bidding' : ''}`}>
