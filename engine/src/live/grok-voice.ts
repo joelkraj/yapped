@@ -35,6 +35,8 @@ export interface LiveCohost {
    * not wait for the producer's next cue: in open conversation there may never be one.
    */
   remember?(text: string): void;
+  /** Show the cohost a still from the creator's camera (a JPEG), on a service whose model can see. */
+  see?(jpeg: Buffer): void;
   /** Make the cohost speak right now, over the creator if they are talking. */
   interject(text: string): void;
   /** How long the creator has been talking without a break, in ms. 0 when they are not. */

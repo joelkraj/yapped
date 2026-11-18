@@ -24,6 +24,16 @@ import { loadMemories, MemoryDesk, rememberSession } from '../cohost/memory.js';
 import { chatGate, videoIdFrom, watchYouTubeChat } from './chat.js';
 import { watchRestreamChat } from './restream.js';
 
+/**
+ * A cohost that only hears is talking to a voice. Shown the creator's camera now and then it can do
+ * what anyone on a video call does: notice the face they pull when they lose one, or what they are
+ * doing while they think. Off unless the creator turns it on, and only where the voice model can see.
+ */
+const SEES =
+  'You can see them through their camera: a still, every several seconds. Use it the way a friend on a video call would, now and then and only when there is something worth a remark: the look on their face when they lose one, what they are doing while they think, something behind them. One short remark, in passing, as part of whatever else you are saying. Never describe the picture, never say you were sent an image or a frame, and never comment on how they look in a way a friend would not. If you cannot make them out, say nothing about it.';
+/** At most one still in this long reaches the voice service. */
+const SEE_EVERY_MS = 12_000;
+
 /** How long nobody has to have spoken before the cohost may bring something up by itself. */
 const QUIET_BEFORE_PIPING_UP_MS = 20_000;
 import { openEars, type Ears } from './ears.js';
@@ -144,6 +154,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   const isTest = url.searchParams.get('memory') === 'off';
   const cutsItself = () => !isTest || env('YAPPED_PRODUCE_TESTS') === '1';
   let personaUsed: Persona | null = null;
+  // The creator has let the cohost see them (see SEES): when it last was shown a still, and how many.
+  let sees = false;
+  let sawAt = 0;
+  let seen = 0;
   let standing: Standing | null = null; // what the cohost wanted and felt before this session (see cohost/character.ts)
   let creatorUsed = '';
   /** Log something that belongs in the recording too. */
@@ -934,6 +948,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       setup = game.rules;
     }
     // Friends use each other's names, but only when they are needling or delivering a verdict.
+    // Whether it may see them. (Asked for by the studio, and only kept if the voice model can.)
+    sees = url.searchParams.get('sees') === 'on' && (url.searchParams.get('model') || 'grok') === 'gemini';
+    if (sees) setup += `\n${SEES}`;
     // The mood it left its last game in, if it has not worn off, is the mood it starts this one in.
     standing ??= await loadStanding(persona.id).catch(() => null);
     const walksIn = moodLine(standing?.mood ?? null);
@@ -1147,7 +1164,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     } catch {
       return;
     }
-    log({ from: 'creator', ...command });
+    // (A still from the camera is not written into the log: it is a picture of the creator, and a
+    // session of them would be most of the file.)
+    if (command.type !== 'frame') log({ from: 'creator', ...command });
     if (command.type === 'text' || command.type === 'game') recording.note({ from: 'creator', ...command });
     if (command.type === 'text' && typeof command.text === 'string' && command.text.trim()) {
       const text = command.text.trim().slice(0, 2000);
@@ -1195,6 +1214,15 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           .catch(() => undefined);
         if (deckUsed) void fs.promises.writeFile(path.join(project.dir, 'deck', `${deckUsed.id}.json`), JSON.stringify(deckUsed, null, 2)).catch(() => undefined);
       }
+    } else if (command.type === 'frame' && typeof command.jpeg === 'string') {
+      // A still from their camera. Every frame stays in what the voice service is billed for on each
+      // turn, so they are rationed here whatever the studio sends: one every so often, and small.
+      const now = Date.now();
+      if (!sees || !cohost?.see || now - sawAt < SEE_EVERY_MS || command.jpeg.length > 400_000) return;
+      sawAt = now;
+      seen += 1;
+      cohost.see(Buffer.from(command.jpeg, 'base64'));
+      if (seen === 1 || seen % 10 === 0) log({ type: 'trace', what: `the cohost has been shown ${seen} still${seen === 1 ? '' : 's'} from the camera` });
     } else if (command.type === 'chat' && typeof command.who === 'string' && typeof command.text === 'string' && command.who.trim() && command.text.trim()) {
       chatSaid(command.who, command.text, typeof command.gift === 'string' ? command.gift : '');
     } else if (command.type === 'finalize') {

@@ -72,12 +72,12 @@ export async function startLive(
   personaId: string,
   setup: string,
   deckId: string,
-  settings: { model: string; voice: string; pace: number; name: string; reads: string; channel: string; /** Where the cohost hears the stream's chat from: 'restream', or '' for nowhere. */ chat?: string; recording: { sessionId: string; startedAtEpochMs: number } | null },
+  settings: { model: string; voice: string; pace: number; name: string; reads: string; channel: string; /** Where the cohost hears the stream's chat from: 'restream', or '' for nowhere. */ chat?: string; /** The camera's video, when the cohost may see the creator: a still of it is sent every few seconds. */ sees?: MediaStreamTrack | null; recording: { sessionId: string; startedAtEpochMs: number } | null },
   mic: MediaStream | null,
   onEvent: (event: LiveEvent) => void,
   onClose: () => void,
 ): Promise<LiveHandle> {
-  const ws = new WebSocket(await engineSocketUrl('/ws/live', { persona: personaId, setup, deck: deckId, model: settings.model, voice: settings.voice, pace: String(settings.pace), name: settings.name, reads: settings.reads, channel: settings.channel, ...(settings.chat?.trim() ? { chat: settings.chat.trim() } : {}), ...(new URLSearchParams(location.search).has('livetest') ? { memory: 'off' } : {}) }));
+  const ws = new WebSocket(await engineSocketUrl('/ws/live', { persona: personaId, setup, deck: deckId, model: settings.model, voice: settings.voice, pace: String(settings.pace), name: settings.name, reads: settings.reads, channel: settings.channel, ...(settings.chat?.trim() ? { chat: settings.chat.trim() } : {}), ...(settings.sees ? { sees: 'on' } : {}), ...(new URLSearchParams(location.search).has('livetest') ? { memory: 'off' } : {}) }));
   ws.binaryType = 'arraybuffer';
 
   const player = new AudioContext({ sampleRate: LIVE_SAMPLE_RATE });
@@ -244,6 +244,7 @@ export async function startLive(
     void awake?.release().catch(() => undefined);
     if (stopped) return;
     stopped = true;
+    window.clearInterval(eyes);
     void reader?.cancel().catch(() => undefined);
     mic?.getTracks().forEach((t) => t.stop());
     flushPlayback();
@@ -302,6 +303,29 @@ export async function startLive(
   });
 
   if (settings.recording) send({ type: 'recording', ...settings.recording });
+
+  // A still of the camera for a cohost that may see them: small (it is billed for on every turn it
+  // stays in view of), and no more often than the engine will pass one on.
+  let eyes: number | undefined;
+  if (settings.sees && settings.sees.readyState === 'live') {
+    const view = document.createElement('video');
+    view.muted = true;
+    view.playsInline = true;
+    view.srcObject = new MediaStream([settings.sees]);
+    void view.play().catch(() => undefined);
+    const still = document.createElement('canvas');
+    const look = () => {
+      if (stopped || ws.readyState !== WebSocket.OPEN || !view.videoWidth) return;
+      const scale = Math.min(1, 384 / Math.max(view.videoWidth, view.videoHeight));
+      still.width = Math.round(view.videoWidth * scale);
+      still.height = Math.round(view.videoHeight * scale);
+      still.getContext('2d')?.drawImage(view, 0, 0, still.width, still.height);
+      const jpeg = still.toDataURL('image/jpeg', 0.6).split(',')[1];
+      if (jpeg) send({ type: 'frame', jpeg });
+    };
+    eyes = window.setInterval(look, 6000);
+    window.setTimeout(look, 1500);
+  }
 
   const micTrack = mic?.getAudioTracks()[0];
   if (micTrack) reader = await micReader(micTrack).catch(() => null);

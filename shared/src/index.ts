@@ -376,6 +376,8 @@ export type LiveCommand =
   | { type: 'pace'; value: number }
   /** The creator acting on the game by hand instead of by voice. */
   | { type: 'game'; action: GameAction }
+  /** A still from the creator's camera, as a base64 JPEG, for a cohost that has been allowed to see them. */
+  | { type: 'frame'; jpeg: string }
   /** Someone in the stream's chat said something; with `gift`, they sent money with it ("$5"). */
   | { type: 'chat'; who: string; text: string; gift?: string };
 

@@ -87,6 +87,10 @@ export interface PhoneProps {
   /** Where the cohost hears the stream's chat from: '' for nowhere, 'restream' for every chat Restream gathers. */
   chatSource: string;
   setChatSource(source: string): void;
+  /** Whether the cohost may see the camera (a still every few seconds), and whether the voice model in use can see at all. */
+  cohostSees: boolean;
+  setCohostSees(on: boolean): void;
+  canSee: boolean;
   setup: string;
   setSetup(setup: string): void;
   ease: number;
@@ -314,6 +318,12 @@ export function PhoneLive(p: PhoneProps) {
               <input value={p.creatorName} maxLength={24} onChange={(e) => p.setCreatorName(e.target.value)} disabled={busy} placeholder="A name or nickname" />
             </label>
             <ChatSource value={p.chatSource} onChange={p.setChatSource} disabled={busy} cohost={p.cohostName} />
+            {p.canSee && (
+              <label className="check">
+                <input type="checkbox" checked={p.cohostSees} onChange={(e) => p.setCohostSees(e.target.checked)} disabled={busy} />
+                <span>{p.cohostName} can see you: a still from the camera every few seconds</span>
+              </label>
+            )}
             <label className="field">
               <span>Voice model</span>
               <select value={p.model} onChange={(e) => p.setModel(e.target.value)} disabled={busy}>

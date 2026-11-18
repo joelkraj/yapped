@@ -903,6 +903,12 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       );
       passing.add(heldNotes.at(-1)!); // about "your last reply": untrue once it has spoken again
     },
+    see(jpeg) {
+      // A still, sent the way a camera frame is. It makes no reply by itself: it is what the model has
+      // in front of it the next time it speaks. (Checked with scripts/vision-probe.ts: it said what
+      // was in each of two pictures, at 64 to 256 tokens a picture.)
+      if (ready && !closed) send({ realtimeInput: { video: { data: jpeg.toString('base64'), mimeType: 'image/jpeg' } } });
+    },
     heldBack(again) {
       // Waiting to start again: a second and a half is the longest it waits. Started again: its whole
       // length from now.

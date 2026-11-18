@@ -61,6 +61,8 @@ export function Live() {
   const [creatorName, setCreatorName] = useSaved('creatorName', '');
   // Where the cohost hears the stream's chat from: '' for nowhere, 'restream' for every chat Restream gathers.
   const [chatSource, setChatSource] = useSaved('chatSource', '');
+  // Whether the cohost may see the camera: a still every few seconds, on a voice model that can see.
+  const [cohostSees, setCohostSees] = useSaved('cohostSees', 'off');
   const [model, setModel] = useSaved('liveModelV2', 'gemini');
   const [models, setModels] = useState<LiveModelInfo[]>([]);
   const [cameraId, setCameraId] = useSaved('cameraId', '');
@@ -265,7 +267,7 @@ export function Live() {
       setNote('No microphone available here, so this session is typed only. Allow the microphone for this page to talk.');
     }
     try {
-      handle.current = await startLive(personaId, setup, deck, { model: models.some((m) => m.id === model && m.ready) ? model : (models.find((m) => m.ready)?.id ?? 'grok'), voice: model === 'grok' ? voice : '', pace, name: creatorName, reads, channel: channelId, chat: chatSource, recording: recordingInfo }, mic, onEvent, () => {
+      handle.current = await startLive(personaId, setup, deck, { model: models.some((m) => m.id === model && m.ready) ? model : (models.find((m) => m.ready)?.id ?? 'grok'), voice: model === 'grok' ? voice : '', pace, name: creatorName, reads, channel: channelId, chat: chatSource, sees: cohostSees === 'on' && model === 'gemini' ? (stageRef.current?.getVideoTracks()[0] ?? null) : null, recording: recordingInfo }, mic, onEvent, () => {
         handle.current = null;
         // If the session dropped while recording, still stop the camera and keep what was recorded.
         if (capture.current) void end();
@@ -357,6 +359,9 @@ export function Live() {
         setCreatorName={setCreatorName}
         chatSource={chatSource}
         setChatSource={setChatSource}
+        cohostSees={cohostSees === 'on'}
+        setCohostSees={(on) => setCohostSees(on ? 'on' : 'off')}
+        canSee={model === 'gemini'}
         setup={setup}
         setSetup={setSetup}
         ease={ease}
@@ -479,6 +484,12 @@ export function Live() {
             <input className="say" value={creatorName} maxLength={24} onChange={(e) => setCreatorName(e.target.value)} disabled={status !== 'idle'} placeholder="A name or nickname" />
           </label>
           <ChatSource value={chatSource} onChange={setChatSource} disabled={status !== 'idle'} cohost="The cohost" />
+          {model === 'gemini' && (
+            <label className="check">
+              <input type="checkbox" checked={cohostSees === 'on'} onChange={(e) => setCohostSees(e.target.checked ? 'on' : 'off')} disabled={status !== 'idle'} />
+              <span>The cohost can see you: a still from the camera every few seconds</span>
+            </label>
+          )}
           <label className="field">
             <span>Camera</span>
             <select value={cameraId} onChange={(e) => setCameraId(e.target.value)} disabled={status !== 'idle'}>
