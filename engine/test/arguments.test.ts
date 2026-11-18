@@ -282,7 +282,7 @@ test('when the cohost reports their rank itself, the notes for its side go back 
 test('where the creator goes first, the cohost\'s rank is locked when the item is read, sealed, and opens when theirs lands', async () => {
   const deck = { ...ranking, slots: 3, items: ['a', 'b', 'c'].map((id) => ({ id, name: `Thing ${id.toUpperCase()}` })) } as Deck;
   // Its own order, written before the game: C best, then A, then B.
-  const think = async (system: string) => (/Give YOUR order/.test(system) ? '1. Thing C\n2. Thing A\n3. Thing B' : null);
+  const think = async (system: string) => (/how much THIS player wants/.test(system) ? 'Thing C | 9 | does the most for me\nThing A | 6 | fine but nothing special\nThing B | 2 | no use to anyone' : null);
   const { set, cues } = table(think);
   const game = createGame(deck, set, 'Gremlin', [], { moveFirst: true, order: ['a', 'b', 'c'] });
   await flush();
@@ -298,6 +298,8 @@ test('where the creator goes first, the cohost\'s rank is locked when the item i
   assert.ok(shown.boards.cohost.every((slot) => slot === null));
   assert.match(cues.at(-1)!, /already locked, before they have said a word: 2\. It is sealed/);
   assert.match(cues.at(-1)!, /call nothing for it/);
+  // With its own reason for the place, so what it says for it is in character and the same as last time.
+  assert.match(cues.at(-1)!, /Why it is there, to put in words of your own: fine but nothing special\./);
   // It cannot move it, and placing it itself changes nothing.
   const tried = game.onCohostMove('place_item', { rank: 1 }) as { ok: boolean; result: string };
   assert.match(tried.result, /already locked at 2 for you, sealed/);
@@ -343,7 +345,7 @@ test('with no order of its own to go by, the cohost places after the creator as 
 
 test('a sealed rank that opens and is not said out loud is asked for, once', async () => {
   const deck = { ...ranking, slots: 3, items: ['a', 'b', 'c'].map((id) => ({ id, name: `Thing ${id.toUpperCase()}` })) } as Deck;
-  const think = async (system: string) => (/Give YOUR order/.test(system) ? '1. Thing C\n2. Thing A\n3. Thing B' : null);
+  const think = async (system: string) => (/how much THIS player wants/.test(system) ? 'Thing C | 9 | does the most for me\nThing A | 6 | fine but nothing special\nThing B | 2 | no use to anyone' : null);
   const play = async (linesAfter: string[]) => {
     const { set, asked } = table(think);
     const said = ['Ready to lose?'];
@@ -517,7 +519,7 @@ test('the end of a game waits for the last word', async () => {
 test('a side with one note on it is asked for again, and the fuller answer is kept', async () => {
   let calls = 0;
   const think = async (_system: string, user: string) => {
-    if (/Give YOUR order/.test(_system)) return null;
+    if (/how much THIS player wants/.test(_system)) return null;
     calls += 1;
     const name = /Item: (.+)/.exec(user)![1]!;
     // The first answer has one thing in its favour; the second has two.

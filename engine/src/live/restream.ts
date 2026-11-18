@@ -106,22 +106,27 @@ export async function restreamSignedIn(code: string, state: string, ask: Post = 
   await grant({ grant_type: 'authorization_code', redirect_uri: restreamRedirect(), code }, ask, now);
 }
 
-let renewing: Promise<Tokens> | null = null;
+/** One caller at a time: see restreamToken. */
+let turn: Promise<unknown> = Promise.resolve();
 /**
  * A token the feed will take, renewed if it is about to run out. Null when nobody has signed in, or
- * the sign-in has lapsed. (Renewing replaces both tokens and kills the old pair, so two renewals must
- * never run at once.)
+ * the sign-in has lapsed. Renewing replaces both tokens and kills the old pair, so callers take turns:
+ * two at once could each read the old pair, and the second would then try to renew with a token the
+ * first had just made worthless. (That happened in the tests, one run in ten.)
  */
-export async function restreamToken(ask: Post = post, now = Date.now()): Promise<string | null> {
-  const tokens = await load();
-  if (!tokens || !app()) return null;
-  if (now < tokens.accessUntil - 5 * 60_000) return tokens.access;
-  if (now >= tokens.refreshUntil) return null;
-  renewing ??= grant({ grant_type: 'refresh_token', refresh_token: tokens.refresh }, ask, now).finally(() => (renewing = null));
-  return renewing.then(
-    (fresh) => fresh.access,
-    () => null,
-  );
+export function restreamToken(ask: Post = post, now = Date.now()): Promise<string | null> {
+  const mine = turn.then(async () => {
+    const tokens = await load();
+    if (!tokens || !app()) return null;
+    if (now < tokens.accessUntil - 5 * 60_000) return tokens.access;
+    if (now >= tokens.refreshUntil) return null;
+    return grant({ grant_type: 'refresh_token', refresh_token: tokens.refresh }, ask, now).then(
+      (fresh) => fresh.access,
+      () => null,
+    );
+  });
+  turn = mine.catch(() => undefined);
+  return mine;
 }
 
 /** For the studio: whether Restream can be used, and whether the creator has signed in. */

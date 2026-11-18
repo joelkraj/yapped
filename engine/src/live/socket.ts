@@ -19,6 +19,7 @@ import { think } from '../game/think.js';
 import { getSession } from '../project.js';
 import { LiveRecording } from './recording.js';
 import { LiveUsage, saveUsage } from './usage.js';
+import { characterOf, loadStanding, moodLine, moodNow, saveStanding, type Standing } from '../cohost/character.js';
 import { MemoryDesk, rememberSession } from '../cohost/memory.js';
 import { chatGate, videoIdFrom, watchYouTubeChat } from './chat.js';
 import { watchRestreamChat } from './restream.js';
@@ -143,6 +144,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   const isTest = url.searchParams.get('memory') === 'off';
   const cutsItself = () => !isTest || env('YAPPED_PRODUCE_TESTS') === '1';
   let personaUsed: Persona | null = null;
+  let standing: Standing | null = null; // what the cohost wanted and felt before this session (see cohost/character.ts)
   let creatorUsed = '';
   /** Log something that belongs in the recording too. */
   const keep = (entry: Record<string, unknown>) => {
@@ -736,6 +738,15 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         await fs.promises.writeFile(file, JSON.stringify(next, null, 2));
       })().catch(() => undefined);
     }
+    // What it wanted and how it feels now go with it into its next game. (Not from a test: a scripted
+    // game is not something that happened to it.)
+    if (game?.character && personaUsed && standing && !isTest) {
+      const left = game.character();
+      const at = new Date().toISOString();
+      const mood = Math.max(left.mood.anger, left.mood.glee) >= 0.2 ? { ...left.mood, at } : moodNow(standing.mood);
+      void saveStanding(personaUsed.id, { wants: { ...standing.wants, ...left.wants }, mood }).catch(() => undefined);
+      log({ type: 'trace', what: `character kept: ${Object.keys(left.wants).length} wants, mood anger ${left.mood.anger.toFixed(2)} glee ${left.mood.glee.toFixed(2)}${left.mood.about ? ` (${left.mood.about})` : ''}` });
+    }
     // What is worth knowing weeks from now goes into the cohost's memory table.
     if (desk && personaUsed) {
       const sessionId = recording.dir ? path.basename(recording.dir) : undefined;
@@ -901,7 +912,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       }
       const cohostReads = url.searchParams.get('reads') === 'cohost';
       // Gemini answers every move with one more reply, so on it the cohost moves first and speaks in that reply.
-      game = createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { cohostReads, moveFirst: model === 'gemini', spokenMoves: model === 'gemini' && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
+      // Who it is between games: what it has wanted before, and the mood it left its last game in.
+      standing = await loadStanding(persona.id).catch(() => null);
+      const mood = moodNow(standing?.mood ?? null);
+      game = createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who: characterOf(persona), wants: standing?.wants ?? {}, mood }, cohostReads, moveFirst: model === 'gemini', spokenMoves: model === 'gemini' && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
       log({ type: 'reads', who: cohostReads ? 'cohost' : 'reader' });
       log({ type: 'remembered', memories: recalled.map((m) => m.text) });
       // Record the reader's lines before anyone is on air. The first game on a deck waits a few seconds for this.
@@ -909,6 +923,13 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       setup = game.rules;
     }
     // Friends use each other's names, but only when they are needling or delivering a verdict.
+    // The mood it left its last game in, if it has not worn off, is the mood it starts this one in.
+    standing ??= await loadStanding(persona.id).catch(() => null);
+    const walksIn = moodLine(standing?.mood ?? null);
+    if (walksIn) {
+      setup += `\n${walksIn}`;
+      log({ type: 'trace', what: `mood carried in: ${walksIn.slice(0, 90)}` });
+    }
     if (creatorName) setup += `\nThe creator's name is ${creatorName}. Use it rarely, once or twice a game, and only to needle them or land a verdict: "Now you have four dollars left, ${creatorName}."`;
 
     if (!isTest && env('YAPPED_MEMORY') !== 'off') {

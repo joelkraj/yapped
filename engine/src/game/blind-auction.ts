@@ -1,3 +1,4 @@
+import { readWants, thing, wantsAsk, WANTS_WRITER, type Want } from '../cohost/character.js';
 import type { AuctionDeck, AuctionState, GameAction, GameItem, Player } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
@@ -240,6 +241,27 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   let stuckAt = -1; // the move (by its time) this was last said for
   let stuckFor = -1; // the move their talk is being counted since
   const feelings = createFeelings();
+  if (options.character?.mood) feelings.seed(options.character.mood);
+  /**
+   * How much the cohost wants each thing, 1 to 10, and why: decided as the character it is, and the
+   * same as the last time the thing came up (see cohost/character.ts). It used to go for an item on
+   * the toss of a coin and walk away at a price worked out from its budget alone, so what it bid on
+   * said nothing about who it is. Empty until the writer answers; the game then plays as it did.
+   */
+  const wants: Record<string, Want> = {};
+  const wantOf = (item: GameItem | null) => (item ? (wants[thing(item.name)] ?? null) : null);
+  void set
+    .think?.(
+      WANTS_WRITER,
+      wantsAsk(
+        options.character?.who ?? 'A player with strong, uneven opinions of their own.',
+        `The game: an auction. Each player has $${deck.budget} to buy ${deck.slots} things${deck.secret ? ', for a purpose neither has been told yet' : ` and build ${deck.goal}`}.`,
+        deck.items,
+        options.character?.wants ?? {},
+      ),
+    )
+    .then((reply) => Object.assign(wants, readWants(reply, deck.items.map((item) => item.name)) ?? {}))
+    .catch(() => undefined);
   /** Specific things the creator did to the cohost, to be thrown back at them later. Each is used once. */
   const grudges: string[] = [];
   /** Specific bad buys of the creator's, for the cohost to mock. Each is used once. */
@@ -337,7 +359,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   function walkAway(): number {
     const me = players.cohost;
     const stillWanted = Math.max(1, deck.slots - me.lineup.length);
-    return Math.max(2, Math.min(me.budget, Math.round((me.budget / stillWanted) * 1.6)));
+    // What it wants it pays for: half as much again for the thing it has to have, a little over half
+    // for the thing it would not take for free.
+    const keen = wantOf(current) ? 0.55 + wantOf(current)!.want / 11 : 1;
+    return Math.max(2, Math.min(me.budget, Math.round((me.budget / stillWanted) * 1.6 * keen)));
   }
 
   /**
@@ -508,7 +533,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     // It is a free-for-all: whoever speaks first opens. The cohost goes for it on about half the
     // items, and less often when it has opened the last two (more often when the creator has).
     const lastTwo = openers.slice(-2);
-    const chance = lastTwo.length === 2 && lastTwo[0] === lastTwo[1] ? (lastTwo[0] === 'cohost' ? 0.2 : 0.8) : 0.5;
+    const turn = lastTwo.length === 2 && lastTwo[0] === lastTwo[1] ? (lastTwo[0] === 'cohost' ? 0.2 : 0.8) : 0.5;
+    // It goes for what it wants and hangs back from what it does not, whoever opened last.
+    const want = wantOf(item);
+    const chance = !want ? turn : want.want >= 8 ? Math.max(turn, 0.85) : want.want <= 3 ? Math.min(turn, 0.12) : turn;
     const jumps = Math.random() < chance;
     askedToOpen = jumps;
     jumped = jumps;
@@ -526,6 +554,14 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     } else {
       set.cue(
         `The reader just put the next item on the block: ${item.name}${blurb}. ${privately()} ` +
+          // How it feels about the thing, before anyone has bid: the same as last time it came up.
+          (!want
+            ? ''
+            : want.want >= 8
+              ? `You want this one badly${want.why ? `: ${want.why}` : ''}. It shows, and you fight for it. `
+              : want.want <= 3
+                ? `You do not want this${want.why ? `: ${want.why}` : ''}. Let them have it, or bid once or twice only to make them pay more, and say what you think of it. `
+                : '') +
           // Where it bids by saying so, nothing reaches it between their bid and its answer: the order
           // to answer (how to say it, when to walk away) used to ride on the result of a call. So the
           // plan for this item goes with the item. (Without it eleven bids of twelve were "I'll go N",
@@ -766,7 +802,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     let beat: string;
     if (by === 'cohost') {
       if (fought) {
-        feelings.feel('glee', 'won', 0.45);
+        feelings.feel('glee', 'won', 0.45, `you beat them to ${current.name}`);
         beat = 'You won the fight and it is yours, so it is the best pick on the board. Rub it in.';
       } else if (unbeatable) {
         feelings.feel('glee', 'got', 0.3);
@@ -778,7 +814,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         beat = 'You got it without a fight and it is yours, so it is a great pick. Laugh at them for letting you have it.';
       }
     } else if (fought) {
-      feelings.feel('anger', 'lost', 0.45);
+      feelings.feel('anger', 'lost', 0.45, `they took ${current.name} off you for $${amount}`);
       remember(grudges, `they took ${current.name} off you`);
       beat = 'They took it from you after a fight. It is personal.';
     } else {
@@ -790,11 +826,11 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     // It is rare on camera, so it is never asked for; it is only recognised when it happens.
     const steep = amount >= deck.budget * 0.4;
     if (releasedBy === 'creator' && by === 'cohost' && fought && steep) {
-      feelings.feel('anger', 'trapped', 0.5);
+      feelings.feel('anger', 'trapped', 0.5, `they bid you up on ${current.name} and bailed, and you paid $${amount}`);
       remember(grudges, `they bid you up on ${current.name} and bailed`);
       beat = 'They bid you up and bailed, and now you are stuck paying that. A noise or a four-word accusation first ("You bailed!"). You can claim you needed it anyway the next time you speak.';
     } else if (releasedBy === 'cohost' && by === 'creator' && cohostIsIn && fought && steep) {
-      feelings.feel('glee', 'sprung', 0.45);
+      feelings.feel('glee', 'sprung', 0.45, `you stuck them with ${current.name} at $${amount}`);
       remember(ammo, `you stuck them with ${current.name} at a stupid price`);
       beat = 'You bid them up and bailed, and now they are stuck paying that. Enjoy it out loud.';
     }
@@ -1465,6 +1501,23 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         lineups: { creator: lineup('creator'), cohost: lineup('cohost') },
         lastResult: lastResult && { item: lastResult.item.name, winner: lastResult.winner, price: lastResult.price },
       };
+    },
+
+    character() {
+      // What it did says what it wants: it paid for what it has, and it let the rest go. The next time
+      // a thing comes up it starts from there.
+      const at = new Date().toISOString();
+      const out: Record<string, Want> = {};
+      for (const item of sealed) {
+        const before = wantOf(item);
+        const mine = players.cohost.lineup.find((slot) => slot.item === item);
+        const theirs = players.creator.lineup.find((slot) => slot.item === item);
+        if (!before && !mine && !theirs) continue;
+        // Paid a lot for it: it wanted it more than it thought. Let it go for nothing: less.
+        const shift = mine && mine.price >= deck.budget * 0.3 ? 1 : theirs && theirs.price <= 2 ? -1 : 0;
+        out[thing(item.name)] = { want: Math.max(1, Math.min(10, (before?.want ?? (mine ? 7 : 4)) + shift)), why: before?.why ?? '', at };
+      }
+      return { wants: out, mood: feelings.leave() };
     },
 
     memories() {

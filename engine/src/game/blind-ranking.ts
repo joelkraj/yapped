@@ -1,3 +1,4 @@
+import { readWants, thing, wantsAsk, WANTS_WRITER, type Want } from '../cohost/character.js';
 import type { GameAction, GameItem, Player, RankingDeck, RankingState } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
@@ -191,11 +192,20 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
    * such an item is set before they speak. Empty until the order is in, and the game runs as it did.
    */
   const taste: string[] = [];
+  /**
+   * How much it wants each thing, and why: decided as the character it is, and the same as it decided
+   * the last time the thing came up (see cohost/character.ts). Its order is these, best first.
+   */
+  const wants: Record<string, Want> = {};
+  if (options.character?.mood) feelings.seed(options.character.mood);
   void set
-    .think?.(TASTE_WRITER, `Ranking: ${deck.topic}.\n${shuffle(sealed).map((item) => `- ${item.name}${item.blurb ? ` (${item.blurb})` : ''}`).join('\n')}`)
+    .think?.(WANTS_WRITER, wantsAsk(options.character?.who ?? 'A player with strong, uneven opinions of their own.', `The game: each player ranks ${deck.topic}, 1 is best and ${slots} is worst.`, shuffle(sealed), options.character?.wants ?? {}))
     .then((reply) => {
-      const order = readTaste(reply, sealed.map((item) => item.name));
-      if (order) taste.push(...order);
+      const read = readWants(reply, sealed.map((item) => item.name));
+      if (!read) return;
+      Object.assign(wants, read);
+      // (Ties keep the order they were dealt in.)
+      taste.push(...[...sealed].sort((a, b) => read[thing(b.name)]!.want - read[thing(a.name)]!.want).map((item) => item.name));
     })
     .catch(() => undefined);
   /** The open rank nearest to where the cohost's own order has this item, or null when there is no order. */
@@ -273,7 +283,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
             : `They commit first on this one, so do NOT place yours yet. React to it, to them, in two or three words of your own (${shuffle(['"Oh no."', '"Easy."', '"That one hurts."', '"Finally."', '"Here we go."', '"You will get this wrong."', '"Careful."', '"Big one."']).slice(0, 3).join(' ')}: that sort of thing, not those words), and stop there.${
                 decided === null
                   ? ''
-                  : ` Your own rank for it is already locked, before they have said a word: ${decided}. It is sealed: they can see that you have one, not what it is. Do not say it or hint at it yet, and call nothing for it. On this item you make NO calls at all, not place_item and not creator_placed: the producer hears their rank, and the moment it is in, your seal opens by itself. When you hear them say their rank, answer at once, out loud: your first word is your rank ("${numberInWords(decided)}"), then why, then go at where they put it. If they land on ${decided} too, you had it there first, and the screen shows it: say so.${argueAhead(material.of(item), item.name, open('creator').some((free) => free > decided!), open('creator').some((free) => free < decided!))}`
+                  : ` Your own rank for it is already locked, before they have said a word: ${decided}. It is sealed: they can see that you have one, not what it is. Do not say it or hint at it yet, and call nothing for it. On this item you make NO calls at all, not place_item and not creator_placed: the producer hears their rank, and the moment it is in, your seal opens by itself. When you hear them say their rank, answer at once, out loud: your first word is your rank ("${numberInWords(decided)}"), then why, then go at where they put it. ${wants[thing(item.name)]?.why ? `Why it is there, to put in words of your own: ${wants[thing(item.name)]!.why}. ` : ''}If they land on ${decided} too, you had it there first, and the screen shows it: say so.${argueAhead(material.of(item), item.name, open('creator').some((free) => free > decided!), open('creator').some((free) => free < decided!))}`
               }`) +
         ` ${ANCHOR}`,
       // Always asked, not just noted: a note waits for the next thing that is asked, and until then the
@@ -700,6 +710,19 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
         ...(sealedRank !== null && placed.cohost === null && phase === 'placing' ? { sealed: true } : {}),
         boards: { creator: names('creator'), cohost: names('cohost') },
       };
+    },
+
+    character() {
+      // Where it put a thing is how much it wants it, whatever was decided beforehand: the next time
+      // that thing comes up, it starts from what it did.
+      const at = new Date().toISOString();
+      const out: Record<string, Want> = {};
+      boards.cohost.forEach((item, i) => {
+        if (!item) return;
+        const before = wants[thing(item.name)];
+        out[thing(item.name)] = { want: Math.max(1, Math.min(10, Math.round(10 - (i * 9) / Math.max(1, slots - 1)))), why: before?.why ?? '', at };
+      });
+      return { wants: out, mood: feelings.leave() };
     },
 
     memories() {

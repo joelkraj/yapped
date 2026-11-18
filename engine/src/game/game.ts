@@ -1,3 +1,4 @@
+import type { Want } from '../cohost/character.js';
 import type { Deck, GameAction, GameState } from '@yapped/shared';
 import type { CohostTool } from '../live/grok-voice.js';
 import { createBlindAuction } from './blind-auction.js';
@@ -84,6 +85,8 @@ export interface Game {
   logEntry(): Record<string, unknown>;
   /** What the cohost should remember about this game next time, as short plain phrases. */
   memories(): string[];
+  /** What the cohost decided it wants of the things in this game, and the mood it is left in: kept for the next game. */
+  character?(): { wants: Record<string, Want>; mood: { anger: number; glee: number; about: string } };
   /**
    * Take back the cohost's last move, because the line that went with it was never said: a bid is made
    * by saying it. Returns what to tell the cohost about it, or null when the move cannot be taken back
@@ -128,6 +131,12 @@ export interface GameOptions {
    * the creator on the recording is arguing about the items of that game, in that order.
    */
   order?: string[];
+  /**
+   * Who the cohost is between games (see cohost/character.ts): its character in words, for a writer
+   * that decides what it wants; what it decided about things in earlier games; and the mood it left
+   * its last game in, if that has not worn off.
+   */
+  character?: { who: string; wants: Record<string, Want>; mood: { anger: number; glee: number } | null };
 }
 
 export function createGame(deck: Deck, set: Set, cohostName: string, remembered: string[] = [], options: GameOptions = {}): Game {

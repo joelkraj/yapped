@@ -21,8 +21,15 @@ const LINGER_BEATS = 2; // how many beats the aftertaste lasts
 export type Sting = 'anger' | 'glee';
 
 export interface Feelings {
-  /** Something happened that stings (anger) or delights (glee). `size` is 0 to 1. */
-  feel(sting: Sting, what: string, size: number): void;
+  /**
+   * Something happened that stings (anger) or delights (glee). `size` is 0 to 1. `about` says what it
+   * was, as a clause the cohost could be reminded of another day ("they took the doctor off you").
+   */
+  feel(sting: Sting, what: string, size: number, about?: string): void;
+  /** Start from the mood the last game was left in, instead of from nothing. It lingers; it does not blow. */
+  seed(mood: { anger: number; glee: number }): void;
+  /** The mood as it stands, to be carried into the next game: the two pressures, and what the stronger is about. */
+  leave(): { anger: number; glee: number; about: string };
   /** One beat of the game passed (an item ended). Feelings fade, anger slower than glee. */
   beat(): void;
   /**
@@ -40,9 +47,21 @@ export function createFeelings(): Feelings {
   let aftertaste: { of: Sting; beats: number } | null = null;
   let lastWhat = '';
   let repeats = 0;
+  const abouts: Record<Sting, string> = { anger: '', glee: '' };
 
   return {
-    feel(sting, what, size) {
+    seed(mood) {
+      // Under the line where it comes out: it walks in sore, it does not walk in shouting.
+      level.anger = Math.min(BLOW - 0.15, Math.max(0, mood.anger));
+      level.glee = Math.min(BLOW - 0.15, Math.max(0, mood.glee));
+    },
+
+    leave() {
+      return { anger: level.anger, glee: level.glee, about: abouts[level.anger >= level.glee ? 'anger' : 'glee'] };
+    },
+
+    feel(sting, what, size, about) {
+      if (about) abouts[sting] = about;
       // The same thing happening again and again stings less each time.
       repeats = what === lastWhat ? repeats + 1 : 0;
       lastWhat = what;
