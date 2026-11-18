@@ -846,6 +846,14 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     set.publish();
   }
 
+  /**
+   * The reader's last line, waiting to be read. It used to go out on a timer after the hand-out line,
+   * and the cohost's answer to what the creator had just said ("Well, we'll get supplies.") was
+   * already on its way: the two played on top of each other. Now it waits for a pause, a few seconds
+   * at most.
+   */
+  let closing: { from: number; run: () => void } | null = null;
+  const CLOSING_WAITS_MS = 6000;
   function finish(delayMs: number, handedOut: string) {
     phase = 'finished';
     current = null;
@@ -879,7 +887,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         );
         set.publish();
       };
-      if (delayMs > 0) setTimeout(reveal, delayMs + 400);
+      if (delayMs > 0) closing = { from: Date.now() + delayMs + 400, run: reveal };
       else reveal();
     } else {
       const call = () => {
@@ -893,8 +901,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           0,
         );
       };
-      // After the hand-out line, not on top of it.
-      if (delayMs > 0) setTimeout(call, delayMs + 300);
+      // After the hand-out line, not on top of it, and not on top of anyone else either (see closing).
+      if (delayMs > 0) closing = { from: Date.now() + delayMs + 300, run: call };
       else call();
     }
     set.publish();
@@ -1287,6 +1295,11 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       const now = Date.now();
       const quiet = set.quietFor();
       const pace = set.pace();
+      if (closing && now >= closing.from && (quiet >= 700 || now >= closing.from + CLOSING_WAITS_MS)) {
+        const { run } = closing;
+        closing = null;
+        run();
+      }
       if (advanceWhenQuiet) {
         const since = now - settledAt;
         // The first item waits for the opening line. After that the reader waits for them to finish talking.

@@ -158,6 +158,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
   /** An item they agreed on, or the last one: there is nothing to wait out, so the reader moves on at the first breath. */
   let quickTail = false;
   let owedAt = 0; // when the creator last said something an answer is owed to
+  let owedText = ''; // and what it was
   /** They are talking about the item and their rank has not been taken (see talkingPast). Said once an item. */
   const stuck = talkingPast();
   let stuckSaid = false;
@@ -351,7 +352,10 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     const apart = gap();
     if (apart >= 2) feelings.feel('anger', 'disagreed', 0.15);
     const lastItem = index >= sealed.length - 1;
-    quickTail = apart === 0 || lastItem;
+    // (The last one used to be hurried on like an agreed one. Their best point of a game, "what am I
+    // going to do with invisibility? I already have shape-shifting", was answered by the reader asking
+    // whose list is right.)
+    quickTail = apart === 0;
     const feeling = feelings.direction(true);
     // (Where its rank was sealed, it has not said it yet: nothing it called put it there.)
     const wasSealed = last === 'creator' && decided === mine && source !== 'cohost';
@@ -407,8 +411,10 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     const againstTheirTop = theirTop?.flaw ?? theirTop?.against.at(-1) ?? '';
     set.read(FINAL_LINE);
     set.sound('reveal');
+    // What they said last and got no answer to is answered before the verdict, not lost under it.
+    const unanswered = owedText && owedAt > (set.spokeAt?.() ?? 0) && Date.now() - owedAt < 15_000 ? `Just before the reader spoke they said: "${owedText.slice(0, 160)}". You have not answered it: do that first, in a few words, to their face. Then: ` : '';
     set.cue(
-      `That was the last one: both boards are full and locked, and the reader has just asked whose list is right. ${privately()} Answer it by going at THEIR list: pick the single worst placement on it${typeof worst === 'number' && worst >= 2 ? ` (they have ${boards.creator[0]!.name} at number one, and you had it at ${worst + 1}${againstTheirTop ? `; a true thing against it, in your own words: ${againstTheirTop}` : ''})` : ''} and say what is wrong with it, in words of your own, then say yours is the correct list. Two short sentences. Then argue for as long as they do: the viewers pick whose list is right, and you want their vote. No summary, no reading the lists out, no thanks, no sign-off. That is your verdict, given once: you do not say "my list is the right one" again in other words. After it, answer what they actually say, in a few words.`,
+      `${unanswered}That was the last one: both boards are full and locked, and the reader has just asked whose list is right. ${privately()} Answer it by going at THEIR list: pick the single worst placement on it${typeof worst === 'number' && worst >= 2 ? ` (they have ${boards.creator[0]!.name} at number one, and you had it at ${worst + 1}${againstTheirTop ? `; a true thing against it, in your own words: ${againstTheirTop}` : ''})` : ''} and say what is wrong with it, in words of your own, then say yours is the correct list. Two short sentences. Then argue for as long as they do: the viewers pick whose list is right, and you want their vote. No summary, no reading the lists out, no thanks, no sign-off. That is your verdict, given once: you do not say "my list is the right one" again in other words. After it, answer what they actually say, in a few words.`,
       true,
     );
     set.publish();
@@ -491,7 +497,10 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     },
 
     onCreatorSaid(text, startedAt) {
-      if (wantsAnswer(text) && !asksForNext(text)) owedAt = Date.now();
+      if (wantsAnswer(text) && !asksForNext(text)) {
+        owedAt = Date.now();
+        owedText = text.trim();
+      }
       // Asked for the next one, the producer takes the first breath instead of waiting out a silence.
       if (advanceWhenQuiet && (asksForNext(text) || (phase === 'intro' && WANTS_START.test(text)))) {
         nextAskedAt = Date.now();

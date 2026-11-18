@@ -440,3 +440,70 @@ test('the producer says so when they talk about the thing on the table and no mo
     }
   }
 });
+
+test('the end of a game waits for the last word', async () => {
+  // Ranking: what they said last, unanswered, is answered before the verdict.
+  {
+    const deck = { ...ranking, slots: 2, items: ['a', 'b'].map((id) => ({ id, name: `Thing ${id.toUpperCase()}` })) } as Deck;
+    const { set, asked } = table();
+    const game = createGame(deck, set, 'Gremlin', [], { moveFirst: true, order: ['a', 'b'] });
+    game.start();
+    ahead += 30_000;
+    game.tick();
+    game.onAction({ kind: 'place', rank: 1 });
+    game.onCohostMove('place_item', { rank: 2 });
+    ahead += 30_000;
+    game.tick(); // the last one: one rank left each
+    game.onCohostMove('place_item', { rank: 1 });
+    game.onAction({ kind: 'place', rank: 2 });
+    game.onCreatorSaid('What am I going to do with that? I already have the other one.', Date.now());
+    asked.length = 0;
+    ahead += 5000; // a moment later: what they said is still what was last said
+    game.tick();
+    assert.equal((game.state() as RankingState).phase, 'finished');
+    assert.match(asked.at(-1)!, /^Just before the reader spoke they said: "What am I going to do with that\? I already have the other one\."\. You have not answered it: do that first/);
+    assert.match(asked.at(-1)!, /Then: That was the last one/);
+  }
+  // Auction: the reader's closing line is read in a pause, not over an answer that is on its way.
+  {
+    const random = Math.random;
+    Math.random = () => 0.99;
+    try {
+      const { set } = table();
+      const read: string[] = [];
+      set.read = (line) => (read.push(line), 1500);
+      let quiet = 60_000;
+      set.quietFor = () => quiet;
+      const game = createGame(auction, set, 'Gremlin', [], { moveFirst: true });
+      game.start();
+      // Each spends everything on one thing: both are out of money, the rest is handed out, and the game ends.
+      ahead += 20_000;
+      game.tick();
+      game.onAction({ kind: 'bid', amount: 20 });
+      game.onCohostMove('let_it_go', {});
+      ahead += 20_000;
+      game.tick();
+      game.onCohostMove('place_bid', { amount: 20 });
+      for (let i = 0; i < 4 && (game.state() as AuctionState).phase !== 'finished'; i++) {
+        ahead += 20_000;
+        game.tick();
+      }
+      assert.equal((game.state() as AuctionState).phase, 'finished');
+      assert.equal(read.at(-1), 'The rest get handed out.');
+      // The hand-out line is over, but the cohost is answering what they just said.
+      ahead += 2500;
+      quiet = 0;
+      game.tick();
+      assert.equal(read.at(-1), 'The rest get handed out.');
+      // A pause: now.
+      quiet = 800;
+      game.tick();
+      assert.equal(read.at(-1), "That's the auction. Who built it better?");
+      const count = read.length;
+      game.tick();
+      assert.equal(read.length, count); // once
+    } finally {
+      Math.random = random;
+    }
+  }
+});
