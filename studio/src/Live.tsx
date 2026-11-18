@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AuctionState, CaptureReport, DeckSummary, DuelState, GameAction, GameState, LabConfig, LiveEvent, LiveModelInfo, Persona, Player, RankingState, WhoAmIState } from '@yapped/shared';
+import type { AuctionState, CaptureReport, DeckSummary, DuelState, GameAction, GameState, LabConfig, LiveEvent, LiveModelInfo, Persona, Player, RankingState, WhoAmIState, TopTenState } from '@yapped/shared';
 import { LIVE_VOICES } from '@yapped/shared';
 import { engineFetch } from './engine';
 import { startCapture, type CaptureHandle } from './capture';
@@ -54,6 +54,8 @@ export function Live() {
   const [savedPace, savePace] = useSaved('producerPace', '50');
   const [voice, setVoice] = useSaved('liveVoice', '');
   const [reads, setReads] = useSaved('whoReads', 'reader');
+  // How Who Am I is played: a turn at a time, or with a card on each head at once. Both are kept, to see which does better.
+  const [whoStyle, setWhoStyle] = useSaved('whoStyle', 'turns');
   const [newGame, setNewGame] = useSaved('newGame', 'mystery');
   const [theme, setTheme] = useState('');
   const [writing, setWriting] = useState(false);
@@ -269,7 +271,7 @@ export function Live() {
       setNote('No microphone available here, so this session is typed only. Allow the microphone for this page to talk.');
     }
     try {
-      handle.current = await startLive(personaId, setup, deck, { model: models.some((m) => m.id === model && m.ready) ? model : (models.find((m) => m.ready)?.id ?? 'grok'), voice: model === 'grok' ? voice : '', pace, name: creatorName, reads, channel: channelId, chat: chatSource, murmurs: murmurs === 'on', sees: cohostSees === 'on' && model === 'gemini' ? (stageRef.current?.getVideoTracks()[0] ?? null) : null, recording: recordingInfo }, mic, onEvent, () => {
+      handle.current = await startLive(personaId, setup, deck, { model: models.some((m) => m.id === model && m.ready) ? model : (models.find((m) => m.ready)?.id ?? 'grok'), voice: model === 'grok' ? voice : '', pace, name: creatorName, reads, who: whoStyle, channel: channelId, chat: chatSource, murmurs: murmurs === 'on', sees: cohostSees === 'on' && model === 'gemini' ? (stageRef.current?.getVideoTracks()[0] ?? null) : null, recording: recordingInfo }, mic, onEvent, () => {
         handle.current = null;
         // If the session dropped while recording, still stop the camera and keep what was recorded.
         if (capture.current) void end();
@@ -354,6 +356,8 @@ export function Live() {
         voice={voice}
         setVoice={setVoice}
         reads={reads}
+        whoStyle={whoStyle}
+        setWhoStyle={setWhoStyle}
         setReads={setReads}
         record={record}
         setRecord={setRecord}
@@ -454,6 +458,15 @@ export function Live() {
               </button>
             </form>
           </div>
+          {decks.find((d) => d.id === deckId)?.format === 'who-am-i' && (
+            <label className="field">
+              <span>How Who Am I is played</span>
+              <select value={whoStyle} onChange={(e) => setWhoStyle(e.target.value)} disabled={status !== 'idle'}>
+                <option value="turns">A turn each: one card, one guesser, a tally of questions</option>
+                <option value="together">Together: a card on each head, a question each</option>
+              </select>
+            </label>
+          )}
           <label className="field">
             <span>Who reads the items</span>
             <select value={reads} onChange={(e) => setReads(e.target.value)} disabled={status !== 'idle' || decks.find((d) => d.id === deckId)?.format !== 'blind-auction'}>
@@ -628,6 +641,7 @@ export function Live() {
       {game?.format === 'blind-auction' && <AuctionBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
       {game?.format === 'who-am-i' && <WhoAmIBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
       {(game?.format === 'scale-battle' || game?.format === 'guess-number') && <DuelBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
+      {game?.format === 'top-ten' && <TopTenBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
       {game?.format === 'blind-ranking' && <RankingBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
 
       {(status !== 'idle' || lines.length > 0) && (
@@ -893,6 +907,68 @@ function WhoAmIBoard({ game, cohostName, live, act }: { game: WhoAmIState; cohos
         </button>
         <button type="button" className="ghost" disabled={!live || phase === 'finished'} onClick={() => act({ kind: 'next' })}>
           {phase === 'asking' ? 'Skip this round' : 'Deal the cards'}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Guess the Top 10 as the creator sees it: what the list is of, its ten places (only what they have
+ * found while it is theirs to guess; all of it while it is the cohost's), the names that were not on
+ * it, and how each of them did on the lists so far.
+ */
+function TopTenBoard({ game, cohostName, live, act }: { game: TopTenState; cohostName: string; live: boolean; act: (action: GameAction) => void }) {
+  const mine = game.guesser === 'creator';
+  const guessing = game.phase === 'guessing';
+  const over = game.phase === 'solved' || game.phase === 'finished';
+  const got = game.found.filter(Boolean).length;
+  const tallyOf = (rows: { list: string; found: number; misses: number; gaveUp: boolean }[]) => rows.map((one) => `${one.found} of the ${one.list}, ${one.misses} wrong${one.gaveUp ? ' (gave up)' : ''}`).join('; ') || 'nothing yet';
+  const line =
+    game.phase === 'intro'
+      ? 'First list coming up…'
+      : guessing
+        ? mine
+          ? `Your list: name what you think is on it. ${got} found, ${game.misses.length} of ${game.missesAllowed} wrong.`
+          : `${cohostName}'s list: you can see it, it cannot. ${got} found, ${game.misses.length} of ${game.missesAllowed} wrong.`
+        : `${mine ? 'You' : cohostName} found ${got} of ${game.found.length}${game.phase === 'finished' ? '. Game over.' : ''}`;
+  return (
+    <section className="panel board">
+      <header className="board-top">
+        <h2>{game.phase === 'intro' ? game.title : `Top ${game.found.length} ${game.list}`}</h2>
+        <span className="muted">{game.turn > 0 ? `List ${game.turn} of ${game.turns}` : `${game.turns} lists, one each`}</span>
+      </header>
+      {game.phase !== 'intro' && (
+        <ol className="ranks">
+          {game.found.map((slot, at) => {
+            const answer = game.answers?.[at];
+            const shown = slot && (!over || game.found[at]) ? slot.name : (answer?.name ?? '—');
+            return (
+              <li key={at} className={slot ? '' : 'muted'}>
+                {shown}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <p className="headline" style={{ textAlign: 'center' }}>
+        {line}
+      </p>
+      {game.misses.length > 0 && (
+        <p className="muted" style={{ textAlign: 'center' }}>
+          Not on the list: {game.misses.join(', ')}
+        </p>
+      )}
+      <p className="muted" style={{ textAlign: 'center' }}>
+        You: {tallyOf(game.tally.creator)} · {cohostName}: {tallyOf(game.tally.cohost)}
+      </p>
+      <div className="row">
+        <span className="muted">Producer controls:</span>
+        <button type="button" className="ghost" disabled={!live || !guessing} onClick={() => act({ kind: 'give-up' })}>
+          {mine ? 'I give up' : `${cohostName} gives up`}
+        </button>
+        <button type="button" className="ghost" disabled={!live || guessing || game.phase === 'finished'} onClick={() => act({ kind: 'next' })}>
+          {game.phase === 'intro' ? 'Read the first list' : 'Next list'}
         </button>
       </div>
     </section>

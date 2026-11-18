@@ -72,12 +72,12 @@ export async function startLive(
   personaId: string,
   setup: string,
   deckId: string,
-  settings: { model: string; voice: string; pace: number; name: string; reads: string; channel: string; /** Where the cohost hears the stream's chat from: 'restream', or '' for nowhere. */ chat?: string; /** Whether the cohost makes small sounds ("mm", a short laugh) while the creator talks. */ murmurs?: boolean; /** The camera's video, when the cohost may see the creator: a still of it is sent every few seconds. */ sees?: MediaStreamTrack | null; recording: { sessionId: string; startedAtEpochMs: number } | null },
+  settings: { model: string; voice: string; pace: number; name: string; reads: string; /** How Who Am I is played: 'turns' (a card at a time) or 'together' (a card on each head). */ who?: string; channel: string; /** Where the cohost hears the stream's chat from: 'restream', or '' for nowhere. */ chat?: string; /** Whether the cohost makes small sounds ("mm", a short laugh) while the creator talks. */ murmurs?: boolean; /** The camera's video, when the cohost may see the creator: a still of it is sent every few seconds. */ sees?: MediaStreamTrack | null; recording: { sessionId: string; startedAtEpochMs: number } | null },
   mic: MediaStream | null,
   onEvent: (event: LiveEvent) => void,
   onClose: () => void,
 ): Promise<LiveHandle> {
-  const ws = new WebSocket(await engineSocketUrl('/ws/live', { persona: personaId, setup, deck: deckId, model: settings.model, voice: settings.voice, pace: String(settings.pace), name: settings.name, reads: settings.reads, channel: settings.channel, ...(settings.chat?.trim() ? { chat: settings.chat.trim() } : {}), ...(settings.sees ? { sees: 'on' } : {}), ...(settings.murmurs ? { murmurs: 'on' } : {}), ...(new URLSearchParams(location.search).has('livetest') ? { memory: 'off' } : {}) }));
+  const ws = new WebSocket(await engineSocketUrl('/ws/live', { persona: personaId, setup, deck: deckId, model: settings.model, voice: settings.voice, pace: String(settings.pace), name: settings.name, reads: settings.reads, ...(settings.who ? { who: settings.who } : {}), channel: settings.channel, ...(settings.chat?.trim() ? { chat: settings.chat.trim() } : {}), ...(settings.sees ? { sees: 'on' } : {}), ...(settings.murmurs ? { murmurs: 'on' } : {}), ...(new URLSearchParams(location.search).has('livetest') ? { memory: 'off' } : {}) }));
   ws.binaryType = 'arraybuffer';
 
   const player = new AudioContext({ sampleRate: LIVE_SAMPLE_RATE });

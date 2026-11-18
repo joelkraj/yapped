@@ -77,6 +77,14 @@ export function pickerGameBeats(events: SessionEvent[]): PickerGameBeat[] {
 
     // New logs name these result sounds by meaning, so they remain useful even if their surrounding
     // game state is sparse. The format checks below keep old `sale`-only recordings working.
+    if (format === 'top-ten') {
+      // Guess the Top 10: a name going up on the list, a list ending short, or a clean sweep of it.
+      const who = (settled ?? state)?.guesser === 'cohost' ? 'the cohost' : 'the creator';
+      if (event.name === 'lock') beats.push({ t: event.t, kind: 'ranking-lock', text: `--- a name ${who} guessed was on the list and went up at its place ---`, roundWon: false });
+      else if (event.name === 'win') beats.push({ t: event.t, kind: 'round-win', text: `--- ${who} found the whole list ---`, roundWon: true });
+      else beats.push({ t: event.t, kind: 'round-reveal', text: `--- the list ended for ${who} with some of it not found; the rest was revealed ---`, roundWon: false });
+      continue;
+    }
     if (event.name === 'lock' || (event.name === 'sale' && (format === 'blind-ranking' || (!format && state?.phase === 'placing')))) {
       beats.push({ t: event.t, kind: 'ranking-lock', text: `--- ${item ?? 'the current item'} was locked into both rankings ---`, roundWon: false });
       continue;

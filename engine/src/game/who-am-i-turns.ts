@@ -657,6 +657,8 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
       // The recording keeps the card whoever is wearing it, so the edit can show the viewer what the guesser cannot see.
       return {
         format: 'who-am-i',
+        // Which way it was played, so the Shorts cut from each can be told apart afterwards.
+        style: 'turns',
         title: deck.title,
         noun: deck.noun,
         phase,

@@ -962,7 +962,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
             .slice(-6)
             .map((row) => `- ${row.text}`);
       const who = `${characterOf(persona)}${argued.length ? `\nWhat ${persona.name} has argued in earlier games (written to it as "you"):\n${argued.join('\n')}` : ''}`;
-      game = createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, moveFirst: model === 'gemini', spokenMoves: model === 'gemini' && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
+      game = createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, ...(url.searchParams.get('who') === 'together' || url.searchParams.get('who') === 'turns' ? { whoStyle: url.searchParams.get('who') as 'together' | 'turns' } : {}), moveFirst: model === 'gemini', spokenMoves: model === 'gemini' && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
       log({ type: 'reads', who: cohostReads ? 'cohost' : 'reader' });
       log({ type: 'remembered', memories: recalled.map((m) => m.text) });
       // Record the reader's lines before anyone is on air. The first game on a deck waits a few seconds for this.

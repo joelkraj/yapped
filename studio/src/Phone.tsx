@@ -1,6 +1,6 @@
 import { ChatSource } from './Chat';
 import { useEffect, useRef, useState } from 'react';
-import type { AuctionState, CaptureReport, DeckSummary, DuelState, GameAction, GameState, LiveModelInfo, Persona, RankingState, WhoAmIState } from '@yapped/shared';
+import type { AuctionState, CaptureReport, DeckSummary, DuelState, GameAction, GameState, LiveModelInfo, Persona, RankingState, WhoAmIState, TopTenState } from '@yapped/shared';
 import { LIVE_VOICES } from '@yapped/shared';
 import type { SavedRecording } from './live-session';
 import { ShortsFeed } from './Shorts';
@@ -35,6 +35,7 @@ export const NEW_GAMES: { id: string; label: string; hint: string }[] = [
   { id: 'blind-auction', label: 'Auction draft', hint: 'Theme: doomsday bunker, NBA starting five…' },
   { id: 'blind-ranking', label: 'Blind ranking', hint: 'Theme: fast food, Marvel villains…' },
   { id: 'who-am-i', label: 'Who am I', hint: 'Theme: basketball players, Disney characters…' },
+  { id: 'top-ten', label: 'Guess the top 10', hint: 'Theme: superheroes, video games, countries…' },
   { id: 'scale-battle', label: 'Guessing scale battle', hint: 'Theme: food, animals, NFL players…' },
   { id: 'guess-number', label: 'Guess the number', hint: 'Theme: age, salary, price of a house…' },
 ];
@@ -50,6 +51,8 @@ export function deckLabel(d: DeckSummary): string {
       return `Guess the number: ${d.noun} (${d.rounds ?? 2} rounds)`;
     case 'blind-ranking':
       return `Blind ranking: ${d.topic} (${d.slots ?? 5} ranks)`;
+    case 'top-ten':
+      return `${d.title} (${d.lists.length} lists, one each)`;
     case 'blind-auction':
       return d.secret ? `${d.title} (secret category, $${d.budget} each)` : `${d.style === 'draft' ? 'Draft' : 'Blind auction'}: ${d.title} ($${d.budget} each, ${d.itemsPerGame ?? d.itemCount} items)`;
   }
@@ -80,6 +83,9 @@ export interface PhoneProps {
   setVoice(voice: string): void;
   reads: string;
   setReads(reads: string): void;
+  /** How Who Am I is played: 'turns' (a card at a time) or 'together' (a card on each head at once). */
+  whoStyle: string;
+  setWhoStyle(style: string): void;
   record: string;
   setRecord(record: string): void;
   creatorName: string;
@@ -197,6 +203,7 @@ export function PhoneLive(p: PhoneProps) {
         {p.game?.format === 'blind-auction' && <AuctionHud game={p.game} cohostName={p.cohostName} />}
         {(p.game?.format === 'scale-battle' || p.game?.format === 'guess-number') && <DuelHud game={p.game} cohostName={p.cohostName} />}
         {p.game?.format === 'blind-ranking' && <RankingHud game={p.game} cohostName={p.cohostName} />}
+        {p.game?.format === 'top-ten' && <TopTenHud game={p.game} cohostName={p.cohostName} />}
         {!p.game && p.status === 'idle' && (
           <button className="pill game-pick" onClick={() => setSheet('settings')}>
             {deck ? deckLabel(deck) : 'No game, just talk'} ▾
@@ -224,6 +231,7 @@ export function PhoneLive(p: PhoneProps) {
         {live && p.game?.format === 'blind-auction' && <AuctionControls game={p.game} cohostName={p.cohostName} act={p.act} />}
         {live && (p.game?.format === 'scale-battle' || p.game?.format === 'guess-number') && <DuelControls game={p.game} cohostName={p.cohostName} act={p.act} />}
         {live && p.game?.format === 'blind-ranking' && <RankingControls game={p.game} act={p.act} />}
+        {live && p.game?.format === 'top-ten' && <TopTenControls game={p.game} cohostName={p.cohostName} act={p.act} />}
         <div className="phone-shutter">
           {p.status === 'idle' ? (
             <button className="shutter" onClick={p.start} disabled={!p.personaId || !p.stage} aria-label={p.deckId ? 'Start the game' : 'Start talking'} />
@@ -287,6 +295,15 @@ export function PhoneLive(p: PhoneProps) {
               <label className="field">
                 <span>What the show is right now</span>
                 <textarea rows={3} value={p.setup} onChange={(e) => p.setSetup(e.target.value)} disabled={busy} />
+              </label>
+            )}
+            {deck?.format === 'who-am-i' && (
+              <label className="field">
+                <span>How it is played</span>
+                <select value={p.whoStyle} onChange={(e) => p.setWhoStyle(e.target.value)} disabled={busy}>
+                  <option value="turns">A turn each, with a tally</option>
+                  <option value="together">Together, a card on each head</option>
+                </select>
               </label>
             )}
             {deck?.format === 'blind-auction' && (
@@ -672,6 +689,73 @@ function RankingHud({ game, cohostName }: { game: RankingState; cohostName: stri
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** How a player did on each list they have had: how many they found, and how many names they got wrong. */
+const topTenTally = (rows: { found: number; misses: number; gaveUp: boolean }[]) => rows.map((one) => `${one.found} found, ${one.misses} wrong${one.gaveUp ? ', gave up' : ''}`).join(' · ') || '–';
+
+/**
+ * Guess the Top 10 over the camera. While the creator is guessing they see only what they have found;
+ * while the cohost is guessing they are shown the whole list, with what it has found so far marked.
+ */
+function TopTenHud({ game, cohostName }: { game: TopTenState; cohostName: string }) {
+  const mine = game.guesser === 'creator';
+  const over = game.phase === 'solved' || game.phase === 'finished';
+  const got = game.found.filter(Boolean).length;
+  const headline =
+    game.phase === 'intro'
+      ? 'First list coming up'
+      : over
+        ? `${mine ? 'You' : cohostName} found ${got} of ${game.found.length}`
+        : `${mine ? 'Name them' : `${cohostName} is guessing`} · ${got}/${game.found.length} · ${game.misses.length}/${game.missesAllowed} wrong`;
+  return (
+    <div className="hud">
+      <div className="hud-row">
+        <div className="card wide">
+          <span>
+            {game.turn > 0 ? `List ${game.turn}/${game.turns}` : game.title} · {headline}
+          </span>
+          <strong>{game.phase === 'intro' ? game.title : `Top ${game.found.length} ${game.list}`}</strong>
+        </div>
+      </div>
+      {game.phase !== 'intro' && (
+        <div className="hud-row">
+          {[0, 1].map((half) => (
+            <div key={half} className="card list">
+              <ol start={half * Math.ceil(game.found.length / 2) + 1}>
+                {game.found.slice(half * Math.ceil(game.found.length / 2), (half + 1) * Math.ceil(game.found.length / 2)).map((slot, i) => {
+                  const at = half * Math.ceil(game.found.length / 2) + i;
+                  const answer = game.answers?.[at];
+                  // Found: its name. Still out, and the creator may see it (the cohost is guessing, or the list is over): its name, dimmed.
+                  return (
+                    <li key={at} className={slot && !(over && !slot) ? '' : 'open'}>
+                      {at + 1}. {slot && (!over || game.found[at]) ? slot.name : (answer?.name ?? '—')}
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="hud-line">
+        {game.misses.length > 0 && `Not on it: ${game.misses.join(', ')} · `}
+        You {topTenTally(game.tally.creator)} | {cohostName} {topTenTally(game.tally.cohost)}
+        {game.phase === 'finished' && ' · game over'}
+      </p>
+    </div>
+  );
+}
+
+function TopTenControls({ game, cohostName, act }: { game: TopTenState; cohostName: string; act: (action: GameAction) => void }) {
+  if (game.phase === 'finished') return null;
+  const guessing = game.phase === 'guessing';
+  return (
+    <div className="chips">
+      {guessing && <button onClick={() => act({ kind: 'give-up' })}>{game.guesser === 'creator' ? 'I give up' : `${cohostName} gives up`}</button>}
+      {!guessing && <button onClick={() => act({ kind: 'next' })}>{game.phase === 'intro' ? 'Read the first list' : 'Next list'}</button>}
     </div>
   );
 }

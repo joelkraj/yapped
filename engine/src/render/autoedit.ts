@@ -127,6 +127,13 @@ export interface SessionEvent {
   boards?: Record<OnCameraSpeaker, (string | null)[]>;
   /** Blind ranking: the cohost's rank for the item on the table is locked and not yet shown. */
   sealed?: boolean;
+  /** Guess the Top 10: what each player's list is of, the list being guessed, the whole of it, and the names that were not on it. */
+  lists?: Record<OnCameraSpeaker, string>;
+  list?: string;
+  answers?: string[] | null;
+  misses?: string[];
+  missesAllowed?: number;
+  size?: number;
   tries?: Record<OnCameraSpeaker, { text: string; score: number | null }[]>;
   secrets?: Record<OnCameraSpeaker, string> | null;
   questions?: Record<OnCameraSpeaker, number>;
@@ -714,6 +721,33 @@ export function gameBoardsFor(
           cohost: { name: names.cohost, stat: sealed ? 'RANK SEALED' : `${filled('cohost')} / ${board('cohost').length || event.itemCount || 5} LOCKED`, slots: slots('cohost') },
         },
         footer: final ? 'FINAL RANKINGS | WHICH LIST WINS?' : undefined,
+        final,
+      };
+    }
+    if (format === 'top-ten') {
+      // Each side is that player's own list: a place shows its entry once they have found it. The one
+      // guessing now has the list's name in the middle and their misses under their name.
+      const size = event.size ?? 10;
+      const tallied = (player: OnCameraSpeaker) => (event.tally?.[player] ?? []) as unknown as { found: number; misses: number; gaveUp: boolean }[];
+      const side = (player: OnCameraSpeaker) => {
+        const board = event.boards?.[player] ?? [];
+        const places = Array.from({ length: size }, (_, i) => (board[i] ? owned(board[i]!, `#${i + 1}`) : open(`#${i + 1}`)));
+        const guessing = event.guesser === player && event.phase === 'guessing';
+        const got = board.filter(Boolean).length;
+        const done = tallied(player).at(-1);
+        const stat = guessing ? `${got} / ${size} • ${event.misses?.length ?? 0} WRONG` : board.length ? `${done?.found ?? got} / ${size} • ${done?.misses ?? 0} WRONG` : 'UP NEXT';
+        return { name: names[player], stat, slots: places };
+      };
+      const final = event.phase === 'finished';
+      return {
+        startSec: event.t,
+        endSec: durationSec,
+        mode: 'ranking',
+        title: `GUESS THE TOP ${size}`,
+        progress: event.guesser && !final ? `${names[event.guesser].toUpperCase()} GUESSING` : undefined,
+        center: !final && event.list ? { label: event.list, ...(event.misses?.length ? { meta: `NOT ON IT: ${event.misses.slice(-2).join(', ')}` } : {}) } : undefined,
+        sides: { creator: side('creator'), cohost: side('cohost') },
+        footer: final ? 'WHO KNEW THEIR LIST BETTER?' : undefined,
         final,
       };
     }

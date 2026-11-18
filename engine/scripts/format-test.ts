@@ -46,7 +46,7 @@ const ARGUE = ['No way. That is way too high.', 'You are out of your mind.', 'Ex
 /** What the scripted creator does when the board changes. */
 function onBoard(before: GameState | null) {
   const s = state!;
-  const now = s.format === 'blind-auction' || s.format === 'blind-ranking' ? `${s.itemNumber}` : `${s.round}`;
+  const now = s.format === 'blind-auction' || s.format === 'blind-ranking' ? `${s.itemNumber}` : s.format === 'top-ten' ? `${s.turn}` : `${s.round}`;
   if (now !== key) (key = now), (turns = 0);
   if (s.format === 'blind-ranking') {
     if (s.phase === 'placing' && s.placed.creator === null && (s.itemNumber % 2 === 1 || s.placed.cohost !== null) && turns === 0) {
@@ -131,7 +131,7 @@ ws.on('message', (data: Buffer, isBinary: boolean) => {
     const s = state;
     if (s.format === 'blind-ranking') log(`  board [${s.phase}] ${s.current?.name ?? '-'} | you: ${s.boards.creator.map((slot) => slot?.name ?? '_').join(' / ')} | gremlin: ${s.boards.cohost.map((slot) => slot?.name ?? '_').join(' / ')}`);
     else if (s.format === 'blind-auction') log(`  board [${s.phase}] ${s.current?.name ?? '-'} high=${s.highBid ? `${s.highBid.by} $${s.highBid.amount}` : '-'} | you $${s.players.creator.budget}: ${s.players.creator.lineup.map((l) => `${l.item.name} ${l.price}`).join(', ')} | gremlin $${s.players.cohost.budget}: ${s.players.cohost.lineup.map((l) => `${l.item.name} ${l.price}`).join(', ')}${s.goal ? ` | goal: ${s.goal}` : ''}`);
-    else if (s.format !== 'who-am-i') log(`  board [${s.phase}] round ${s.round} | yours: ${s.secrets.creator?.name ?? '?'} | gremlin's: ${s.secrets.cohost?.name ?? '?'} | you tried: ${s.tries.creator.map((t) => `${t.text}=${t.score ?? '-'}`).join(', ')} | gremlin tried: ${s.tries.cohost.map((t) => `${t.text}=${t.score ?? '-'}`).join(', ')} | ${s.score.creator}-${s.score.cohost}`);
+    else if (s.format !== 'who-am-i' && s.format !== 'top-ten') log(`  board [${s.phase}] round ${s.round} | yours: ${s.secrets.creator?.name ?? '?'} | gremlin's: ${s.secrets.cohost?.name ?? '?'} | you tried: ${s.tries.creator.map((t) => `${t.text}=${t.score ?? '-'}`).join(', ')} | gremlin tried: ${s.tries.cohost.map((t) => `${t.text}=${t.score ?? '-'}`).join(', ')} | ${s.score.creator}-${s.score.cohost}`);
     onBoard(before);
   }
 });

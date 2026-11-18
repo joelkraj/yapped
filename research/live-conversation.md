@@ -302,6 +302,21 @@ Everything above is timing and correctness. These are about the cohost being som
 
 Also found on the way: a want's reason handed over as a sentence was said as that sentence ("Two. To undo every stupid mistake made."), so reasons go as a gist to be put in its own words; a sound it is asked to make comes back written as "(scoff)", which is taken out of the captions; two Restream token renewals at once could use a token the first had replaced (that was the test that failed one run in ten).
 
+## Two ways to play Who Am I, and Guess the Top 10
+
+**Who Am I, both ways.** The game played a turn at a time and the one with a card on each head are both kept, to see which the viewers watch more of. Which one a game is played as is chosen in the session's settings ("How it is played", shown when the deck is a Who Am I deck; a turn each is the default), and it is in the session's record as `style: 'turns'` or `'together'` on every game event, so the Shorts cut from each can be told apart afterwards. Nothing compares their views yet.
+
+**Guess the Top 10** (`engine/src/game/top-ten.ts`), after the Makeshift clip "Guess the top 10 most recognizable superheroes in the world". A list of ten is kept from the one guessing; they name things; each one on the list goes up at its place, each one that is not is a miss. The turn ends when all ten are up, on the fifth miss, or when they give up, and then the other one gets a different list. More found wins; between equals, fewer misses.
+
+- On the creator's turn the cohost is told the whole list and is the one who tells them ("That's on there. Number three."). The board does not wait for it: names on the list are heard in what the creator says and go up at once, and a small model reads each line for names put forward as guesses that are not on it, so a miss is counted whether or not the cohost reports one ("I'm going to come back to Black Panther" is not a guess).
+- On the cohost's turn the creator is shown the whole list. Left to itself the voice model simply knows such lists: asked for the ten biggest states it recited all ten in order without a miss, which is no contest. So its guesses are dealt to it as a hand, the way a person has one: five to nine of the ten (now and then all), the higher places likelier and sooner, and among them a few names that sound right and are not on it, written by the small model. It calls for its next guess and says the name it is handed.
+- A deck is lists of ten (`games/decks/top10-starter.json` has three: superheroes, the biggest states, the biggest American cities), and the deck writer can write one from a theme: four lists by one plain, checkable measure. One list each is played.
+- On both screens: what the list is of, its ten places, the names that were not on it, and how each did. In the cut video each side of the board is that player's own list, filling in as they find it.
+
+Played twice from start to finish against the real voice with a scripted creator (`scripts/top-ten-test.ts`). The creator's turn: seven found, three wrong, each on the board within half a second of being said, each answered with its place. The cohost's turn, once it was dealt a hand: nine found and four wrong (Florida, New York, Pennsylvania, Michigan), then it gave up.
+
+Not done: not yet played by a person. In that game the cohost once said a name it had not been handed and one line came out as garbled text. The lists a writer makes are only as true as the model that writes them, and nothing checks them. The hints with two left are untried. The screens were checked to load, and the board in the cut video is tested but has not been looked at in a rendered Short.
+
 ## How to check it
 
 - Replays are best run against an engine of their own, so that editing the code (which restarts the usual one) does not cut them off: `YAPPED_PORT=4750 YAPPED_PROJECTS=<an empty folder> npx tsx src/main.ts` in `engine/`, then `YAPPED_PORT=4750 pnpm replay-test <sessionId>`. Its logs are in that folder's `_live-logs`.

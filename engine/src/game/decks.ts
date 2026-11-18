@@ -33,6 +33,13 @@ export function check(deck: Deck, file: string): Deck {
       if (deck.slots !== undefined && (!whole(deck.slots) || deck.slots < 2 || deck.slots > 10)) throw new UserError(`${file}: slots must be a whole number from 2 to 10.`);
       if (!items(deck.slots ?? 5)) throw new UserError(`${file}: a blind ranking needs at least as many items as ranks, each with an id and a name.`);
       return deck;
+    case 'top-ten': {
+      const size = deck.size ?? 10;
+      if (!whole(size) || size < 3 || size > 10) throw new UserError(`${file}: size must be a whole number from 3 to 10.`);
+      if (!Array.isArray(deck.lists) || deck.lists.length < 2 || !deck.lists.every((title) => typeof title === 'string' && title.trim())) throw new UserError(`${file}: a top ten deck needs at least two lists, each with what it is a list of.`);
+      if (!items(deck.lists.length * size)) throw new UserError(`${file}: a top ten deck needs ${size} entries for each of its lists, in order, each with an id and a name.`);
+      return deck;
+    }
     case 'blind-auction':
       if (!deck.goal) throw new UserError(`${file}: an auction deck needs a goal.`);
       if (!whole(deck.budget) || !whole(deck.slots)) throw new UserError(`${file}: budget and slots must be whole numbers above zero.`);

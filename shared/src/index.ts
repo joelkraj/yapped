@@ -483,8 +483,25 @@ export interface RankingDeck {
   items: GameItem[];
 }
 
+/**
+ * A prepared Guess the Top 10: ranked lists, one for each turn. A player is told what the list is of
+ * ("the most recognizable superheroes in the world") and names things they think are on it; each one
+ * that is goes up at its rank, and each one that is not is a miss.
+ */
+export interface TopTenDeck {
+  id: string;
+  title: string;
+  format: 'top-ten';
+  /** What each list is of, as it is said after "Guess the top ten": "most recognizable superheroes in the world". */
+  lists: string[];
+  /** How long each list is. Ten when left out. */
+  size?: number;
+  /** Every list's entries, one list after another in the order of `lists`, each from first place down. */
+  items: GameItem[];
+}
+
 /** A prepared game: the format, its settings and the sealed list of items. */
-export type Deck = AuctionDeck | WhoAmIDeck | DuelDeck | RankingDeck;
+export type Deck = AuctionDeck | WhoAmIDeck | DuelDeck | RankingDeck | TopTenDeck;
 export type GameFormat = Deck['format'];
 
 type Summary<D> = D extends Deck ? Omit<D, 'items'> & { itemCount: number } : never;
@@ -602,7 +619,43 @@ export interface RankingState {
   sealed?: boolean;
 }
 
-export type GameState = AuctionState | WhoAmIState | DuelState | RankingState;
+/** One player's go at a list in Guess the Top 10: how many of it they found, how many names they got wrong, and whether they gave up. */
+export interface TopTenTally {
+  list: string;
+  found: number;
+  misses: number;
+  gaveUp: boolean;
+}
+
+/** Guess the Top 10 as the studio sees it. */
+export interface TopTenState {
+  format: 'top-ten';
+  title: string;
+  phase: 'intro' | 'guessing' | 'solved' | 'finished';
+  /** Whose list this is to guess. Null before the first. */
+  guesser: Player | null;
+  /** What the list is of. */
+  list: string;
+  /** 1-based number of the list being played, and how many there are. */
+  turn: number;
+  turns: number;
+  /**
+   * The list by rank, first place first. An entry is null until it has been found or the list is over.
+   * While the cohost is guessing, the creator is shown all of it in `answers` instead: they are the
+   * one who knows.
+   */
+  found: (GameItem | null)[];
+  /** The whole list, sent only while it is the cohost's to guess, and for any list once it is over. */
+  answers: GameItem[] | null;
+  /** Names said that are not on the list, oldest first. */
+  misses: string[];
+  /** How many misses end the turn. */
+  missesAllowed: number;
+  /** Each list a player has had. */
+  tally: Record<Player, TopTenTally[]>;
+}
+
+export type GameState = AuctionState | WhoAmIState | DuelState | RankingState | TopTenState;
 
 /** The creator taking the controls: every game move can also be made by hand. */
 export type GameAction =

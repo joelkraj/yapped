@@ -28,7 +28,8 @@ const WIKI_GAP_MS = 250;
 let wikiQueue: Promise<unknown> = Promise.resolve();
 
 /** Formats whose items are things that can be pictured. Guess the Number's are numbers. */
-const pictured = (deck: Deck) => deck.format !== 'guess-number';
+// (Nor a top ten: forty names that are only ever read, never dealt as cards.)
+const pictured = (deck: Deck) => deck.format !== 'guess-number' && deck.format !== 'top-ten';
 
 /** The path a picture is stored under, relative to the pictures folder: `<deck>/<item>.jpg`. */
 export function picturePath(rel: string): string | null {

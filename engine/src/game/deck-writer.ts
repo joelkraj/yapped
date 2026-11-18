@@ -79,6 +79,15 @@ function brief(req: DeckRequest): string {
         '"name" is the number as it is shown and said ("$42k", "125"); "value" is the plain number (42000, 125). No blurbs and no aliases in this game.',
         'JSON shape: {"noun": "what the number is, singular: \'age\', \'salary\'", "questions": ["...?", ...], "items": [{"name": "$42k", "value": 42000}, ...]}',
       ].join('\n');
+    case 'top-ten':
+      return [
+        'GAME: Guess the Top 10. A player is told what a top ten list is OF and has to name the ten things on it. Each one they get goes up at its place; each wrong name is a miss.',
+        `THEME: "${theme}".`,
+        'Write FOUR different top ten lists around that theme. Each list must be one a person can reason their way towards: a real, checkable ranking by one plain measure (most sold, biggest, most watched, most followed, oldest, most valuable), where most people would get five or six and fight over the rest. Not a matter of taste ("best"), and not one where all ten are obvious.',
+        'Each list is TEN entries, first place first, in the true order by that measure as well as you know it. If you are not sure of the order past the first few, pick a different list: a wrong list is worse than a dull one. No ties, no entry twice.',
+        'Give every entry its aliases (short names, nicknames, common misspellings as they would be heard): a guess only counts if the name is recognised. No blurbs.',
+        `JSON shape: {"title": "Guess the top 10: ... (six words or fewer)", "lists": [{"of": "what it is a list of, as said after 'Guess the top ten': 'best-selling video game consoles of all time'", "items": [${item}, ... ten of them]}, ... four lists]}`,
+      ].join('\n');
     case 'blind-ranking':
       return [
         'GAME: a blind ranking. Five things are read out one at a time, and each player has to lock every one into a rank from 1 to 5 on their own board before the next is known. Nothing can be moved afterwards.',
@@ -160,6 +169,14 @@ export function assemble(req: DeckRequest, reply: string, id: string): Deck {
       if (deck.items.length < 4) throw new UserError('The deck came back with too few numbers.', 502);
       break;
     }
+    case 'top-ten': {
+      // Only whole lists of ten are kept: a list that came back short would be dealt as nine and a stranger.
+      const whole = (Array.isArray(raw.lists) ? (raw.lists as Record<string, unknown>[]) : []).map((list) => ({ of: text(list?.of, 100), items: cleanItems(list?.items, false).slice(0, 10) })).filter((list) => list.of && list.items.length === 10);
+      if (whole.length < 2) throw new UserError('The deck came back with too few whole lists.', 502);
+      // Ids are only unique within a list as they come back; across lists the same thing can turn up twice.
+      deck = { id, title: text(raw.title, 60) || `Guess the top 10: ${theme}`, format: 'top-ten', lists: whole.map((list) => list.of), size: 10, items: whole.flatMap((list, n) => list.items.map((entry) => ({ ...entry, id: `${n + 1}-${entry.id}` }))) };
+      break;
+    }
     case 'blind-ranking': {
       const topic = text(raw.topic, 100) || theme;
       deck = { id, title: `Blind ranking: ${titled(topic.split(',')[0]!)}`, format: 'blind-ranking', topic, slots: 5, items: cleanItems(raw.items, false) };
@@ -172,7 +189,7 @@ export function assemble(req: DeckRequest, reply: string, id: string): Deck {
   return check(deck, `${id}.json`);
 }
 
-const FORMATS: GameFormat[] = ['blind-auction', 'who-am-i', 'scale-battle', 'guess-number', 'blind-ranking'];
+const FORMATS: GameFormat[] = ['blind-auction', 'who-am-i', 'scale-battle', 'guess-number', 'blind-ranking', 'top-ten'];
 
 /**
  * Write a new deck for a format and a theme, and save it with the others. The studio gets back only the
@@ -187,7 +204,7 @@ export async function writeDeck(req: DeckRequest): Promise<DeckSummary> {
   if (!llm) throw new UserError('No language-model key is set. Add OPENROUTER_API_KEY or FAL_KEY to the .env file and restart the engine.');
   const request: DeckRequest = { format: req.format, theme, secret };
   // A secret deck's file name must not give the category away either.
-  const prefix = { 'blind-auction': secret ? 'mystery' : 'draft', 'who-am-i': 'who', 'scale-battle': 'scale', 'guess-number': 'number', 'blind-ranking': 'rank' }[req.format];
+  const prefix = { 'blind-auction': secret ? 'mystery' : 'draft', 'who-am-i': 'who', 'scale-battle': 'scale', 'guess-number': 'number', 'blind-ranking': 'rank', 'top-ten': 'top10' }[req.format];
   const id = [prefix, secret ? '' : slug(theme), randomBytes(2).toString('hex')].filter(Boolean).join('-');
 
   let problem: unknown;

@@ -207,6 +207,7 @@ function buildVoicePrompt(persona: Persona, showSetup: string, game?: string): s
     'scale-battle': '"Twelve. Not even close." "Eighty? For that?" "So it is bread. It is definitely bread."',
     'guess-number': '"A 2016 Honda. With a dent." "Three? You are ninety." "Are you over fifty or not?"',
     'blind-ranking': '"Two. I am saving one." "Dead last, and it is not close." "I should not have used my one on that."',
+    'top-ten': '"On there. Number three." "Not on the list. I love this." "The Flash. Nothing? This list is broken."',
   };
   // (For an auction, a different three each session: read first and weighted most, a fixed three came
   // back word for word. "I'll go" opened twelve bids in thirteen.)

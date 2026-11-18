@@ -1,0 +1,45 @@
+{
+  "id": "top10-starter",
+  "title": "Guess the top 10",
+  "format": "top-ten",
+  "size": 10,
+  "lists": [
+    "most recognizable superheroes in the world",
+    "biggest states in America by size",
+    "biggest cities in America by population"
+  ],
+  "items": [
+    { "id": "hero-superman", "name": "Superman", "aliases": ["Clark Kent", "Man of Steel"] },
+    { "id": "hero-spider-man", "name": "Spider-Man", "aliases": ["Spiderman", "Spidey", "Peter Parker"] },
+    { "id": "hero-batman", "name": "Batman", "aliases": ["Bruce Wayne", "The Dark Knight"] },
+    { "id": "hero-iron-man", "name": "Iron Man", "aliases": ["Ironman", "Tony Stark"] },
+    { "id": "hero-wonder-woman", "name": "Wonder Woman", "aliases": ["Wonderwoman", "Diana Prince"] },
+    { "id": "hero-hulk", "name": "The Hulk", "aliases": ["Hulk", "The Incredible Hulk", "Incredible Hulk", "Bruce Banner"] },
+    { "id": "hero-captain-america", "name": "Captain America", "aliases": ["Cap", "Steve Rogers"] },
+    { "id": "hero-wolverine", "name": "Wolverine", "aliases": ["Logan"] },
+    { "id": "hero-thor", "name": "Thor" },
+    { "id": "hero-deadpool", "name": "Deadpool", "aliases": ["Dead Pool", "Wade Wilson"] },
+
+    { "id": "state-alaska", "name": "Alaska" },
+    { "id": "state-texas", "name": "Texas" },
+    { "id": "state-california", "name": "California", "aliases": ["Cali"] },
+    { "id": "state-montana", "name": "Montana" },
+    { "id": "state-new-mexico", "name": "New Mexico" },
+    { "id": "state-arizona", "name": "Arizona" },
+    { "id": "state-nevada", "name": "Nevada" },
+    { "id": "state-colorado", "name": "Colorado" },
+    { "id": "state-oregon", "name": "Oregon" },
+    { "id": "state-wyoming", "name": "Wyoming" },
+
+    { "id": "city-new-york", "name": "New York", "aliases": ["New York City", "NYC"] },
+    { "id": "city-los-angeles", "name": "Los Angeles", "aliases": ["LA", "L.A."] },
+    { "id": "city-chicago", "name": "Chicago" },
+    { "id": "city-houston", "name": "Houston" },
+    { "id": "city-phoenix", "name": "Phoenix" },
+    { "id": "city-philadelphia", "name": "Philadelphia", "aliases": ["Philly"] },
+    { "id": "city-san-antonio", "name": "San Antonio" },
+    { "id": "city-san-diego", "name": "San Diego" },
+    { "id": "city-dallas", "name": "Dallas" },
+    { "id": "city-jacksonville", "name": "Jacksonville" }
+  ]
+}

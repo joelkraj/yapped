@@ -41,11 +41,12 @@ export const researchFile = path.join(repoRoot, 'research', 'themes.md');
 const dir = path.join(projectsDir, '_plan');
 const ideasFile = path.join(dir, 'ideas.json');
 const restockFile = path.join(dir, 'restock.json');
-const FORMATS: GameFormat[] = ['who-am-i', 'blind-ranking', 'blind-auction', 'guess-number', 'scale-battle'];
+const FORMATS: GameFormat[] = ['who-am-i', 'blind-ranking', 'blind-auction', 'guess-number', 'scale-battle', 'top-ten'];
 const KINDS: Record<string, string> = {
   'who-am-i': 'Who am I: each player has a character on their head and asks yes/no questions to work out who. Theme is a kind of character or thing ("Disney villains", "NBA players").',
   'blind-ranking': 'Blind ranking: items are revealed one at a time and each player must lock it into a rank without knowing what comes next. Theme is a thing to rank ("breakfast cereals", "Marvel movies").',
   'blind-auction': 'Auction draft: both bid from a small budget to build the best lineup. Theme is what is being built ("zombie apocalypse team", "dream sandwich").',
+  'top-ten': 'Guess the top 10: one player is told what a top ten list is of and names what is on it; each right one goes up at its place, each wrong one is a miss. Theme is what the lists are about ("superheroes", "video games", "countries").',
   'guess-number': 'Guess the number: each guesses a hidden number about a thing. Theme is what the number is ("price of a house", "height").',
   'scale-battle': 'Guessing scale battle: each has a secret thing and rates clues on a scale. Theme is the kind of thing ("animals", "fast food").',
 };

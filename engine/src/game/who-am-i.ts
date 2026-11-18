@@ -747,6 +747,8 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       // The recording keeps both cards, so the edit can put on screen what the players cannot see.
       return {
         format: 'who-am-i',
+        // Which way it was played, so the Shorts cut from each can be told apart afterwards.
+        style: 'together',
         title: deck.title,
         noun: deck.noun,
         phase,
