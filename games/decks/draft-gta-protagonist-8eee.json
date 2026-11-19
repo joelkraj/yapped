@@ -1,0 +1,106 @@
+{
+  "id": "draft-gta-protagonist-8eee",
+  "title": "Build your GTA crew",
+  "format": "blind-auction",
+  "goal": "the GTA protagonist lineup that would win a heist against the other lineup",
+  "budget": 20,
+  "slots": 4,
+  "itemsPerGame": 8,
+  "style": "draft",
+  "items": [
+    {
+      "id": "trevor-philips",
+      "name": "Trevor Philips",
+      "blurb": "Unhinged, violent Blaine County meth dealer from GTA V",
+      "aliases": [
+        "Trevor"
+      ],
+      "picture": "draft-gta-protagonist-8eee/trevor-philips.jpg"
+    },
+    {
+      "id": "franklin-clinton",
+      "name": "Franklin Clinton",
+      "blurb": "Calm repo man turned heist crew member in GTA V",
+      "aliases": [
+        "Franklin"
+      ],
+      "picture": "draft-gta-protagonist-8eee/franklin-clinton.jpg"
+    },
+    {
+      "id": "michael-de-santa",
+      "name": "Michael De Santa",
+      "blurb": "Retired bank robber in witness protection in GTA V",
+      "aliases": [
+        "Michael",
+        "Michael Townley"
+      ],
+      "picture": "draft-gta-protagonist-8eee/michael-de-santa.jpg"
+    },
+    {
+      "id": "tommy-vercetti",
+      "name": "Tommy Vercetti",
+      "blurb": "Vice City's ambitious mobster who takes over the town",
+      "aliases": [
+        "Tommy"
+      ],
+      "picture": "draft-gta-protagonist-8eee/tommy-vercetti.jpg"
+    },
+    {
+      "id": "cj",
+      "name": "CJ",
+      "blurb": "Returns home to Los Santos in San Andreas",
+      "aliases": [
+        "Carl Johnson",
+        "Carl"
+      ],
+      "picture": "draft-gta-protagonist-8eee/cj.jpg"
+    },
+    {
+      "id": "claude",
+      "name": "Claude",
+      "blurb": "Silent protagonist of GTA III, never says a word",
+      "aliases": [
+        "Claude Speed"
+      ],
+      "picture": "draft-gta-protagonist-8eee/claude.jpg"
+    },
+    {
+      "id": "niko-bellic",
+      "name": "Niko Bellic",
+      "blurb": "Eastern European war veteran chasing the American dream in GTA IV",
+      "aliases": [
+        "Niko"
+      ],
+      "picture": "draft-gta-protagonist-8eee/niko-bellic.jpg"
+    },
+    {
+      "id": "johnny-klebitz",
+      "name": "Johnny Klebitz",
+      "blurb": "Biker gang member from The Lost and Damned",
+      "aliases": [
+        "Johnny"
+      ],
+      "picture": "draft-gta-protagonist-8eee/johnny-klebitz.jpg"
+    },
+    {
+      "id": "jason",
+      "name": "Jason",
+      "blurb": "Protagonist from the brand new Grand Theft Auto VI",
+      "aliases": [
+        "Jason from GTA 6",
+        "Jason Duval"
+      ],
+      "picture": "draft-gta-protagonist-8eee/jason.jpg"
+    },
+    {
+      "id": "lucia",
+      "name": "Lucia",
+      "blurb": "The other lead in the brand new Grand Theft Auto VI",
+      "aliases": [
+        "Lucia from GTA 6"
+      ],
+      "picture": "draft-gta-protagonist-8eee/lucia.jpg"
+    }
+  ],
+  "pictureWiki": "gta"
+}

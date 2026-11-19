@@ -4,6 +4,10 @@ Read on 2026-11-16 from the Shorts pages of four reference channels (the 40 to 4
 
 **How far to trust it:** one snapshot, one day. Views are not adjusted for a video's age or the channel's size, so compare within a channel, not across. A theme that worked once is a lead, not a law.
 
+## This week's topics come first (2026-11-19)
+
+The planner now looks up what everybody is talking about this week (`engine/src/trends.ts`, a searching model, kept a day and a half in `projects/_plan/trends.json`) and puts at least two of every three new games on one of those topics: a series with a new entry becomes a blind ranking of every entry, a new release with a cast becomes an auction built from its world, a casting or a nomination list becomes a ranking or an auction of the people in it. The deck writer is told what is new, since it cannot know. `npx tsx scripts/trends.ts --plan` in `engine` shows the topics and what the planner would make of them; `scripts/write-deck.ts` writes one by hand.
+
 ## Rules of thumb from the scripts (2026-11-19, see `what-works.md`)
 
 - **The test for a theme: can a stranger take a side without knowing anything?** Everyday things beat anything that needs knowledge of rosters or lore.

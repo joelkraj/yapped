@@ -9,6 +9,7 @@ import { UserError } from './http-util.js';
 import { getLlm } from './llm/llm.js';
 import { listPosts, viewsOf, type Post } from './posting.js';
 import { SESSION } from './shorts.js';
+import { currentTrends, trendFor, trendLines, trendNotes } from './trends.js';
 
 /**
  * Keeping a channel supplied with games to record.
@@ -92,18 +93,25 @@ export async function viewsByDeck(posts: Post[], channel: string): Promise<Map<s
   return out;
 }
 
-const PICK = `You plan what a YouTube Shorts channel records next. On the channel a creator plays quick party games against a loud, petty AI cohost, and the videos work when the two of them argue.
+const PICK = `You plan what a YouTube Shorts channel records next. On the channel a creator plays quick party games against an AI cohost who badly wants to win, and the videos work when the two of them argue.
 
 Pick themes for new games. A good theme:
 - is something millions of people already have strong, different opinions about (food, films, athletes, games, brands, cartoons), so a stranger scrolling past takes a side at once;
 - has items everyone recognises by name, with a picture that exists;
 - is specific enough to argue about ("90s cartoons", not "TV"; "gas station snacks", not "food");
 - is not something the channel already has.
-Go by evidence, in this order: what has drawn views on this channel, when there is any record of it; then the research notes on what is drawing views on other channels, when they are given; and only then your own judgement. Do not copy one theme three times: spread across different worlds so the channel learns what its audience wants.
+THIS WEEK'S TOPICS, when they are given, come first. A game about the thing everybody is talking about this week is found by people already looking for it, and a stranger already has a side. At least two of every three games you pick ride one of them, each a different topic, and the biggest topic may carry two different games. Put the topic into the game that suits it, the way these do:
+- a series with a new entry: blind ranking of every entry ("GTA games"), so the new one has to be placed against the classics;
+- a new game, film or show with a cast: an auction that builds ONE thing out of its world and its rivals ("build the GTA protagonist", "build the heist crew"), or Who am I with its characters when they are already famous;
+- a casting, a nomination list, an award: blind ranking or an auction of the people in it ("every James Bond");
+- anything with a number everyone is guessing at (a price, a sales figure, a score): guess the number.
+Only use a topic whose names a casual fan knows: a brand-new cast nobody has met yet is played alongside the famous names around it, never by itself. Name the topic you rode in "trend", in its own words; leave "trend" out for a game that rides none. The theme still has to pass the test in the research notes: a stranger can take a side knowing nothing.
+
+For the rest, go by evidence, in this order: what has drawn views on this channel, when there is any record of it; then the research notes on what is drawing views on other channels, when they are given; and only then your own judgement. Do not copy one theme three times: spread across different worlds so the channel learns what its audience wants.
 
 An auction draft can be a mystery draft: the category is kept from both players, who work it out from the items as they bid. Set "secret": true for that. Use it when the theme is one where not knowing the category is the joke (absurd or everyday things), and at most once per batch.
 
-Reply with JSON only: {"ideas":[{"format":"one of the formats offered","theme":"two to four words","secret":false,"why":"under 12 words, said to the creator: why this will get people arguing"}]}`;
+Reply with JSON only: {"ideas":[{"format":"one of the formats offered","theme":"two to four words","trend":"the topic it rides, if any","secret":false,"why":"under 12 words, said to the creator: why this will get people arguing"}]}`;
 
 interface Pick {
   format: GameFormat;
@@ -111,6 +119,8 @@ interface Pick {
   /** An auction draft whose category is kept from both players. */
   secret?: boolean;
   why: string;
+  /** What the deck writer needs to know about the topic this rides, which is newer than it knows. */
+  notes?: string;
 }
 
 /** Choose what the new games should be about. */
@@ -127,26 +137,33 @@ export async function pickThemes(channel: Channel, count: number): Promise<Pick[
   });
   // What other channels' numbers say, if anyone has looked. Old notes are still better than none.
   const research = await fsp.readFile(researchFile, 'utf8').then((text) => text.slice(0, 7000), () => '');
+  const { trends } = await currentTrends().catch(() => ({ trends: [] }));
   const reply = await llm.complete(process.env.YAPPED_PLAN_MODEL ?? 'anthropic/claude-sonnet-5.5', [
     { role: 'system', content: PICK },
     {
       role: 'user',
-      content: `Formats offered:\n${formats.map((format) => `- ${format}. ${KINDS[format]}`).join('\n')}\n\nGames the channel already has${drawn.size ? ', with what they have drawn' : ' (none has been posted yet, so there are no results to go on)'}:\n${have.join('\n') || '- none'}\n\n${research ? `Research notes on other channels:
+      content: `Formats offered:\n${formats.map((format) => `- ${format}. ${KINDS[format]}`).join('\n')}\n\nGames the channel already has${drawn.size ? ', with what they have drawn' : ' (none has been posted yet, so there are no results to go on)'}:\n${have.join('\n') || '- none'}\n\n${trends.length ? `This week's topics (looked up, newer than you know; trust the names given):
+${trendLines(trends)}
+
+` : ''}${research ? `Research notes on other channels:
 ${research}
 
 ` : ''}Pick ${count} new games, each a different format where the formats offered allow.`,
     },
   ]);
-  let parsed: { ideas?: Partial<Pick>[] };
+  let parsed: { ideas?: (Partial<Pick> & { trend?: unknown })[] };
   try {
     parsed = JSON.parse(reply.text.match(/\{[\s\S]*\}/)?.[0] ?? '') as typeof parsed;
   } catch {
     throw new UserError('The planner did not come back with ideas. Try again.', 502);
   }
   return (parsed.ideas ?? [])
-    .filter((idea): idea is Pick => typeof idea.theme === 'string' && !!idea.theme.trim() && formats.includes(idea.format as GameFormat))
+    .filter((idea): idea is Pick & { trend?: unknown } => typeof idea.theme === 'string' && !!idea.theme.trim() && formats.includes(idea.format as GameFormat))
     .slice(0, count)
-    .map((idea) => ({ format: idea.format, theme: idea.theme.trim().slice(0, 60), ...(idea.format === 'blind-auction' && idea.secret === true ? { secret: true } : {}), why: String(idea.why ?? '').trim().slice(0, 120) }));
+    .map((idea) => {
+      const trend = trendFor(trends, idea.trend);
+      return { format: idea.format, theme: idea.theme.trim().slice(0, 60), ...(idea.format === 'blind-auction' && idea.secret === true ? { secret: true } : {}), why: String(idea.why ?? '').trim().slice(0, 120), ...(trend ? { notes: trendNotes(trend) } : {}) };
+    });
 }
 
 let running = false;
@@ -166,7 +183,7 @@ export async function restock(channelId: string | undefined, count = 3): Promise
         state.step = `Writing game ${i + 1} of ${picks.length}: ${pick.theme}`;
         await note(state);
         try {
-          const deck = await writeDeck({ format: pick.format, theme: pick.theme, secret: pick.secret });
+          const deck = await writeDeck({ format: pick.format, theme: pick.theme, secret: pick.secret, notes: pick.notes });
           state.made.push({ deckId: deck.id, format: pick.format, theme: pick.theme, why: pick.why, madeAt: new Date().toISOString() });
         } catch (err) {
           console.log(`[plan] could not write "${pick.theme}": ${err instanceof Error ? err.message : err}`);

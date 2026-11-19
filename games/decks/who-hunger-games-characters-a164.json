@@ -1,0 +1,147 @@
+{
+  "id": "who-hunger-games-characters-a164",
+  "title": "Guess your character",
+  "format": "who-am-i",
+  "noun": "character",
+  "rounds": 3,
+  "openers": [
+    "Am I female?",
+    "Am I a villain?",
+    "Am I a Hunger Games tribute?",
+    "Am I dead by the end?",
+    "Am I from the Capitol?",
+    "Am I an adult?",
+    "Am I from District 12?",
+    "Do I side with the rebels?",
+    "Am I a victor?",
+    "Do I fight with weapons?"
+  ],
+  "items": [
+    {
+      "id": "katniss-everdeen",
+      "name": "Katniss Everdeen",
+      "blurb": "Volunteer tribute who became the Mockingjay",
+      "aliases": [
+        "Katniss",
+        "Girl on Fire",
+        "The Mockingjay"
+      ],
+      "picture": "who-hunger-games-characters-a164/katniss-everdeen.jpg"
+    },
+    {
+      "id": "peeta-mellark",
+      "name": "Peeta Mellark",
+      "blurb": "Baker's son tribute from District 12",
+      "aliases": [
+        "Peeta"
+      ],
+      "picture": "who-hunger-games-characters-a164/peeta-mellark.jpg"
+    },
+    {
+      "id": "gale-hawthorne",
+      "name": "Gale Hawthorne",
+      "blurb": "Katniss's hunting partner from District 12",
+      "aliases": [
+        "Gale"
+      ],
+      "picture": "who-hunger-games-characters-a164/gale-hawthorne.jpg"
+    },
+    {
+      "id": "haymitch-abernathy",
+      "name": "Haymitch Abernathy",
+      "blurb": "District 12 mentor with a Quarter Quell past",
+      "aliases": [
+        "Haymitch"
+      ],
+      "picture": "who-hunger-games-characters-a164/haymitch-abernathy.jpg"
+    },
+    {
+      "id": "effie-trinket",
+      "name": "Effie Trinket",
+      "blurb": "Fancy Capitol escort for District 12",
+      "aliases": [
+        "Effie"
+      ],
+      "picture": "who-hunger-games-characters-a164/effie-trinket.jpg"
+    },
+    {
+      "id": "president-snow",
+      "name": "President Snow",
+      "blurb": "Ruthless ruler of Panem",
+      "aliases": [
+        "Snow",
+        "Coriolanus Snow"
+      ],
+      "picture": "who-hunger-games-characters-a164/president-snow.jpg"
+    },
+    {
+      "id": "primrose-everdeen",
+      "name": "Primrose Everdeen",
+      "blurb": "Katniss's little sister",
+      "aliases": [
+        "Prim",
+        "Primrose"
+      ],
+      "picture": "who-hunger-games-characters-a164/primrose-everdeen.jpg"
+    },
+    {
+      "id": "rue",
+      "name": "Rue",
+      "blurb": "Small District 11 tribute allied with Katniss",
+      "aliases": [
+        "Little Rue"
+      ],
+      "picture": "who-hunger-games-characters-a164/rue.jpg"
+    },
+    {
+      "id": "cinna",
+      "name": "Cinna",
+      "blurb": "Katniss's quiet Capitol stylist",
+      "picture": "who-hunger-games-characters-a164/cinna.jpg"
+    },
+    {
+      "id": "finnick-odair",
+      "name": "Finnick Odair",
+      "blurb": "Charming trident-wielding victor from District 4",
+      "aliases": [
+        "Finnick"
+      ],
+      "picture": "who-hunger-games-characters-a164/finnick-odair.jpg"
+    },
+    {
+      "id": "johanna-mason",
+      "name": "Johanna Mason",
+      "blurb": "Sharp-tongued axe-wielding victor from District 7",
+      "aliases": [
+        "Johanna"
+      ],
+      "picture": "who-hunger-games-characters-a164/johanna-mason.jpg"
+    },
+    {
+      "id": "president-coin",
+      "name": "President Coin",
+      "blurb": "Rebel leader of District 13",
+      "aliases": [
+        "Alma Coin",
+        "Coin"
+      ],
+      "picture": "who-hunger-games-characters-a164/president-coin.jpg"
+    },
+    {
+      "id": "caesar-flickerman",
+      "name": "Caesar Flickerman",
+      "blurb": "Flashy Games interviewer with bright hair",
+      "aliases": [
+        "Caesar"
+      ],
+      "picture": "who-hunger-games-characters-a164/caesar-flickerman.jpg"
+    },
+    {
+      "id": "cato",
+      "name": "Cato",
+      "blurb": "Brutal career tribute from District 2",
+      "picture": "who-hunger-games-characters-a164/cato.jpg"
+    }
+  ],
+  "pictureWiki": "thehungergames"
+}

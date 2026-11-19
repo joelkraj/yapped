@@ -1,0 +1,108 @@
+{
+  "id": "draft-the-next-james-bond-c192",
+  "title": "Build your next James Bond team",
+  "format": "blind-auction",
+  "goal": "the 007 production that would make the best Bond movie, beating the other lineup's",
+  "budget": 20,
+  "slots": 4,
+  "itemsPerGame": 8,
+  "style": "draft",
+  "items": [
+    {
+      "id": "robert-pattinson",
+      "name": "Robert Pattinson",
+      "blurb": "Newly announced as the next James Bond",
+      "aliases": [
+        "Pattinson",
+        "Rob Pattinson",
+        "Batman guy"
+      ],
+      "picture": "draft-the-next-james-bond-c192/robert-pattinson.jpg"
+    },
+    {
+      "id": "denis-villeneuve",
+      "name": "Denis Villeneuve",
+      "blurb": "Director of Dune, set to direct the Bond reboot",
+      "aliases": [
+        "Villeneuve",
+        "Dune director"
+      ],
+      "picture": "draft-the-next-james-bond-c192/denis-villeneuve.jpg"
+    },
+    {
+      "id": "daniel-craig",
+      "name": "Daniel Craig",
+      "blurb": "Gritty Bond of Casino Royale and No Time to Die",
+      "aliases": [
+        "Craig"
+      ],
+      "picture": "draft-the-next-james-bond-c192/daniel-craig.jpg"
+    },
+    {
+      "id": "sean-connery",
+      "name": "Sean Connery",
+      "blurb": "The original movie Bond, Dr. No to Goldfinger",
+      "aliases": [
+        "Connery"
+      ],
+      "picture": "draft-the-next-james-bond-c192/sean-connery.jpg"
+    },
+    {
+      "id": "pierce-brosnan",
+      "name": "Pierce Brosnan",
+      "blurb": "Smooth 90s Bond of GoldenEye",
+      "aliases": [
+        "Brosnan"
+      ],
+      "picture": "draft-the-next-james-bond-c192/pierce-brosnan.jpg"
+    },
+    {
+      "id": "josh-o-connor",
+      "name": "Josh O'Connor",
+      "blurb": "Actor often mentioned as a Bond contender",
+      "aliases": [
+        "O'Connor"
+      ],
+      "picture": ""
+    },
+    {
+      "id": "callum-turner",
+      "name": "Callum Turner",
+      "blurb": "Actor often mentioned as a Bond contender",
+      "aliases": [
+        "Turner"
+      ],
+      "picture": "draft-the-next-james-bond-c192/callum-turner.jpg"
+    },
+    {
+      "id": "jack-lowden",
+      "name": "Jack Lowden",
+      "blurb": "Actor often mentioned as a Bond contender",
+      "aliases": [
+        "Lowden"
+      ],
+      "picture": "draft-the-next-james-bond-c192/jack-lowden.jpg"
+    },
+    {
+      "id": "aston-martin-db5",
+      "name": "Aston Martin DB5",
+      "blurb": "Bond's classic silver spy car with gadgets",
+      "aliases": [
+        "DB5",
+        "Bond car"
+      ],
+      "picture": "draft-the-next-james-bond-c192/aston-martin-db5.jpg"
+    },
+    {
+      "id": "shaken-not-stirred",
+      "name": "Shaken, not stirred",
+      "blurb": "Bond's famous martini order, said very seriously",
+      "aliases": [
+        "Martini",
+        "Vodka martini"
+      ],
+      "picture": "draft-the-next-james-bond-c192/shaken-not-stirred.jpg"
+    }
+  ],
+  "pictureWiki": "jamesbond"
+}

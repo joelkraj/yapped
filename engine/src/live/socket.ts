@@ -3,6 +3,7 @@ import type { LiveCommand, LiveEvent, Persona } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { env } from '../env.js';
 import { getPersona, slipIn, slipNote } from '../cohost/persona.js';
+import { createColdShoulder } from '../cohost/dig.js';
 import { UserError } from '../http-util.js';
 import { getDeck } from '../game/decks.js';
 import fs from 'node:fs';
@@ -366,9 +367,25 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   const HOLD_FOR_BREATH_MS = 1500;
   let heldOutput: (() => void)[] = [];
   let outputTimer: NodeJS.Timeout | undefined;
+  /**
+   * The creator has just taken a shot at the cohost: its answer is held back until then (see cohost/dig.ts).
+   * Only an answer that has not begun to sound is held: a gap in the middle of a line is a fault, not a pause.
+   */
+  let beatUntil = 0;
+  let deliveredAt = 0; // when the cohost's voice last went out to the studio
+  const shoulder = createColdShoulder();
+  const tookAShot = (said: string) => {
+    const now = Date.now();
+    const beat = shoulder.heard(said, now);
+    if (!beat) return;
+    const sounding = now - deliveredAt < 400 || now < audibleUntil;
+    log({ type: 'trace', what: `a shot at the cohost ("${said.slice(0, 60)}"): ${sounding ? 'its answer has already begun, so no pause' : `its answer is held ${beat} ms`}` });
+    if (!sounding) beatUntil = Math.max(micLoudAt, now - 600) + beat;
+  };
+  const heldUntil = () => Math.max(readerUntil + READER_TAIL_MS, beatUntil);
   const flushOutput = () => {
     outputTimer = undefined;
-    const wait = readerUntil + READER_TAIL_MS - Date.now();
+    const wait = heldUntil() - Date.now();
     if (wait > 0) return void (outputTimer = setTimeout(flushOutput, wait));
     if (Date.now() - micLoudAt < 250 && wait > -HOLD_FOR_BREATH_MS) return void (outputTimer = setTimeout(flushOutput, 80));
     const queue = heldOutput;
@@ -376,9 +393,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     for (const deliver of queue) deliver();
   };
   const afterReader = (deliver: () => void) => {
-    if (!heldOutput.length && Date.now() >= readerUntil + READER_TAIL_MS) return deliver();
+    if (!heldOutput.length && Date.now() >= heldUntil()) return deliver();
     heldOutput.push(deliver);
-    if (!outputTimer) outputTimer = setTimeout(flushOutput, Math.max(0, readerUntil + READER_TAIL_MS - Date.now()));
+    if (!outputTimer) outputTimer = setTimeout(flushOutput, Math.max(0, heldUntil() - Date.now()));
   };
   /** The span in which the cohost's current reply can be heard, and when the creator last talked over one. */
   let audibleFrom = 0;
@@ -643,6 +660,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       log({ type: 'trace', what: `ears: took "${said.slice(0, 60)}" for the cohost's own voice in the microphone` });
       return;
     }
+    tookAShot(said);
     lastEars = { at: now, startedAt };
     lastSaid = { text: said, at: now, nudged: false };
     earsSaid.push({ text: said, at: now });
@@ -1036,6 +1054,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           heardLocally(text);
         } else {
           earsSaying = { text, at: Date.now() };
+          if (timing?.pause) tookAShot(text);
           desk?.hearing(text);
           hearingMoves(text);
           if (timing?.pause) moveAtPause(text);
@@ -1066,6 +1085,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           else if (event.type === 'you-text') {
             serviceHeardAt = Date.now();
             serviceSaid = event.text;
+            tookAShot(event.text);
             // Without ears of the producer's own, the service's account of the sentence is all there is.
             if (!ears) lastSaid = { text: event.text, at: Date.now(), nudged: lastSaid?.text === event.text ? lastSaid.nudged : false };
             game?.onCreatorSaid(event.text, creatorStartedAt);
@@ -1099,6 +1119,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
               if (Math.sqrt(sum / (size / 2)) > 0.01) replyLoudMs += 20;
             }
             recording.replyAudio(currentReply, pcm);
+            deliveredAt = Date.now();
             if (ws.readyState === ws.OPEN) ws.send(pcm);
           });
         },

@@ -1,0 +1,100 @@
+{
+  "id": "rank-gta-games-9269",
+  "title": "Blind ranking: GTA games",
+  "format": "blind-ranking",
+  "topic": "GTA games, best to worst",
+  "slots": 5,
+  "items": [
+    {
+      "id": "grand-theft-auto-v",
+      "name": "Grand Theft Auto V",
+      "blurb": "Los Santos heist game with three playable leads",
+      "aliases": [
+        "GTA 5",
+        "GTA V"
+      ],
+      "picture": "rank-gta-games-9269/grand-theft-auto-v.jpg"
+    },
+    {
+      "id": "grand-theft-auto-vi",
+      "name": "Grand Theft Auto VI",
+      "blurb": "Newest Rockstar game, set in Leonida",
+      "aliases": [
+        "GTA 6",
+        "GTA VI"
+      ],
+      "picture": "rank-gta-games-9269/grand-theft-auto-vi.jpg"
+    },
+    {
+      "id": "grand-theft-auto-san-and",
+      "name": "Grand Theft Auto: San Andreas",
+      "blurb": "CJ's huge 2004 trip across three cities",
+      "aliases": [
+        "San Andreas",
+        "GTA San Andreas"
+      ],
+      "picture": "rank-gta-games-9269/grand-theft-auto-san-and.jpg"
+    },
+    {
+      "id": "grand-theft-auto-vice-ci",
+      "name": "Grand Theft Auto: Vice City",
+      "blurb": "Neon 1980s Miami-style crime story with Tommy Vercetti",
+      "aliases": [
+        "Vice City",
+        "GTA Vice City"
+      ],
+      "picture": "rank-gta-games-9269/grand-theft-auto-vice-ci.jpg"
+    },
+    {
+      "id": "grand-theft-auto-iv",
+      "name": "Grand Theft Auto IV",
+      "blurb": "Gritty Liberty City story starring Niko Bellic",
+      "aliases": [
+        "GTA 4",
+        "GTA IV"
+      ],
+      "picture": "rank-gta-games-9269/grand-theft-auto-iv.jpg"
+    },
+    {
+      "id": "grand-theft-auto-iii",
+      "name": "Grand Theft Auto III",
+      "blurb": "The 2001 game that went 3D",
+      "aliases": [
+        "GTA 3",
+        "GTA III"
+      ],
+      "picture": "rank-gta-games-9269/grand-theft-auto-iii.jpg"
+    },
+    {
+      "id": "grand-theft-auto-liberty",
+      "name": "Grand Theft Auto: Liberty City Stories",
+      "blurb": "Handheld-born prequel set in Liberty City",
+      "aliases": [
+        "Liberty City Stories",
+        "LCS"
+      ],
+      "picture": "rank-gta-games-9269/grand-theft-auto-liberty.jpg"
+    },
+    {
+      "id": "grand-theft-auto-chinato",
+      "name": "Grand Theft Auto: Chinatown Wars",
+      "blurb": "Top-down Liberty City game made for handhelds",
+      "aliases": [
+        "Chinatown Wars"
+      ],
+      "picture": "rank-gta-games-9269/grand-theft-auto-chinato.jpg"
+    },
+    {
+      "id": "grand-theft-auto",
+      "name": "Grand Theft Auto",
+      "blurb": "The original 1997 top-down car-stealing game",
+      "aliases": [
+        "GTA 1",
+        "Grand Theft Auto 1",
+        "original GTA"
+      ],
+      "picture": "rank-gta-games-9269/grand-theft-auto.jpg"
+    }
+  ],
+  "pictureWiki": "gta"
+}

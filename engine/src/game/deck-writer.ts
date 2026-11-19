@@ -16,10 +16,12 @@ export interface DeckRequest {
   theme?: string;
   /** Blind auction only: keep the category from both players. The writer then picks or sharpens it itself. */
   secret?: boolean;
+  /** What is new about the theme that the writer cannot know: a topic of this week, with the names in it. */
+  notes?: string;
 }
 
 const COMMON = [
-  'You write the deck for a two-player party game that is recorded for a YouTube Short. Two friends play it out loud: a human creator and a loud, petty AI cohost. The deck is the list of things the game is played with.',
+  'You write the deck for a two-player party game that is recorded for a YouTube Short. Two friends play it out loud: a human creator and an AI cohost who badly wants to win. The deck is the list of things the game is played with.',
   'What makes these videos work is the arguing, so every list needs things people have strong, different opinions about, and a few that are funny to get stuck with.',
   'Rules for every item:',
   '- "name" is how a person says it out loud: short, no brackets, no explanations. Everyone watching must know what it is without being told.',
@@ -97,6 +99,16 @@ function brief(req: DeckRequest): string {
       ].join('\n');
   }
 }
+
+/** A topic of this week is newer than the writer knows: it is told, and told to use it. */
+export const news = (notes?: string) =>
+  notes
+    ? `
+
+THIS GAME RIDES SOMETHING NEW, from this week, which you may not know about. Trust this over your own memory:
+${notes}
+The new thing itself must be in the deck by its exact name, next to the famous older things it is being compared with, so a viewer who has only heard of it can still take a side. Use only names given here or that you are certain of: never invent a detail about something new.`
+    : '';
 
 const slug = (text: string) =>
   text
@@ -202,7 +214,7 @@ export async function writeDeck(req: DeckRequest): Promise<DeckSummary> {
   if (!theme && !secret) throw new UserError('Give the game a theme: a word or two is enough ("basketball", "doomsday bunker").');
   const llm = getLlm();
   if (!llm) throw new UserError('No language-model key is set. Add OPENROUTER_API_KEY or FAL_KEY to the .env file and restart the engine.');
-  const request: DeckRequest = { format: req.format, theme, secret };
+  const request: DeckRequest = { format: req.format, theme, secret, notes: text(req.notes, 1200) };
   // A secret deck's file name must not give the category away either.
   const prefix = { 'blind-auction': secret ? 'mystery' : 'draft', 'who-am-i': 'who', 'scale-battle': 'scale', 'guess-number': 'number', 'blind-ranking': 'rank', 'top-ten': 'top10' }[req.format];
   const id = [prefix, secret ? '' : slug(theme), randomBytes(2).toString('hex')].filter(Boolean).join('-');
@@ -213,7 +225,7 @@ export async function writeDeck(req: DeckRequest): Promise<DeckSummary> {
     try {
       const result = await llm.complete(MODEL, [
         { role: 'system', content: COMMON },
-        { role: 'user', content: brief(request) },
+        { role: 'user', content: brief(request) + news(request.notes) },
       ]);
       const deck = assemble(request, result.text, id);
       await fsp.mkdir(decksDir, { recursive: true });
