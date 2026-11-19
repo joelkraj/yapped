@@ -374,7 +374,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     // (Where its rank was sealed, it has not said it yet: nothing it called put it there.)
     const wasSealed = last === 'creator' && decided === mine && source !== 'cohost';
     const told =
-      `Both in: ${wasSealed ? `your sealed rank is open, and it shows ${item.name} at ${mine}; they put it at ${theirs}. Say yours out loud first ("${numberInWords(mine)}"), then the rest.` : `you have ${item.name} at ${mine}, they have it at ${theirs}.`} ${privately()} ` +
+      `Both in: ${wasSealed ? `your sealed rank is open, and it shows ${item.name} at ${mine}; they put it at ${theirs}. Say yours out loud first ("${numberInWords(mine)}"), then the rest.` : `you have ${item.name} at ${mine}, they have it at ${theirs}. You have said your ${numberInWords(mine)} out loud already, so this line does not open with your number again: it starts from THEIR ${numberInWords(theirs)}.`} ${privately()} ` +
       // A rank that was the only one left was not a choice, and arguing with it as one misses the moment.
       (forced.creator && !forced.cohost ? `They did not choose ${theirs}: it was the only rank they had left, and they know it is wrong. Do not argue as if they picked it: rub in what they spent the better rank on. ` : '') +
       (apart === 0
@@ -682,7 +682,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
       } else if (placed.creator === null && !needled && quiet >= NEEDLE_AFTER * pace && (placed.cohost !== null || !cohostDueAt)) {
         // They are agonising over it. Leave them to it for a good while, then lean on them, once.
         needled = true;
-        set.cue(`They have been stuck on where to put ${current.name} for a long time. Needle them about it in three to six words${placed.cohost !== null ? ', or dare them to match yours' : ''}. Do not place anything. ${ANCHOR}`, true);
+        set.cue(`They are still thinking about where ${current.name} goes. Keep them company in three to six words: what makes it a hard one${placed.cohost !== null ? ', or a dare to match yours' : ''}. No hurry in it, and nothing about how long they are taking. Do not place anything. ${ANCHOR}`, true);
       }
     },
 

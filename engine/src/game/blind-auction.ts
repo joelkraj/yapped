@@ -126,9 +126,9 @@ const GIVE_UP_WORDS = ['take it', 'have it', 'keep it', 'all yours', "it's yours
 const NEEDLES = [
   'ask them straight whether they are in or out',
   'tell them how badly you want this one',
-  'start counting them out, like an auctioneer who is bored',
+  'tell them what makes this one a hard call',
   'tell them what you are going to do with it once it is yours',
-  'mock how long they are taking',
+  'guess, out loud, what they are weighing up',
   'beg them, not very seriously, to let you have this one',
 ];
 type Source = 'voice' | 'hand' | 'cohost';

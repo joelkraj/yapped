@@ -56,8 +56,11 @@ export interface Production {
   spend: Tally;
 }
 
-/** Sessions shorter than this are tests, not shows. */
-const MIN_SESSION_SEC = 90;
+/**
+ * Sessions shorter than this are tests, not shows. (It was ninety seconds, and a whole five-item ranking
+ * played in eighty-eight, which is the length of the Shorts this is all measured against, was refused.)
+ */
+const MIN_SESSION_SEC = 45;
 
 const fileOf = (sessionId: string) => path.join(projectsDir, sessionId, 'produce.json');
 

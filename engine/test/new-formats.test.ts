@@ -220,6 +220,73 @@ test('a try the creator never answers is asked about once, and a right one is se
   assert.equal(state().score.cohost, 1);
 });
 
+// From the two games of 2026-11-19 in which it named two things a turn, one of them made up.
+const snacks: DuelDeck = { ...foods, id: 'test-snacks', noun: 'snack', rounds: 1, items: ['Funyuns', 'Nachos', 'Beef jerky', 'Slim Jim', 'Pretzels', 'Doritos', 'Pop-Tarts'].map((name) => ({ id: name.toLowerCase(), name })) };
+
+test('rating what they named hands the cohost the one thing it names, already recorded', () => {
+  const { state, log, creatorSays, move } = play<DuelState>(snacks);
+  const secrets = log().secrets as { creator: string; cohost: string };
+  creatorSays('Is it a chip?');
+  const rated = move('rate_theirs', { thing: 'a chip', score: 70 }) as { ok: boolean; result?: string; mustSay?: string[] };
+  const named = state().tries.cohost.at(-1)!.text;
+  assert.match(rated.result!, /a chip got 70/);
+  assert.ok(rated.result!.includes(`"${named}"`), 'the name comes back with the move, so there is only one to say');
+  assert.ok(rated.result!.includes('"seventy"'), 'and its number comes first');
+  assert.ok(rated.mustSay!.length > 0 && rated.mustSay!.every((word) => named.toLowerCase().includes(word)));
+  assert.ok(named !== secrets.cohost, 'it is never handed its own secret');
+  assert.equal(state().tries.cohost.length, 1);
+  // Their number is for that one.
+  creatorSays('Uh, thirty.');
+  assert.deepEqual(state().tries.cohost, [{ text: named, score: 30 }]);
+});
+
+test('a turn each: given a number and no name, the cohost does not name again', () => {
+  const { state, creatorSays, move, wait } = play<DuelState>(snacks);
+  creatorSays('Is it a chip?');
+  move('rate_theirs', { thing: 'a chip', score: 70 });
+  creatorSays('Thirty.');
+  assert.match(move('my_next_guess').result!, /THEIR go to name one/);
+  assert.equal(state().tries.cohost.length, 1);
+  // While its own name is unrated, rating theirs hands it nothing new.
+  const b = play<DuelState>(snacks);
+  b.creatorSays('Is it a chip?');
+  b.move('rate_theirs', { thing: 'a chip', score: 70 });
+  b.creatorSays('How about Takis?');
+  assert.match(b.move('rate_theirs', { thing: 'Takis', score: 60 }).result!, /name nothing new/);
+  assert.equal(b.state().tries.cohost.length, 1);
+  assert.equal(b.state().tries.creator.length, 2);
+  // When nobody does anything for a long while, the producer gives it a go out of turn.
+  wait(1);
+});
+
+test('the creator may try the very thing the cohost tried on them', () => {
+  const { state, creatorSays, move } = play<DuelState>(snacks);
+  creatorSays('Chips?');
+  move('rate_theirs', { thing: 'chips', score: 50 });
+  const named = state().tries.cohost[0]!.text;
+  creatorSays(`Ten. Uh, ${named}.`);
+  assert.match(move('rate_theirs', { thing: named, score: 20 }).result!, /got 20/);
+  // Reported with nobody having said it, it is still the cohost's own.
+  const b = play<DuelState>(snacks);
+  b.creatorSays('Chips?');
+  b.move('rate_theirs', { thing: 'chips', score: 50 });
+  const own = b.state().tries.cohost[0]!.text;
+  b.creatorSays('Ten.');
+  assert.match(b.move('rate_theirs', { thing: own, score: 10 }).result!, /one YOU named/);
+});
+
+test('a number given to a thing by name is for that thing', () => {
+  const { state, creatorSays, move } = play<DuelState>(snacks);
+  creatorSays('Chips?');
+  move('rate_theirs', { thing: 'chips', score: 50 });
+  const first = state().tries.cohost[0]!.text;
+  creatorSays('Sixty. Candy?');
+  move('rate_theirs', { thing: 'candy', score: 5 });
+  const second = state().tries.cohost[1]!.text;
+  creatorSays(`Sixty, wait. ${second} is like a zero, not a sixty. ${first} was forty.`);
+  assert.deepEqual(state().tries.cohost, [{ text: first, score: 40 }, { text: second, score: 0 }]);
+});
+
 // ---------- Guess the Number ----------
 
 const ages: DuelDeck = { id: 'test-number', title: 'Guess the age', format: 'guess-number', noun: 'age', rounds: 1, questions: ['What is your bedtime at this age?'], items: [{ id: 'a', name: '12', value: 12 }, { id: 'b', name: '125', value: 125 }] };

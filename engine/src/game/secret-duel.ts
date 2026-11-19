@@ -27,7 +27,6 @@ const TRY_ANSWER_AFTER = 7000;
 const TRY_AT_LATEST = 20_000;
 /** A round that has run this long gets pushed towards an ending, and again this often. */
 const PUSH_AFTER = 100_000;
-const PUSH_AGAIN_AFTER = 45_000;
 
 const WANTS_NEXT = /\b(next round|next one|round (?:two|three|four|five|2|3|4|5)|go again|let'?s go again|run it back|new ones?)\b/i;
 const INSULT = /\b(shut up|you suck|you'?re (?:so )?(?:trash|garbage|bad|dumb|stupid|cooked|an idiot|a bot|a robot)|idiot|dumbass|loser|clown|cheater|cheating|liar|lying)\b/i;
@@ -149,6 +148,39 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
       })
       .catch(() => undefined);
   }
+  /**
+   * Whose go it is to NAME something (scale battle). A turn each: one names, the other rates. Left to
+   * itself the cohost named again every time the creator gave it a number, and the creator never got a go.
+   */
+  let owesName: Player = 'creator';
+  /** The producer has asked the cohost to take a go out of turn, because nobody was doing anything. */
+  let outOfTurn = false;
+  /**
+   * The thing the cohost names next, recorded as its try the moment it is handed over.
+   *
+   * It used to say its line first and make its moves after, and the name came back with the move: so it
+   * had already named something of its own ("Seventy. Okay, pretzels."), then said the one it was handed
+   * as a second line ("Beef jerky."), every turn, and once the thing it made up was its own secret. Now
+   * the move comes first, in silence, and the name it hands back is the only one there is to say.
+   */
+  function hand(): string | null {
+    if (!secrets) return null;
+    const dealt = secrets;
+    const tried = (name: string) => tries.cohost.some((t) => t.text.toLowerCase() === name.toLowerCase());
+    // Nothing prepared in time: anything from the deck that is neither secret gives nothing away.
+    // (Never the thing they have just named themselves: it was once handed "Doritos" to answer "How about Doritos?")
+    const theirs = (name: string) => tries.creator.some((t) => t.text.toLowerCase().includes(name.toLowerCase()) || name.toLowerCase().includes(t.text.toLowerCase()));
+    const name = nextGuess && !tried(nextGuess) && !theirs(nextGuess) ? nextGuess : (shuffle(deck.items).find((item) => item !== dealt.cohost && item !== dealt.creator && !tried(item.name) && !theirs(item.name))?.name ?? null);
+    if (!name) return null;
+    nextGuess = null;
+    tries.cohost.push({ text: name, score: null });
+    pending = { text: name, right: is(name, dealt.creator), at: Date.now(), asked: false };
+    owesName = 'creator';
+    outOfTurn = false;
+    set.publish();
+    return name;
+  }
+  const nameWords = (name: string) => name.toLowerCase().match(/[a-z0-9]+/g)?.filter((word) => word.length > 2) ?? [];
   /** How the cohost says its turn. Left alone it says a bare number and a bare name every time. */
   function turnStyle(): string {
     const lastTry = tries.cohost.filter((t) => t.score !== null).at(-1);
@@ -159,9 +191,17 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
     if (roll < 0.65) return 'After your number, a few words on how far off they are. Then the name.';
     return 'Before the name, say your theory about THEIR secret out loud in one short sentence, wrong and certain, from the numbers they have given you.';
   }
-  /** What the cohost names next, as it is told. */
-  const yourGo = () =>
-    `${nextGuess ? `Name this one for them to rate, word for word: "${nextGuess}".` : `Nothing is prepared this turn: name ONE ${deck.noun} that is NOTHING like your own secret, so that it gives nothing away.`} Then call i_named with it and stop. ${turnStyle()}`;
+  /** The cohost's go: the name it is handed, and how to say it. */
+  function yourGo(): { result: string; mustSay?: string[]; sayIt?: string } {
+    const style = turnStyle();
+    const name = hand();
+    if (!name) return { result: `Nothing is left to hand you: name ONE ${deck.noun} that is NOTHING like your own secret, and stop.` };
+    return {
+      result: `Name this one for them to rate, word for word: "${name}". ${style} Then stop: not another word until they give you a number. It is recorded already: call nothing more.`,
+      mustSay: nameWords(name),
+      sayIt: `It is your go and you have not named anything. Name this one for them to rate, word for word: "${name}". Then stop and wait for their number.`,
+    };
+  }
 
   const is = (said: string | number, secret: GameItem) => (typeof said === 'number' ? secret.value === said : scale ? namesCard(said, secret) : spokenValue(said) === secret.value);
   const scoreline = () => `You have won ${score.cohost}, they have won ${score.creator}.`;
@@ -178,6 +218,8 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
     unconfirmed = null;
     last = { by: 'nobody', text: '' };
     prodded = 0;
+    owesName = round % 2 === 0 ? 'cohost' : 'creator';
+    outOfTurn = false;
     phase = 'guessing';
     feelings.beat();
     const readMs = set.read(readerLine(round));
@@ -190,7 +232,7 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
         `Their secret is a different ${deck.noun} and nobody will tell you what it is: you have to get it out of them. ` +
         (scale
           ? cohostFirst
-            ? `You go first this round. You do not pick what you name: call my_next_guess now, before you say anything, and name what it gives you.`
+            ? `You go first this round. You do not pick what you name: call my_next_guess now, before you say a word, and then name what it gives you.`
             : `They go first this round. Tell them so in two or three words ("You first." "Go on, name one.") and stop.`
           : cohostFirst
             ? 'You go first this round: ask them ONE question about what life is like at their number, and stop.'
@@ -279,6 +321,31 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
     prodded = 0;
   }
 
+  /** The creator giving a number to one of the cohost's tries by name. True when the line did that. */
+  function rerate(text: string): boolean {
+    let any = false;
+    for (const sentence of text.toLowerCase().split(/(?<=[.!?])\s+/)) {
+      const named = tries.cohost.filter((t) => nameWords(t.text).length && nameWords(t.text).every((word) => sentence.includes(word)));
+      if (named.length !== 1) continue;
+      const entry = named[0]!;
+      const at = sentence.indexOf(nameWords(entry.text)[0]!);
+      // The number said next after the name; failing that, the last one before it.
+      const given = numbersIn(sentence.slice(at)).filter((n) => n <= 100)[0] ?? numbersIn(sentence.slice(0, at)).filter((n) => n <= 100).at(-1);
+      if (given === undefined) continue;
+      entry.score = given;
+      any = true;
+      if (pending && pending.text === entry.text && !pending.right) {
+        pending = null;
+        prodded = 0;
+      }
+    }
+    if (any) {
+      plan();
+      set.publish();
+    }
+    return any;
+  }
+
   const state = (): DuelState => ({
     format: deck.format,
     title: deck.title,
@@ -299,8 +366,8 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
     `- You each have a secret ${deck.noun}. You know yours and they know theirs. Neither of you knows the other's.`,
     `- A turn: one of you names a ${deck.noun}, and the other gives it a number from 0 to 100 for how close it is to their OWN secret. 100 means "that is it exactly". 0 means nothing like it. Then you swap.`,
     `- The first to name the other's secret exactly wins the round. The game is ${numberInWords(rounds)} round${rounds === 1 ? '' : 's'}, with new secrets each round.`,
-    'THE RHYTHM. Nobody is in a hurry: this is recorded and cut down afterwards, and the arguing about the numbers is what people watch. A turn is a number and then a name:',
-    `- They name something. You give your number first, in a word or two, then a few words on it if you like ("Twelve. Not even close." "Seventy. I hate that."). Then, in the same breath, you name ONE ${deck.noun} of your own for them to rate, and STOP. They are thinking. Do not fill the silence and do not name a second one.`,
+    'THE RHYTHM. Nobody is in a hurry: this is recorded and cut down afterwards, and the arguing about the numbers is what people watch. Never tell them to hurry, to pick up the pace or to stop stalling. A turn is a number and then a name:',
+    `- They name something. You give your number first, in a word or two, then a few words on it if you like ("Twelve. Not even close." "Seventy. I hate that."). Then, in the same breath, you name the ONE ${deck.noun} you were handed for them to rate, and STOP. They are thinking. Do not fill the silence and do not name a second one.`,
     'YOUR NUMBERS:',
     '- Honest, and consistent with each other: a thing closer to your secret always gets a higher number than a thing further from it. Judge on what the thing IS (what kind it is, where it is from, what it is like), not on how it is spelled.',
     '- The number is the only clue you give. Never say why it got that number, never say what your secret is like, never say any word in it.',
@@ -308,15 +375,16 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
     '- When they say your number makes no sense, stand by it and argue: your real reason, without giving the secret away. If they catch two of your numbers contradicting each other, fix one, and hate doing it.',
     '- HOW THEIR LINES ARE BUILT: they usually say two things in one breath, a number and then a name ("Thirty-five. Rice."). The number is THEIR rating of the thing YOU named last. The name is the new thing for you to rate. Your number for it is your own judgement of how close it is to your secret, and has nothing to do with the number they just said. Never hand their number back to them.',
     'YOUR GUESSES:',
-    '- YOU DO NOT PICK WHAT YOU NAME. Your own secret is the one thing in front of you, so anything you think of drifts towards it, and that tells them exactly where to look. The thing to name is handed to you: it comes with the result of rate_theirs, or from my_next_guess. Name it word for word.',
+    '- YOU DO NOT PICK WHAT YOU NAME. Your own secret is the one thing in front of you, so anything you think of drifts towards it, and that tells them exactly where to look. The thing to name is handed to you: it comes with the result of rate_theirs, or from my_next_guess. Name it word for word, and name nothing else.',
     '- What you say around it is yours. Use their numbers out loud: a high one means you are close, a low one means you are miles off. Say your theory about their secret in a few words, wrong and certain ("Forty for pizza. So it is bread. It is bread.").',
     '- Accuse them when their numbers do not add up ("Rice got eighty and sushi got thirty? You are lying to me.").',
     '- Never say your own secret.',
-    'THE MOVES (say it first, then call the move):',
-    '- After you rate what they named, call rate_theirs with the thing they said and the number you gave. Its result hands you the thing to name next.',
-    '- After you name it for them, call i_named with it. Then say nothing until they give you a number.',
-    '- If it is your go and you have nothing to name, call my_next_guess first.',
+    'THE MOVES. ORDER MATTERS: MOVE FIRST, IN SILENCE, THEN SPEAK ONCE.',
+    `- When they name a ${deck.noun}: decide your number, and at once, without a word, call rate_theirs with the thing they named and your number. Its result hands you the thing to name next. THEN say your line, once: your number, a few words if you like, and the name you were handed. Then stop.`,
+    '- Never say a name before rate_theirs has handed you one: a name you say first is one you made up, and the one you are handed then comes out as a second name nobody asked for.',
+    `- A TURN EACH. They name, you rate; you name, they rate. When they give your thing a number and name nothing, it is still THEIR go to name one: say a few words about their number (your theory, wrong and certain) and wait. Do not name another. Only when you are told it is your go with nothing to rate do you call my_next_guess, silently, and then name what it gives you.`,
     '- When they give you 100, you got it; the producer will tell you so.',
+    '- If they correct a number ("no, that one was a zero"), take the correction and carry on. The board is fixed for you.',
   ];
   const numberRules = [
     `You are playing GUESS THE NUMBER against the creator: "${deck.title}".`,
@@ -352,7 +420,7 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
       ? [
           {
             name: 'rate_theirs',
-            description: `Record the number you have JUST SAID out loud for the ${deck.noun} the creator named. Say the number first, then call this.`,
+            description: `Record your number for the ${deck.noun} the creator has just named, and get the one you name next. Call it FIRST, without a word, the moment they have named something. Then say your number and the name it hands you.`,
             parameters: {
               type: 'object',
               properties: { thing: { type: 'string', description: 'What the creator named' }, score: { type: 'number', description: 'The number from 0 to 100 you gave it' } },
@@ -361,13 +429,8 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
           },
           {
             name: 'my_next_guess',
-            description: `Get the ${deck.noun} you name next, when it is your go and you have not been handed one. Call it BEFORE you name anything.`,
+            description: `Get the ${deck.noun} you name next, when it is your go and they have named nothing for you to rate. Call it BEFORE you say a word.`,
             parameters: { type: 'object', properties: {} },
-          },
-          {
-            name: 'i_named',
-            description: `Record the ${deck.noun} you have JUST NAMED out loud for the creator to rate. Name it first, then call this, then stop talking.`,
-            parameters: { type: 'object', properties: { thing: { type: 'string', description: 'What you named' } }, required: ['thing'] },
           },
         ]
       : [
@@ -413,6 +476,10 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
         creatorGotIt(false);
         return;
       }
+      // A number given to something by name is for that thing, whenever it is said: "60, wait, beef
+      // jerky is like a zero, not a 60. Pretzels was 60." used to put 60 on the jerky and leave the
+      // pretzels with no number for the rest of the round.
+      if (scale && rerate(text)) return;
       // Whatever they say once the cohost's try is out is their answer to it.
       if (pending && startedAt >= pending.at - 700) settleTry(text);
     },
@@ -428,7 +495,13 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
         return { ok: true, result: lastResult?.winner ? `That round is already over: ${lastResult.winner === 'cohost' ? 'you' : 'they'} got it. New secrets are coming; do not try anything yet.` : 'No round is on right now. Wait for the secrets.' };
       }
       const dealt = secrets;
-      if (move === 'my_next_guess') return pending ? { ok: true, result: `You named "${pending.text}" and they have not given it a number yet. Ask them for the number; do not name anything new.` } : { ok: true, result: yourGo() };
+      if (move === 'my_next_guess') {
+        if (pending) return { ok: true, result: `You named "${pending.text}" and they have not given it a number yet. Ask them for the number; do not name anything new.` };
+        if (owesName === 'creator' && !outOfTurn) {
+          return { ok: true, result: `It is THEIR go to name one, not yours. If they have just named a ${deck.noun}, call rate_theirs with it and your number. If they only gave you a number, say a few words about it, your theory about their secret, and wait for them to name one.` };
+        }
+        return { ok: true, ...yourGo() };
+      }
 
       // The creator's try at the cohost's secret, as the cohost heard it.
       if (move === 'rate_theirs' || move === 'creator_guessed') {
@@ -436,8 +509,13 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
         if (scale ? !said : !Number.isFinite(said)) return { ok: false, reason: scale ? 'Say what they named.' : 'A guess needs a number.' };
         if (is(said, dealt.cohost)) return { ok: true, result: `That is your secret, exactly. ${creatorGotIt(true)}` };
         // The cohost's model sometimes reports its own guess as theirs, or a range question as an exact guess.
-        if (scale && tries.cohost.some((t) => t.text.toLowerCase() === String(said).toLowerCase())) {
-          return { ok: true, result: `"${said}" is one YOU named, not one of theirs, so it is not recorded. Only report what THEY name. If it is your go: ${yourGo()}` };
+        // (Not when the creator has just said it: they may well try the thing the cohost tried on them.)
+        const theySaidIt = last.by === 'creator' && nameWords(String(said)).length > 0 && nameWords(String(said)).every((word) => last.text.toLowerCase().includes(word));
+        if (scale && !theySaidIt && tries.cohost.some((t) => t.text.toLowerCase() === String(said).toLowerCase())) {
+          return { ok: true, result: `"${said}" is one YOU named, not one of theirs, so it is not recorded. Only report what THEY name. A number they say after your name is THEIR number for your thing: say a few words about it and wait for them to name one.` };
+        }
+        if (scale && tries.creator.some((t) => t.text.toLowerCase() === String(said).toLowerCase())) {
+          return { ok: true, result: `"${said}" is already on the board with your number. Call nothing more for it.` };
         }
         if (!scale && last.by === 'creator' && RANGE.test(last.text) && exactGuess(last.text) === null) {
           return { ok: true, result: 'That was a question about the range, not an exact guess, so it is not recorded. Answer it with a truthful yes or no, then ask your own.' };
@@ -445,11 +523,18 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
         const given = scale ? Math.max(0, Math.min(100, Math.round(Number(args.score)))) : null;
         tries.creator.push({ text: String(said), score: Number.isFinite(given) ? given : null });
         set.publish();
+        if (!scale) return { ok: true, result: `That is not your number: the answer is no. Tell them so in a word or two and enjoy it, with no hint about which way they are off. Then ask your own question.` };
+        const number = numberInWords(given ?? 0);
+        // Its last name is still waiting for their number: it rates theirs and names nothing new.
+        if (pending) {
+          return { ok: true, result: `Noted: ${said} got ${given}. Say your number to them now, once ("${number}"), with a few words on it. You named "${pending.text}" and they have not given it a number: ask for it, and name nothing new.` };
+        }
+        const tried = tries.cohost.length ? ` What you have tried so far and what it got: ${tries.cohost.map((t) => `${t.text} ${t.score ?? '?'}`).join(', ')}.` : '';
+        const go = yourGo();
         return {
           ok: true,
-          result: scale
-            ? `Noted: ${said} got ${given}. Now it is your go. ${yourGo()}${tries.cohost.length ? ` What you have tried so far and what it got: ${tries.cohost.map((t) => `${t.text} ${t.score ?? '?'}`).join(', ')}.` : ''}`
-            : `That is not your number: the answer is no. Tell them so in a word or two and enjoy it, with no hint about which way they are off. Then ask your own question.`,
+          result: `Noted: ${said} got ${given}. Now say your line to them, once, and your number comes first ("${number}"). Then, in the same breath: ${go.result}${tried}`,
+          ...(go.mustSay ? { mustSay: go.mustSay, sayIt: `You rated ${said} and named nothing back. Tell them your number for it (${number}), then name this one for them to rate, word for word: "${tries.cohost.at(-1)!.text}". Then stop and wait for their number.` } : {}),
         };
       }
 
@@ -543,21 +628,31 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
       } else if (last.by === 'creator') {
         if (prodded === 0 && quiet >= COHOST_OWES_AFTER * pace) {
           prodded = 1;
-          set.cue(`They said: "${last.text.slice(0, 140)}" and you have not answered. Answer it now${scale ? `: if they named a ${deck.noun}, give it its number; ` : ', '}then take your own go${scale ? ' (call my_next_guess for what to name)' : ''}. ${ANCHOR}`, true);
+          set.cue(
+            scale
+              ? `They said: "${last.text.slice(0, 140)}" and you have not answered. If they named a ${deck.noun} in that, call rate_theirs with it and your number now, without a word, and then say what it tells you. If they only gave you a number or talked, answer that in a few words and name nothing. ${ANCHOR}`
+              : `They said: "${last.text.slice(0, 140)}" and you have not answered. Answer it now, then take your own go. ${ANCHOR}`,
+            true,
+          );
         }
       } else if (last.by === 'cohost') {
         if (prodded === 0 && quiet >= NEEDLE_AFTER * pace) {
           prodded = 1;
-          set.cue(`They have gone quiet on you for a long time. Needle them about it in three to five words. Do not ${scale ? 'name anything new' : 'ask a new question'}. ${ANCHOR}`, true);
+          // (Nobody is in a hurry: the waiting is cut out afterwards. It keeps them company; it does not rush them.)
+          set.cue(`They have been thinking for a while. Say one easy line to keep them company: a guess at what they are stuck on, or your theory about their secret. No hurry in it, and nothing about how long they are taking. Do not ${scale ? 'name anything new' : 'ask a new question'}. ${ANCHOR}`, true);
         }
       } else if (prodded === 0 && quiet >= NOBODY_AFTER * pace) {
         prodded = 1;
-        set.cue(`Nobody is doing anything. Take your go now: ${scale ? 'call my_next_guess and name what it gives you' : 'ask them ONE question about life at their number'}. ${ANCHOR}`, true);
+        outOfTurn = true;
+        set.cue(`Nobody is doing anything. Take your go now: ${scale ? 'call my_next_guess, without a word, and then name what it gives you' : 'ask them ONE question about life at their number'}. ${ANCHOR}`, true);
       }
 
-      if (now >= pushAt) {
-        pushAt = now + PUSH_AGAIN_AFTER * pace;
-        set.cue(`This round is dragging. ${scale ? 'Stop exploring: go straight for what their numbers point at, and sound sure of it.' : 'You have asked enough: on your next go, guess an exact number, and sound sure of it.'}${tries.cohost.length ? ` You have already tried: ${tries.cohost.map((t) => t.text).join(', ')}.` : ''}`);
+      // (A round used to be pushed along after a hundred seconds: "This round is dragging." The creator
+      // asked for that to stop. The game is cut down afterwards, and live it only made the cohost nag.
+      // In Guess the Number it is still told, once, that it has asked enough: that is a move, not a pace.)
+      if (!scale && now >= pushAt) {
+        pushAt = Infinity;
+        set.cue(`You have asked enough: on your next go, guess an exact number, and sound sure of it.${tries.cohost.length ? ` You have already tried: ${tries.cohost.map((t) => t.text).join(', ')}.` : ''}`);
       }
     },
 

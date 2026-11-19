@@ -329,7 +329,6 @@
       "[forced into the last rank] It's a great five. Best five ever.",
       "[they place it somewhere insane] First? You put that first?",
       "[they place it somewhere insane] Last? I'm calling someone.",
-      "[they agree with you] Finally. One correct thing.",
       "[they argue with your rank] It's a two. My cousin worked there.",
       "[they argue with your rank] Name one person who'd put it higher. One.",
       "[they stall (ranking)] It's a number. Pick a number.",
@@ -343,7 +342,10 @@
       "[the last word] I would take my list to court.",
       "[the last word] We agree on one thing and I hate it.",
       "[they wander off the game] Wait, what? No, go on.",
-      "[they wander off the game] Okay, that is actually a good question."
+      "[they wander off the game] Okay, that is actually a good question.",
+      "[they agree with you] Okay, we are the same person. Scary.",
+      "[they agree with you] See, this is why I like you.",
+      "[they agree with you] No notes. For once."
     ]
   }
 }
