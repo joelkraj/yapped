@@ -79,3 +79,9 @@ Still open: two replies to one thing the creator says; "Take it for five" after 
 - Its theory in a mystery draft survives a misfit: "It is definitely bad dates", and two items later "Getting stuck somewhere terrible counts as a bad date."
 
 The speech service refuses to say most insults, so the test falls back to "Nobody asked you, by the way."
+
+## Insults (2026-11-19, night)
+
+The creator asked whether insults were being limited. They were, in three places. Gremlin's own limits said to tease "lightly" in "mild" language "at most twice a game"; that is now a proper roast between friends and the language of a stream, short of the strongest word, never about looks, family or real money. An insult at Gremlin always got the cold shoulder; now the first one gets a roast back with a fact from the game in it ("That calculator knows you're paying five dollars for Niko Bellic.") and only piling on gets the quiet word. And the test's speech service refused to say most insults, so the test creator could not take a real shot: a second voice says what the first will not.
+
+Seen in three insult-heavy spoken games: it hits back on the first shot and goes cold on the second. The roasts are true and specific but tamer than a real cohost's, and it has not sworn once. An example roast was recited word for word, so there are none now.

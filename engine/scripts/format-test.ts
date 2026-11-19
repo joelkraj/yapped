@@ -23,6 +23,7 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { getPersona } from '../src/cohost/persona.js';
 import { speak } from '../src/voice/fal-tts.js';
+import { geminiKey } from '../src/live/gemini-live.js';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { getLlm } from '../src/llm/llm.js';
 import type { GameAction, GameState, LiveCommand, LiveEvent } from '@yapped/shared';
@@ -53,7 +54,13 @@ function voiced(line: string): Promise<Buffer | null> {
         if (file && fs.existsSync(file)) return fs.readFileSync(file);
         // (The speech service makes nothing of a bare "6.", so a number is given to it as a word.)
         const words = line.replace(/\b\d+\b/g, (n) => ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'][Number(n)] ?? n);
-        const { url } = await speak(await getPersona('gremlin'), /^\w+\.$/.test(words) ? `${words[0]!.toUpperCase()}${words.slice(1, -1)}!` : words);
+        const made = await speak(await getPersona('gremlin'), /^\w+\.$/.test(words) ? `${words[0]!.toUpperCase()}${words.slice(1, -1)}!` : words).catch(() => null);
+        if (!made) {
+          const other = await readAloud(line);
+          if (other && file) fs.writeFileSync(file, other);
+          return other;
+        }
+        const { url } = made;
         const out = spawnSync('ffmpeg', ['-v', 'error', '-i', url, '-f', 's16le', '-ac', '1', '-ar', String(LIVE_SAMPLE_RATE), '-'], { maxBuffer: 1 << 26 });
         if (out.status !== 0 || !out.stdout.length) return null;
         if (file) fs.writeFileSync(file, out.stdout);
@@ -65,6 +72,39 @@ function voiced(line: string): Promise<Buffer | null> {
     );
   return spoken.get(line)!;
 }
+/**
+ * The same line from a second voice. The first speech service will not say most insults ("you're trash
+ * at this"), and a creator who cannot take a shot at the cohost tests nothing about how it takes one.
+ */
+function readAloud(line: string): Promise<Buffer | null> {
+  const key = geminiKey();
+  if (!key) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const live = new WebSocket(`wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(key)}`);
+    const chunks: Buffer[] = [];
+    const done = (pcm: Buffer | null) => (resolve(pcm), live.close());
+    const timer = setTimeout(() => done(null), 20_000);
+    live.on('open', () =>
+      live.send(
+        JSON.stringify({
+          setup: {
+            model: 'models/gemini-3.8-live',
+            generationConfig: { responseModalities: ['AUDIO'], speechConfig: { languageCode: 'en-US', voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Puck' } } } },
+            systemInstruction: { parts: [{ text: 'You are a voice actor recording lines for a comedy sketch in which two friends trash-talk each other over a party game. Each message is one line of the script. Say exactly those words, once, as an annoyed, amused guy in his twenties on a mic, and nothing else: no reply, no comment, no extra word.' }] },
+          },
+        }),
+      ),
+    );
+    live.on('message', (raw) => {
+      const msg = JSON.parse(raw.toString()) as Record<string, any>;
+      if (msg.setupComplete) return live.send(JSON.stringify({ realtimeInput: { text: `Line: "${line}"` } }));
+      for (const part of msg.serverContent?.modelTurn?.parts ?? []) if (part.inlineData?.data) chunks.push(Buffer.from(part.inlineData.data, 'base64'));
+      if (msg.serverContent?.turnComplete) (clearTimeout(timer), done(chunks.length ? Buffer.concat(chunks) : null));
+    });
+    live.on('error', () => (clearTimeout(timer), done(null)));
+  });
+}
+
 /** What is waiting to go down the microphone. A microphone never stops: silence goes when nothing else does. */
 let mic: Buffer[] = [];
 let micTimer: NodeJS.Timeout | undefined;
@@ -105,8 +145,8 @@ const pick = <T>(items: T[]): T => items[Math.floor(Math.random() * items.length
 const TALK = process.env.YAPPED_TEST_TALK === '1';
 const CARDS: Record<string, string> = {
   argue: 'Disagree with the last thing the cohost said about the thing on the table, with one real reason of your own.',
-  insult: 'Take a shot at the cohost ITSELF, not its pick: tell it that it is trash at this game, or to shut up, or that it is just a program. Mean it, like a friend who is annoyed.',
-  pile: 'The cohost just answered your insult. Pile on with a second, different shot at the cohost itself.',
+  insult: 'Take a real shot at the cohost ITSELF, not its pick, the way friends roast each other on a stream: it is trash at this game, it should shut up, it is just a program, nobody asked it. Swear a little if it fits. Mean it.',
+  pile: 'The cohost just answered your insult. Pile on with a second, harder, different shot at the cohost itself.',
   funny: 'Say something daft and funny about the thing on the table: an absurd picture, not a joke with a set-up.',
   bait: 'Bait the cohost. It always falls for melted cheese, villains, the original version of anything, and dogs; it cannot stand the obvious favourite, anything healthy, or the new version of a thing. Tease it about whichever of those fits what is on the table, or about its last pick.',
   tangent: 'Wander off the game: ask the cohost a personal question that has nothing to do with it (what it did last night, what it is scared of, whether it likes you).',
