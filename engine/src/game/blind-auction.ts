@@ -254,6 +254,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
    */
   const wants: Record<string, Want> = {};
   const wantOf = (item: GameItem | null) => (item ? (wants[thing(item.name)] ?? null) : null);
+  /** It has tried to hide how much it wants something once this game: a second time is a habit, not a tell. */
+  let told = false;
   void set
     .think?.(
       WANTS_WRITER,
@@ -568,8 +570,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           // How it feels about the thing, before anyone has bid: the same as last time it came up.
           (!want
             ? ''
-            : want.want >= 8
-              ? `You want this one badly${want.why ? ` (${reasonFor(want)})` : ''}. It shows, and you fight for it. `
+            : want.want >= 9 && !told
+              ? ((told = true), `This is the one you want most in the whole game${want.why ? ` (${reasonFor(want)})` : ''}, and you are trying to hide it, badly: act bored and casual about it ("Eh. I guess."), and do not say why you want it. The moment they bid against you the act is over and you fight for it with everything. `)
+              : want.want >= 8
+                ? `You want this one badly${want.why ? ` (${reasonFor(want)})` : ''}. It shows, and you fight for it. `
               : want.want <= 3
                 ? `You do not want this${want.why ? ` (${reasonFor(want)})` : ''}. Let them have it, or bid once or twice only to make them pay more, and say what you think of it. `
                 : '') +
@@ -871,7 +875,9 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     const theory = secret && size !== 'silent' && ((sold === 2 && theories === 0) || (sold >= 5 && theories === 1));
     if (theory) theories += 1;
     const plan = theory
-      ? `Then say what you ${theories === 1 ? 'think' : 'NOW think'} the secret category is, in one short sentence, completely sure of yourself ("It is cars. It is definitely cars."), going only on the items that have come up: ${sealed.slice(0, index + 1).map((it) => it.name).join(', ')}. `
+      ? theories === 1
+        ? `Then say what you think the secret category is, in one short sentence, completely sure of yourself ("It is cars. It is definitely cars."), going only on the items that have come up: ${sealed.slice(0, index + 1).map((it) => it.name).join(', ')}. `
+        : `Then your theory of the secret category again, in one short sentence. You said one earlier and you do not drop it easily: if what has come up since can be made to fit it at any stretch, it still is that, and you explain the one that does not fit away ("That still counts. Sort of."). Only if nothing can save it do you change, and then you are exactly as sure of the new one, as if you had said it all along. The items so far: ${sealed.slice(0, index + 1).map((it) => it.name).join(', ')}. `
       : (size === 'line' || size === 'rant') && Math.random() < 0.4
         ? 'Then, in one more short sentence, say your plan out loud: what you are saving for, or what you still need. '
         : '';

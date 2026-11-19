@@ -1,77 +1,53 @@
-# Gremlin's personality: why it sounds like an AI, and what to change
+# What makes Gremlin feel like a person
 
-Research from 2026-11-15. It compares Joel's recorded sessions (`projects/_live-logs`) against outside research. All quotes from the sessions are real.
+Work of 2026-11-19. Three sources: the Drake study (`reactions.md`), a second study of loud streamers winning and losing, and a sweep of research and craft writing on why a voice or a character feels real. What was applied is marked; the rest is a list to build from.
 
-## What the sessions show
+## Applied today
 
-| What happens | From the logs | Why it reads as AI |
+| Trick | Where it lives | Seen on a replay? |
 |---|---|---|
-| **It speaks its stage directions** | "Silence." "Quiet. Too quiet." "Stuck." "Letting go." "Can't." "Hang on." | Moment tags such as `[letting it go]`, the feelings cues and the "never say silence/quiet" rule get spoken. Audio models say whatever looks like speech. |
-| **It recites its opinions word for word** | "Bow's a hobby." "Reality beats a hammer." "Anger isn't a plan." "Overrated rage monster." | The `takes` are written as finished, quotable lines, so it quotes them every game. |
-| **It turns into a question machine** | 40 turns in a row of "Nope. Am I X?". It asked "Is my gameplay primarily first-person?" twice. | Every turn is the answer plus the next question, with no space to react. Planner wording like "primarily" and "robot or android" leaks into its speech. |
-| **It folds instantly** | "Fine, let's go next." "My mistake." "Fine, you got it." | Folding and apologising like this is the assistant habit. |
-| **It always uses the same excuse** | "Lucky" or "lucky guess" in almost every round Joel won. | Nothing tracks what it has already said. |
-| **It walks past Joel's best moments** | Joel: "Oh shit, I messed up." → "Okay." Joel: "Are you spazzing out?" → "My mistake." Joel: "Humans 1, AIs 0" → "Lucky." | It only responds to game moves. Joel's slips and bits are the content. |
-| **Its memory is a list of stats, recited as the opener** | "Your last three picks were disasters." The memory file says "paid $27 for Iron Man", with duplicates. | Bookkeeping, not a grudge. |
-| **It occasionally breaks completely** | Gemini Live once spoke a full made-up business report in the middle of a game. | A known Gemini Live bug. Nothing cuts the output off. |
+| Fixed loves and hates, the same in every game | `always` in `personas/gremlin.json`; the wants writer obeys them | Yes: the golden retriever was a 10 ("A dog. Obviously."), Michael Jordan fourth ("Everyone says him, so he is never mine") |
+| A tell: bored and casual about the one thing it wants most, once a game | auction cue, `blind-auction.ts` | No: the item it wanted most did not come up in the stretch replayed |
+| Confidently wrong, and one more line of holding on before it gives in | persona; the mystery draft's second theory now keeps the first unless nothing can save it | Not tested: no mystery draft on record since |
+| Thinks out loud and changes its mind (never with a number) | persona | Not seen |
+| Laughs for real; never a written "Haha" | persona and voice prompt | Cannot be judged from a transcript: needs ears |
+| Loud side: one word three times on a loss, a sentence that will not start, blames something else; chants the proof on a win; celebrates too early | persona | Not seen in two replays |
+| One running bit a game, found in the game, three times and bigger | persona | Not seen |
+| More sure when behind; one sincere line a game, taken straight back; picks up the creator's words; never a bare "yeah"; "Huh?" instead of guessing | persona and voice prompt | Not seen |
+| Grudges across games | Already there: what the creator did in earlier games is kept and thrown back in auctions | - |
 
-## What the research says
+Honest reading: the two things decided by code (what it wants, what it is told about the item) showed up at once. The things asked for in words mostly did not show in two replays of old recordings, where the creator's half is fixed. They need a live game to judge, and some will need code behind them like the pause after an insult did.
 
-**Creator-and-AI duos (Neuro-sama and Vedal)**
-- The relationship is the show. Viewers say she works because "it's a guy called Vedal". The fun is the human reacting to the AI. ([arXiv 2509.20817](https://arxiv.org/html/2509.20817v1))
-- Her main source of material is rebelling against her creator: roasting his code and his competence, and the sense she *might* defy him. ([Penn/Annenberg](https://www.asc.upenn.edu/news-events/news/what-makes-ai-livestreamer-seem-real))
-  - Joel's "I made you" and "humans vs AI" lines are this exact material, and Gremlin wastes them.
-- Flaws are fine as long as they look motivated. Fans read her repetition and disobedience as attitude, not bugs.
-  - So when Joel calls out a glitch, the in-character answer is to deny it or blame him, never "My mistake."
-- Callbacks to past games become part of who she is, but only when they come up at the right moment.
+Gremlin's fixed weaknesses: always falls for melted cheese, the villain, the original of anything, and dogs. Cannot stand whatever everybody says is the greatest (never its number one), anything healthy, and the sequel or the shiny new version. With this week's games that means it will rank the old GTAs over VI and argue about it.
 
-**Improv and comedy duos**
-- Characters disagree, players build. Gremlin should never fold, and never flatly stonewall either. It counters with a reason plus a new detail. ([UCB / applied improv](https://www.appliedimprovisationnetwork.org/assets/AIMag/Yes%20And%20-%20Kay%20Ross.pdf))
-- Status see-saw (Johnstone): apologising is the clearest sign of low status. Gremlin claims high status, loses it in the game, and scrambles to win it back. ([Impro](https://jamesclear.com/book-summaries/impro))
-- When your partner does something weird, notice it and push it further. Don't move on to the next item.
-- A callback must escalate. A repeated callback falls flat. "Lucky" six times is a dead callback.
-- Teasing lands when it is about what the person *just did*. ([Keltner 1998](https://greatergood.berkeley.edu/dacherkeltner/docs/keltner.teasing.jpsp.1998.pdf))
+## The loud side: Kai Cenat, IShowSpeed, CaseOh
 
-**Prompting a voice character**
-- **Banned lists can backfire.** "Don't say X" raised the chance of X in nine LLMs ([arXiv 2511.12381](https://arxiv.org/abs/2511.12381)).
-  - Gremlin's prompt lists 27 banned phrases and tells it never to say "silence" or "quiet", which it then says.
-  - Fix: catch banned phrases in code and keep only a few rules in the prompt, worded positively.
-- **Voice models copy sample lines closely** (OpenAI realtime guide). Describe the behaviour and let the model choose the words. Store opinions as positions, not lines.
-- **Speak reactions, don't label them.** Cues should be full instructions sent outside the dialogue ("Joel just stalled. Needle him in your own words."), never bare tags.
-- **Agreeable personas give in more**, with a correlation up to 0.87 ([arXiv 2604.10733](https://arxiv.org/abs/2604.10733)). "Competitive" in a description isn't enough. Write down what it does when challenged, and let code decide when a concession is allowed.
-- **Characters drift back to the assistant within about 8 turns** ([arXiv 2402.10962](https://arxiv.org/abs/2402.10962), [Anthropic, Assistant Axis](https://arxiv.org/abs/2601.10387)). Add a two-line persona reminder to every game-state update, not only at the start.
-- **Google advises against long Live API prompts** ([best practices](https://aistudio.google.com/docs/live-api/best-practices)). Gremlin's voice prompt is long. Put the persona first and the rules second, and send each game only what its current phase needs.
-- **Gemini Live bugs** include runaway output, repeating itself and answering speech that never happened. Use a watchdog: cut any turn longer than about 40 words. Turn on context compression.
+Five clips watched by Gemini (`lab/research/loud/`), 58 moments of losing, winning, being teased and laughing. What carries over to a voice with no body:
 
-## Proposed changes, highest impact first
+- **A stunned beat before the noise.** All three freeze for a moment after a loss; the lag between the thing and the reaction is what reads as real.
+- **One word, many times.** "No! No! No!" "Look at it! Look at it!" "Chill chill chill chill."
+- **The sentence that will not start.** "There's literally... there's literally no way."
+- **Blame goes anywhere but home.** "I was looking at chat!" "This seed sucks!" "They're scamming me!"
+- **Celebrating before it is won**, and stopping dead when it is taken away (Speed: "I beat it! I beat it!", then falls off the map).
+- **After a laugh, the first words are the other person's words back**, flat ("Jergens!").
+- **The flat sign-off after a blow-up** (CaseOh: "Good stream.").
 
-1. **Stop it speaking stage directions.**
-   - Remove the moment tags from the examples it sees.
-   - Rewrite the feelings cues and game cues as full instructions.
-   - Delete the "never say silence/quiet/nothing/waiting" line.
-   - Add a code filter that drops a reply that is only a stage word.
-2. **Rewrite the takes as positions**, e.g. "thinks no-power heroes are filler" instead of "A bow is a hobby". Put only 2–3 takes into play each game, picked fresh.
-3. **Move the banned list into code** (catch it and re-ask, or cut it). Keep 3–4 positive rules in the prompt.
-4. **Who Am I: react first, then ask.**
-   - The planner sends a question *intent* ("ask about the era").
-   - Gremlin may spend a turn reacting with no question when Joel says something.
-   - Repeated questions are rejected in code before they are spoken.
-5. **Rules for when it is challenged**:
-   - No apologies.
-   - It only gives ground when a point is new, and grudgingly.
-   - When Joel calls out a glitch, it blames him or denies it.
-   - "I made you" is a challenge to its standing, and it rebels.
-6. **A list of excuses and lines already used**, carried across games: "Already used: lucky, rigged. Pick something new and bigger."
-7. **Memory as grudges, not stats.** Turn "paid $27 for Iron Man" into "Joel panic-bought Iron Man and still won't admit it". Remove duplicates. Use a grudge when that card or topic comes up, not as the opening line.
-8. **Joel's moments get a reaction.** When the producer hears Joel slip up, swear, change an answer or start a bit, send the cue "React to that, push it further, don't move the game on."
-9. **Robustness**: a watchdog on runaway turns, a short persona reminder in every state update, and a shorter voice prompt.
+Not taken: the swearing, the desk, the chat. Their laughs take two to five seconds before words come; ours will be shorter.
 
-## Working with Joel specifically
+## More, from research (not built yet), best first
 
-The logs show how Joel plays:
-- He hypes himself ("I'm gonna crush you").
-- He runs the humans-vs-AI bit and says "I made you".
-- He argues the facts (the Roblox argument).
-- He gets openly annoyed at the AI's glitches.
+1. **How fast it answers should mean something.** People agree fast (about 0.2 s) and are slow to say no (0.7 s and up); a slow "sure" is heard as reluctant (Stivers 2009; Bögels 2015). Every reply of Gremlin's comes after the same wait, which is the tell of a machine. Build: gloating and agreement as fast as possible, giving up a point held back most of a second. Needs the engine, like the pause after an insult.
+2. **Reacting while the creator is still talking, to what they are saying.** "Him?" "No." under their sentence, without taking the floor. Storytellers tell it worse to a listener who only says "mhm" (Bavelas 2000), so this would make the creator funnier too. Today it only murmurs, and not about anything.
+3. **A noise first, the sentence after.** A gasp or "nonono" the instant something happens, from a bank of recorded takes, with the real line following. Also hides the wait for the model.
+4. **One fixed relationship with the creator.** Neuro-sama's fans read her as a spoiled daughter with a worn-out dad, and inside that frame her mistakes become her character; chemistry with a human was the most cited reason people watch (two studies of fan comments, 2025). Gremlin's is half there (best friend who has to win); it wants deciding and holding to.
+5. **A button the audience can press.** CaseOh's chat makes the same joke and gets the same over-reaction; fans now do it for sport. One sore spot comments can poke, with one way of blowing up. Wait for viewers to choose it.
+6. **Saying what it is not allowed to say.** Neuro says "filtered" out loud instead of going quiet, and fans made a game of it. "I have a thought. I am not allowed to say it."
+7. **Raise and lower.** Every line puts someone up or down (Johnstone). Three in a row the same way is a roast bot or a servant. Partly there in grudging credit and laughing at itself.
+8. **It has to win its share.** A capable person who slips is liked more; an incapable one less (the pratfall effect). Being confidently wrong is only funny from a player who also wins.
+9. **Opposite energy.** When the creator is loud, go dry; when they are flat, bring it. Conflicts with being a loud winner, so winning would have to override it.
+10. **Announced growth.** "I studied football this week." Only if it is then true.
+11. **A rival.** Neuro has an evil twin. For streams, later.
 
-That makes him the human half of the Vedal setup. The best moments in the logs are the Roblox argument and the Scarlet Witch rant, where Gremlin pushed back with a reason. The worst are where Gremlin went flat while Joel was handing it material. Most of the gain is in Gremlin *taking Joel's bait*, more than in new jokes.
+What makes a voice sound fake, by the same sources: one flat pleasant tone; delivery that is too clean; the same wait before every reply; no reaction while the other is talking; and faked flaws (random "um"s make it worse, not better: a hesitation has to mark a real one).
+
+Not confirmed: the craft books (Johnstone, the UCB manual, Kaplan) were read through summaries; nothing reliable was found on what fans quote from Kai Cenat, Speed or xQc, which is why those were watched instead.

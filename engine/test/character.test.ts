@@ -101,7 +101,10 @@ test('in an auction it goes for what it wants and pays more for it, and says why
   };
   const all = (first: string) => `Item A | ${first}\nItem B | 5 | fine\nItem C | 6 | fine too\nItem D | 4 | not much`;
   const keen = await play(all('10 | the only thing that matters down there'));
-  assert.match(keen.cue, /You want this one badly \(what it comes down to for you, said the plain way you would say it to a friend and not as a saying: the only thing that matters down there\)\. It shows, and you fight for it\./);
+  // The thing it wants most it tries to hide, badly: that is its tell.
+  assert.match(keen.cue, /the one you want most in the whole game \(what it comes down to for you, said the plain way you would say it to a friend and not as a saying: the only thing that matters down there\), and you are trying to hide it, badly/);
+  const fond = await play(all('8 | it keeps the lights on'));
+  assert.match(fond.cue, /You want this one badly \(what it comes down to.*not as a saying: it keeps the lights on\)\. It shows, and you fight for it\./);
   assert.match(keen.cue, /Get in first/); // it goes for what it wants
   const cold = await play(all('1 | a waste of floor'));
   assert.match(cold.cue, /You do not want this \(what it comes down to.*not as a saying: a waste of floor\)\./);

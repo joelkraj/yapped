@@ -249,6 +249,11 @@ export interface Persona {
   bannedPhrases: string[];
   limits: string[];
   takes: PersonaTake[];
+  /**
+   * What it always falls for and what it cannot stand, whatever the game: kinds of thing, not things.
+   * A friend knows these about it, and can bait it with them.
+   */
+  always?: { loves: string[]; hates: string[] };
   emotions: string[];
 }
 

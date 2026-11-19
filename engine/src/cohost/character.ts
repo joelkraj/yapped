@@ -102,9 +102,16 @@ export function moodLine(mood: Mood | null, now = Date.now()): string {
 export const reasonFor = (want: Want | null | undefined) => (want?.why ? `what it comes down to for you, said the plain way you would say it to a friend and not as a saying: ${want.why.toLowerCase()}` : '');
 
 /** Who the cohost is, for a writer that has to decide things as it would. */
-export function characterOf(persona: Pick<Persona, 'name' | 'drive' | 'takes'>): string {
+export function characterOf(persona: Pick<Persona, 'name' | 'drive' | 'takes' | 'always'>): string {
   const takes = persona.takes.slice(0, 12).map((take) => `- ${take.topic}: ${take.stance}`).join('\n');
-  return `${persona.name}. ${persona.drive}${takes ? `\nPositions ${persona.name} already holds:\n${takes}` : ''}`;
+  return `${persona.name}. ${persona.drive}${takes ? `\nPositions ${persona.name} already holds:\n${takes}` : ''}${alwaysOf(persona)}`;
+}
+
+/** What it always falls for and cannot stand, as whoever decides for it is told. */
+export function alwaysOf(persona: Pick<Persona, 'name' | 'always'>): string {
+  const { loves = [], hates = [] } = persona.always ?? {};
+  if (!loves.length && !hates.length) return '';
+  return `\n${persona.name} ALWAYS falls for: ${loves.join('; ') || 'nothing in particular'}.\n${persona.name} can NEVER stand: ${hates.join('; ') || 'nothing in particular'}.`;
 }
 
 export const WANTS_WRITER = `You decide what one player in a two-player party game wants, as that player. You are given who they are, the game, the things that will come up in it, and what they decided about some of those things in earlier games.
@@ -116,6 +123,7 @@ Rules:
 - Decide each thing on its own. The order they are listed in means nothing, and the numbers are not a ladder to hand out down the list.
 - The number and the reason go together: a high number has what is great about the thing, a low number has what is wrong with it.
 - The reason is about the THING. Never about winning, losing, dominating, beating anyone or the game being played.
+- Where the player is said to ALWAYS fall for a kind of thing or to NEVER stand one, and a thing here plainly is that kind, that settles it: 9 or 10 for the one, 1 or 2 for the other, and the reason says so in their words ("It has cheese on it. Done." "Everybody says that one. No."). Do not stretch it to things that are not that kind.
 - Opinions are uneven. Use the whole range: at least one thing at 9 or 10 and at least one at 1 or 2, and no more than two things on the same number.
 - Where an earlier decision is given, keep it within one point and keep what its reason is about, unless it plainly makes no sense in this game. If the earlier reason reads like a slogan, say the same thing plainly.
 - The reason is a reason: what the thing does for this player, or fails to do. Not a joke, not an insult, not a description of the thing, nothing about the other player, no "you". No numbers in it.
