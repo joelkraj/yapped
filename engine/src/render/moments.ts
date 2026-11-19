@@ -148,6 +148,8 @@ export interface Moment {
   memories?: string[];
   /** The reviewer's marks did not clear the bar for posting. Kept and shown, ranked under the ones that did. */
   belowBar?: boolean;
+  /** The whole game cut down to one Short, not a moment out of it. No reviewer has marked it. */
+  whole?: boolean;
   beats: Cut[];
 }
 
@@ -335,7 +337,7 @@ export function openingWord(unit: Unit): number {
 }
 
 /** The stretches of the session a set of sentences covers. Sentences said back to back become one stretch. */
-function beatsFor(units: Unit[], kept: number[], timeline: Timeline): Cut[] {
+export function beatsFor(units: Unit[], kept: number[], timeline: Timeline): Cut[] {
   const beats: Cut[] = [];
   for (const i of kept) {
     const unit = units[i]!;

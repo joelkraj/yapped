@@ -13,6 +13,7 @@ interface ShortVideo {
   url: string;
   channel?: string;
   belowBar?: boolean;
+  whole?: boolean;
   why?: string;
   copyOf?: string;
   rank?: number;
@@ -200,7 +201,7 @@ export function ShortsFeed({ close, channel }: { close(): void; channel?: string
               <strong>{v.title}</strong>
               {v.belowBar && <em className="short-doubt">The reviewer's doubt: {v.why || 'it scored below the bar'}</em>}
               <span>
-                {v.kind === 'preview' ? 'Full session preview' : v.kind === 'episode' ? 'Full episode for YouTube' : v.rank ? `Pick ${v.rank} of its session` : v.layout} · {when(v.madeAt)} · {(v.bytes / 1e6).toFixed(1)} MB
+                {v.kind === 'preview' ? 'Full session preview' : v.kind === 'episode' ? 'Full episode for YouTube' : v.whole ? 'The whole game in one Short' : v.rank ? `Pick ${v.rank} of its session` : v.layout} · {when(v.madeAt)} · {(v.bytes / 1e6).toFixed(1)} MB
               </span>
             </div>
           </section>

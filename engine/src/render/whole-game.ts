@@ -1,0 +1,232 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Timeline } from '@yapped/shared';
+import { getLlm } from '../llm/llm.js';
+import type { SessionEvent } from './autoedit.js';
+import { beatsFor, sessionUnits, type Moment, type Unit } from './moments.js';
+
+/**
+ * The whole game as one Short.
+ *
+ * The channel to beat does not post arguments cut out of a game: it posts the game. Fifteen of its
+ * Shorts, measured turn by turn, are a whole auction or ranking in 60 to 100 seconds, about ten
+ * seconds an item: the item is read, two or three bids, it goes, one line from whoever feels it most,
+ * next. A game played here takes about a minute an item, so the same Short has to be cut out of it.
+ *
+ * What is kept is decided by the game's own record, not by a model: every item's read, the bids that
+ * open and settle it, and the first thing said once it has gone; then the end of the game and a line
+ * each. A model is asked one thing only, which lines between those are worth their seconds, and the
+ * cut stands without its answer.
+ */
+
+/** What the Short aims to run to, and never past: theirs are 60 to 100 seconds. */
+const TARGET_SEC = 85;
+const LONGEST_SEC = 100;
+/** No item gets less than its read and its last move, and none takes over the Short. */
+const ITEM_FLOOR_SEC = 5;
+const ITEM_CEILING_SEC = 16;
+/** What the end of the game gets: the reader's last line and a line each. */
+const ENDING_SEC = 10;
+/** A line longer than this is a speech, and a speech is what this cut leaves out. */
+const LONG_LINE_SEC = 6;
+/** Without a reader's choice, a reaction is what is said within this long of the item going. Later than that it is about something else. */
+const REACTION_WITHIN_SEC = 8;
+const MODEL = process.env.YAPPED_MOMENT_MODEL ?? 'anthropic/claude-sonnet-5.5';
+
+/** The formats that go item by item to a settled result. */
+const BY_ITEM = new Set(['blind-auction', 'blind-ranking']);
+
+type GameEvent = SessionEvent & { format?: string; item?: string; itemNumber?: number; title?: string };
+
+/** One item of the game: when it came up, when it was settled, and when the next one came. */
+export interface ItemSpan {
+  number: number;
+  name: string;
+  startSec: number;
+  settledSec: number;
+  endSec: number;
+}
+
+/** The game as its record has it: each item's stretch, and when it was over. */
+export function gameItems(events: SessionEvent[]): { format: string; items: ItemSpan[]; finishedSec: number | null } | null {
+  const game = (events as GameEvent[]).filter((event) => event.type === 'game' && typeof event.format === 'string');
+  const format = game[0]?.format;
+  if (!format || !BY_ITEM.has(format)) return null;
+  const items: ItemSpan[] = [];
+  for (const event of game) {
+    const number = event.itemNumber ?? 0;
+    if (number < 1 || typeof event.item !== 'string') continue;
+    let span = items.find((item) => item.number === number);
+    if (!span) {
+      // The reader names it a moment before the game says so.
+      span = { number, name: event.item, startSec: event.t - 0.5, settledSec: NaN, endSec: NaN };
+      items.push(span);
+    }
+    if ((event.phase === 'sold' || event.phase === 'placed') && Number.isNaN(span.settledSec)) span.settledSec = event.t;
+  }
+  const finished = game.find((event) => event.phase === 'finished')?.t ?? null;
+  const last = Math.max(...events.map((event) => event.t), 0);
+  items.forEach((item, i) => {
+    item.endSec = items[i + 1]?.startSec ?? finished ?? last;
+    // An item the game never settled (the session stopped on it) has no result to show.
+    if (Number.isNaN(item.settledSec)) item.settledSec = item.endSec;
+  });
+  return { format, items: items.filter((item) => item.endSec > item.startSec), finishedSec: finished };
+}
+
+const NUMBER = /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|first|second|third|fourth|fifth|last)\b/i;
+const GIVES_UP = /\b(?:take it|pass|all yours|it'?s yours|you can have|have it|keep it|i'?m out)\b/i;
+const FILLER = /^(?:(?:um+|uh+|er+|hm+|oh|so|and|like|okay|ok|all right|alright|well|yeah|i mean|you know)\b[\s,.…-]*)+$/i;
+
+/** Asking for the next item, or a sentence that was never finished. */
+const NOT_A_LINE = /\b(?:next one|next item|keep going|move on|let'?s go on)\b|(?:\.\.\.|…|-)$/i;
+
+/** A bid, a pass or a rank said out loud. */
+export const isMove = (unit: Unit) => unit.speaker !== 'producer' && (NUMBER.test(unit.text) || GIVES_UP.test(unit.text));
+const seconds = (unit: Unit) => unit.endSec - unit.startSec + 0.3;
+
+export interface WholeGamePlan {
+  /** The sentences kept, by number, in order. */
+  kept: number[];
+  /** Per item, what was kept of it. */
+  items: { name: string; kept: number[]; sec: number }[];
+  ending: number[];
+  sec: number;
+}
+
+/**
+ * Choose the sentences of the whole-game cut.
+ *
+ * `colour` is, per item number, the lines a reader thought worth keeping beyond the moves, best first;
+ * `colour[0]` is for the end of the game. Without it the first thing each player says once an item has
+ * gone is used: that is where "Damn it." and "That's a steal." are.
+ */
+export function planWholeGame(units: Unit[], events: SessionEvent[], colour: Record<number, number[]> = {}, targetSec = TARGET_SEC): WholeGamePlan | null {
+  const game = gameItems(events);
+  if (!game || game.items.length < 3) return null;
+  const inside = (from: number, to: number) => units.map((unit, i) => ({ unit, i })).filter(({ unit }) => unit.startSec >= from && unit.startSec < to);
+  const usable = ({ unit }: { unit: Unit }) => !FILLER.test(unit.text.trim()) && !NOT_A_LINE.test(unit.text.trim()) && unit.text.trim().split(/\s+/).length >= 2 && seconds(unit) <= LONG_LINE_SEC;
+
+  // The end first: what it takes comes out of what the items share.
+  const ending: number[] = [];
+  if (game.finishedSec !== null) {
+    const after = inside(game.finishedSec - 1, Infinity);
+    const reader = after.find(({ unit }) => unit.speaker === 'producer');
+    if (reader) ending.push(reader.i);
+    const picked = (colour[0] ?? []).filter((i) => after.some((each) => each.i === i));
+    const lines = picked.length ? picked : (['cohost', 'creator'] as const).map((who) => after.find((each) => each.unit.speaker === who && usable(each))?.i).filter((i): i is number => i !== undefined);
+    let room = ENDING_SEC - ending.reduce((sum, i) => sum + seconds(units[i]!), 0);
+    for (const i of lines.slice(0, 2)) {
+      if (seconds(units[i]!) > room) continue;
+      ending.push(i);
+      room -= seconds(units[i]!);
+    }
+  }
+  const endingSec = ending.reduce((sum, i) => sum + seconds(units[i]!), 0);
+  const each = Math.min(ITEM_CEILING_SEC, Math.max(ITEM_FLOOR_SEC, (targetSec - endingSec) / game.items.length));
+
+  const plan: WholeGamePlan = { kept: [], items: [], ending: ending.sort((a, b) => a - b), sec: endingSec };
+  // What one item does not use, the next may: a walkover leaves room for a fight.
+  let spare = 0;
+  for (const item of game.items) {
+    const all = inside(item.startSec - 1.5, item.endSec - 0.5).filter(({ i }) => !ending.includes(i));
+    const reader = all.find(({ unit }) => unit.speaker === 'producer' && unit.startSec < item.startSec + 4);
+    const moves = all.filter(({ unit }) => isMove(unit) && unit.startSec < item.settledSec + 1.5 && unit.startSec > item.startSec);
+    const kept = new Set<number>();
+    let room = each + spare;
+    const take = (i: number | undefined, must = false) => {
+      if (i === undefined || kept.has(i)) return;
+      const cost = seconds(units[i]!);
+      if (!must && cost > room) return;
+      kept.add(i);
+      room -= cost;
+    };
+    // What the item cannot be followed without: what it is, and how it ended.
+    take(reader?.i, true);
+    take(moves.at(-1)?.i, true);
+    // Then the bid it ended on being answered, the one that opened it, and the rest from the end back.
+    take(moves.at(-2)?.i);
+    take(moves[0]?.i);
+    // One line from whoever feels it, before more bidding: that line is the Short.
+    const after = all.filter((entry) => entry.unit.startSec >= item.settledSec - 0.5 && entry.unit.startSec < item.settledSec + REACTION_WITHIN_SEC && !isMove(entry.unit) && entry.unit.speaker !== 'producer' && usable(entry));
+    // (A reader's choice is still held to what a line is: it chose "All right, let's have the next one.")
+    const chosen = (colour[item.number] ?? []).filter((i) => all.some((entry) => entry.i === i && entry.unit.speaker !== 'producer' && !FILLER.test(entry.unit.text.trim()) && !NOT_A_LINE.test(entry.unit.text.trim())));
+    const reactions = chosen.length ? chosen : (['cohost', 'creator'] as const).map((who) => after.find((entry) => entry.unit.speaker === who)?.i).filter((i): i is number => i !== undefined).sort((a, b) => a - b);
+    take(reactions[0]);
+    for (const move of moves.slice(1, -2).reverse()) take(move.i);
+    take(reactions[1]);
+    spare = Math.max(0, Math.min(room, ITEM_CEILING_SEC - each));
+    const list = [...kept].sort((a, b) => a - b);
+    const sec = list.reduce((sum, i) => sum + seconds(units[i]!), 0);
+    plan.items.push({ name: item.name, kept: list, sec });
+    plan.kept.push(...list);
+    plan.sec += sec;
+  }
+  plan.kept = [...new Set([...plan.kept, ...ending])].sort((a, b) => a - b);
+  return plan;
+}
+
+const ASK = `You are cutting a whole party game between a creator and their AI cohost down to one fast Short of about eighty seconds: every item, about ten seconds each. The bids, passes and ranks are kept by rule already. Your job is the one or two OTHER lines per item that make it worth watching.
+
+The best are, in this order: how a player feels the moment an item goes ("Damn it." "I wanted that." "Let's go."); a grudging word for the other one's good move; a short, funny reason for wanting the thing or a quick line about the thing itself; a short jab that lands. Short beats long: four to eight words. Never a speech, never a line that needs an earlier line to make sense, never a line that only repeats a bid.
+
+For each item you are given its numbered lines. Choose at most two for each, best first, and at most two for THE END (a line each from the two players that closes the game: the boast, the sore loser, the last word). Choose none for an item where nothing is worth it.
+
+Also write the title and the stake for the opening card.
+
+Reply with JSON only:
+{"title":"under 60 characters, the way a Shorts title is written","stake":"two to four words, e.g. Human vs AI","items":{"1":[line numbers],"2":[...]},"end":[line numbers]}`;
+
+/** Ask a reader which lines, beyond the moves, each item should keep. Null when there is no model or no usable answer. */
+async function chooseColour(units: Unit[], events: SessionEvent[], names: { creator: string; cohost: string }): Promise<{ colour: Record<number, number[]>; title?: string; stake?: string } | null> {
+  const llm = getLlm();
+  const game = gameItems(events);
+  if (!llm || !game) return null;
+  const who = (unit: Unit) => (unit.speaker === 'cohost' ? names.cohost : unit.speaker === 'producer' ? 'Reader' : names.creator).toUpperCase();
+  const line = (unit: Unit, i: number) => `[${i}] ${who(unit)}: ${unit.text}  (${seconds(unit).toFixed(1)}s)`;
+  const blocks = game.items.map((item) => {
+    const lines = units.map((unit, i) => ({ unit, i })).filter(({ unit }) => unit.startSec >= item.startSec - 1.5 && unit.startSec < item.endSec - 0.5);
+    return `ITEM ${item.number}: ${item.name}\n${lines.map(({ unit, i }) => line(unit, i)).join('\n')}`;
+  });
+  const end = game.finishedSec === null ? [] : units.map((unit, i) => ({ unit, i })).filter(({ unit }) => unit.startSec >= game.finishedSec! - 1);
+  const reply = await llm
+    .complete(MODEL, [
+      { role: 'system', content: ASK },
+      { role: 'user', content: `${names.creator} is the creator and ${names.cohost} is the AI cohost.\n\n${blocks.join('\n\n')}\n\nTHE END\n${end.map(({ unit, i }) => line(unit, i)).join('\n') || '(the recording stops with the last item)'}` },
+    ])
+    .catch(() => null);
+  const json = reply?.text.match(/\{[\s\S]*\}/)?.[0];
+  if (!json) return null;
+  try {
+    const parsed = JSON.parse(json) as { title?: string; stake?: string; items?: Record<string, number[]>; end?: number[] };
+    const whole = (list: unknown) => (Array.isArray(list) ? list.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < units.length) : []);
+    const colour: Record<number, number[]> = { 0: whole(parsed.end) };
+    for (const [number, list] of Object.entries(parsed.items ?? {})) colour[Number(number)] = whole(list);
+    return { colour, title: parsed.title, stake: parsed.stake };
+  } catch {
+    return null;
+  }
+}
+
+/** The whole game as one Short, or null when the session is not a game that goes item by item (or stopped too early to be one). */
+export async function wholeGameMoment(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }): Promise<Moment | null> {
+  const { units, events } = await sessionUnits(projectDir, timeline);
+  if (!gameItems(events)) return null;
+  const chosen = await chooseColour(units, events, names);
+  let plan = planWholeGame(units, events, chosen?.colour);
+  // Never past what a Short of this kind runs to: ask for less until it fits.
+  for (let target = TARGET_SEC - 10; plan && plan.sec > LONGEST_SEC && target >= 45; target -= 10) plan = planWholeGame(units, events, chosen?.colour, target);
+  if (!plan || plan.kept.length < 6) return null;
+  const deckTitle = (events as GameEvent[]).find((event) => event.type === 'game' && event.title)?.title ?? 'The whole game';
+  let id = 'whole-game';
+  while (fs.existsSync(path.join(projectDir, 'edits', `${id}.json`))) id = `${id}-again`;
+  return {
+    id,
+    title: (chosen?.title || `${deckTitle}: the whole game`).slice(0, 80),
+    stake: (chosen?.stake ?? '').slice(0, 30),
+    why: `The whole game in ${Math.round(plan.sec)} seconds: ${plan.items.length} items, about ${Math.round((plan.sec - plan.ending.reduce((sum, i) => sum + seconds(units[i]!), 0)) / plan.items.length)} seconds each.`,
+    whole: true,
+    units: plan.kept,
+    beats: beatsFor(units, plan.kept, timeline),
+  };
+}

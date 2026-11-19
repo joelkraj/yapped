@@ -34,6 +34,8 @@ export interface ShortVideo {
   /** The reviewer did not think it was good enough to post, and why. */
   belowBar?: boolean;
   why?: string;
+  /** The whole game cut down to one Short, not a moment out of it. */
+  whole?: boolean;
 }
 
 const LINK_HOURS = 6;
@@ -141,10 +143,10 @@ export async function listShorts(key: string): Promise<ShortVideo[]> {
       // Recorded before channels existed.
     }
     // How the picker ranked this session's Shorts, if it was cut automatically.
-    const ranks = new Map<string, { rank: number; score: number; belowBar?: boolean; why?: string }>();
+    const ranks = new Map<string, { rank: number; score: number; belowBar?: boolean; why?: string; whole?: boolean }>();
     try {
-      const made = JSON.parse(await fsp.readFile(path.join(dir, 'produce.json'), 'utf8')) as { shorts?: { id: string; rank: number; score: number; belowBar?: boolean; why?: string }[] };
-      for (const short of made.shorts ?? []) ranks.set(short.id, { rank: short.rank, score: short.score, ...(short.belowBar ? { belowBar: true, why: short.why } : {}) });
+      const made = JSON.parse(await fsp.readFile(path.join(dir, 'produce.json'), 'utf8')) as { shorts?: { id: string; rank: number; score: number; belowBar?: boolean; why?: string; whole?: boolean }[] };
+      for (const short of made.shorts ?? []) ranks.set(short.id, { rank: short.rank, score: short.score, ...(short.belowBar ? { belowBar: true, why: short.why } : {}), ...(short.whole ? { whole: true } : {}) });
     } catch {
       // Cut by hand, or not cut yet.
     }
@@ -160,7 +162,8 @@ export async function listShorts(key: string): Promise<ShortVideo[]> {
       }
       const render = await renderOf(dir, id);
       if (!render) continue;
-      mine.push({ id, cuts: Array.isArray(edit.cuts) ? edit.cuts : [], rank: ranks.get(id)?.rank, madeAt: render.s.mtime.toISOString() });
+      // The whole game shows a little of every moment and is no copy of any of them.
+      if (!ranks.get(id)?.whole) mine.push({ id, cuts: Array.isArray(edit.cuts) ? edit.cuts : [], rank: ranks.get(id)?.rank, madeAt: render.s.mtime.toISOString() });
       out.push({
         sessionId,
         id,

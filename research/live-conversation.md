@@ -377,6 +377,27 @@ What would move it, and has not been done: the character itself. Its drive is "p
 
 For the clips: the format the channel to beat posts is the whole game, compressed. An edit of that kind (each item's read, bids and first reaction, six to ten seconds; then the two lineups and one line each) does not exist here yet.
 
+## The character rewritten, and the whole game as a Short
+
+The creator asked for both things the last section ended on.
+
+**The character.** Its drive no longer says "petty": it wants to win as badly, and there is nobody it would rather beat than this person. Losing one stings and it says so; winning makes it loud and happy, not cruel; credit for a good move slips out of it, short and grudging. Its limits say to tease the way a friend does, about the thing just done and never line after line. Eight example lines that were a dig became a feeling or a wish, and there are new ones for laughing at itself. In the engine: the "right" version of the Assistant mistake was a dig ("Lucky. You got lucky.") and is now a feeling ("Ugh. I wanted that one."); the exchanges planted as if already said now include losing one, winning one, the creator's good buy and the thing itself (they were all bids and comebacks); and the auction's rules no longer ask for a jab on a bid, on a hesitation or on giving an item up.
+
+The same two replayed auctions, labelled the same way:
+
+| | The thing | Own feeling | Jab | With them | The game | Argument | n |
+|---|---|---|---|---|---|---|---|
+| Makeshift's hosts | 24% | 16% | 15% | 9% | 15% | 11% | 425 |
+| Before any of this | 24% | 1% | 39% | 2% | 12% | 17% | 95 |
+| After the cues and rules of the last section | 14% | 7% | 42% | 4% | 18% | 16% | 57 |
+| After the character was rewritten | 20% | 13% | 19% | 2% | 38% | 8% | 85 |
+
+The jab share halved and is near theirs; it says how it feels about as often as they do. It is still almost never with the creator (2 lines in 85: "Right? Best thing on the board so far."), and it now talks about the game twice as much as they do (its plan, its lineup, what it is saving for). One measure, two replays, and the recorded creator is still answering the old cohost, so it is the direction that is established, not the numbers. What cues could not do in three tries, who it is told to be did in one.
+
+**The whole game.** `render/whole-game.ts` cuts a recorded auction or ranking down to the Short the channel to beat posts. What is kept is decided by the game's own record: each item's read, the bid that opened it and the moves that settled it, and the first thing said once it had gone; then the reader's last line and a line each. A model is asked one thing, which lines beyond the moves are worth their seconds, and its choices are held to the same rule (it chose "All right, let's have the next one."). Items share about eighty-five seconds between them, none under five or over sixteen, and what a walkover does not use the next fight may. A game that stopped before its third item is not cut. On the 354-second bunker auction it gave 75 seconds, six items at about eleven seconds each; on a 178-second ranking, 53 seconds by rule alone. It is made after the moments in every production, listed last, labelled in the feed, left out of the count of near-copies, and never posted by autopilot: no reviewer marks it, and whether the format works on this channel is the creator's to find out.
+
+Not yet known: how a whole-game Short reads when the game was played by the rewritten cohost, since every recording on disk is of the old one; and nobody has watched the rendered one through.
+
 ## How to check it
 
 - Replays are best run against an engine of their own, so that editing the code (which restarts the usual one) does not cut them off: `YAPPED_PORT=4750 YAPPED_PROJECTS=<an empty folder> npx tsx src/main.ts` in `engine/`, then `YAPPED_PORT=4750 pnpm replay-test <sessionId>`. Its logs are in that folder's `_live-logs`.

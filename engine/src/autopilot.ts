@@ -20,7 +20,7 @@ const DAY_MS = 86_400_000;
 export function autoPicks(shorts: ProducedShort[], postedToday: number, perDay: number): string[] {
   const room = Math.max(0, perDay - postedToday);
   return shorts
-    .filter((short) => short.rendered && !short.belowBar)
+    .filter((short) => short.rendered && !short.belowBar && !short.whole)
     .sort((a, b) => a.rank - b.rank)
     .slice(0, room)
     .map((short) => short.id);

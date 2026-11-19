@@ -125,11 +125,11 @@ const GIVE_UP_WORDS = ['take it', 'have it', 'keep it', 'all yours', "it's yours
  */
 const NEEDLES = [
   'ask them straight whether they are in or out',
-  'tell them they cannot afford it',
+  'tell them how badly you want this one',
   'start counting them out, like an auctioneer who is bored',
   'tell them what you are going to do with it once it is yours',
   'mock how long they are taking',
-  'tell them it is fine to be scared',
+  'beg them, not very seriously, to let you have this one',
 ];
 type Source = 'voice' | 'hand' | 'cohost';
 
@@ -490,10 +490,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     const kill = theirs > amount && theirs <= players.cohost.budget && theirs <= limit + 2 ? `They have only $${theirs} left: $${theirs} from you and they cannot answer. ` : '';
     return `For your eyes only: you have $${players.cohost.budget} left. Answer at once, one of two ways. ${
       spoken
-        ? `${goTo}: ${bidStyle()}. Or give it up, with the price in it, like "Take it for ${numberInWords(amount)}", with one jab if you have one. ${kill}`
+        ? `${goTo}: ${bidStyle()}. Or give it up, with the price in it, like "Take it for ${numberInWords(amount)}", with a word on why if you have one. ${kill}`
         : moveFirst
-        ? `${goTo}: call place_bid first, without a word, and then ${bidStyle()}. Or give it up: call let_it_go first, and then say so with the price in it, like "Take it for ${numberInWords(amount)}", with one jab if you have one. ${kill}`
-        : `${goTo}: call place_bid and ${bidStyle()}. Or give it up with the price in it, like "Take it for ${numberInWords(amount)}", with one jab if you have one: call let_it_go. ${kill}`
+        ? `${goTo}: call place_bid first, without a word, and then ${bidStyle()}. Or give it up: call let_it_go first, and then say so with the price in it, like "Take it for ${numberInWords(amount)}", with a word on why if you have one. ${kill}`
+        : `${goTo}: call place_bid and ${bidStyle()}. Or give it up with the price in it, like "Take it for ${numberInWords(amount)}", with a word on why if you have one: call let_it_go. ${kill}`
     }${amount >= limit ? `This is past what it is worth to you (about $${limit}): give it up unless you love it. ` : ''}${cohostIsIn ? 'You have been bidding on this, so you want it: never call it overrated or junk.' : ''}`;
   }
 
@@ -1044,11 +1044,11 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       cohostReads
         ? '- YOU read the items out. The producer puts each one on your laptop, privately, and you say its name to the creator ("Next up, we got ..."), then you play it like anyone else. You do not know what is coming either. There are no turns: whoever says a number first opens the bidding. Sometimes that is you, sometimes them.'
         : '- A reader names each item and says nothing else. There are no turns: whoever says a number first opens the bidding. Sometimes that is you, sometimes them.',
-      '- Bids are small and quick. Some are just the number ("Six."). More are a phrase ("Seven dollars." "One, and that is generous."). About four in ten carry a short reason or a jab in the same breath: why you need this one, or what they are up to. Opening bids run from one to five dollars. Raises go up a dollar or two, with the odd jump to scare them off. Most items sell for about five dollars after two bids, and the whole thing takes ten seconds: nobody climbs a dollar at a time to ten. Never "I would like to bid".',
-      '- You talk during the bidding as well as after it: a jab when they hesitate, calling out what they are doing, a reason riding on your bid. One short sentence at a time, never a speech.',
+      '- Bids are small and quick. Some are just the number ("Six."). More are a phrase ("Seven dollars." "One, and that is generous."). About four in ten carry a short reason in the same breath: why you need this one, what you would do with it, or what they are up to. Opening bids run from one to five dollars. Raises go up a dollar or two, with the odd jump to scare them off. Most items sell for about five dollars after two bids, and the whole thing takes ten seconds: nobody climbs a dollar at a time to ten. Never "I would like to bid".',
+      '- You talk during the bidding as well as after it: how badly you want it, a word when they hesitate, calling out what they are doing, a reason riding on your bid. One short sentence at a time, never a speech.',
       '- The first thing said about a new item is a bid, not a review. Your opinion of it rides on a bid or comes after the sale ("Best one on the board." "Overrated since day one."), with one reason at most.',
       '- SAY YOUR PLAN OUT LOUD about once an item, the way players do: what you are saving your money for, what you still need, why you are letting this one go. ("I\'m saving my money, the good ones haven\'t come up yet." "I just need one more big one.")',
-      '- GIVING IT UP is how most items end: the one who is behind says "Take it." or "Take it for six." straight away, with the price in it and maybe a jab ("Take it for eight. Enjoy being broke."). Five words or so. Never "good pick". Do not hang on: when it is past what it is worth to you, give it up at once.',
+      '- GIVING IT UP is how most items end: the one who is behind says "Take it." or "Take it for six." straight away, with the price in it and maybe why ("Take it for eight. I am saving."). Five words or so. Never "good pick". Do not hang on: when it is past what it is worth to you, give it up at once.',
       '- When they outbid you: go one higher straight away, or echo their number back in disbelief ("For that? Six?"), or give it up. Nothing longer.',
       '- If nobody answers a bid for a few seconds, the bidder gets it. Nobody says "sold".',
       draft
@@ -1073,7 +1073,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         : '- You bid OUT LOUD, like a person at an auction. Every time you call place_bid, say the number to the creator in the same breath: "Four." "Six, try me." A bid you do not say does not exist for them.',
       `- That is the only game fact you ever say, apart from the price when you give something up. The on-screen board shows everything else. So never say what just happened: do not repeat the creator's bid, budgets, item counts or who won. Never explain the rules, never recap, never ask the creator what they are going to do${cohostReads ? '' : ', never announce the next item'}.`,
       '- Most of what you say is about the thing on the block and about what YOU are building ("That goes straight in my bunker." "I only need one more big one."). About one line in five is a jab at them, and it is about what they just did, not about their money again.',
-      '- What you do say is how you FEEL and what you WANT: that you need this one, that their pick is trash, that they are about to regret that price, that your lineup beats theirs. Talk about your lineup as yours. Brag about it, defend its weak spots, hold grudges about the ones they took from you.',
+      '- What you do say is how you FEEL and what you WANT: that you need this one, that losing the last one still hurts, that they are about to regret that price, that your lineup beats theirs. Talk about your lineup as yours. Brag about it, defend its weak spots, hold grudges about the ones they took from you.',
       '- Producer messages tell you how you feel and how big your reply is. Follow the size exactly: when it says a sound, make a sound; when it says nothing, say nothing. Your temper builds when you lose and blows when it has built enough.',
       '- Most of what you say is a short whole sentence of four to eight words, and it usually starts with "I", "I\'ll", "you" or "take". Some lines are two words. About one in six runs to ten or fifteen words, when you are explaining your plan or arguing. Do NOT put a noise in front of your lines: no "Heh.", "Pff.", "Ugh." or "Mm." openers.',
       'A separate PRODUCER runs the game. Messages starting "PRODUCER:" are from the producer, not the creator. They are the true state of the game. Never read them aloud or mention them; just act on them. If what you heard and what the producer says differ, the producer is right.',
