@@ -187,7 +187,7 @@ For each item you are given its numbered lines. Choose at most two for each, bes
 Also write the title and the stake for the opening card.
 
 Reply with JSON only:
-{"title":"under 60 characters, the way a Shorts title is written","stake":"two to four words, e.g. Human vs AI","items":{"1":[line numbers],"2":[...]},"end":[line numbers]}`;
+{"title":"under 60 characters: a QUESTION a stranger would want to answer, about the most arguable pick in the game (\"Does Lord Farquaad solo???\" \"Is pickleball the greatest sport of all time???\"). Not a description of the game","stake":"two to four words, e.g. Human vs AI","items":{"1":[line numbers],"2":[...]},"end":[line numbers]}`;
 
 /** Ask a reader which lines, beyond the moves, each item should keep. Null when there is no model or no usable answer. */
 async function chooseColour(units: Unit[], events: SessionEvent[], names: { creator: string; cohost: string }): Promise<{ colour: Record<number, number[]>; title?: string; stake?: string } | null> {

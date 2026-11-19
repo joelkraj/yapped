@@ -381,7 +381,7 @@ Markers after a line come from the audio and the game, not from the words: "<Joe
 Propose the candidates you would genuinely post, best first, at most the number asked for. Fewer is fine; none is fine. They must not overlap.
 
 Reply with JSON only:
-{"shorts":[{"title":"under 60 characters, written the way a Shorts title is","stake":"two to four words for the opening title card, e.g. Human vs AI","why":"one sentence: what the viewer gets out of it","ranges":[[first sentence number, last sentence number], ...]}]}
+{"shorts":[{"title":"under 60 characters: a QUESTION a stranger would want to answer, about the most arguable thing in the cut, the way the channels this is measured against title theirs (\"Does Lord Farquaad solo???\" \"Is pickleball the greatest sport of all time???\"). Not a description of what happens","stake":"two to four words for the opening title card, e.g. Human vs AI","why":"one sentence: what the viewer gets out of it","ranges":[[first sentence number, last sentence number], ...]}]}
 A range is a run of consecutive sentence numbers, both ends included. One sentence is [n, n].`;
 
 const REVIEW = `You are the second editor. Below is a Short exactly as the viewer will hear it: only these sentences, in this order, with nothing before or after. Under it is the whole session, numbered.

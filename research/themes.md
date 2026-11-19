@@ -4,6 +4,15 @@ Read on 2026-11-16 from the Shorts pages of four reference channels (the 40 to 4
 
 **How far to trust it:** one snapshot, one day. Views are not adjusted for a video's age or the channel's size, so compare within a channel, not across. A theme that worked once is a lead, not a law.
 
+## Rules of thumb from the scripts (2026-11-19, see `what-works.md`)
+
+- **The test for a theme: can a stranger take a side without knowing anything?** Everyday things beat anything that needs knowledge of rosters or lore.
+- **For an auction, build ONE thing from its parts** ("build the better burrito", "bunker", "car", "school lunch", "backyard"): on Makeshift these have a median of 2.7M views against 875K for "a team of" members of a category (rappers, cities, TV shows, golf courses).
+- **Food first.** Auction Shorts about food: median 3.0M. Everything else: 961K.
+- **"A team of" only for the very biggest fandoms** (Avengers 11M, Pokémon 7.9M, World Cup 7.5M). Niche ones are the bottom of the list: Mario Kart courses 68K, golf courses 146K, Minecraft blocks 217K, WWE roster 391K.
+- **Which game:** Who Am I and the mystery draft (category hidden from the players) are at the top on every channel that plays them. Blind ranking and Top 10 are near the bottom on every channel that plays them.
+- **For a mystery draft, a category in which a wrong pick is a disaster** (role models, things to bring to a fight, holidays, who you would let date your daughter): the Short is the player finding out what they bought.
+
 ## The Last Picks (@lastpicksofficial): the closest channel to ours
 
 Two or three friends, auction drafts and guessing games. Formats we already have.
