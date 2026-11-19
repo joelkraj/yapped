@@ -48,8 +48,10 @@ test('a mood is carried into the next game, a grudge for longer than a good mood
   assert.equal(moodNow(null), null);
 
   // It is kept on disk beside what it wants, and comes back as it was left.
-  await saveStanding('gremlin', { wants: { doctor: { want: 9, why: 'keeps me alive', at } }, mood: sore });
-  assert.deepEqual(await loadStanding('gremlin'), { wants: { doctor: { want: 9, why: 'keeps me alive', at } }, mood: sore });
+  // (What it wanted before 2026-11-19 was dealt out down the list, not decided, and is left behind.)
+  const decided = '2026-11-19T12:00:00.000Z';
+  await saveStanding('gremlin', { wants: { doctor: { want: 9, why: 'keeps me alive', at: decided }, kobe: { want: 1, why: 'matches my relentless competitive drive perfectly', at } }, mood: sore });
+  assert.deepEqual(await loadStanding('gremlin'), { wants: { doctor: { want: 9, why: 'keeps me alive', at: decided } }, mood: sore });
   assert.deepEqual(await loadStanding('nobody'), { wants: {}, mood: null });
 
   // In the game it starts sore, not shouting, and leaves with what the game did to it.
@@ -99,10 +101,10 @@ test('in an auction it goes for what it wants and pays more for it, and says why
   };
   const all = (first: string) => `Item A | ${first}\nItem B | 5 | fine\nItem C | 6 | fine too\nItem D | 4 | not much`;
   const keen = await play(all('10 | the only thing that matters down there'));
-  assert.match(keen.cue, /You want this one badly \(what it comes down to for you is this, and you put it in words of your own, never these: the only thing that matters down there\)\. It shows, and you fight for it\./);
+  assert.match(keen.cue, /You want this one badly \(what it comes down to for you, said the plain way you would say it to a friend and not as a saying: the only thing that matters down there\)\. It shows, and you fight for it\./);
   assert.match(keen.cue, /Get in first/); // it goes for what it wants
   const cold = await play(all('1 | a waste of floor'));
-  assert.match(cold.cue, /You do not want this \(what it comes down to.*never these: a waste of floor\)\./);
+  assert.match(cold.cue, /You do not want this \(what it comes down to.*not as a saying: a waste of floor\)\./);
   assert.match(cold.cue, /Let them open this one/); // and hangs back from what it does not
   // What it is willing to pay follows: about half as much again for the thing it has to have.
   const price = (cue: string) => Number(/Past about \$(\d+)/.exec(cue)?.[1]);

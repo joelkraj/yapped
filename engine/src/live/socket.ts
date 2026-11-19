@@ -15,11 +15,11 @@ import { spokenRank } from '../game/blind-ranking.js';
 import { heardAfterMs, sameWords } from './gemini-live.js';
 import { liveSessions } from './open.js';
 import { judgeBid } from '../game/referee.js';
-import { think } from '../game/think.js';
+import { think, thinkWell } from '../game/think.js';
 import { getSession } from '../project.js';
 import { LiveRecording } from './recording.js';
 import { LiveUsage, saveUsage } from './usage.js';
-import { characterOf, loadStanding, moodLine, moodNow, saveStanding, type Standing } from '../cohost/character.js';
+import { characterOf, loadStanding, moodLine, moodNow, saveStanding, WANTS_WRITER, type Standing } from '../cohost/character.js';
 import { loadMemories, MemoryDesk, rememberSession } from '../cohost/memory.js';
 import { loadMurmurs, murmurDue, murmurFor } from '../cohost/murmurs.js';
 import { chatGate, videoIdFrom, watchYouTubeChat } from './chat.js';
@@ -913,7 +913,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       think: async (system, user) => {
         if (ended) return null; // the session is over: nothing more is asked on its behalf
         const began = Date.now();
-        const reply = await think(system, user);
+        // What it wants of every thing in the game is decided once, before the first one comes up, and
+        // everything it then says about them follows from it: that one is worth a better model.
+        const reply = system === WANTS_WRITER ? await thinkWell(system, user) : await think(system, user);
         log({ type: 'thought', ms: Date.now() - began, asked: user.slice(-400), reply: reply?.slice(0, 1200) ?? null });
         return reply;
       },

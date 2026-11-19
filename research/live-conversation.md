@@ -426,6 +426,16 @@ Left as it is: a recap of both lists ("you put Ryan at four, I have him at five"
 
 **Against the reference, honestly.** The rankings ran at 16 to 18 seconds an item live, which is close to theirs before any edit, and the whole-game cut is their format. But live there were 14 to 17 turns a minute against their 45, a reply took 1.3 seconds to start, and of 28 lines that were not a bare move none said how the cohost felt (theirs: one in six). No Short from these five games cleared the reviewer's bar; the best mark was 6.5. What its lines lack is not manners now but life: "Greasy buckets taste of pure victory." "Pure heart beats raw height always." are sentences nobody says. The one exchange a reference channel cannot have was the best thing of the night: "I created you." "That just means your own code lost."
 
+## Where the slogans came from
+
+"Greasy buckets taste of pure victory." "Pure heart beats raw height always." "Pure chaos fuels my creative spirit." were not the voice model's. They were the reasons it had been handed for its ranks, nearly word for word, under an order to put them in words of its own. They were written before each game by the small model that decides what the cohost wants of every thing (`WANTS_WRITER`), and that model was not deciding anything: in game after game it gave the things 10, 8, 6, 3 and 1 in the order they were listed, which is a shuffle, with a saying about winning beside each. Kobe Bryant was a 1 "because he matches my relentless competitive drive perfectly", and so he went last and was argued for as "the undisputed best five ever". Its ranks were a random order with reasons that did not belong to them.
+
+Now: the wants are asked of a better model (once a game, 1.7 seconds on the replay, back before the first item is read; the small one still answers if it is late). The writer is told that the order means nothing, that the number and the reason go together, that the reason is about the thing and never about winning, and that it is said, not written: "I would eat that bucket every single week." "Roast beef sandwiches always come out dry." Wants decided before 2026-11-19 are left behind when its standing is loaded. Its voice rules name two more ways of going wrong, the Slogan and the Essayist, each with the plain line beside it. In a ranking its rank is said once.
+
+On a replay of the fast-food ranking: "One. Those sandwiches are the best." "It's pizza only, nothing else." "Scary how we think exactly alike." No saying in 14 lines. It said "Always expect perfection from an algorithm." twice.
+
+Tried and taken back out: letting its argument notes use what a real person or brand is famous for. The notes writer and the filters behind it were made for things you can own, and they drop exactly what such an argument runs on ("never won a title" has a "never" the card does not). Arguing about real people from real facts wants a writer of its own; until then those arguments stay as general as they were ("He scores points and wins championships.").
+
 ## How to check it
 
 - Replays are best run against an engine of their own, so that editing the code (which restarts the usual one) does not cut them off: `YAPPED_PORT=4750 YAPPED_PROJECTS=<an empty folder> npx tsx src/main.ts` in `engine/`, then `YAPPED_PORT=4750 pnpm replay-test <sessionId>`. Its logs are in that folder's `_live-logs`.

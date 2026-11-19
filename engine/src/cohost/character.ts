@@ -43,10 +43,17 @@ const file = (persona: string) => path.join(projectsDir, '_memory', `${persona}.
 /** A thing's name as a key: "A doctor" and "a Doctor." are one thing. */
 export const thing = (name: string) => name.toLowerCase().replace(/^(?:a|an|the)\s+/, '').replace(/[^a-z0-9]+/g, ' ').trim();
 
+/** Wants written before this are left behind (see loadStanding). */
+const WANTS_SINCE = '2026-11-19T04:00:00.000Z';
+
 export async function loadStanding(persona: string): Promise<Standing> {
   try {
     const found = JSON.parse(await fsp.readFile(file(persona), 'utf8')) as Partial<Standing>;
-    return { wants: found.wants ?? {}, mood: found.mood ?? null };
+    // (Until this moment the wants were not decided at all: the small model that wrote them gave the
+    // things 10, 8, 6, 3 and 1 in the order they were listed, with a slogan beside each, so Kobe Bryant
+    // was a 1 "because he matches my relentless competitive drive". Those are not opinions to keep.)
+    const wants = Object.fromEntries(Object.entries(found.wants ?? {}).filter(([, want]) => want.at >= WANTS_SINCE));
+    return { wants, mood: found.mood ?? null };
   } catch {
     return { wants: {}, mood: null };
   }
@@ -92,7 +99,7 @@ export function moodLine(mood: Mood | null, now = Date.now()): string {
  * A want's reason, as it is put to the cohost: what it is about, not words to say. Handed the reason
  * as written it said it as written, twice in one game ("Two. To undo every stupid mistake made.").
  */
-export const reasonFor = (want: Want | null | undefined) => (want?.why ? `what it comes down to for you is this, and you put it in words of your own, never these: ${want.why.toLowerCase()}` : '');
+export const reasonFor = (want: Want | null | undefined) => (want?.why ? `what it comes down to for you, said the plain way you would say it to a friend and not as a saying: ${want.why.toLowerCase()}` : '');
 
 /** Who the cohost is, for a writer that has to decide things as it would. */
 export function characterOf(persona: Pick<Persona, 'name' | 'drive' | 'takes'>): string {
@@ -102,13 +109,18 @@ export function characterOf(persona: Pick<Persona, 'name' | 'drive' | 'takes'>):
 
 export const WANTS_WRITER = `You decide what one player in a two-player party game wants, as that player. You are given who they are, the game, the things that will come up in it, and what they decided about some of those things in earlier games.
 
-For every thing, say how much THIS player wants it or rates it, from 1 (would not take it for free) to 10 (has to have it), and why in three to seven plain words of their own kind.
+For every thing, say how much THIS player wants it or rates it, from 1 (would not take it for free) to 10 (has to have it), and why, in four to nine words, the way they would say it out loud to a friend.
 
 Rules:
 - Decide as the character, from who they are: what they care about, what they look down on. Not what a sensible person would pick.
+- Decide each thing on its own. The order they are listed in means nothing, and the numbers are not a ladder to hand out down the list.
+- The number and the reason go together: a high number has what is great about the thing, a low number has what is wrong with it.
+- The reason is about the THING. Never about winning, losing, dominating, beating anyone or the game being played.
 - Opinions are uneven. Use the whole range: at least one thing at 9 or 10 and at least one at 1 or 2, and no more than two things on the same number.
-- Where an earlier decision is given, keep it within one point and keep its reason, unless it plainly makes no sense in this game.
+- Where an earlier decision is given, keep it within one point and keep what its reason is about, unless it plainly makes no sense in this game. If the earlier reason reads like a slogan, say the same thing plainly.
 - The reason is a reason: what the thing does for this player, or fails to do. Not a joke, not an insult, not a description of the thing, nothing about the other player, no "you". No numbers in it.
+- THE REASON IS SAID, NOT WRITTEN. It is one plain thing a person blurts on a call: something they would do with it, a thing everybody knows about it, or how it makes them feel. Right: "I would eat it every single day." "Nobody could ever guard him." "It is the only one I would rewatch." "The fries are always cold." Wrong: "Greasy buckets taste like pure victory." "Pure heart beats raw height always." "Chaos fuels the creative spirit." Those are slogans: a balanced little saying with an abstract word in it (pure, victory, spirit, heart, chaos, greatness, legacy, essence) that nobody has ever said out loud. If it would look good on a poster, write it again as something you would say with your mouth full.
+- Nothing made up about real people or real things: an opinion, or what is widely known.
 - Use each thing's name exactly as given, without what is in brackets after it.
 
 Reply with one line for each thing and nothing else, in this form:

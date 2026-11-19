@@ -7,7 +7,7 @@
  */
 import { characterOf, readWants, thing, wantsAsk, WANTS_WRITER } from '../src/cohost/character.js';
 import { getPersona } from '../src/cohost/persona.js';
-import { think } from '../src/game/think.js';
+import { thinkWell as think } from '../src/game/think.js';
 
 const persona = await getPersona(process.argv[2] ?? 'gremlin');
 const games: [string, { name: string; blurb?: string }[]][] = [

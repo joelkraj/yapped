@@ -21,6 +21,28 @@ export async function think(system: string, user: string, timeoutMs = 4000): Pro
   }
 }
 
+/** For the few things worth a better answer than a fast one, asked once a game and not while anyone waits on it. */
+const CAREFUL_MODEL = 'anthropic/claude-sonnet-5.5';
+
+/**
+ * A considered private thought: the same question to a better model, with longer to answer. Null if
+ * there is none or it is late, and then the quick one is asked instead.
+ */
+export async function thinkWell(system: string, user: string, timeoutMs = 9000): Promise<string | null> {
+  const llm = getLlm();
+  const late = new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs));
+  const asked = llm
+    ? llm
+        .complete(CAREFUL_MODEL, [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ])
+        .then((result) => result.text || null)
+        .catch(() => null)
+    : Promise.resolve(null);
+  return (await Promise.race([asked, late])) ?? think(system, user);
+}
+
 async function quick(system: string, user: string): Promise<string | null> {
   const key = geminiKey();
   if (!key) return null;

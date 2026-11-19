@@ -299,7 +299,7 @@ test('where the creator goes first, the cohost\'s rank is locked when the item i
   assert.match(cues.at(-1)!, /already locked, before they have said a word: 2\. It is sealed/);
   assert.match(cues.at(-1)!, /call nothing for it/);
   // With its own reason for the place, so what it says for it is in character and the same as last time.
-  assert.match(cues.at(-1)!, /Why it is there: what it comes down to for you is this, and you put it in words of your own, never these: fine but nothing special\./);
+  assert.match(cues.at(-1)!, /Why it is there: what it comes down to for you, said the plain way you would say it to a friend and not as a saying: fine but nothing special\./);
   // It cannot move it, and placing it itself changes nothing.
   const tried = game.onCohostMove('place_item', { rank: 1 }) as { ok: boolean; result: string };
   assert.match(tried.result, /already locked at 2 for you, sealed/);
