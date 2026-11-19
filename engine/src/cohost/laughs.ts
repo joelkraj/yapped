@@ -1,0 +1,72 @@
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { LIVE_SAMPLE_RATE } from '@yapped/shared';
+import { repoRoot } from '../config.js';
+
+/**
+ * The cohost's laugh.
+ *
+ * Asked to laugh in the middle of a game, the live voice mostly does not, and when it does it says
+ * "ha ha ha" as words, which is the quickest way there is to hear that nobody is there. Asked for
+ * nothing but a laugh it can do a real one, some of the time. So its laughs are recorded once, in its
+ * own voice, and only the takes a listening model marks as real are kept (`scripts/make-laughs.ts`,
+ * `personas/<id>-sounds/laughs/`). When the creator says something meant to be funny, one is put at
+ * the head of the cohost's reply: the same audio stream, so it is heard, recorded, and in the Short.
+ */
+
+const BYTES_PER_MS = (LIVE_SAMPLE_RATE * 2) / 1000;
+/** A laugh in front of a line is short: a longer take is faded out here. */
+export const LONGEST_LAUGH_MS = 1700;
+/** Laughing at everything is as false as never laughing. */
+export const LAUGH_EVERY_MS = 9000;
+/** A laugh waits this long for the reply it belongs in front of; after that the moment has gone. */
+export const LAUGH_KEEPS_MS = 4000;
+
+/** The recorded laughs of a persona. Empty when it has none: it then does not laugh this way. */
+export async function loadLaughs(persona: string): Promise<Buffer[]> {
+  const dir = path.join(repoRoot, 'personas', `${persona}-sounds`, 'laughs');
+  try {
+    const files = (await fsp.readdir(dir)).filter((file) => file.endsWith('.pcm')).sort();
+    return (await Promise.all(files.map((file) => fsp.readFile(path.join(dir, file))))).map((pcm) => shortened(pcm));
+  } catch {
+    return [];
+  }
+}
+
+/** A take cut to the longest a laugh in front of a line may be, with the end faded so it does not stop dead. */
+export function shortened(pcm: Buffer, longestMs = LONGEST_LAUGH_MS): Buffer {
+  const most = Math.floor((longestMs * BYTES_PER_MS) / 2) * 2;
+  if (pcm.length <= most) return pcm;
+  const out = Buffer.from(pcm.subarray(0, most));
+  const fade = Math.min(most, Math.floor((250 * BYTES_PER_MS) / 2) * 2);
+  for (let i = most - fade; i + 1 < most; i += 2) out.writeInt16LE(Math.round(out.readInt16LE(i) * ((most - i) / fade)), i);
+  return out;
+}
+
+/**
+ * One call to the quick model for each whole sentence of the creator's: is it a shot at the cohost,
+ * is it meant to be funny, or neither. (The shot is what cohost/dig.ts is about.)
+ */
+export const HEARD_JUDGE = `Two friends are playing a party game on a call and teasing each other. One of them has just said the line you are given to the other. Answer with ONE word:
+SHOT if it is an insult aimed at the LISTENER personally (their skill at the game, their brains, what they are, telling them to be quiet or go away). A question is never a shot. A remark about a thing in the game, a pick, a price or a rank is not a shot, and neither is a disagreement ("you are out of your mind", "that is way too high").
+FUNNY if the speaker is being funny on purpose: an absurd picture, an exaggeration, a daft comparison, a joke about a thing or a person in the game ("he would lose a fight to a pigeon with a grudge", "that fog machine has seen more drama than my ex").
+NO for anything else: a bid, a rank, a plain opinion, an argument, a question, ordinary talk.`;
+
+export const verdictOf = (reply: string | null | undefined): 'shot' | 'funny' | 'no' => (/^\W*shot/i.test(reply ?? '') ? 'shot' : /^\W*funny/i.test(reply ?? '') ? 'funny' : 'no');
+
+/** Chooses the laughs: never the one before, and not too often. */
+export function createLaughs(takes: Buffer[]) {
+  let last = -1;
+  let lastAt = -Infinity;
+  return {
+    have: takes.length > 0,
+    /** A laugh for something funny said now, or null if it laughed a moment ago or has none. */
+    next(now: number, dice = Math.random()): Buffer | null {
+      if (!takes.length || now - lastAt < LAUGH_EVERY_MS) return null;
+      const others = takes.map((_, i) => i).filter((i) => i !== last || takes.length === 1);
+      last = others[Math.min(others.length - 1, Math.floor(dice * others.length))]!;
+      lastAt = now;
+      return takes[last]!;
+    },
+  };
+}

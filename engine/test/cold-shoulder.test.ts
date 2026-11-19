@@ -73,3 +73,37 @@ test('a laugh the voice writes down as a stage direction is not passed on as wor
   assert.equal(whole(['[laughing] What a steal, bro!']), 'What a steal, bro!');
   assert.equal(whole(['Five. I need that one.']), 'Five. I need that one.');
 });
+
+test('a shot only the quick model saw gets a beat, and the long silence only after one there was no doubt about', () => {
+  const shoulder = createColdShoulder();
+  const t = 5_000_000;
+  assert.equal(shoulder.shot(t, false), BEAT_MS);
+  assert.equal(shoulder.shot(t + 10_000, false), BEAT_MS); // two doubtful ones in a row are not piling on
+  assert.equal(shoulder.heard("You're trash.", t + 60_000), BEAT_MS);
+  assert.equal(shoulder.shot(t + 70_000, false), LONG_SILENCE_MS); // after a sure one, it is
+});
+
+test('a recorded laugh is never the one before, not too often, and cut short with a fade', async () => {
+  const { createLaughs, LAUGH_EVERY_MS, shortened, verdictOf } = await import('../src/cohost/laughs.js');
+  const takes = [Buffer.alloc(4, 1), Buffer.alloc(4, 2), Buffer.alloc(4, 3)];
+  const laughs = createLaughs(takes);
+  const first = laughs.next(1000, 0);
+  assert.ok(first);
+  assert.equal(laughs.next(1000 + LAUGH_EVERY_MS - 1), null); // it laughed a moment ago
+  const second = laughs.next(1000 + LAUGH_EVERY_MS, 0);
+  assert.ok(second && second !== first);
+  assert.equal(createLaughs([]).next(0), null);
+  assert.equal(createLaughs([]).have, false);
+  // 24 kHz, 16 bit: a three-second take comes back at the longest a laugh may be, ending in silence.
+  const long = Buffer.alloc(24000 * 2 * 3);
+  for (let i = 0; i < long.length; i += 2) long.writeInt16LE(10000, i);
+  const cut = shortened(long, 1000);
+  assert.equal(cut.length, 48000);
+  assert.equal(cut.readInt16LE(0), 10000);
+  assert.ok(Math.abs(cut.readInt16LE(cut.length - 2)) < 100);
+  assert.equal(shortened(Buffer.alloc(100), 1000).length, 100);
+  assert.equal(verdictOf('FUNNY'), 'funny');
+  assert.equal(verdictOf(' shot.'), 'shot');
+  assert.equal(verdictOf('No'), 'no');
+  assert.equal(verdictOf(null), 'no');
+});

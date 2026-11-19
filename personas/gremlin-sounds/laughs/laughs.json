@@ -1,0 +1,46 @@
+{
+  "voice": "Fenrir",
+  "rate": 24000,
+  "laughs": {
+    "chuckle-2": {
+      "ms": 2625,
+      "real": 8,
+      "kind": "chuckle"
+    },
+    "burst-1": {
+      "ms": 759,
+      "real": 8,
+      "kind": "chuckle"
+    },
+    "burst-3": {
+      "ms": 3026,
+      "real": 8,
+      "kind": "chuckle"
+    },
+    "long-3": {
+      "ms": 1000,
+      "real": 8,
+      "kind": "real laugh"
+    },
+    "caught-1": {
+      "ms": 2588,
+      "real": 9,
+      "kind": "chuckle"
+    },
+    "caught-4": {
+      "ms": 2989,
+      "real": 8,
+      "kind": "chuckle"
+    },
+    "breathless-2": {
+      "ms": 2598,
+      "real": 8,
+      "kind": "chuckle"
+    },
+    "breathless-3": {
+      "ms": 866,
+      "real": 8,
+      "kind": "chuckle"
+    }
+  }
+}

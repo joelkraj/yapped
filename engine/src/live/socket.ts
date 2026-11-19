@@ -3,7 +3,8 @@ import type { LiveCommand, LiveEvent, Persona } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { env } from '../env.js';
 import { getPersona, slipIn, slipNote } from '../cohost/persona.js';
-import { createColdShoulder, isDig, SHOT_JUDGE } from '../cohost/dig.js';
+import { createColdShoulder, isDig } from '../cohost/dig.js';
+import { createLaughs, HEARD_JUDGE, LAUGH_KEEPS_MS, loadLaughs, verdictOf } from '../cohost/laughs.js';
 import { UserError } from '../http-util.js';
 import { getDeck } from '../game/decks.js';
 import fs from 'node:fs';
@@ -389,12 +390,31 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   let beatUntil = 0;
   let deliveredAt = 0; // when the cohost's voice last went out to the studio
   const shoulder = createColdShoulder();
+  let laughs = createLaughs([]);
+  let laughDue: { pcm: Buffer; until: number } | null = null; // a laugh waiting for the reply it goes in front of
+  let judged = { key: '', at: 0 };
+  let verdictBy = 0; // until when its answer is held for the verdict on what they just said
   const tookAShot = (said: string, whole = false) => {
     // A whole sentence the patterns pass is put to the quick model: most shots use none of their words.
+    // (And the same call says whether they were being funny, which is when it laughs: see cohost/laughs.ts.)
     if (whole && !isDig(said) && said.trim().split(/\s+/).length >= 4 && !ended) {
-      void think(SHOT_JUDGE, said.slice(0, 300))
-        .then((verdict) => {
-          if (/^\W*yes/i.test(verdict ?? '')) holdFor(shoulder.shot(Date.now()), said);
+      const key = said.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      if (key === judged.key && Date.now() - judged.at < 5000) return; // the same sentence, as the service wrote it down
+      judged = { key, at: Date.now() };
+      // Its answer is not let out until the verdict is in, or a laugh would land in the middle of it.
+      if (laughs.have && Date.now() - deliveredAt > 400 && Date.now() >= audibleUntil) beatUntil = Math.max(beatUntil, (verdictBy = Date.now() + 900));
+      void think(HEARD_JUDGE, said.slice(0, 300))
+        .then((reply) => {
+          const verdict = verdictOf(reply);
+          // The verdict is in: its answer is let go at once, unless something else is holding it.
+          if (beatUntil === verdictBy) beatUntil = 0;
+          if (verdict === 'shot') return holdFor(shoulder.shot(Date.now(), false), said);
+          if (verdict !== 'funny') return;
+          const now = Date.now();
+          const sounding = now - deliveredAt < 400 || now < audibleUntil;
+          const laugh = sounding ? null : laughs.next(now);
+          log({ type: 'trace', what: `they were being funny ("${said.slice(0, 60)}"): ${laugh ? 'a laugh goes in front of its answer' : sounding ? 'its answer has begun, so no laugh' : 'no laugh (it laughed a moment ago, or has none recorded)'}` });
+          if (laugh) laughDue = { pcm: laugh, until: now + LAUGH_KEEPS_MS };
         })
         .catch(() => undefined);
       return;
@@ -1020,6 +1040,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     // Friends use each other's names, but only when they are needling or delivering a verdict.
     // Whether it makes small sounds while they talk: asked for by the studio, and only if this cohost has any recorded.
     if (url.searchParams.get('murmurs') === 'on') murmurs = await loadMurmurs(persona.id);
+    if (url.searchParams.get('laughs') !== 'off') laughs = createLaughs(await loadLaughs(persona.id));
     // Whether it may see them. (Asked for by the studio, and only kept if the voice model can.)
     sees = url.searchParams.get('sees') === 'on' && (url.searchParams.get('model') || 'grok') === 'gemini';
     if (sees) setup += `\n${SEES}`;
@@ -1144,6 +1165,16 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         },
         onAudio: (pcm) => {
           used.spoke(pcm.length);
+          // They said something funny a moment ago: its laugh comes first, in the same voice and the same
+          // stream, so it is heard, recorded and in the Short.
+          if (laughDue && Date.now() - deliveredAt > 400 && Date.now() >= audibleUntil) {
+            const laugh = laughDue.until >= Date.now() ? laughDue.pcm : null;
+            laughDue = null;
+            if (laugh) {
+              log({ type: 'laugh', ms: Math.round(laugh.length / ((LIVE_SAMPLE_RATE * 2) / 1000)) });
+              pcm = Buffer.concat([laugh, Buffer.alloc(Math.round(LIVE_SAMPLE_RATE * 0.12) * 2), pcm]);
+            }
+          }
           replyAudioMs += (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
           afterReader(() => {
             if (currentReply !== cutReply) audibleUntil = Math.max(audibleUntil, Date.now()) + (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
@@ -1254,6 +1285,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       const text = command.text.trim().slice(0, 2000);
       // The game goes first, so anything it has to tell the cohost about this line travels with the line.
       game?.onCreatorSaid(text, Date.now());
+      tookAShot(text, true);
       cohost?.sendText(text);
     } else if (command.type === 'interrupted' && Number.isFinite(command.playedMs)) {
       const heardMs = Math.max(0, command.playedMs);

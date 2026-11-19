@@ -33,13 +33,9 @@ export function isDig(said: string): boolean {
   return AT_YOU.some((pattern) => pattern.test(text));
 }
 
-/**
- * Most shots do not use the words above ("just stick to reading the price tags", "you rank everything
- * by how loud you sound"), so a sentence the patterns pass is put to the quick model, which answers in
- * about the time the voice model takes to start its reply.
- */
-export const SHOT_JUDGE = `Two friends are playing a party game on a call and teasing each other. One of them has just said the line you are given to the other. Is it an insult aimed at the LISTENER personally (their skill at the game, their brains, what they are, telling them to be quiet or go away)? A remark about a thing in the game, a pick, a price or a rank is not; a disagreement is not ("you are out of your mind", "that is way too high"); a question, a joke about a thing, a compliment and ordinary talk are not. Answer with one word: YES or NO.`;
-
+// Most shots do not use the words above ("just stick to reading the price tags", "you rank everything
+// by how loud you sound"), so a sentence the patterns pass is put to the quick model, which answers in
+// about the time the voice model takes to start its reply: HEARD_JUDGE in laughs.ts.
 /** How long the first shot is answered with nothing, and how long a second one in a row is. */
 export const BEAT_MS = 1300;
 export const LONG_SILENCE_MS = 3200;
@@ -57,13 +53,22 @@ const SAME_SHOT_MS = 5000;
 export function createColdShoulder() {
   let lastAt = -Infinity;
   let lastLongAt = -Infinity;
+  let lastSureAt = -Infinity;
+  let lastUnsureAt = -Infinity;
   return {
     heard(said: string, now: number): number {
       return isDig(said) ? this.shot(now) : 0;
     },
     /** A shot was taken, however it was recognised: how long the answer to it is held back. */
-    shot(now: number): number {
-      if (now - lastAt < SAME_SHOT_MS) return 0;
+    shot(now: number, sure = true): number {
+      if (now - lastAt < SAME_SHOT_MS || now - lastUnsureAt < SAME_SHOT_MS) return 0;
+      // The quick model calls some plain disagreements shots. One it is not sure of gets the beat, and
+      // only counts as piling on when it follows a shot there was no doubt about.
+      if (!sure && now - lastSureAt >= PILING_ON_MS) {
+        lastUnsureAt = now;
+        return BEAT_MS;
+      }
+      if (sure) lastSureAt = now;
       const pilingOn = now - lastAt < PILING_ON_MS;
       lastAt = now;
       if (pilingOn && now - lastLongAt > LONG_AGAIN_AFTER_MS) {
