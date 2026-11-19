@@ -54,7 +54,7 @@ Not confirmed: the craft books (Johnstone, the UCB manual, Kaplan) were read thr
 
 ## Tested without the creator (2026-11-19, afternoon)
 
-How: `scripts/format-test.ts` now has a creator who talks back (`YAPPED_TEST_TALK=1`): between items it argues, insults the cohost, piles on, says something daft, baits a weakness, wanders off the game, gives credit and mumbles, the words written by a small model. `YAPPED_TEST_WAV` keeps the cohost's voice, and `lab/research/ears/listen.py` has Gemini listen to it as a casting director would. Twelve games played this way. Its lines are typed, so the pause after an insult cannot be timed here: that was checked on a replay of real speech.
+How: `scripts/format-test.ts` now has a creator who talks back (`YAPPED_TEST_TALK=1`): between items it argues, insults the cohost, piles on, says something daft, baits a weakness, wanders off the game, gives credit and mumbles, the words written by a small model. `YAPPED_TEST_WAV` keeps the cohost's voice, and `lab/research/ears/listen.py` has Gemini listen to it as a casting director would. Nine games played this way, after six against the script that only bids and ranks. Its lines are typed, so the pause after an insult cannot be timed here: that was checked on a replay of real speech.
 
 Found and fixed:
 - The new thing a trend game is about was not always dealt (GTA VI missing from the GTA ranking). It is now, and late.
