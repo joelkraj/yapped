@@ -18,9 +18,11 @@ const BYTES_PER_MS = (LIVE_SAMPLE_RATE * 2) / 1000;
 /** A laugh in front of a line is short: a longer take is faded out here. */
 export const LONGEST_LAUGH_MS = 1700;
 /** Laughing at everything is as false as never laughing. */
-export const LAUGH_EVERY_MS = 9000;
+export const LAUGH_EVERY_MS = 20_000;
+/** And not at every joke even then: five laughs in one short game, one at each joke, sounded like a button being pressed. */
+export const LAUGH_CHANCE = 0.7;
 /** A laugh waits this long for the reply it belongs in front of; after that the moment has gone. */
-export const LAUGH_KEEPS_MS = 4000;
+export const LAUGH_KEEPS_MS = 3000;
 
 /** The recorded laughs of a persona. Empty when it has none: it then does not laugh this way. */
 export async function loadLaughs(persona: string): Promise<Buffer[]> {

@@ -4,7 +4,7 @@ import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { env } from '../env.js';
 import { getPersona, slipIn, slipNote } from '../cohost/persona.js';
 import { createColdShoulder, isDig } from '../cohost/dig.js';
-import { createLaughs, HEARD_JUDGE, LAUGH_KEEPS_MS, loadLaughs, verdictOf } from '../cohost/laughs.js';
+import { createLaughs, HEARD_JUDGE, LAUGH_CHANCE, LAUGH_KEEPS_MS, loadLaughs, verdictOf } from '../cohost/laughs.js';
 import { UserError } from '../http-util.js';
 import { getDeck } from '../game/decks.js';
 import fs from 'node:fs';
@@ -399,7 +399,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     // (And the same call says whether they were being funny, which is when it laughs: see cohost/laughs.ts.)
     if (whole && !isDig(said) && said.trim().split(/\s+/).length >= 4 && !ended) {
       const key = said.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-      if (key === judged.key && Date.now() - judged.at < 5000) return; // the same sentence, as the service wrote it down
+      // (The same sentence comes twice, from the producer's ears and as the service wrote it down, and
+      // not always in the same words: "Bet he's been" and "Betty's been".)
+      if (Date.now() - judged.at < 2500 || (key === judged.key && Date.now() - judged.at < 5000)) return;
       judged = { key, at: Date.now() };
       // Its answer is not let out until the verdict is in, or a laugh would land in the middle of it.
       if (laughs.have && Date.now() - deliveredAt > 400 && Date.now() >= audibleUntil) beatUntil = Math.max(beatUntil, (verdictBy = Date.now() + 900));
@@ -412,8 +414,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           if (verdict !== 'funny') return;
           const now = Date.now();
           const sounding = now - deliveredAt < 400 || now < audibleUntil;
-          const laugh = sounding ? null : laughs.next(now);
-          log({ type: 'trace', what: `they were being funny ("${said.slice(0, 60)}"): ${laugh ? 'a laugh goes in front of its answer' : sounding ? 'its answer has begun, so no laugh' : 'no laugh (it laughed a moment ago, or has none recorded)'}` });
+          const laugh = sounding || Math.random() >= LAUGH_CHANCE ? null : laughs.next(now);
+          log({ type: 'trace', what: `they were being funny ("${said.slice(0, 60)}"): ${laugh ? 'a laugh goes in front of its answer' : sounding ? 'its answer has begun, so no laugh' : 'no laugh this time (it laughed a moment ago, the dice said no, or it has none recorded)'}` });
           if (laugh) laughDue = { pcm: laugh, until: now + LAUGH_KEEPS_MS };
         })
         .catch(() => undefined);
@@ -1165,18 +1167,21 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         },
         onAudio: (pcm) => {
           used.spoke(pcm.length);
-          // They said something funny a moment ago: its laugh comes first, in the same voice and the same
-          // stream, so it is heard, recorded and in the Short.
-          if (laughDue && Date.now() - deliveredAt > 400 && Date.now() >= audibleUntil) {
-            const laugh = laughDue.until >= Date.now() ? laughDue.pcm : null;
-            laughDue = null;
-            if (laugh) {
-              log({ type: 'laugh', ms: Math.round(laugh.length / ((LIVE_SAMPLE_RATE * 2) / 1000)) });
-              pcm = Buffer.concat([laugh, Buffer.alloc(Math.round(LIVE_SAMPLE_RATE * 0.12) * 2), pcm]);
-            }
-          }
           replyAudioMs += (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
           afterReader(() => {
+            // They said something funny a moment ago: its laugh comes first, in the same voice and the same
+            // stream, so it is heard, recorded and in the Short. (Decided as the voice goes out, not as it
+            // arrives: an answer held back for the verdict had arrived before there was a laugh to give it.)
+            if (laughDue && Date.now() - deliveredAt > 400 && Date.now() >= audibleUntil) {
+              const laugh = laughDue.until >= Date.now() ? laughDue.pcm : null;
+              laughDue = null;
+              if (laugh) {
+                log({ type: 'laugh', ms: Math.round(laugh.length / ((LIVE_SAMPLE_RATE * 2) / 1000)) });
+                const head = Buffer.concat([laugh, Buffer.alloc(Math.round(LIVE_SAMPLE_RATE * 0.12) * 2)]);
+                pcm = Buffer.concat([head, pcm]);
+                replyAudioMs += (head.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
+              }
+            }
             if (currentReply !== cutReply) audibleUntil = Math.max(audibleUntil, Date.now()) + (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
             for (let at = 0, size = Math.round(LIVE_SAMPLE_RATE / 50) * 2; at + size <= pcm.length; at += size) {
               let sum = 0;

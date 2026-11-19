@@ -620,7 +620,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           // plan for this item goes with the item. (Without it eleven bids of twelve were "I'll go N",
           // every raise was a dollar, and it bid over itself.)
           (spoken
-            ? `Your bidding on this one, for your eyes only: when you bid, ${shuffle(BID_FORMS.filter((form) => !form.includes("I'll go")))[0]}, and never "I'll go". ${Math.random() < 0.35 ? 'If they bid and you want it, jump two or three dollars over them, once, to scare them off. ' : ''}Past about $${walkAway()} it is not worth it to you: say "Take it for" and their number. Two bids from you on one thing is plenty: where a third would be, either go straight to your top number or give it up, and never climb a dollar at a time. Once you hold the bid, say no number at all until they have said one. `
+            ? `Your bidding on this one, for your eyes only: when you bid, ${shuffle(BID_FORMS.filter((form) => !form.includes("I'll go")))[0]}, and never "I'll go". ${Math.random() < 0.35 ? 'If they bid and you want it, jump two or three dollars over them, once, to scare them off. ' : ''}Past about $${walkAway()} it is not worth it to you: give it up, a different way each time ("Take it." "He's yours." "Nah, all yours." "Take it for" and their number). The price goes in only when you are certain of the number they just said: the wrong number is worse than none. Two bids from you on one thing is plenty: where a third would be, either go straight to your top number or give it up, and never climb a dollar at a time. Once you hold the bid, say no number at all until they have said one. `
             : '') +
           (jumps
             ? `Get in first. ${gut}${openingOrder()}`

@@ -24,16 +24,20 @@ const MODEL = process.env.PROBE_MODEL ?? 'gemini-3.8-live';
 const JUDGE = 'gemini-3.8-flash';
 const URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 const TAKES = 4; // one for each thing the friend says
-const KEEP_FROM = 8; // how real a take has to sound, of 10
+const KEEP_FROM = 9; // how real a take has to sound, of 10
+/** A laugh in front of a line is short, and a long take cut short sounds cut: only takes that are short by themselves. */
+const LONGEST_MS = 1600;
+/** Added to the names, so a second run adds to the first: `make-laughs.ts gremlin Fenrir b`. */
+const run = process.argv[4] ?? 'a';
 
 /** The laughs, by name, and how each is asked for. */
 const LAUGHS: [string, string][] = [
   ['chuckle', 'a low, warm chuckle'],
   ['burst', 'a sudden burst of laughter you could not hold in'],
-  ['long', 'a proper laugh, a second or two, that you cannot stop'],
+  ['short', 'a short real laugh, under a second, that got out before you could stop it'],
   ['caught', 'one quick surprised laugh, caught off guard'],
   ['mean', 'a short, delighted laugh at their expense'],
-  ['breathless', 'laughing so hard you run out of breath'],
+  ['nose', 'a quick laugh through the nose that turns into a real one'],
 ];
 /** What the friend says, so the laugh is a reaction and not a performance. */
 const JOKES = ['Johnny would absolutely lose a fight to a pigeon with a grudge.', 'I paid seven dollars for a man whose only skill is being bald.', 'That fog machine has seen more drama than my ex.', 'He is going to get robbed by his own getaway car.'];
@@ -103,13 +107,13 @@ let chunks: Buffer[] = [];
 let said = '';
 let step = 0;
 let take = 0;
-const kept: Record<string, { ms: number; real: number; kind: string }> = {};
+const kept: Record<string, { ms: number; real: number; kind: string }> = fs.existsSync(path.join(out, 'laughs.json')) ? ((JSON.parse(fs.readFileSync(path.join(out, 'laughs.json'), 'utf8')) as { laughs?: Record<string, { ms: number; real: number; kind: string }> }).laughs ?? {}) : {};
 /** Every take, judged once they are all in: judging between takes left the voice service idle, and it hung up. */
 const takes: { file: string; pcm: Buffer; said: string }[] = [];
 async function finish() {
   for (const one of takes) {
     const ms = Math.round(one.pcm.length / BYTES_PER_MS);
-    const verdict = ms >= 350 && ms <= 3200 ? await judge(one.pcm) : null;
+    const verdict = ms >= 350 && ms <= LONGEST_MS ? await judge(one.pcm) : null;
     const good = !!verdict && verdict.real >= KEEP_FROM && !verdict.words;
     console.log(`${one.file}: ${ms} ms, written down as "${one.said.slice(0, 50)}", ${verdict ? `${verdict.kind}, real ${verdict.real}${verdict.words ? ', has words' : ''}` : 'not judged'}${good ? '  KEPT' : ''}`);
     if (!good) continue;
@@ -154,7 +158,7 @@ ws.on('message', (raw) => {
   if (typeof content.outputTranscription?.text === 'string') said += content.outputTranscription.text;
   if (!content.turnComplete) return;
   const [name] = LAUGHS[step]!;
-  takes.push({ file: `${name}-${take + 1}`, pcm: trim(Buffer.concat(chunks)), said: said.trim() });
+  takes.push({ file: `${name}-${run}${take + 1}`, pcm: trim(Buffer.concat(chunks)), said: said.trim() });
   if (++take >= TAKES) {
     step += 1;
     take = 0;

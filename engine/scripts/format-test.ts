@@ -7,13 +7,22 @@
 // Needs the engine running (pnpm dev) and the voice model's key. Makes real, billed calls.
 // Usage: pnpm --filter @yapped/engine format-test <deckId>
 //   YAPPED_TEST_MODEL=gemini|grok   YAPPED_TEST_PACE=1..100 (default 50)
+//   YAPPED_TEST_SPEAK=1   the creator's lines are spoken, not typed: each is made into speech and played
+//     into the engine as a microphone would, with silence between, so the cohost hears a voice, waits
+//     for it to stop, and is heard by the producer's own ears. Slower, and each new line is a paid call
+//     (lines already made are kept in YAPPED_TEST_VOICES, a folder).
 //   YAPPED_TEST_WAV=<file>   keep the cohost's voice as it was heard, gaps and all, so it can be listened to
 //   YAPPED_TEST_CARDS=funny,funny,argue   what the talking creator does, in order (see CARDS)
 //   YAPPED_TEST_TALK=1   the creator also talks back between items, the way a person does: argues,
 //     takes a shot at the cohost, says something daft, baits it, wanders off the game. What it does is
 //     dealt from a fixed hand so every game covers the same ground; the words are a small model's.
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import WebSocket from 'ws';
+import { getPersona } from '../src/cohost/persona.js';
+import { speak } from '../src/voice/fal-tts.js';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { getLlm } from '../src/llm/llm.js';
 import type { GameAction, GameState, LiveCommand, LiveEvent } from '@yapped/shared';
@@ -28,11 +37,63 @@ const ws = new WebSocket(
 const t0 = Date.now();
 const log = (s: string) => console.log(`${((Date.now() - t0) / 1000).toFixed(1).padStart(6)} s  ${s}`);
 const send = (command: LiveCommand) => ws.send(JSON.stringify(command));
-const say = (line: string) => {
-  lastYouAt = Date.now();
+// ---- a creator with a voice
+const SPEAK = process.env.YAPPED_TEST_SPEAK === '1';
+const CHUNK = (LIVE_SAMPLE_RATE / 10) * 2; // 100 ms of 16-bit mono
+const voices = process.env.YAPPED_TEST_VOICES ?? '';
+if (voices) fs.mkdirSync(voices, { recursive: true });
+const spoken = new Map<string, Promise<Buffer | null>>();
+/** The line as speech. Made once: a bid of "5." is said many times in a game. */
+function voiced(line: string): Promise<Buffer | null> {
+  const file = voices ? path.join(voices, `${createHash('sha1').update(line).digest('hex').slice(0, 16)}.pcm`) : '';
+  if (!spoken.has(line))
+    spoken.set(
+      line,
+      (async () => {
+        if (file && fs.existsSync(file)) return fs.readFileSync(file);
+        // (The speech service makes nothing of a bare "6.", so a number is given to it as a word.)
+        const words = line.replace(/\b\d+\b/g, (n) => ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'][Number(n)] ?? n);
+        const { url } = await speak(await getPersona('gremlin'), /^\w+\.$/.test(words) ? `${words[0]!.toUpperCase()}${words.slice(1, -1)}!` : words);
+        const out = spawnSync('ffmpeg', ['-v', 'error', '-i', url, '-f', 's16le', '-ac', '1', '-ar', String(LIVE_SAMPLE_RATE), '-'], { maxBuffer: 1 << 26 });
+        if (out.status !== 0 || !out.stdout.length) return null;
+        if (file) fs.writeFileSync(file, out.stdout);
+        return out.stdout;
+      })()
+        .catch(() => null)
+        // One that failed is asked for again the next time, not remembered as silence.
+        .then((pcm) => (pcm || spoken.delete(line), pcm)),
+    );
+  return spoken.get(line)!;
+}
+/** What is waiting to go down the microphone. A microphone never stops: silence goes when nothing else does. */
+let mic: Buffer[] = [];
+let micTimer: NodeJS.Timeout | undefined;
+const startMic = () => {
+  if (!SPEAK || micTimer) return;
+  const quiet = Buffer.alloc(CHUNK);
+  micTimer = setInterval(() => ws.readyState === ws.OPEN && ws.send(mic.shift() ?? quiet), 100);
+};
+const say = (line: string, fallback = '') => {
   heardSoFar.push(`You: ${line}`);
-  log(`YOU: ${line}`);
-  send({ type: 'text', text: line });
+  if (!SPEAK) {
+    lastYouAt = Date.now();
+    log(`YOU: ${line}`);
+    return send({ type: 'text', text: line });
+  }
+  void voiced(line).then(async (pcm) => {
+    // (The speech service will not say some insults. The creator still has to take the shot, so a plain one is said instead.)
+    if (!pcm && fallback) return say(fallback);
+    if (!pcm) return log(`  (could not make "${line}" into speech)`);
+    // A person waits for the other one to finish, most of the time: up to four seconds here.
+    for (let waited = 0; (cohostTalking || mic.length) && waited < 4000; waited += 100) await new Promise((r) => setTimeout(r, 100));
+    log(`YOU: ${line}`);
+    for (let i = 0; i < pcm.length; i += CHUNK) {
+      const piece = pcm.subarray(i, i + CHUNK);
+      mic.push(piece.length === CHUNK ? piece : Buffer.concat([piece, Buffer.alloc(CHUNK - piece.length)]));
+    }
+    // "When they stopped" is the end of the speech, which is what a reply is timed from.
+    lastYouAt = Date.now() + Math.round((pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000);
+  });
 };
 const act = (action: GameAction) => {
   log(`  (by hand: ${JSON.stringify(action)})`);
@@ -74,7 +135,7 @@ async function talkBack(where: string) {
   const line = reply?.text.trim().split('\n')[0]?.replace(/^["']|["']$/g, '').slice(0, 140);
   if (!line) return;
   log(`  (the creator's card: ${card})`);
-  say(line);
+  say(line, card === 'insult' ? 'Nobody asked you, by the way.' : card === 'pile' ? 'Seriously. Nobody asked you.' : '');
   // After piling on, a creator who gets nothing back asks whether anyone is there.
   if (card === 'pile') {
     const asked = Date.now();
@@ -169,7 +230,7 @@ ws.on('message', (data: Buffer, isBinary: boolean) => {
   if (ev.type === 'cohost-start') {
     cohostTalking = true;
     lastCohostStartAt = Date.now();
-    sinceYou = lastYouAt ? Date.now() - lastYouAt : 0;
+    sinceYou = lastYouAt && Date.now() > lastYouAt ? Date.now() - lastYouAt : 0;
   }
   if (ev.type === 'cohost-text') cohostLine += ev.delta;
   else if (ev.type === 'cohost-done') {
@@ -212,6 +273,9 @@ await new Promise((resolve, reject) => {
   ws.once('open', resolve);
   ws.once('error', reject);
 });
+startMic();
+// The words a creator says in every game are made before it starts, so a bid is not two seconds late.
+if (SPEAK) for (const line of ['Two.', "I'll go three.", 'One dollar.', ...[1, 2, 3, 4, 5, 6, 7].flatMap((n) => [`${n}.`, `Take it for ${n}.`, `Number ${n}.`, `I'm putting that at ${n}.`])]) await voiced(line);
 const completed = await Promise.race([done.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), Number(process.env.YAPPED_TEST_MAX_MS) || 300_000))]);
 ws.close();
 
