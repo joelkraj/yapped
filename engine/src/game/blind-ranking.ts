@@ -16,6 +16,9 @@ const NEXT_ITEM_AFTER = 3500;
 const NEXT_ITEM_GAP = 3000;
 /** A backstop only. */
 const NEXT_ITEM_AT_LATEST = 90_000;
+/** After the last item has been argued this long, the ending takes a shorter breath than a next item does. */
+const LAST_ITEM_ARGUED = 20_000;
+const LAST_ITEM_GAP = 1500;
 /** The cohost is due to place and has not. It is told again after this much silence. */
 const COHOST_OWES_AFTER = 2800;
 /** The creator is deciding. After this long the cohost needles them, once. */
@@ -56,7 +59,7 @@ const OPENERS = [
 /** And shapes to say it in, so the same angle does not come out as the same sentence. */
 const OPENER_SHAPES = ['as a prediction', 'as a bet you are offering them', 'as a warning', 'as a question you already know the answer to', 'as fake sympathy', 'as a dare'];
 /** A number said as a rank: "number three", "put him at two", "that goes at four", "it's a five". */
-const AS_RANK = new RegExp(`\\b(?:number|spot|slot|rank|position|at|put(?:ting)?(?: (?:it|him|her|that|them|this))?|goes?|going|it'?s|that'?s|he'?s|she'?s|they'?re|i(?:'ll| will) (?:go|say)|i(?:'m| am) (?:going|saying))\\s+${FILLER}${N}\\b(?!\\s+(?:of|more|time|thing|point|second|sec|minute|day|dollar|buck|percent|or|and)s?\\b)`, 'g');
+const AS_RANK = new RegExp(`\\b(?:number|spot|slot|rank|position|at|(?:i|we)(?:'ll| will|'d| would)? take|give (?:it|him|her|that|them|this) (?:a |an )?|give me|put(?:ting)?(?: (?:it|him|her|that|them|this))?|goes?|going|it'?s|that'?s|he'?s|she'?s|they'?re|i(?:'ll| will) (?:go|say)|i(?:'m| am) (?:going|saying))\\s+${FILLER}${N}\\b(?!\\s+(?:of|more|time|thing|point|second|sec|minute|day|dollar|buck|percent|or|and)s?\\b)`, 'g');
 const AS_ORDINAL = new RegExp(`\\b(${Object.keys(ORDINALS).join('|')}|last|bottom|top)\\b(?!\\s+(?:of all|time|thing|off))`, 'g');
 const BARE = new RegExp(`^(?:okay|ok|um|uh|yeah|fine|easy|no|nah|\\s)*(?:number\\s+)?${N}[.!]*$`);
 const NEGATED = /\b(?:not|never|no way|ain't|can't|cannot|won't)\b|n't\b/;
@@ -622,6 +625,10 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
       const pace = set.pace();
       if (advanceWhenQuiet) {
         const since = now - settledAt;
+        // After the last item there is nothing to read over but the ending, and the ending is the point:
+        // one game was argued for fifty seconds after its last rank with never three seconds of quiet,
+        // and the creator stopped the recording before the lists were ever called.
+        const lastOne = index === sealed.length - 1;
         // The creator ranked out loud and the cohost has said nothing since: ask it for its line.
         if (reactionOwed) {
           if (set.recentLines().length !== reactionOwed.lines || (set.recentLines().at(-1) ?? '') !== reactionOwed.last) reactionOwed = null;
@@ -651,7 +658,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
           phase === 'intro'
             ? firstItemDue({ since, quiet, pace, askedAt: nextAskedAt, soft: nextSoft, opened: set.recentLines().length > 0, atLatest: FIRST_ITEM_AT_LATEST })
             : // Agreed on, or the last one: one line each and on, not an argument to wait out.
-              nextItemDue({ since, quiet, pace, askedAt: nextAskedAt, soft: nextSoft, after: quickTail ? 2000 : NEXT_ITEM_AFTER, gap: quickTail ? 900 : NEXT_ITEM_GAP, atLatest: NEXT_ITEM_AT_LATEST, owed: owedAt > (set.spokeAt?.() ?? 0) });
+              nextItemDue({ since, quiet, pace, askedAt: nextAskedAt, soft: nextSoft, after: quickTail ? 2000 : NEXT_ITEM_AFTER, gap: quickTail ? 900 : lastOne && since >= LAST_ITEM_ARGUED * pace ? LAST_ITEM_GAP : NEXT_ITEM_GAP, atLatest: NEXT_ITEM_AT_LATEST, owed: owedAt > (set.spokeAt?.() ?? 0) });
         if (due) reveal();
         else if (phase === 'intro' && !openingAskedAgain && since >= 5000 && quiet > 0 && set.recentLines().length === 0) {
           openingAskedAgain = true;

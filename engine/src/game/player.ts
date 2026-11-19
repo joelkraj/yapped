@@ -56,14 +56,15 @@ export const CALLS_NEXT =
  * one." is a request, and "what are you going to do with a flamethrower next to all that food" is not.
  */
 export function asksForNext(text: string): boolean {
-  return text.split(/(?<=[.!?])\s+/).some((sentence) => ASKS_NEXT.test(sentence.trim()));
+  // (The request is often the tail of a sentence: "Sorry for the sidetrack, let's keep going.")
+  return text.split(/(?<=[.!?])\s+/).some((sentence) => ASKS_NEXT.test(sentence.trim()) || (!sentence.trim().endsWith('?') && sentence.includes(',') && ASKS_NEXT.test(sentence.split(',').at(-1)!.trim())));
 }
 /**
  * A sentence that is a request for the next item and nothing else. The word alone is not one: "You
  * are next." and "What are you going to hack next?" are trash talk.
  */
 const ASKS_NEXT =
-  /^(?:\W*(?:all ?right|alright|okay|ok|yeah|yep|well|so|fine|buddy|just|and|now|come on|but|whatever)\W+)*(?:next(?: one| item| please)?|move on|let'?s move on|(?:let'?s |let us )?(?:just )?(?:go|see|do|hear|get|have|grab|bring)(?: on)?(?: to)?(?: the| what'?s)? next(?: one| item)?|give me the next(?: one| item)?|what'?s next|what do we have next|keep it moving|skip(?: it| this(?: one)?| that(?: one)?| to the next(?: one)?)?)\W*(?:buddy|man|bro)?\W*$/i;
+  /^(?:\W*(?:all ?right|alright|okay|ok|yeah|yep|well|so|fine|buddy|just|and|now|come on|but|whatever|let'?s(?= let))\W+)*(?:next(?: one| item| please)?|move on|let'?s move on|(?:let'?s |let us )?(?:just )?(?:go|see|do|hear|get|have|grab|bring)(?: on)?(?: to)?(?: the| what'?s)? next(?: one| item| game)?|give me the next(?: one| item)?|what'?s next|what do we have next|keep it moving|(?:let'?s|we can|let us) (?:keep going|carry on|continue)|skip(?: it| this(?: one)?| that(?: one)?| to the next(?: one)?)?)\W*(?:buddy|man|bro)?\W*$/i;
 /**
  * The creator winding an argument down: a line that is nothing but "whatever", "all right", "okay".
  * Said a while after an item has settled, it is as good as asking for the next one.
@@ -232,7 +233,7 @@ const WITH_THEM =
   'What it is about, whatever else this message asks for: for once you are with them, not against them. A grudging word for a good move of theirs, agreeing about the thing, or a laugh at yourself. You like this person, and now and then it shows before you can stop it. No jab in this line at all.';
 const LINE_AIMS: [number, string][] = [
   [3, 'What it is about, unless this message asks for something else in particular: the thing itself. What it is like, what you would do with it, why it is or is not worth having. Not a word about them.'],
-  [2, 'What it is about, unless this message asks for something else in particular: you. How the last few seconds went for you, said plainly, the way a person does who has just won or lost something ("Damn it." "I wanted that one." "Let\'s go."), in words of your own. Not a word about them.'],
+  [2, 'What it is about, unless this message asks for something else in particular: you. How the last few seconds went for you, said plainly, the way a person does when something has just gone their way or has not ("Damn it." "Let\'s go." "That one hurt."), in words of your own and about what has actually just happened in THIS game. Not a word about them.'],
   [2, 'What it is about, unless this message asks for something else in particular: the game. What you are saving for, what you still need, what is left, what you are up to.'],
   [2, 'What it is about, unless this message asks for something else in particular: them. One jab at what they have just done, and only that.'],
   [1, WITH_THEM],

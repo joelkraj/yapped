@@ -102,3 +102,23 @@ test('autopilot never posts the whole-game Short', () => {
   const short = (id: string, extra = {}) => ({ id, title: id, rank: 1, score: 8, why: '', rendered: true, ...extra });
   assert.deepEqual(autoPicks([short('a'), short('whole-game', { whole: true })], 0, 5), ['a']);
 });
+
+test('a rank said after the item settled (a sealed one, opened) is still in the cut', () => {
+  const events = [{ t: 0.4, type: 'game', format: 'blind-ranking', phase: 'intro', itemNumber: 0 }] as Record<string, unknown>[];
+  const units: Unit[] = [];
+  ['Time travel', 'Glowing', 'Flying'].forEach((name, n) => {
+    const t = 10 + n * 30;
+    events.push({ t, type: 'game', format: 'blind-ranking', phase: 'placing', itemNumber: n + 1, item: name });
+    units.push({ speaker: 'producer', startSec: t - 0.2, endSec: t + 1, text: `Next: ${name}.` });
+    units.push({ speaker: 'creator', startSec: t + 3, endSec: t + 4, text: 'I would put it at five.' });
+    events.push({ t: t + 4.5, type: 'game', format: 'blind-ranking', phase: 'placed', itemNumber: n + 1, item: name });
+    units.push({ speaker: 'cohost', startSec: t + 6, endSec: t + 6.8, text: 'Five?' });
+    units.push({ speaker: 'cohost', startSec: t + 8, endSec: t + 10, text: 'Four. It ruins stealth.' });
+  });
+  // (The recording runs on after the last rank: this game never reached its ending.)
+  events.push({ t: 95, type: 'you-stop' });
+  const plan = planWholeGame(units, events as unknown as SessionEvent[])!;
+  const said = plan.kept.map((i) => units[i]!.text);
+  assert.equal(said.filter((text) => text === 'Four. It ruins stealth.').length, 3);
+  assert.equal(said.filter((text) => text === 'I would put it at five.').length, 3);
+});

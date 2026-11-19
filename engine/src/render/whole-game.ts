@@ -31,6 +31,8 @@ const ENDING_SEC = 10;
 const LONG_LINE_SEC = 6;
 /** Without a reader's choice, a reaction is what is said within this long of the item going. Later than that it is about something else. */
 const REACTION_WITHIN_SEC = 8;
+/** How long after an item is settled a player's move on it may still be said (a sealed rank, opened). */
+const LATE_MOVE_SEC = 9;
 const MODEL = process.env.YAPPED_MOMENT_MODEL ?? 'anthropic/claude-sonnet-5.5';
 
 /** The formats that go item by item to a settled result. */
@@ -132,6 +134,14 @@ export function planWholeGame(units: Unit[], events: SessionEvent[], colour: Rec
     const all = inside(item.startSec - 1.5, item.endSec - 0.5).filter(({ i }) => !ending.includes(i));
     const reader = all.find(({ unit }) => unit.speaker === 'producer' && unit.startSec < item.startSec + 4);
     const moves = all.filter(({ unit }) => isMove(unit) && unit.startSec < item.settledSec + 1.5 && unit.startSec > item.startSec);
+    // A rank that was sealed is said once the other one is in, so after the game has settled the item:
+    // without it the Short showed one player ranking and the other answering nothing.
+    for (const who of ['cohost', 'creator'] as const) {
+      if (moves.some(({ unit }) => unit.speaker === who)) continue;
+      const late = all.find(({ unit }) => unit.speaker === who && isMove(unit) && !unit.text.trim().endsWith('?') && unit.startSec >= item.settledSec && unit.startSec < item.settledSec + LATE_MOVE_SEC);
+      if (late) moves.push(late);
+    }
+    moves.sort((a, b) => a.i - b.i);
     const kept = new Set<number>();
     let room = each + spare;
     const take = (i: number | undefined, must = false) => {
@@ -144,11 +154,13 @@ export function planWholeGame(units: Unit[], events: SessionEvent[], colour: Rec
     // What the item cannot be followed without: what it is, and how it ended.
     take(reader?.i, true);
     take(moves.at(-1)?.i, true);
+    // And the other player's last move: their rank, or the bid that was given up to.
+    take([...moves].reverse().find(({ unit }) => unit.speaker !== moves.at(-1)!.unit.speaker)?.i, true);
     // Then the bid it ended on being answered, the one that opened it, and the rest from the end back.
     take(moves.at(-2)?.i);
     take(moves[0]?.i);
     // One line from whoever feels it, before more bidding: that line is the Short.
-    const after = all.filter((entry) => entry.unit.startSec >= item.settledSec - 0.5 && entry.unit.startSec < item.settledSec + REACTION_WITHIN_SEC && !isMove(entry.unit) && entry.unit.speaker !== 'producer' && usable(entry));
+    const after = all.filter((entry) => entry.unit.startSec >= item.settledSec - 0.5 && entry.unit.startSec < item.settledSec + REACTION_WITHIN_SEC && !isMove(entry.unit) && !kept.has(entry.i) && entry.unit.speaker !== 'producer' && usable(entry));
     // (A reader's choice is still held to what a line is: it chose "All right, let's have the next one.")
     const chosen = (colour[item.number] ?? []).filter((i) => all.some((entry) => entry.i === i && entry.unit.speaker !== 'producer' && !FILLER.test(entry.unit.text.trim()) && !NOT_A_LINE.test(entry.unit.text.trim())));
     const reactions = chosen.length ? chosen : (['cohost', 'creator'] as const).map((who) => after.find((entry) => entry.unit.speaker === who)?.i).filter((i): i is number => i !== undefined).sort((a, b) => a - b);

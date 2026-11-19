@@ -398,6 +398,22 @@ The jab share halved and is near theirs; it says how it feels about as often as 
 
 Not yet known: how a whole-game Short reads when the game was played by the rewritten cohost, since every recording on disk is of the old one; and nobody has watched the rendered one through.
 
+## The first game against the rewritten cohost
+
+A blind ranking of YouTubers, 338 seconds, 2026-11-19. Its 26 lines labelled as before, bare ranks left out (19 lines, so this is a reading, not a measure): a jab 2, with the creator 4, its own feeling 4, argument 5, the game 3. The two jabs were the opening line it is asked for and its answer to "I created you". The sealed rank worked twice. The production made five Shorts by itself, the whole game among them at 53 seconds.
+
+What went wrong, and what was done:
+
+- "I wanted that one." was said about a rank. The line about itself that a cue deals carried an auction's examples; it now carries none that belong to one game, and says the feeling has to be about what just happened in this one.
+- Asked "how many pieces of code goes into you?", it said "Focus on the ranking, Joel; how many more are left?". Its character now says a tangent is the best part of the day and that it never tells them to focus or asks what is left.
+- "My list is still right" three times in the last fifty seconds, the third word for word from an example. That example is gone and the last word has four to draw from.
+- "We'll take three." was not heard as a rank, and the creator was asked for it thirteen seconds later. "take three", "give it a three" and "give me three" are ranks now.
+- "Sorry for the sidetrack, let's keep going." waited ten seconds for the reader. "Let's keep going" asks for the next one, also as the tail of a sentence; "Keep going." alone still does not.
+- The game never reached its ending. After the last rank the creator argued for fifty seconds with never three seconds of quiet, then stopped the recording. After the last item has been argued for twenty seconds the ending now takes a second and a half of quiet, and "let's get on to the next game" brings it at once.
+- The whole-game Short left out a rank that had been sealed, since it is said after the game settles the item. Each player's last move on an item is kept, up to nine seconds after it settles.
+
+Left as it is: a recap of both lists ("you put Ryan at four, I have him at five") was read as a try at rank five for the item on the table and refused because five was taken; had it named an open rank it would have been placed. And its arguments still read as written ("unlike people who actually provide real value or create quality content").
+
 ## How to check it
 
 - Replays are best run against an engine of their own, so that editing the code (which restarts the usual one) does not cut them off: `YAPPED_PORT=4750 YAPPED_PROJECTS=<an empty folder> npx tsx src/main.ts` in `engine/`, then `YAPPED_PORT=4750 pnpm replay-test <sessionId>`. Its logs are in that folder's `_live-logs`.
