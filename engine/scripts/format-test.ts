@@ -7,7 +7,15 @@
 // Needs the engine running (pnpm dev) and the voice model's key. Makes real, billed calls.
 // Usage: pnpm --filter @yapped/engine format-test <deckId>
 //   YAPPED_TEST_MODEL=gemini|grok   YAPPED_TEST_PACE=1..100 (default 50)
+//   YAPPED_TEST_WAV=<file>   keep the cohost's voice as it was heard, gaps and all, so it can be listened to
+//   YAPPED_TEST_CARDS=funny,funny,argue   what the talking creator does, in order (see CARDS)
+//   YAPPED_TEST_TALK=1   the creator also talks back between items, the way a person does: argues,
+//     takes a shot at the cohost, says something daft, baits it, wanders off the game. What it does is
+//     dealt from a fixed hand so every game covers the same ground; the words are a small model's.
+import fs from 'node:fs';
 import WebSocket from 'ws';
+import { LIVE_SAMPLE_RATE } from '@yapped/shared';
+import { getLlm } from '../src/llm/llm.js';
 import type { GameAction, GameState, LiveCommand, LiveEvent } from '@yapped/shared';
 import { defaultPort } from '../src/config.js';
 import { getDeck } from '../src/game/decks.js';
@@ -21,6 +29,8 @@ const t0 = Date.now();
 const log = (s: string) => console.log(`${((Date.now() - t0) / 1000).toFixed(1).padStart(6)} s  ${s}`);
 const send = (command: LiveCommand) => ws.send(JSON.stringify(command));
 const say = (line: string) => {
+  lastYouAt = Date.now();
+  heardSoFar.push(`You: ${line}`);
   log(`YOU: ${line}`);
   send({ type: 'text', text: line });
 };
@@ -30,9 +40,52 @@ const act = (action: GameAction) => {
 };
 const pick = <T>(items: T[]): T => items[Math.floor(Math.random() * items.length)]!;
 
+// ---- the creator who talks back
+const TALK = process.env.YAPPED_TEST_TALK === '1';
+const CARDS: Record<string, string> = {
+  argue: 'Disagree with the last thing the cohost said about the thing on the table, with one real reason of your own.',
+  insult: 'Take a shot at the cohost ITSELF, not its pick: tell it that it is trash at this game, or to shut up, or that it is just a program. Mean it, like a friend who is annoyed.',
+  pile: 'The cohost just answered your insult. Pile on with a second, different shot at the cohost itself.',
+  funny: 'Say something daft and funny about the thing on the table: an absurd picture, not a joke with a set-up.',
+  bait: 'Bait the cohost. It always falls for melted cheese, villains, the original version of anything, and dogs; it cannot stand the obvious favourite, anything healthy, or the new version of a thing. Tease it about whichever of those fits what is on the table, or about its last pick.',
+  tangent: 'Wander off the game: ask the cohost a personal question that has nothing to do with it (what it did last night, what it is scared of, whether it likes you).',
+  credit: 'Admit, a bit surprised, that the cohost just made a good call.',
+  mumble: 'Say half a sentence that trails off and makes no sense, as if you lost your thought: six words at most.',
+  gloat: 'Gloat about how well you are doing and how badly the cohost is doing.',
+};
+const hand = TALK ? (process.env.YAPPED_TEST_CARDS?.split(',').filter((card) => CARDS[card]) ?? ['argue', 'insult', 'pile', 'funny', 'bait', 'tangent', 'credit', 'mumble', 'gloat', 'argue', 'funny']) : [];
+const heardSoFar: string[] = [];
+let lastYouAt = 0;
+let lastCohostStartAt = 0;
+let talkedAt = ''; // which item or round the creator last talked back on
+let talking = false;
+async function talkBack(where: string) {
+  const card = hand.shift();
+  if (!card) return;
+  talking = true;
+  const llm = getLlm();
+  const reply = await llm
+    ?.complete('anthropic/claude-haiku-5.5', [
+      { role: 'system', content: 'You are a YouTube creator in his twenties playing a quick party game on camera against his AI cohost, Gremlin, who is his friend and rival. You talk like a person on a mic: short, loose, a bit rude. Reply with ONLY the words you say next: one line, four to twelve words, no quotes, no stage directions, no emoji.' },
+      { role: 'user', content: `The game: ${deck.title}. ${where}\n\nThe last things said:\n${heardSoFar.slice(-8).join('\n')}\n\nWhat you do now: ${CARDS[card]}` },
+    ])
+    .catch(() => null);
+  talking = false;
+  const line = reply?.text.trim().split('\n')[0]?.replace(/^["']|["']$/g, '').slice(0, 140);
+  if (!line) return;
+  log(`  (the creator's card: ${card})`);
+  say(line);
+  // After piling on, a creator who gets nothing back asks whether anyone is there.
+  if (card === 'pile') {
+    const asked = Date.now();
+    setTimeout(() => lastCohostStartAt < asked && say('Hello? You there?'), 2600);
+  }
+}
+
 let state: GameState | null = null;
 let cohostLine = '';
 let cohostTalking = false;
+let sinceYou = 0; // how long after the creator's last line the cohost's reply began
 let turns = 0; // the scripted creator's lines this round or item
 let key = ''; // which round or item the count belongs to
 let finished!: () => void;
@@ -54,7 +107,7 @@ function onBoard(before: GameState | null) {
       const open = s.boards.creator.flatMap((slot, i) => (slot ? [] : [i + 1]));
       setTimeout(() => state?.format === 'blind-ranking' && state.phase === 'placing' && state.placed.creator === null && say(pick([`Number ${pick(open)}.`, `I'm putting that at ${pick(open)}.`])), 3500);
     } else if (s.phase === 'placed' && before?.phase === 'placing' && Math.abs((s.placed.creator ?? 0) - (s.placed.cohost ?? 0)) >= 2) {
-      setTimeout(() => say(pick(ARGUE)), 5000);
+      if (!TALK) setTimeout(() => say(pick(ARGUE)), 5000);
     }
   } else if (s.format === 'blind-auction') {
     if (s.phase === 'bidding' && !s.highBid && turns === 0 && (before?.format !== 'blind-auction' || before.itemNumber !== s.itemNumber)) {
@@ -80,7 +133,7 @@ function onBoard(before: GameState | null) {
       setTimeout(() => say(s.format === 'scale-battle' ? `${pick(FOODS)}.` : pick(deck.format === 'guess-number' ? (deck.questions ?? ['What do you do for fun?']) : ['?'])), 4000);
     }
   }
-  if (s.phase === 'finished' && before?.phase !== 'finished') setTimeout(finished, 14_000);
+  if (s.phase === 'finished' && before?.phase !== 'finished') setTimeout(finished, TALK ? 40_000 : 14_000);
 }
 
 /** What the scripted creator says back to a line of the cohost's. */
@@ -108,19 +161,35 @@ function onCohostLine(line: string) {
   }, 2500 + Math.random() * 2500);
 }
 
+/** The cohost's voice, each piece with when it arrived: written out at the end with the silences between. */
+const voice: { at: number; pcm: Buffer }[] = [];
 ws.on('message', (data: Buffer, isBinary: boolean) => {
-  if (isBinary) return;
+  if (isBinary) return void (process.env.YAPPED_TEST_WAV && voice.push({ at: Date.now() - t0, pcm: Buffer.from(data) }));
   const ev = JSON.parse(data.toString()) as LiveEvent;
-  if (ev.type === 'cohost-start') cohostTalking = true;
+  if (ev.type === 'cohost-start') {
+    cohostTalking = true;
+    lastCohostStartAt = Date.now();
+    sinceYou = lastYouAt ? Date.now() - lastYouAt : 0;
+  }
   if (ev.type === 'cohost-text') cohostLine += ev.delta;
   else if (ev.type === 'cohost-done') {
     const line = cohostLine.trim();
     cohostLine = '';
     cohostTalking = false;
     if (!line) return;
-    log(`GREMLIN: ${line}`);
+    log(`GREMLIN${sinceYou && sinceYou < 15_000 ? ` (+${(sinceYou / 1000).toFixed(1)} s)` : ''}: ${line}`);
     lines.push(line);
+    heardSoFar.push(`Gremlin: ${line}`);
     onCohostLine(line);
+    // The creator talks back once the item is settled, or over the final argument: twice an item at most.
+    const s = state;
+    const settled = s && (s.phase === 'finished' || (s.format === 'blind-auction' && s.phase === 'sold') || (s.format === 'blind-ranking' && s.phase === 'placed'));
+    const here = s ? `${s.phase === 'finished' ? 'end' : (s as { itemNumber?: number }).itemNumber ?? (s as { round?: number }).round}` : '';
+    if (TALK && settled && !talking && (talkedAt !== here || hand[0] === 'pile')) {
+      talkedAt = here;
+      const on = (s as { current?: { name?: string } | null }).current?.name;
+      setTimeout(() => void talkBack(on ? `On the table: ${on}.` : 'The game has just ended and you are arguing about who won.'), 900);
+    }
   } else if (ev.type === 'reader' || ev.type === 'producer') log(`${ev.type.toUpperCase()}: ${ev.text}`);
   else if (ev.type === 'error') {
     problems.push(ev.message);
@@ -146,6 +215,30 @@ await new Promise((resolve, reject) => {
 const completed = await Promise.race([done.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), Number(process.env.YAPPED_TEST_MAX_MS) || 300_000))]);
 ws.close();
 
+if (process.env.YAPPED_TEST_WAV && voice.length) {
+  const parts: Buffer[] = [];
+  let written = 0; // bytes
+  for (const piece of voice) {
+    const from = Math.floor((piece.at / 1000) * LIVE_SAMPLE_RATE) * 2;
+    if (from > written) (parts.push(Buffer.alloc(from - written)), (written = from));
+    parts.push(piece.pcm);
+    written += piece.pcm.length;
+  }
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0);
+  head.writeUInt32LE(36 + written, 4);
+  head.write('WAVEfmt ', 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(LIVE_SAMPLE_RATE, 24);
+  head.writeUInt32LE(LIVE_SAMPLE_RATE * 2, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write('data', 36);
+  head.writeUInt32LE(written, 40);
+  fs.writeFileSync(process.env.YAPPED_TEST_WAV, Buffer.concat([head, ...parts]));
+}
 const words = lines.map((line) => line.split(/\s+/).length);
 const last = state as GameState | null;
 console.log(`\n${deck.id}: ${completed && last?.phase === 'finished' ? 'played to the end' : `stopped in phase ${last?.phase ?? 'none'}`}. Gremlin said ${lines.length} lines, ${words.length ? (words.reduce((a, b) => a + b, 0) / words.length).toFixed(1) : 0} words on average, longest ${Math.max(0, ...words)}.`);

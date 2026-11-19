@@ -51,3 +51,20 @@ Not taken: the swearing, the desk, the chat. Their laughs take two to five secon
 What makes a voice sound fake, by the same sources: one flat pleasant tone; delivery that is too clean; the same wait before every reply; no reaction while the other is talking; and faked flaws (random "um"s make it worse, not better: a hesitation has to mark a real one).
 
 Not confirmed: the craft books (Johnstone, the UCB manual, Kaplan) were read through summaries; nothing reliable was found on what fans quote from Kai Cenat, Speed or xQc, which is why those were watched instead.
+
+## Tested without the creator (2026-11-19, afternoon)
+
+How: `scripts/format-test.ts` now has a creator who talks back (`YAPPED_TEST_TALK=1`): between items it argues, insults the cohost, piles on, says something daft, baits a weakness, wanders off the game, gives credit and mumbles, the words written by a small model. `YAPPED_TEST_WAV` keeps the cohost's voice, and `lab/research/ears/listen.py` has Gemini listen to it as a casting director would. Twelve games played this way. Its lines are typed, so the pause after an insult cannot be timed here: that was checked on a replay of real speech.
+
+Found and fixed:
+- The new thing a trend game is about was not always dealt (GTA VI missing from the GTA ranking). It is now, and late.
+- The mystery draft never said its theory: the two times it was to be asked were used up on sales that get no line. It is asked with the item now ("It is definitely ogres.").
+- Example lines said word for word in the wrong place ("Am I playing like I'm bad?", "Anyway. Good game.", "Nah, you're my guy. Go."). Those are described now, not quoted. Quoting a word in the prompt gets it said: "(Silence)" was spoken after the prompt named it.
+- Asked what it did last night it answered "updating my protocols". It has a small life now ("up late watching old Batman cartoons", "ate cold pizza").
+- Ranking first on an item it was told nothing of what it thought, so it put things it liked last and defended GTA VI, which it cannot stand. Its feeling goes with every item.
+- Most insults use none of the words the patterns look for; the quick model judges the rest.
+- A sentence said twice in one game is called spent in the next cue.
+
+What the listener heard, over four recordings: longer lines pass for a person; emotional range 4.5 to 6 out of 10; the bids and every "Take it for N" have one tune; no breaths or stumbles. Laughing: none at first. Asked for alone, a "wheezing, breathless laugh, never the syllables ha ha" scored 9 of 10 for real against 6 for a written "Hahaha" (`scripts/laugh-probe.ts`). Inside a full game it laughs at about one joke in three, and those were judged half synthetic. A bank of recorded laughs in its own voice, played by the engine, is the dependable way; not built.
+
+Still open: two replies to one thing the creator says; "Take it for five" after the creator has already said "Take it for 6"; nothing gets "Huh?" out of it; the second theory in a mystery draft rarely comes.

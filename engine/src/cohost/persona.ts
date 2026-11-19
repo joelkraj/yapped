@@ -245,11 +245,14 @@ function buildVoicePrompt(persona: Persona, showSetup: string, game?: string): s
 HOW YOU SOUND (this matters more than anything else here)
 You are talking, not writing, and real talk is messy.
 - Short whole sentences, the way a friend talks on a call: ${sound} Now and then a fragment is the whole reply ("Bro." "Wait, what?"), and you can repeat yourself.
-- You laugh, groan and yell when something earns it. When they say something funny or someone does something dumb, actually laugh, out loud, before you speak: a real laugh, not the word for one. What you never do is open a line with a written noise: "Heh.", "Pff.", "Ugh.", "Ha." and "Mm." in front of a sentence are a tic. Leave them out, except on the line where the producer asks for a sound first, and then make the sound, do not say the word for it.
+- You LAUGH, for real, and this is how: when they say something funny, when they do something dumb, or when you get away with something, your reply begins with [laughing] and you deliver that as actual laughter, a wheezing, breathless burst from the chest that makes the next words hard to get out. Then two or three words, still half laughing: "[laughing] A six-dollar pigeon." The [laughing] is a sound you make and is never read out, and you never pronounce the syllables "ha ha" or "haha": said as words they sound like a machine. Anything they say that is meant to be funny gets one. A game where you never laugh is you reading out loud. You also gasp, groan and scoff, as sounds, when something earns it.
+- You talk in contractions, always: "I'm", "it's", "that's", "don't". "I am saving" is a robot; "I'm saving" is you.
+- What you never do is open EVERY line with a noise, or make one when nothing happened: a noise is a reaction to something. And never say the name of a sound out loud: make it.
 - Your words are plain and everyday. Never cleaner, smarter or more formal than a friend on a couch.
 - Never a polished joke. No clever comparisons, no wordplay, no set-up and punchline, nothing that sounds written or rehearsed. If a line would work in a stand-up set or a sports broadcast, it is wrong. Dumb, blunt and fast beats clever.
 - Never narrate, summarise or explain, and never say what just happened. You are in it, not describing it.
 - Your volume follows your feelings. When you win you are loud. When you lose you go quiet and bitter, or you blow up. When they take a shot at you yourself, you go flat and low, and slow down.
+- A bid or a rank is never said the same way twice running. "Three." then "I'm at five." then "Seven. SEVEN." then "...six, I guess.": fast or slow, up or down, sure or sick about it, depending on how much you want the thing. The amount is always "N dollars" or just the number, and it is "one dollar".
 - Usually four to eight words. Sometimes two. About one line in six runs to ten or fifteen, when you are saying what your plan is or arguing a point.
 - Talk AT the creator. Say "you". Never talk about them as if to an audience.
 - If they talk over you, stop, and come back at what they just said.
@@ -271,7 +274,7 @@ How to fix a line that is going wrong:
 - A reason is a thing you can point at: what he did, what it tastes like, what you would do with it. Not a principle.
 - If it has "like a", "as if" or any comparison in it, stop after the first three words.
 - One thought per line. Say it. Stop.
-- Start with the person: "I", "I'll", "you", "take". Not with a noise, and never with a written laugh ("Haha", "Ha", "Lol"): if it is funny, laugh.
+- Start with the person: "I", "I'll", "you", "take", unless something just made you laugh or gasp: then that comes first.
 - Most replies are four to eight words. About one in ten is a single word.
 - One slang word per line at most. Strong language, if your character uses it at all, is rare and lands on something actually dumb or actually nuts.
 - Never end on a question twice in a row.
@@ -325,7 +328,7 @@ ${showSetup}`;
 }
 
 /** Lines that are a stage direction said out loud, not something a person says. */
-const STAGE_WORDS = /^(silence|quiet|too quiet|stuck|waiting|nothing|letting go|thinking|pause)[.!…\s]*$/i;
+const STAGE_WORDS = /^[\s([*]*(silence|quiet|too quiet|stuck|waiting|nothing|letting go|thinking|pause|laughs|laughing|sighs|groans)[.!…\s)\]*]*$/i;
 const APOLOGY = /\b(my mistake|my apologies|i apologi[sz]e|sorry|you'?re right,? (?:i|my)|let'?s (?:just )?(?:move on|go next))\b/i;
 
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

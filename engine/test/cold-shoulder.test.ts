@@ -61,3 +61,15 @@ test('the new thing a game of this week is about is always dealt, and late in a 
   }
   assert.deepEqual(withMust(list, 3).map((item) => item.id), ['a', 'b', 'c']);
 });
+
+test('a laugh the voice writes down as a stage direction is not passed on as words', async () => {
+  const { withoutDirections } = await import('../src/live/socket.js');
+  const whole = (pieces: string[]) => {
+    const state = { depth: 0 };
+    return pieces.map((piece) => withoutDirections(piece, state)).join('').replace(/\s+/g, ' ').trim();
+  };
+  assert.equal(whole(['*(wheezing, breathless laugh)* …that bird would win.']), 'that bird would win.');
+  assert.equal(whole(['*(short, bre', 'athy laugh)* Seven bucks ', 'for a bald spot!']), 'Seven bucks for a bald spot!');
+  assert.equal(whole(['[laughing] What a steal, bro!']), 'What a steal, bro!');
+  assert.equal(whole(['Five. I need that one.']), 'Five. I need that one.');
+});

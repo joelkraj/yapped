@@ -277,15 +277,21 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     const blurb = item.blurb ? ` (${item.blurb})` : '';
     decided = cohostFirst || lastOne ? null : ownRank(item.name);
     sealedRank = decided;
+    // What it thinks of the thing goes with every item, not only the ones it ranks second: committing
+    // first it was told nothing, put a thing it liked last, and later defended one it cannot stand.
+    const want = wants[thing(item.name)];
+    const feels = !want ? '' : want.want >= 8 ? 'you love this one' : want.want <= 3 ? 'you cannot stand this one' : 'you can take or leave this one';
+    const lean = want && !lastOne ? ` Privately: ${feels}${want.why ? ` (${reasonFor(want)})` : ''}, so of your open ranks it belongs at ${ownRank(item.name) ?? open('cohost')[0]}.` : '';
+    const noChoice = !want || !lastOne ? '' : want.want <= 3 && open('cohost')[0]! <= Math.ceil(slots / 2) ? ` You cannot stand this thing${want.why ? ` (${reasonFor(want)})` : ''} and you are stuck putting it that high: you are sore about it, you blame the order they came in, and you do NOT say anything good about it.` : want.want >= 8 && open('cohost')[0]! > Math.ceil(slots / 2) ? ` You love this thing${want.why ? ` (${reasonFor(want)})` : ''} and you are stuck putting it that low: it hurts, and you say so.` : '';
     cohostDueAt = cohostFirst ? readAt : 0;
     set.cue(
       `The reader just read out the next one: ${item.name}${blurb}. ${privately()} Your open ranks: ${open('cohost').join(', ')}. ` +
         (lastOne
-          ? `You have one rank left, so it goes at ${open('cohost')[0]} whether you like it or not. ${moveFirst ? 'Call place_item first, without a word, then say what you think of that in one line.' : 'Say what you think of that in one line, and call place_item.'}`
+          ? `You have one rank left, so it goes at ${open('cohost')[0]} whether you like it or not.${noChoice} ${moveFirst ? 'Call place_item first, without a word, then say what you think of that in one line.' : 'Say what you think of that in one line, and call place_item.'}`
           : cohostFirst
             ? moveFirst
-              ? 'You commit first on this one. Call place_item with your rank first, without a word. Then, in one breath: a reaction to it in a few words, where you put it, and why. You do not know what is still to come, and that is the whole problem: say so if this one scares you.'
-              : 'You commit first on this one. React to it in a few words, then say where it goes and why in the same breath, and call place_item. You do not know what is still to come, and that is the whole problem: say so if this one scares you.'
+              ? 'You commit first on this one. Call place_item with your rank first, without a word. Then, in one breath: a reaction to it in a few words, where you put it, and why. You do not know what is still to come, and that is the whole problem: say so if this one scares you.' + lean
+              : 'You commit first on this one. React to it in a few words, then say where it goes and why in the same breath, and call place_item. You do not know what is still to come, and that is the whole problem: say so if this one scares you.' + lean
             : `They commit first on this one, so do NOT place yours yet. React to it, to them, in two or three words of your own (${shuffle(['"Oh no."', '"Easy."', '"That one hurts."', '"Finally."', '"Here we go."', '"You will get this wrong."', '"Careful."', '"Big one."']).slice(0, 3).join(' ')}: that sort of thing, not those words), and stop there.${
                 decided === null
                   ? ''

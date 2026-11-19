@@ -3,7 +3,7 @@ import type { LiveCommand, LiveEvent, Persona } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { env } from '../env.js';
 import { getPersona, slipIn, slipNote } from '../cohost/persona.js';
-import { createColdShoulder } from '../cohost/dig.js';
+import { createColdShoulder, isDig, SHOT_JUDGE } from '../cohost/dig.js';
 import { UserError } from '../http-util.js';
 import { getDeck } from '../game/decks.js';
 import fs from 'node:fs';
@@ -55,6 +55,21 @@ const ENGLISH_SMALL = new Set(
   "the you your i is it that to and a of for on in my me not don't can't with this have are was be at but just so what no do get got like all we they he she will would can need want go one two three four five six seven eight nine ten take it's i'll you're that's".split(' '),
 );
 /** A whole sentence (of four words or more) in this line that the cohost has already said in one of its earlier lines, if there is one. */
+/**
+ * A piece of the cohost's line as it is written down, without the stage directions the voice service
+ * writes for the sounds it makes: "*(wheezing, breathless laugh)*", "(laughs)", "[laughing]". They come
+ * in pieces, so `state` carries whether a bracket is open from one piece to the next.
+ */
+export function withoutDirections(delta: string, state: { depth: number }): string {
+  let out = '';
+  for (const char of delta) {
+    if (char === '(' || char === '[') state.depth += 1;
+    else if ((char === ')' || char === ']') && state.depth > 0) state.depth -= 1;
+    else if (state.depth === 0 && char !== '*') out += char;
+  }
+  return out.replace(/^\s*…\s*/, '');
+}
+
 export function repeatsItself(line: string, earlier: string[]): string | null {
   const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9' ]/g, ' ').replace(/\s+/g, ' ').trim();
   const before = earlier.flatMap((said) => said.split(/(?<=[.!?])\s+/)).map(plain);
@@ -374,15 +389,28 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   let beatUntil = 0;
   let deliveredAt = 0; // when the cohost's voice last went out to the studio
   const shoulder = createColdShoulder();
-  const tookAShot = (said: string) => {
+  const tookAShot = (said: string, whole = false) => {
+    // A whole sentence the patterns pass is put to the quick model: most shots use none of their words.
+    if (whole && !isDig(said) && said.trim().split(/\s+/).length >= 4 && !ended) {
+      void think(SHOT_JUDGE, said.slice(0, 300))
+        .then((verdict) => {
+          if (/^\W*yes/i.test(verdict ?? '')) holdFor(shoulder.shot(Date.now()), said);
+        })
+        .catch(() => undefined);
+      return;
+    }
+    holdFor(shoulder.heard(said, Date.now()), said);
+  };
+  const holdFor = (beat: number, said: string) => {
     const now = Date.now();
-    const beat = shoulder.heard(said, now);
     if (!beat) return;
     const sounding = now - deliveredAt < 400 || now < audibleUntil;
     log({ type: 'trace', what: `a shot at the cohost ("${said.slice(0, 60)}"): ${sounding ? 'its answer has already begun, so no pause' : `its answer is held ${beat} ms`}` });
     if (!sounding) beatUntil = Math.max(micLoudAt, now - 600) + beat;
   };
   const heldUntil = () => Math.max(readerUntil + READER_TAIL_MS, beatUntil);
+  const direction = { depth: 0 };
+  const spokenOnly = (delta: string) => withoutDirections(delta, direction);
   const flushOutput = () => {
     outputTimer = undefined;
     const wait = heldUntil() - Date.now();
@@ -660,7 +688,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       log({ type: 'trace', what: `ears: took "${said.slice(0, 60)}" for the cohost's own voice in the microphone` });
       return;
     }
-    tookAShot(said);
+    tookAShot(said, true);
     lastEars = { at: now, startedAt };
     lastSaid = { text: said, at: now, nudged: false };
     earsSaid.push({ text: said, at: now });
@@ -1077,6 +1105,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       setup,
       {
         onEvent: (event) => {
+          // A sound it made is written down as a stage direction: not words, so not passed on as words.
+          if (event.type === 'cohost-text') {
+            const delta = spokenOnly(event.delta);
+            if (!delta) return;
+            event = { ...event, delta };
+          } else if (event.type === 'cohost-done') direction.depth = 0;
           // What the cohost says waits for the reader to finish; everything else goes at once.
           if (event.type === 'cohost-start' || event.type === 'cohost-text' || event.type === 'cohost-done') afterReader(() => send(event));
           else send(event);
@@ -1085,7 +1119,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           else if (event.type === 'you-text') {
             serviceHeardAt = Date.now();
             serviceSaid = event.text;
-            tookAShot(event.text);
+            tookAShot(event.text, true);
             // Without ears of the producer's own, the service's account of the sentence is all there is.
             if (!ears) lastSaid = { text: event.text, at: Date.now(), nudged: lastSaid?.text === event.text ? lastSaid.nudged : false };
             game?.onCreatorSaid(event.text, creatorStartedAt);

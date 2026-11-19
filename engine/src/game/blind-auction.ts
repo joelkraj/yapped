@@ -447,8 +447,11 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     // "Stop wasting money", "You're getting desperate" and "I'm keeping you poor". On camera about one
     // line in ten is a taunt, and the rest is about the thing and their own build.
     const atThem = lines.filter((line) => MONEY_JAB.test(line)).length >= 2 ? 'You have gone on about their money enough. This one is about the thing itself or about what you are building. ' : '';
+    // A whole sentence said twice already ("You're just bidding me up.", three times in one game).
+    const said = set.recentLines().flatMap((line) => line.toLowerCase().split(/(?<=[.!?])\s+/)).map((sentence) => sentence.replace(/[^a-z0-9' ]/g, ' ').replace(/\s+/g, ' ').trim()).filter((sentence) => sentence.split(' ').length >= 3);
+    const spent = said.some((sentence, at) => said.indexOf(sentence) !== at) ? 'You have said one sentence more than once this game, word for word. It is spent: not that one again, and not a version of it. ' : '';
     // The worn words are not named back to it: naming a word is a good way to get it said again.
-    return `${atThem}${echo ? 'You are repeating yourself. Come at it from a completely different angle. ' : worn ? 'You are leaning on the same few words. Fresh ones this time. ' : ''}${asked ? 'This reply ends on a statement, not a question. ' : ''}`;
+    return `${spent}${atThem}${echo ? 'You are repeating yourself. Come at it from a completely different angle. ' : worn ? 'You are leaning on the same few words. Fresh ones this time. ' : ''}${asked ? 'This reply ends on a statement, not a question. ' : ''}`;
   }
 
   /** Point the cohost at what the creator last said to it, once. The creator outranks the game. */
