@@ -1,4 +1,5 @@
 import { readWants, reasonFor, thing, wantsAsk, WANTS_WRITER, type Want } from '../cohost/character.js';
+import { withMust } from './blind-auction.js';
 import type { GameAction, GameItem, Player, RankingDeck, RankingState } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
@@ -142,7 +143,8 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
   /** The cohost moves first and speaks after (see GameOptions). Every cue and result below is worded for the order in use. */
   const moveFirst = options.moveFirst === true;
   const slots = Math.max(2, Math.min(deck.slots ?? 5, deck.items.length, 10));
-  const sealed = dealt(deck.items, options.order).slice(0, slots);
+  // The new thing a game of this week is about comes late, when the good ranks are gone.
+  const sealed = withMust(dealt(deck.items, options.order), slots, options.order ? [] : deck.must, true);
   // Things to argue from, written for each item while the game is still being set up (see arguments.ts).
   const material = prepareArguments(set, sealed, `Game: blind ranking. Each player ranks ${deck.topic}, 1 is best and ${slots} is worst. The other player either ranks an item high or ranks it low.`);
   const boards: RankingState['boards'] = { creator: Array<GameItem | null>(slots).fill(null), cohost: Array<GameItem | null>(slots).fill(null) };

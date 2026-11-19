@@ -107,7 +107,7 @@ export const news = (notes?: string) =>
 
 THIS GAME RIDES SOMETHING NEW, from this week, which you may not know about. Trust this over your own memory:
 ${notes}
-The new thing itself must be in the deck by its exact name, next to the famous older things it is being compared with, so a viewer who has only heard of it can still take a side. Use only names given here or that you are certain of: never invent a detail about something new.`
+The new thing itself must be in the deck by its exact name, next to the famous older things it is being compared with, so a viewer who has only heard of it can still take a side. Use only names given here or that you are certain of: never invent a detail about something new. Add one more field to the JSON: "new": the exact names of the one or two items that ARE the new thing.`
     : '';
 
 const slug = (text: string) =>
@@ -197,6 +197,12 @@ export function assemble(req: DeckRequest, reply: string, id: string): Deck {
     }
     default:
       throw new UserError('Unknown game format.');
+  }
+  // The new thing a game of this week is about is always dealt.
+  if (req.notes && (deck.format === 'blind-ranking' || deck.format === 'blind-auction')) {
+    const fresh = strings(raw.new, 60).map(slug);
+    const must = deck.items.filter((entry) => fresh.includes(entry.id)).map((entry) => entry.id).slice(0, 2);
+    if (must.length) deck.must = must;
   }
   return check(deck, `${id}.json`);
 }

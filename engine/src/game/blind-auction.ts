@@ -141,6 +141,27 @@ function dealt<T extends { id: string }>(items: T[], order?: string[]): T[] {
   return [...first, ...shuffle(items.filter((item) => !first.includes(item)))];
 }
 
+/**
+ * The first `count` of a dealt list, with the deck's must-have items among them: one that fell outside
+ * takes the place of one that is not a must, at random (or, with `late`, near the end, where the ranks
+ * already used make it hurt).
+ */
+export function withMust<T extends { id: string }>(list: T[], count: number, must: string[] = [], late = false): T[] {
+  const head = list.slice(0, count);
+  for (const id of must) {
+    const item = list.find((entry) => entry.id === id);
+    if (!item) continue;
+    const at = head.indexOf(item);
+    const free = head.map((entry, i) => (must.includes(entry.id) ? -1 : i)).filter((i) => i >= 0 && (!late || i >= count - 2));
+    if (at >= 0 && (!late || at >= count - 2)) continue;
+    if (!free.length) continue;
+    const spot = free[Math.floor(Math.random() * free.length)]!;
+    if (at >= 0) [head[at], head[spot]] = [head[spot]!, head[at]!];
+    else head[spot] = item;
+  }
+  return head;
+}
+
 function shuffle<T>(items: T[]): T[] {
   const out = [...items];
   for (let i = out.length - 1; i > 0; i--) {
@@ -189,7 +210,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   const SHOW_AFTER_MS = 1300;
   let showAt = 0; // when the item now on the block appears on the board
   let shown = true;
-  const sealed = dealt(deck.items, options.order).slice(0, deck.itemsPerGame ?? deck.items.length);
+  const sealed = withMust(dealt(deck.items, options.order), deck.itemsPerGame ?? deck.items.length, options.order ? [] : deck.must);
   // Things to argue from, written for each item while the game is still being set up (see arguments.ts).
   // (With the category a secret, the writer is not told it either.)
   const material = prepareArguments(
@@ -256,6 +277,14 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   const wantOf = (item: GameItem | null) => (item ? (wants[thing(item.name)] ?? null) : null);
   /** It has tried to hide how much it wants something once this game: a second time is a habit, not a tell. */
   let told = false;
+  let theoryAt = 0; // how far into the game it was when it last said its theory of a secret category
+  /** Whether it is time for its theory: once from the third item on, and again late, not straight after the first. Counts it as asked. */
+  const theoryDue = (at: number) => {
+    if (!((at >= 2 && theories === 0) || (at >= 5 && theories === 1 && at >= theoryAt + 2))) return false;
+    theoryAt = at;
+    theories += 1;
+    return true;
+  };
   void set
     .think?.(
       WANTS_WRITER,
@@ -567,6 +596,12 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     } else {
       set.cue(
         `The reader just put the next item on the block: ${item.name}${blurb}. ${privately()} ` +
+          // A new item is what gives a theory of the secret category away, or wrecks one.
+          (secret && theoryDue(index)
+            ? theories === 1
+              ? `This one tells you what the secret category is. Say so in this line, in one short sentence, completely sure of yourself ("Oh, it is cars. It is definitely cars."), going only on what has come up: ${sealed.slice(0, index + 1).map((it) => it.name).join(', ')}. `
+              : `Say your theory of the secret category again in this line. You do not drop the one you had easily: if this item can be made to fit it at any stretch, it still is that, and you explain it away ("That still counts. Sort of."). Only if nothing can save it do you change, and then you are exactly as sure of the new one. What has come up: ${sealed.slice(0, index + 1).map((it) => it.name).join(', ')}. `
+            : '') +
           // How it feels about the thing, before anyone has bid: the same as last time it came up.
           (!want
             ? ''
@@ -872,8 +907,11 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     // With the category a secret, the theory is the plan: it is asked for after the second item and again later,
     // when there is enough on the table to be confidently wrong about.
     const sold = history.length;
-    const theory = secret && size !== 'silent' && ((sold === 2 && theories === 0) || (sold >= 5 && theories === 1));
-    if (theory) theories += 1;
+    // (From the second item on, at the first sale it has a line for: asked only at exactly the second,
+    // a quiet sale there meant no theory was ever said, in a game that is about the theory.)
+    // (Only on a sale that gets a cue of its own. Counted on the ones that do not, the two times it was
+    // to be asked were used up unasked, and it played a whole mystery draft without a theory.)
+    const theory = secret && size !== 'silent' && !quietSale && !(unbeatable && by === 'cohost' && !fought) && theoryDue(sold);
     const plan = theory
       ? theories === 1
         ? `Then say what you think the secret category is, in one short sentence, completely sure of yourself ("It is cars. It is definitely cars."), going only on the items that have come up: ${sealed.slice(0, index + 1).map((it) => it.name).join(', ')}. `

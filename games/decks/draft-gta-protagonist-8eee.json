@@ -7,6 +7,11 @@
   "slots": 4,
   "itemsPerGame": 8,
   "style": "draft",
+  "pictureWiki": "gta",
+  "must": [
+    "jason",
+    "lucia"
+  ],
   "items": [
     {
       "id": "trevor-philips",
@@ -101,6 +106,5 @@
       ],
       "picture": "draft-gta-protagonist-8eee/lucia.jpg"
     }
-  ],
-  "pictureWiki": "gta"
+  ]
 }

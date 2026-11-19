@@ -4,6 +4,10 @@
   "format": "blind-ranking",
   "topic": "GTA games, best to worst",
   "slots": 5,
+  "pictureWiki": "gta",
+  "must": [
+    "grand-theft-auto-vi"
+  ],
   "items": [
     {
       "id": "grand-theft-auto-v",
@@ -95,6 +99,5 @@
       ],
       "picture": "rank-gta-games-9269/grand-theft-auto.jpg"
     }
-  ],
-  "pictureWiki": "gta"
+  ]
 }

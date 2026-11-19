@@ -429,6 +429,11 @@ export interface AuctionDeck {
   /** How many of the items are dealt into one game. All of them when left out. */
   itemsPerGame?: number;
   /**
+   * Items that are always dealt, by id: the new thing a game of this week is about. Without it a
+   * ranking of GTA games dealt five of nine at random, and the one that had just come out was not among them.
+   */
+  must?: string[];
+  /**
    * 'lineup' (the default): slots are a guide, and leftovers are shared out. 'draft': slots are a hard
    * limit. A full board is done and the other player gets what is left for nothing; a player who is out
    * of money with slots still empty takes whatever the other one decides to keep or dump on them.
@@ -485,6 +490,11 @@ export interface RankingDeck {
   topic: string;
   /** How many ranks there are, and so how many items are dealt. Five when left out. */
   slots?: number;
+  /**
+   * Items that are always dealt, by id: the new thing a game of this week is about. Without it a
+   * ranking of GTA games dealt five of nine at random, and the one that had just come out was not among them.
+   */
+  must?: string[];
   items: GameItem[];
 }
 

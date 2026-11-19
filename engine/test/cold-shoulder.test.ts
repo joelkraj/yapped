@@ -47,3 +47,17 @@ test("this week's topics are read from the search model's reply, and what is not
   assert.match(news(trendNotes(trends[0]!)), /GTA VI/);
   assert.equal(news(undefined), '');
 });
+
+test('the new thing a game of this week is about is always dealt, and late in a ranking', async () => {
+  const { withMust } = await import('../src/game/blind-auction.js');
+  const list = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => ({ id }));
+  for (let i = 0; i < 30; i++) {
+    const dealt = withMust(list, 4, ['g']);
+    assert.equal(dealt.length, 4);
+    assert.ok(dealt.some((item) => item.id === 'g'));
+    const late = withMust(list, 5, ['a'], true).map((item) => item.id);
+    assert.ok(late.indexOf('a') >= 3, late.join());
+    assert.equal(new Set(late).size, 5);
+  }
+  assert.deepEqual(withMust(list, 3).map((item) => item.id), ['a', 'b', 'c']);
+});
