@@ -131,3 +131,32 @@ The creator said the effects were not as good as theirs and that they use no mus
 The studio edit now has that and only that: a bell made to those tones (`engine/assets/sounds/ding.wav`), at each sale. A spectrogram of our own output shows it in the same place in the same shape.
 
 Also fixed: a bid reaches the game's record about a second after it is said, and the cut drops the silence between, so the price on screen was a line late or skipped. Each bid is now timed to the bidder's own words with that number in them. The price sits under the picture of the thing, not over it.
+
+## The three formats, as their makers cut them (measured 2026-11-20)
+
+Measured, not described: cuts by scene change, sound by steady tones in the spectrum (`lab/research/makeshift/analyze.py`), layout from frame sheets looked at directly. Models asked to describe these edits were wrong about the music and the sounds.
+
+### 1. The build-off (Makeshift: "Who Can Build The Better School Lunch With $20?", the Avengers and Pokémon teams)
+- **Shots:** one host at a time, never both. 46 cuts in 78 s, 89 in 85 s, 73 in 71 s: a shot lasts about a second (0.9 to 1.4). The camera does not move.
+- **On screen, all the time:** the title in white condensed capitals with a black edge, about 43% down; under it each name and their money, the figure in green; under that the two builds side by side, about three quarters of the width between them (two lunch trays; for a team, two numbered lists of four with a small picture in each filled place).
+- **The thing being bid on:** its picture in the middle, over the builds, with the price over it in large green figures that change with each bid. When it is sold the picture goes and it is on the winner's build.
+- **Words:** no captions.
+- **Sound:** in the lunch one, a short bright bell (2.1, 4.8 and 7.7 kHz) at each of the eight sales and nothing else; in the two team ones, no sound effects at all. No music in any.
+- **Length:** 71 to 85 s.
+
+### 2. Who Am I (Makeshift: "Who Am I?! SPIDERMAN!", and the Tracy McGrady one)
+- One player guesses and the other gives clues; the viewer sees the answer and the guesser does not. There is no card on anyone's head.
+- **Opens** on the title ("Who Am I?" in yellow, "You Got 30 Seconds" in white) with the answer's picture under it.
+- **Then, all the time:** the answer as a cut-out picture, large, in the bottom right corner (nearly half the width); a round countdown, a white ring that empties in blue with the seconds in it, at the left at mid height. Nothing else.
+- **Shots:** one host at a time, 39 cuts in 40 s. (The one shot outdoors: 18 cuts in 55 s, with a list of numbered clues filling in as text.)
+- **Words:** no captions. **Sound:** none measured. **Length:** 40 to 55 s.
+
+### 3. The draft where they do not know the category (The Last Picks: "Muted $20 Draft"; Makeshift does not make this one)
+- **One shot, never cut:** the two of them side by side on a sofa, from the knees up, for the whole two and a half to three minutes.
+- **At the top:** the title in white with a dark edge, and under it in red, "They don't know the category:" and the category in brackets.
+- **The thing being bid on:** a small picture near the top with its name under it, and the price over the picture while it is bid on.
+- **Across the middle, over their chests:** each name and money (green; red at $0), and under each a numbered list, 1 to 4, that fills with the names of what they have won, as words.
+- **At the end:** "Final Reveal" in the middle of the wall.
+- **Words:** no captions. **Sound:** the same short bell at a sale. No music. **Length:** 154 and 177 s.
+
+So: nobody captions; nobody uses music; the only sound is one bell; the board is words and small pictures laid straight on the shot. The build-off and Who Am I cut fast between single shots; the mystery draft does not cut at all.
