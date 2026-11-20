@@ -266,6 +266,11 @@ export interface Persona {
    * "cooked: finished, done for". A word at a time and not in every line.
    */
   lingo?: string[];
+  /**
+   * The character in ten lines, for the condensed instructions (YAPPED_PROMPT=short): what the long
+   * list in `speakingStyle` comes to. Without it the condensed instructions use the long list.
+   */
+  brief?: string[];
   emotions: string[];
 }
 

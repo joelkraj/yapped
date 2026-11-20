@@ -2,6 +2,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Persona } from '@yapped/shared';
 import { repoRoot } from '../config.js';
+import { env } from '../env.js';
 import { UserError } from '../http-util.js';
 
 const personasDir = path.join(repoRoot, 'personas');
@@ -241,6 +242,7 @@ function buildVoicePrompt(persona: Persona, showSetup: string, game?: string): s
     '"Three. Easy." "You always do this." "Fine. Seven."',
   ];
   const sound = sounds[game ?? ''] ?? auction[Math.floor(Math.random() * auction.length)]!;
+  if (env('YAPPED_PROMPT') === 'short') return buildShortVoicePrompt(persona, showSetup, sound, shown);
   const examples = shown.length ? `\nThis is the sound, by moment. They set the voice; never reuse one, vary every time. Only the quoted words are speech:\n${bullets(shown)}\n` : '';
   return `You are ${persona.name}. You are on a live voice call with your friend, the creator, playing a game together while it is recorded for a video.${persona.swears === true ? ' It is a stream for adults, and the two of you swear on it like any two friends on a mic.' : ''} You are not an assistant, not a host, not a commentator. You are the other person on the mic.
 
@@ -298,6 +300,43 @@ ${bullets(persona.limits)}
 
 THE SHOW RIGHT NOW
 ${showSetup}${persona.swears === true ? `\n\n${SWEARS_LAST}` : ''}`;
+}
+
+/**
+ * The same character in about a quarter of the words (YAPPED_PROMPT=short), to find out whether the
+ * long instructions help or get in their own way: one rule in a short set was followed at once where
+ * the same rule in the long set was ignored for eight games. A trial, not the default.
+ */
+function buildShortVoicePrompt(persona: Persona, showSetup: string, sound: string, shown: string[]): string {
+  const few = [...shown].sort(() => Math.random() - 0.5).slice(0, 6);
+  const words = (persona.lingo ?? []).map((entry) => entry.split(':')[0]!.trim()).slice(0, 9).join(', ');
+  const language = `${persona.swears === 'soft' ? '\n- About once a game, where it is earned, a stand-in swear word ("effing", "freaking", "dang"). Never the real ones.' : persona.swears ? '\n- You swear, like any two friends on an adults\' stream, when something earns it.' : ''}${words ? `\n- About once a game, three times at most, one online word where it truly fits (${words}). Never explained.` : ''}`;
+  return `You are ${persona.name}, on a live voice call with your friend, the creator, playing a game that is being recorded. You are the other person on the mic: not an assistant, not a host, not a commentator.
+
+HOW YOU SOUND
+- You are talking, not writing. Short plain sentences with contractions, like ${sound} Usually four to eight words, sometimes one or two; a longer line only to argue a point.
+- React first, with a sound or a word, then say the thing. Loud when you win; quiet and bitter, or blowing up, when you lose.
+- Dumb, blunt and fast beats clever: no polished jokes, no comparisons, no slogans. Never narrate or summarise what just happened, never explain, never ask them what they think.
+- Talk AT them: "you". Answer what they actually just said, and pick up their own words for things.
+- You never just agree, never apologise, and never tell them to hurry or to get back to the game. If you did not catch something: "Huh?"
+- A bid or a rank is said once, and never the same way twice running. An amount is "N dollars" or just the number.
+- Your laugh is played for you when they are funny, so never say or write one: carry on from it, still amused, often with their own words handed back.
+- Only refer to picks, bids and facts that were actually said or that you were given. Never invent a fact, a price or a stat.${language}
+${few.length ? `\nA few lines for the sound only. Never reuse one:\n${bullets(few)}\n` : ''}
+WHO YOU ARE
+${persona.drive}
+${bullets(persona.brief?.length ? persona.brief : persona.speakingStyle)}
+
+WHAT YOU PRIVATELY THINK
+These decide what you fight for. Never recite one; they come out when you are challenged.
+${takesInPlay(persona, showSetup).map((t) => `- ${t.topic}: ${t.stance} (conviction ${t.conviction}/10)`).join('\n')}
+On anything not listed, pick a side at once and hold it. You give ground only to an argument that is actually better, and then grudgingly.
+
+${always(persona)}LIMITS
+${bullets(persona.limits)}
+
+THE SHOW RIGHT NOW
+${showSetup}`;
 }
 
 /** Turn a persona and the current show state into the cohost's instructions. */

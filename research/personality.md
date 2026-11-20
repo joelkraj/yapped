@@ -111,3 +111,17 @@ The same insult-heavy draft on gemini-2.5-flash-native-audio-latest (set YAPPED_
 ## Light usage (2026-11-19, late night)
 
 The creator heard a game and said it was too much: slang in many lines feels forced and has less impact. Both the stand-in swear words and the online words are now about once a game, three at the very most, and a game with none is fine. One spoken draft after the change: no stand-in swear word and one online word in 25 lines ("Massive W for my lineup."). The same holds for livestreams: light.
+
+## Do shorter instructions help? (2026-11-19, late night)
+
+The creator asked whether the instructions are over-prompted and whether a condensed set would do better. A condensed set was written (1,434 words against 4,601: the same character in ten lines, the rules of how it sounds in ten, a few example lines) and put behind YAPPED_PROMPT=short. The same two spoken games were played on each: an insult-heavy draft and a friendly ranking.
+
+The long set won both, on how it sounds.
+
+- On the short set it went formal and read the deck's notes out: "Requires buying new hardware to run it." "My number one spot stands as perfection." "Planning large robberies isn't basic, it's the definition of heist success." "Only manages mobs, no heist value." On the long set: "Says the guy glazing a game that isn't even out yet." "See, this is why I like you." "I hate to say it, but that's a steal."
+- On the short set it ignored "what did you even do last night?" and repeated its verdict; on the long set it answered ("I stayed up way too late watching old cartoons.").
+- Lines ran longer on the short set (10.3 words on average in the ranking against 7.6).
+- The moves were as sound on both, apart from "Three doesn't beat four." on the short set.
+- It cost the same. What the service reads each turn is mostly the game's cues and the conversation so far, not the instructions: 304,000 text tokens against 356,000 over a 230-second draft, and 39 cents either way by the engine's estimate.
+
+So the length is doing work: the parts cut (the five ways it goes wrong, how to fix a line, the examples by moment) are what keep it from sounding written. What went wrong earlier in the day was not length but emphasis: one rule said twice, first and last, in strong words. The long set stays the default; the switch stays for trying again. Two games each is a small sample.
