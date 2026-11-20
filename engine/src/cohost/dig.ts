@@ -87,7 +87,7 @@ export function createColdShoulder() {
  * same way ("Coming from the guy who...").
  */
 export const SHOT_TAKEN =
-  'They just took a shot at you: at you, not at your pick. If you have not answered it yet, the roast goes in the line you are about to say, next to your move if you are making one: the dumbest thing they have done this game, meaner than what they said, and with a swear word in it, if your character swears. Build it your own way, not the way you built your last one, and not by saying who it is coming from. If you already hit back, leave it.';
+  'They just took a shot at you: at you, not at your pick. If you have not answered it yet, the roast goes in the line you are about to say, next to your move if you are making one: the dumbest thing they have done this game, meaner than what they said. Build it your own way, not the way you built your last one, and not by saying who it is coming from. If you already hit back, leave it.';
 /** Asked for outright, when its next line was only its move ("Three dollars.") and the shot was let go. */
 export const ROAST_NOW =
   'You answered with your move and let their shot at you go by. Hit back now, in one line: the dumbest thing they have done this game, meaner than what they said. Then nothing more.';
