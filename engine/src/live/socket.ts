@@ -3,7 +3,7 @@ import type { LiveCommand, LiveEvent, Persona } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { env } from '../env.js';
 import { getPersona, slipIn, slipNote } from '../cohost/persona.js';
-import { createColdShoulder, isDig } from '../cohost/dig.js';
+import { createColdShoulder, isDig, LONG_SILENCE_MS, PILED_ON, SHOT_TAKEN } from '../cohost/dig.js';
 import { createLaughs, HEARD_JUDGE, LAUGH_CHANCE, LAUGH_KEEPS_MS, loadLaughs, verdictOf } from '../cohost/laughs.js';
 import { UserError } from '../http-util.js';
 import { getDeck } from '../game/decks.js';
@@ -429,7 +429,15 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     const sounding = now - deliveredAt < 400 || now < audibleUntil;
     log({ type: 'trace', what: `a shot at the cohost ("${said.slice(0, 60)}"): ${sounding ? 'its answer has already begun, so no pause' : `its answer is held ${beat} ms`}` });
     if (!sounding) beatUntil = Math.max(micLoudAt, now - 600) + beat;
+    // In the middle of a bid the game's own cue wins, and the shot went unanswered ("Six."). So the
+    // cohost is told, with whatever it is asked next, that one is owed. Not for long: a roast that
+    // arrives three items later is about nothing.
+    cohost?.note(beat >= LONG_SILENCE_MS ? PILED_ON : SHOT_TAKEN, false, 0, 'shot');
+    clearTimeout(shotTimer);
+    shotTimer = setTimeout(() => cohost?.note('', false, 0, 'shot'), 12_000);
+    shotTimer.unref();
   };
+  let shotTimer: NodeJS.Timeout | undefined;
   const heldUntil = () => Math.max(readerUntil + READER_TAIL_MS, beatUntil);
   const direction = { depth: 0 };
   const spokenOnly = (delta: string) => withoutDirections(delta, direction);

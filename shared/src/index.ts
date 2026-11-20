@@ -254,6 +254,11 @@ export interface Persona {
    * A friend knows these about it, and can bait it with them.
    */
   always?: { loves: string[]; hates: string[] };
+  /**
+   * It swears, the way two friends on an adults' stream do. Said at the top of what it is told and
+   * again at the end: as one rule among a hundred it was never once followed.
+   */
+  swears?: boolean;
   emotions: string[];
 }
 

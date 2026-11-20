@@ -107,3 +107,18 @@ test('a recorded laugh is never the one before, not too often, and cut short wit
   assert.equal(verdictOf('No'), 'no');
   assert.equal(verdictOf(null), 'no');
 });
+
+test("the service's own notes, written down as speech, are not captions", async () => {
+  const { withoutNotes } = await import('../src/live/gemini-live.js');
+  const leaked = 'Oh, here it is.    \n\n       Context: The reader just read "San Andreas". My locked rank for it is 3.\n       Style Check: Fast, punchy.\n       Draft: Oh, big one.Oh, big one.';
+  assert.equal(withoutNotes(leaked, true), 'Oh, here it is. Oh, big one.');
+  // As it arrives: nothing after the line break gets out, and what is passed on only ever grows.
+  let out = '';
+  for (let n = 1; n <= leaked.length; n++) {
+    const clean = withoutNotes(leaked.slice(0, n), false);
+    if (clean.startsWith(out)) out = clean;
+  }
+  assert.equal(out.trimEnd(), 'Oh, here it is.');
+  assert.equal(withoutNotes('Four. Everybody calls it the best, so no.', false), 'Four. Everybody calls it the best, so no.');
+  assert.equal(withoutNotes('One.\nTwo, actually.', true), 'One.\nTwo, actually.');
+});

@@ -49,6 +49,36 @@ export function heardAfterMs(line: string, at: number): number {
   return 180 + at * 44 + (line.slice(0, at).match(/[.!?]\s/g)?.length ?? 0) * 350;
 }
 
+/**
+ * Now and then the service writes its own working-out into the account of what the cohost said: the
+ * line, a blank line, and then "Context: ... Style Check: ... Draft: Oh, big one." followed by the
+ * line it went on to say. None of that was spoken, and all of it would be a caption. Spoken words are
+ * never written with line breaks, so a line break followed by a label is where the notes start: the
+ * notes go, and what follows the draft (once, not twice) stays.
+ */
+const NOTE_LABEL = /\n\s*(?:context|style(?: check)?|content|draft|plan|thoughts?|thinking|notes?|goal|tone|constraints?|reasoning|analysis|check|response|output)\b[^:\n]{0,24}:/i;
+export function withoutNotes(raw: string, final: boolean): string {
+  const line = raw.indexOf('\n');
+  if (line === -1) return raw;
+  const head = raw.slice(0, line).trimEnd();
+  const rest = raw.slice(line);
+  // Not notes, or not yet known to be: the label can arrive a piece at a time, so a little is held.
+  if (!NOTE_LABEL.test(rest)) return final || rest.trim().length > 40 ? raw : head;
+  if (!final) return head;
+  const drafts = [...rest.matchAll(/draft[^:\n]{0,24}:/gi)];
+  const last = drafts.at(-1);
+  let after = last ? rest.slice(last.index + last[0].length).trim() : '';
+  if (after.includes('\n')) after = '';
+  // The draft and then the line as said: "Oh, big one.Oh, big one."
+  for (let k = 1; k < after.length; k++) {
+    if (after.slice(0, k).trim() === after.slice(k).trim()) {
+      after = after.slice(k).trim();
+      break;
+    }
+  }
+  return after ? `${head} ${after}` : head;
+}
+
 /** Whether most of what one account of a sentence says is in the other account of it. */
 export function sameWords(one: string, other: string): boolean {
   const wordsOf = (text: string) => text.toLowerCase().match(/[a-z0-9']+/g) ?? [];
@@ -87,6 +117,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   let replyStartedAt = 0;
   let replyText = '';
   let heldText = ''; // transcript that may still be the start of a placeholder
+  let written = { raw: '', out: '' }; // this turn's account of its words, and how much of it has been passed on
   let holding = 0;
   let creatorSpeaking = false;
   let creatorStartedAt = 0;
@@ -646,7 +677,19 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       // then two Chinese characters for "any". The voice said it in English; the stray letters go.)
       const said = unfinished ? '' : heldText.replace(/<[^>]*>|\{[^}]*\}/g, '').replace(/[(\[*]\s*(?:scoffs?|laughs?|laughing|chuckles?|groans?|sighs?|gasps?|snorts?|grunts?|hmph)\s*[)\]*]\s*/gi, '').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Arabic}\p{Script=Devanagari}\p{Script=Thai}]+/gu, '');
       if (!unfinished) heldText = '';
-      const words = said && !/^[.\u2026\s]*$/.test(said) ? said : '';
+      // (Its own notes, written into the account of what it said, are not words: see withoutNotes.)
+      let spoken = said;
+      if (said || content.turnComplete) {
+        written.raw += said;
+        const clean = withoutNotes(written.raw, !!content.turnComplete);
+        // (Spaces already passed on before the line break came are not a reason to lose what follows.)
+        const had = clean.startsWith(written.out) ? written.out : written.out.trimEnd();
+        spoken = clean.startsWith(had) ? clean.slice(had.length) : '';
+        if (clean.length < written.raw.length && content.turnComplete) handlers.onTrace?.('its own notes were written down as speech, and left out');
+        written.out += spoken;
+      }
+      if (content.turnComplete) written = { raw: '', out: '' };
+      const words = spoken && !/^[.\u2026\s]*$/.test(spoken) ? spoken : '';
       if (words && !wordsAt) wordsAt = Date.now();
       if (words && lead.length) startLead(); // words for it: it is a reply
       if (muted) muted.text += words;

@@ -79,3 +79,13 @@ export function createColdShoulder() {
     },
   };
 }
+
+/**
+ * What the cohost is told with the next thing it is asked, when a shot has been taken. Mid-bid the
+ * game's cue wins and the shot went unanswered ("Six."); and left to itself it built every roast the
+ * same way ("Coming from the guy who...").
+ */
+export const SHOT_TAKEN =
+  'They just took a shot at you: at you, not at your pick. If you have not answered it yet, the roast goes in the line you are about to say, next to your move if you are making one: the dumbest thing they have done this game, meaner than what they said, and with a swear word in it, if your character swears. Build it your own way, not the way you built your last one, and not by saying who it is coming from. If you already hit back, leave it.';
+export const PILED_ON =
+  'They came straight back with a second shot at you. This one you do not roast: a flat, quiet word or two, or their own words handed back as a question, and on with the game. If you already answered it, leave it.';
