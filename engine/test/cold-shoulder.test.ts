@@ -122,3 +122,10 @@ test("the service's own notes, written down as speech, are not captions", async 
   assert.equal(withoutNotes('Four. Everybody calls it the best, so no.', false), 'Four. Everybody calls it the best, so no.');
   assert.equal(withoutNotes('One.\nTwo, actually.', true), 'One.\nTwo, actually.');
 });
+
+test('a line that is only its move is told from one that hit back', async () => {
+  const { justAMove } = await import('../src/cohost/dig.js');
+  for (const line of ['Six.', 'Three dollars. I need him back.', 'Take it for four.', 'Nah, all yours.', '$5? $7.']) assert.equal(justAMove(line), true, line);
+  for (const line of ["Six. And you paid nine dollars for a napkin, so sit down.", 'You paid six dollars for Tommy and you are talking?', '']) assert.equal(justAMove(line), false, line);
+  assert.equal(isDig('shut it, clanker'), true);
+});

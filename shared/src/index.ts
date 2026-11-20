@@ -255,10 +255,17 @@ export interface Persona {
    */
   always?: { loves: string[]; hates: string[] };
   /**
-   * It swears, the way two friends on an adults' stream do. Said at the top of what it is told and
-   * again at the end: as one rule among a hundred it was never once followed.
+   * It swears. `true` is the real words, the way two friends on an adults' stream do; `'soft'` is the
+   * words a streamer who has to stay clean uses instead ("effing", "dang", "freaking"). Either way it is
+   * said at the top of what it is told and again at the end: as one rule among a hundred it was never
+   * once followed.
    */
-  swears?: boolean;
+  swears?: boolean | 'soft';
+  /**
+   * The slang it has picked up from being online all day, each with what it means so it is used right:
+   * "cooked: finished, done for". A word at a time and not in every line.
+   */
+  lingo?: string[];
   emotions: string[];
 }
 

@@ -93,3 +93,11 @@ The creator allowed the strongest word. Allowing it changed nothing: in eight sp
 - **The service's notes as captions.** Once, the written account of its line was the line, a blank line, and "Context: ... Style Check: ... Draft: Oh, big one." None of it was spoken; all of it would have been a caption. Spoken words never come with line breaks, so a line break and a label is where notes start, and they are dropped (`withoutNotes`).
 - **A shot taken mid-bid went unanswered** ("Shut up, you're a glorified autocomplete." "Six."): the game's cue won. The cohost is now told, with whatever it is asked next, that a roast is owed (or, when piled on, the quiet word), for twelve seconds. Roasts then landed after nearly every shot, and stopped all being built the same way ("Coming from the guy who...").
 - Still open: a second shot during fast bidding can still go unanswered; it says it is "still here" without being asked; "One dollars."
+
+## Soft swearing and slang (2026-11-19, night; NOT yet played)
+
+The creator asked for the stand-in words instead ("effing", "dang") and for current slang. `swears` is now `true` (the real words) or `'soft'` ("effing", "freaking", "frickin'", "dang", "heck", "crap"); Gremlin is `'soft'`. A persona has a `lingo` list, each word with its meaning so it is used right (chat, cooked, W/L, mid, lowkey, cap, aura, glazing, crashing out, locked in, ragebait, delulu, bet, bruh, ate, unc, fanum tax, six seven, clanker), told as one word in about every third line, never explained. "Clanker" counts as a shot at it.
+
+A shot taken mid-bid that got only the bid back ("Three dollars.") is now followed by one outright request to hit back (`justAMove`, `ROAST_NOW`).
+
+None of this has been heard in a game: the voice service's monthly spending cap was reached as the first test game started, and the other voice model would not connect.

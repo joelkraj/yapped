@@ -3,7 +3,7 @@ import type { LiveCommand, LiveEvent, Persona } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { env } from '../env.js';
 import { getPersona, slipIn, slipNote } from '../cohost/persona.js';
-import { createColdShoulder, isDig, LONG_SILENCE_MS, PILED_ON, SHOT_TAKEN } from '../cohost/dig.js';
+import { createColdShoulder, isDig, justAMove, LONG_SILENCE_MS, PILED_ON, ROAST_NOW, SHOT_TAKEN } from '../cohost/dig.js';
 import { createLaughs, HEARD_JUDGE, LAUGH_CHANCE, LAUGH_KEEPS_MS, loadLaughs, verdictOf } from '../cohost/laughs.js';
 import { UserError } from '../http-util.js';
 import { getDeck } from '../game/decks.js';
@@ -272,6 +272,21 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         log({ type: 'trace', what: `it said "${again.slice(0, 60)}" again; telling it so` });
         cohost.remember(`You have just said "${again}" again, in the same words as before, and they heard it both times. Do not say it again, or another version of it: answer the exact thing they say next, in a sentence you have not used.`);
       }
+      // A shot taken while it was bidding got its bid and nothing else ("Three dollars."): the note that
+      // rides with a move's result is not enough. So it is asked once, outright, when they are quiet.
+      if (roastOwedAt && cohostSaid.trim()) {
+        const owed = Date.now() - roastOwedAt < 15_000 && justAMove(cohostSaid);
+        roastOwedAt = 0;
+        if (owed) {
+          log({ type: 'trace', what: `its line after their shot was only its move ("${cohostSaid.trim().slice(0, 40)}"): asked to hit back` });
+          const go = (tries: number) => {
+            if (ended) return;
+            if (Date.now() - micLoudAt < 500 && tries < 25) return void setTimeout(() => go(tries + 1), 120).unref();
+            cohost?.note(ROAST_NOW, true);
+          };
+          go(0);
+        }
+      }
       if (cohostSaid.trim()) cohostLines.push(cohostSaid.trim());
       // A line with no move in it that plainly was one (see Game.onCohostSaid).
       if (cohostSaid.trim() && !movedInReply) game?.onCohostSaid?.(cohostSaid.trim());
@@ -433,11 +448,13 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     // cohost is told, with whatever it is asked next, that one is owed. Not for long: a roast that
     // arrives three items later is about nothing.
     cohost?.note(beat >= LONG_SILENCE_MS ? PILED_ON : SHOT_TAKEN, false, 0, 'shot');
+    roastOwedAt = beat >= LONG_SILENCE_MS ? 0 : now;
     clearTimeout(shotTimer);
     shotTimer = setTimeout(() => cohost?.note('', false, 0, 'shot'), 12_000);
     shotTimer.unref();
   };
   let shotTimer: NodeJS.Timeout | undefined;
+  let roastOwedAt = 0; // when a first shot was taken that it has not yet said a line after
   const heldUntil = () => Math.max(readerUntil + READER_TAIL_MS, beatUntil);
   const direction = { depth: 0 };
   const spokenOnly = (delta: string) => withoutDirections(delta, direction);

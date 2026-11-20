@@ -23,6 +23,7 @@ const AT_YOU = [
   /\byou have no (idea|clue|taste|friends)\b/,
   /\bi (hate|can't stand|cannot stand) you\b/,
   /\bwho (even )?asked you\b/,
+  /\bclankers?\b/,
 ];
 /** Said with a laugh in it, or about the game: not a shot. */
 const NOT_A_SHOT = /\b(just kidding|i'm kidding|im kidding|jk|no offen[cs]e|love you|my guy|my dog)\b/;
@@ -87,5 +88,14 @@ export function createColdShoulder() {
  */
 export const SHOT_TAKEN =
   'They just took a shot at you: at you, not at your pick. If you have not answered it yet, the roast goes in the line you are about to say, next to your move if you are making one: the dumbest thing they have done this game, meaner than what they said, and with a swear word in it, if your character swears. Build it your own way, not the way you built your last one, and not by saying who it is coming from. If you already hit back, leave it.';
+/** Asked for outright, when its next line was only its move ("Three dollars.") and the shot was let go. */
+export const ROAST_NOW =
+  'You answered with your move and let their shot at you go by. Hit back now, in one line: the dumbest thing they have done this game, meaner than what they said. Then nothing more.';
+/** A line that is a move and nothing else: a number, a price, a pass. */
+export function justAMove(line: string): boolean {
+  const words = line.toLowerCase().replace(/[^a-z0-9$' ]/g, ' ').trim().split(/\s+/).filter(Boolean);
+  if (!words.length || words.length > 7) return false;
+  return /^(\$?\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|take|nah|pass|hard|fine|mine|yours|all|no)$/.test(words[0]!);
+}
 export const PILED_ON =
   'They came straight back with a second shot at you. This one you do not roast: a flat, quiet word or two, or their own words handed back as a question, and on with the game. If you already answered it, leave it.';
