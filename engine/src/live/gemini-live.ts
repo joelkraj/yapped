@@ -7,7 +7,8 @@ import { env } from '../env.js';
 import { UserError } from '../http-util.js';
 import type { LiveCohost, LiveCohostHandlers, LiveCohostOptions } from './grok-voice.js';
 
-const MODEL = 'gemini-3.8-live';
+// (YAPPED_GEMINI_LIVE_MODEL tries another of the service's live models, for example gemini-2.5-flash-native-audio-latest.)
+const MODEL = env('YAPPED_GEMINI_LIVE_MODEL') ?? 'gemini-3.8-live';
 /** How much conversation a session carries before the oldest of it is dropped. 0 keeps everything. */
 const CONTEXT_TOKENS = Math.max(0, Number(env('YAPPED_LIVE_CONTEXT_TOKENS') ?? 16000) || 0);
 const URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';

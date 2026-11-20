@@ -101,3 +101,9 @@ The creator asked for the stand-in words instead ("effing", "dang") and for curr
 A shot taken mid-bid that got only the bid back ("Three dollars.") is now followed by one outright request to hit back (`justAMove`, `ROAST_NOW`).
 
 None of this has been heard in a game: the voice service's monthly spending cap was reached as the first test game started, and the other voice model would not connect.
+
+## Heard at last, and one game on the older live model (2026-11-19, late night)
+
+On the creator's own key. Soft swearing and slang on gemini-3.8-live, two spoken games: no real swear word in either; "Freaking finally.", "your best pick is an effing biker", "That's a massive L take.", "Easy W.", "You're completely delulu." Slang in roughly one line in six, less than asked, which sounds right. Still: "One dollars."; the first shot of a game got a weak answer.
+
+The same insult-heavy draft on gemini-2.5-flash-native-audio-latest (set YAPPED_GEMINI_LIVE_MODEL): it plays to the end and takes the character, with more slang ("lowkey don't talk to me", "New game feels mid", "no cap"). But its answers came 5 to 7 seconds late four times where 3.8 takes one to two, it muddled the bidding ("Three doesn't beat four.", matching a one-dollar bid with one dollar), it answered one line twice, and it recited the slang list's example word for word ("Chat, is this real?"). One game only.
