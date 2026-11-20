@@ -92,3 +92,13 @@ Put the motion maths in one shared module so the phone and the renderer use the 
 **The card on the head.** In Guess Who the card was a label and a thumbnail at the top of the frame, for whoever had the frame. It is now one white card with the picture on it and the name under the picture, over the head of whoever has the frame, and the other player's card, small, over their corner: who is who at every cut, and plainly on their heads, where neither can see their own.
 
 **The three games to make.** By views on every channel measured (`what-works.md`): Guess Who (the card on the head), the mystery draft (the category hidden), and the build-off draft. Blind ranking and Top 10 are near the bottom everywhere.
+
+## The studio (2026-11-20)
+
+One room, one desk, one shot, in place of cutting between the creator's room and the cohost's den.
+
+- **What the room is modelled on.** Five of the top channels' sets, described by a model watching them as a set designer would (`lab/research/chemistry/sets.json`): bright, even white light from the front; a plain white or flat-coloured wall; a walnut shelf or two with a plant, a trophy, a few props; a desk; broadcast microphones on arms; no coloured mood lighting. Ours is that, with a lime ring on the wall for the brand: `personas/gremlin-studio/plate.png`, painted once.
+- **The cohost as a puppet.** Its flat art would not become a model (it came out a cardboard cut-out). Repainted as a felt hand puppet and then made into a model it holds from every side (`personas/gremlin-puppet-avatar/source/`). A hinged jaw is cut into it in Blender, run without its window (`engine/scripts/blender/jaw.py`), and it is rendered for its seat with the mouth shut and open (`seat.py`), which is what the existing mouth animation needs.
+- **The creator.** Cut out of their own camera on this machine (`engine/scripts/cutout.py`, rembg, about five frames a second), only for the stretches a Short uses, and seated on the left. The desk is drawn over both of them.
+- **To render:** `pnpm --filter @yapped/engine exec tsx scripts/studio-edit.ts latest all`, after the Shorts have been cut. The speaker layout is still what the Shorts are cut in by default.
+- **Where it stands.** The room, the puppet, the board on the front of the desk and the builds all work in a rendered Short. The creator's cut-out does not, on every recording there is: a dark shirt and dark hair in a dark room come out as a smear. It needs a recording with the lights on, the creator sat back far enough for head and shoulders with room above the head, and ideally not in black.
