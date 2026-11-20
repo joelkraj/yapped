@@ -536,7 +536,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   /** How to open, for the cue that tells the cohost to. */
   const openingOrder = () =>
     spoken
-      ? `Open at $${openAt()}: ${shuffle(['say just the number', 'say the number and the word "dollars"', 'say the number and, in the same breath, why you want it, in six words or fewer', 'say the number as if it were nothing'])[0]}, and not "I'll go". (Openers run from one to five dollars; a dollar every time is the mark of a bot.) The bid comes first: no review of the item before it, no description, no nickname.`
+      ? `Open at $${openAt()}: ${shuffle(['say just the number', 'say the number and the word "dollars" (or "dollar", if the number is one)', 'say the number and, in the same breath, why you want it, in six words or fewer', 'say the number as if it were nothing'])[0]}, and not "I'll go". (Openers run from one to five dollars; a dollar every time is the mark of a bot.) The bid comes first: no review of the item before it, no description, no nickname.`
       : `Open at $${openAt()}: ${moveFirst ? 'call place_bid with that first, without a word, and then say it as a bid, the way people do' : 'call place_bid with that and say it as a bid, the way people do'} ("I'll go three." "Three dollars." "One dollar.")${Math.random() < 0.3 ? ', and you may add a few words on why you want it' : ''}. (Openers run from one to five dollars; a dollar every time is the mark of a bot.) The bid comes first: no review of the item before it, no description, no nickname.`;
 
   /** Nothing is left to bid on: the next thing the reader does is hand out the rest and close the game. */
