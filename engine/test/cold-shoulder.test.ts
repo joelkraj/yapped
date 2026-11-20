@@ -153,3 +153,11 @@ test('what was looked up goes with the items it is about', async () => {
   assert.equal((deck as { news?: string }).news, 'It came out on 19 November 2026.');
   assert.equal(parseLookUp('nothing here'), null);
 });
+
+test('a number with only a groan round it is a bid, question mark and all', async () => {
+  const { readSpokenMove } = await import('../src/game/spoken.js');
+  for (const [line, amount] of [['Oh my god, six?', 6], ['Six?', 6], ['Ugh, fine, seven?', 7], ['Okay... eight?', 8]] as const) assert.deepEqual(readSpokenMove(line), { kind: 'bid', amount, sure: true }, line);
+  // Asking about a price is still talk.
+  for (const line of ['Should I take it for six?', 'Why would I pay six?', 'You went six?', 'Is it worth six?']) assert.notEqual((readSpokenMove(line) as { sure?: boolean } | null)?.sure, true, line);
+  assert.deepEqual(readSpokenMove('Take it for six.'), { kind: 'let-go' });
+});

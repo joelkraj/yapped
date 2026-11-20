@@ -162,6 +162,14 @@ export function readSpokenMove(said: string): SpokenMove {
     const amount = toNumber(bare[1]!);
     if (amount !== null && amount > 0) return { kind: 'bid', amount, sure: true };
   }
+  // A number with nothing round it but a groan is a bid, question mark and all: "Oh my god, six?" is
+  // someone paying six and hating it. It was read as talk, the board never moved, and the next thirty
+  // seconds of a game were the two of them working out what had happened.
+  const groaned = new RegExp(`^(?:(?:okay|ok|fine|all right|alright|no|nah|yeah|yes|um+|uh+|and|then|oh|my|god|gosh|wow|whoa|jeez|geez|damn|dang|man|bro|dude|ugh|omg|well|so|make it)[\\s.]*)*\\$?(${NUMBER})(?:\\s+(?:dollars?|bucks?))?[.!?]*$`).exec(closing);
+  if (groaned && !HAND_OVER.test(closing.trim())) {
+    const amount = toNumber(groaned[1]!);
+    if (amount !== null && amount > 0) return { kind: 'bid', amount, sure: true };
+  }
   // A pass said in a sentence of its own beats a number that only might be a bid: "I'll pass. You can
   // have Wi-Fi for five." names the price being conceded, and the item sat unsold for 35 seconds.
   // (The service wrote the same breath as "Yeah, you can I'll pass.": the pass closes its sentence.)

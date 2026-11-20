@@ -1517,6 +1517,24 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       // "Take it for four." with no move made: the item sat unsold for 45 seconds while they talked
       // about something else. Said to a creator who holds the bid, giving it up is giving it up.
       // (Where it moves by speaking, each sentence has already been read for that: see onCohostSentence.)
+      // It gave the item up at a price the creator had just said, and the board had not heard them say
+      // it: "Oh my god, six?" "Take it for six." Its ears were better than the producer's. Their bid is
+      // put in, and then its giving up counts.
+      if (!spoken && phase === 'bidding' && current && highBid?.by === 'cohost' && lastWords && Date.now() - lastWords.at < 8000) {
+        const gave = readSpokenMove(line);
+        const theirs = numbersIn(lastWords!.text).filter((n) => n > highBid!.amount && n <= players.creator.budget);
+        const price = numbersIn(line);
+        if (gave?.kind === 'let-go' && !gave.opening && theirs.length && (!price.length || price.some((n) => theirs.includes(n)))) {
+          const amount = price.find((n) => theirs.includes(n)) ?? theirs[theirs.length - 1]!;
+          inCohostMove = true;
+          try {
+            if (bid('creator', amount, 'voice').ok) letGo('cohost');
+          } finally {
+            inCohostMove = false;
+          }
+          return;
+        }
+      }
       if (spoken || phase !== 'bidding' || !current || highBid?.by !== 'creator') return;
       // (Read the way the creator's own words are: "I'll take it for six", "Take it easy" and "Keep it
       // up" have the words in them and are not giving anything up.)
