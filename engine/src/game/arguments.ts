@@ -160,7 +160,8 @@ export function prepareArguments(set: Set, items: GameItem[], game: string): { o
   const think = set.think?.bind(set);
   if (think) {
     const write = async (item: GameItem) => {
-      const user = `${game}\nItem: ${item.name}\nDescription: ${item.blurb?.trim() || '(none: go on what everybody knows about it)'}`;
+      // (Facts looked up when the deck was written, for a thing newer than the writer knows.)
+      const user = `${game}\nItem: ${item.name}\nDescription: ${item.blurb?.trim() || '(none: go on what everybody knows about it)'}${item.facts?.length ? `\nLooked up on the web, and true, even where it is newer than what you remember: ${item.facts.join('; ')}` : ''}`;
       let material = parseMaterial(await think(ARGUMENT_WRITER, user).catch(() => null), item.blurb ?? '');
       // One note on a side is one point made twice: the only real argument of a game ran on "still
       // cannot change what people think", said at 90 s and again at 116 s. A thin side is asked for

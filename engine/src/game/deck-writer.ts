@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Deck, DeckSummary, GameFormat, GameItem } from '@yapped/shared';
+import { lookUp, type LookedUp } from '../trends.js';
 import { UserError } from '../http-util.js';
 import { getLlm } from '../llm/llm.js';
 import { check, decksDir, summarise } from './decks.js';
@@ -98,6 +99,30 @@ function brief(req: DeckRequest): string {
         `JSON shape: {"topic": "what is being ranked and which way, as it is said: 'fast food chains, best to worst'", "items": [${item}, ...]}`,
       ].join('\n');
   }
+}
+
+/** What a search of the web brought back about the theme: the writer builds from it, not from memory. */
+export const looked = (found: LookedUp | null) =>
+  found && found.things.length
+    ? `
+
+LOOKED UP ON THE WEB TODAY. Trust this over your own memory, which stops about a year back.${found.news ? `\nWhat has happened: ${found.news}` : ''}
+Real things for this theme, with true facts about each:
+${found.things.map((thing) => `- ${thing.name}${thing.facts.length ? `: ${thing.facts.join('; ')}` : ''}`).join('\n')}
+Build the deck from these names where they fit the theme, spelt exactly as given, and take each one's description from its facts. You may add older things you are certain of. Never invent a name, or a detail about anything on this list.`
+    : '';
+
+const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+/** The facts that were looked up go with the items they are about, and the news with the deck. */
+export function withFacts(deck: Deck, found: LookedUp | null): Deck {
+  if (!found) return deck;
+  for (const item of deck.items) {
+    const names = [item.name, ...(item.aliases ?? [])].map(plain);
+    const thing = found.things.find((entry) => names.includes(plain(entry.name)));
+    if (thing?.facts.length) item.facts = thing.facts;
+  }
+  if (found.news && (deck.format === 'blind-ranking' || deck.format === 'blind-auction')) deck.news = found.news;
+  return deck;
 }
 
 /** A topic of this week is newer than the writer knows: it is told, and told to use it. */
@@ -207,6 +232,14 @@ export function assemble(req: DeckRequest, reply: string, id: string): Deck {
   return check(deck, `${id}.json`);
 }
 
+const GAME_IS: Record<GameFormat, string> = {
+  'blind-auction': 'a draft, where two players bid on things to build the better lineup',
+  'who-am-i': 'a guessing game, where each player has to work out which thing is on their own card',
+  'scale-battle': 'a guessing game about where things fall on a scale',
+  'guess-number': 'a game of guessing a number about each thing',
+  'blind-ranking': 'a blind ranking, where things are read out one at a time and ranked best to worst',
+  'top-ten': 'a game of naming what is on a top-ten list',
+};
 const FORMATS: GameFormat[] = ['blind-auction', 'who-am-i', 'scale-battle', 'guess-number', 'blind-ranking', 'top-ten'];
 
 /**
@@ -225,15 +258,18 @@ export async function writeDeck(req: DeckRequest): Promise<DeckSummary> {
   const prefix = { 'blind-auction': secret ? 'mystery' : 'draft', 'who-am-i': 'who', 'scale-battle': 'scale', 'guess-number': 'number', 'blind-ranking': 'rank', 'top-ten': 'top10' }[req.format];
   const id = [prefix, secret ? '' : slug(theme), randomBytes(2).toString('hex')].filter(Boolean).join('-');
 
+  // What the web says about the theme today (see trends.ts): half a minute, and the difference between a
+  // deck about this week and a deck about what the writer remembers of last year.
+  const found = theme ? await lookUp(theme, GAME_IS[request.format], request.notes) : null;
   let problem: unknown;
   // A reply in the wrong shape is rare and a second go nearly always fixes it.
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const result = await llm.complete(MODEL, [
         { role: 'system', content: COMMON },
-        { role: 'user', content: brief(request) + news(request.notes) },
+        { role: 'user', content: brief(request) + news(request.notes) + looked(found) },
       ]);
-      const deck = assemble(request, result.text, id);
+      const deck = withFacts(assemble(request, result.text, id), found);
       await fsp.mkdir(decksDir, { recursive: true });
       await fsp.writeFile(path.join(decksDir, `${id}.json`), `${JSON.stringify(deck, null, 2)}\n`);
       // Pictures are a nice-to-have: a deck that cannot get them still plays, with names on the cards.

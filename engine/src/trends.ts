@@ -139,5 +139,69 @@ export function trendFor(trends: Trend[], named: unknown): Trend | undefined {
   return trends.find((t) => t.topic.toLowerCase() === want) ?? trends.find((t) => t.topic.toLowerCase().includes(want) || want.includes(t.topic.toLowerCase()));
 }
 
+/**
+ * What the web says today about the things a game will be played with. The models that write a deck
+ * and play it stop knowing about a year back: asked to rank the missions of a game that came out this
+ * morning, they would make them up, and the cohost spoke of the game as not yet out.
+ */
+export interface LookedUp {
+  /** What has happened in the last year that the theme rests on, as plain fact. Empty when nothing has. */
+  news: string;
+  things: { name: string; facts: string[] }[];
+}
+
+const LOOK_UP = (today: string, theme: string, game: string, notes: string) => `Today is ${today}. A party game for a video is being made: ${game}. Its theme, as the maker typed it: "${theme}".${notes ? ` It rides this news: ${notes}` : ''}
+
+Search the web for what the game would be played with, and report only what is published and true today. If the theme is about something released or announced in the last twelve months, the things are its own parts where the theme asks for them (its characters, missions, songs, episodes, places, features), by their exact published names. If the theme compares it with older things, give those too. If you cannot find enough that is published, give fewer: never invent a name or a detail.
+
+Reply with JSON only, no code fence:
+{"news":"if anything in the theme is from the last twelve months: two or three plain sentences saying what happened and when, as fact, for someone who has heard nothing since last year. Otherwise an empty string.",
+ "things":[{"name":"exact name","facts":["a true thing about it that two friends could argue from, twelve words or fewer", "..."]}]}
+Ten to sixteen things, two or three facts each.`;
+
+export function parseLookUp(reply: string): LookedUp | null {
+  let raw: { news?: unknown; things?: unknown };
+  try {
+    raw = JSON.parse(reply.match(/\{[\s\S]*\}/)?.[0] ?? '') as typeof raw;
+  } catch {
+    return null;
+  }
+  const things: LookedUp['things'] = [];
+  for (const entry of Array.isArray(raw.things) ? (raw.things as Record<string, unknown>[]) : []) {
+    const name = clean(entry?.name, 60);
+    const facts = (Array.isArray(entry?.facts) ? entry.facts : []).map((fact) => clean(fact, 120)).filter(Boolean).slice(0, 3);
+    if (name && !NOT_A_GAME.test(name) && !things.some((thing) => thing.name.toLowerCase() === name.toLowerCase())) things.push({ name, facts });
+  }
+  const news = clean(raw.news, 500);
+  return things.length || news ? { news: NOT_A_GAME.test(news) ? '' : news, things: things.slice(0, 16) } : null;
+}
+
+/** Look the theme up. Null when there is no key or the search could not answer: the deck is then written from memory, as before. */
+export async function lookUp(theme: string, game: string, notes = '', now = new Date()): Promise<LookedUp | null> {
+  const key = geminiKey();
+  if (!key || !theme.trim()) return null;
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: LOOK_UP(now.toDateString(), theme, game, notes) }] }],
+        tools: [{ google_search: {} }],
+        generationConfig: { temperature: 0.1, maxOutputTokens: 8000 },
+      }),
+      signal: AbortSignal.timeout(90_000),
+    });
+    if (!res.ok) {
+      console.log(`[decks] the search model refused the look-up (${res.status})`);
+      return null;
+    }
+    const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
+    return parseLookUp((json.candidates?.[0]?.content?.parts ?? []).filter((part) => !part.thought).map((part) => part.text ?? '').join(''));
+  } catch (err) {
+    console.log(`[decks] could not look the theme up: ${err instanceof Error ? err.message : err}`);
+    return null;
+  }
+}
+
 /** What the deck writer is told about a topic newer than it knows. */
 export const trendNotes = (t: Trend) => `${t.topic}. ${t.what} People are split on: ${t.argued || 'whether it lives up to the talk'}. Names in it: ${t.things.join(', ')}.`;

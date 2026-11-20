@@ -1080,6 +1080,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       // Record the reader's lines before anyone is on air. The first game on a deck waits a few seconds for this.
       log({ type: 'reader', voice: reader.voice, ...(await reader.prepare(game.lines, 20_000)) });
       setup = game.rules;
+      // What the deck is about may be newer than the voice knows: it spoke of a game released that morning as not yet out.
+      const news = (deckUsed as { news?: string }).news;
+      if (news) setup += `\n\nNEWER THAN YOU KNOW, AND TRUE: ${news} You know this the way everyone does this week. Never talk about it as something still to come.`;
     }
     // Friends use each other's names, but only when they are needling or delivering a verdict.
     // Whether it makes small sounds while they talk: asked for by the studio, and only if this cohost has any recorded.

@@ -431,6 +431,11 @@ export interface GameItem {
    * looked for and nothing good enough was found.
    */
   picture?: string;
+  /**
+   * True things about it, looked up on the web when the deck was written: for what is newer than the
+   * models know. The cohost argues from these, and is told to trust them over its own memory.
+   */
+  facts?: string[];
 }
 
 /** A prepared auction: its settings and the sealed list of items. */
@@ -438,6 +443,8 @@ export interface AuctionDeck {
   id: string;
   title: string;
   format: 'blind-auction';
+  /** What has happened that the deck is about and the models are too old to know, looked up when it was written. */
+  news?: string;
   /** What the lineup is for, in a phrase: "the strongest Marvel team". */
   goal: string;
   budget: number;
@@ -503,6 +510,8 @@ export interface RankingDeck {
   id: string;
   title: string;
   format: 'blind-ranking';
+  /** What has happened that the deck is about and the models are too old to know, looked up when it was written. */
+  news?: string;
   /** What is being ranked and which way, as it is said: "fast food chains, best to worst". */
   topic: string;
   /** How many ranks there are, and so how many items are dealt. Five when left out. */

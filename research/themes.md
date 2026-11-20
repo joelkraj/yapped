@@ -77,3 +77,9 @@ Not our formats (imposter games with food, "red flag or green flag" with a guest
 ## Titles
 
 The Last Picks titles almost all follow one shape: a provocative question about a single pick, with three question marks. "Does Lord Farquaad solo???", "Is pickleball the greatest sport of all time???", "Would you let Clav date your daughter???". The pick that sounds wrong is the hook.
+
+## Things newer than the models know (2026-11-19)
+
+The models that write a deck and play it stop knowing about a year back. A ranking of GTA VI's story missions, asked for on the day it came out, would have been invented, and the cohost spoke of the game as not yet out. So every themed deck is now looked up on the web as it is written (`lookUp` in `engine/src/trends.ts`, the searching Gemini model, about half a minute): the real things for the theme with two or three true facts each, and what has happened in the last year. The writer builds from those names; the facts stay on each item (`facts`) and the cohost's argument notes are written from them; the news goes on the deck (`news`) and into what the cohost is told at the start, with "never talk about it as something still to come".
+
+First deck written this way: `rank-gta-6-story-missions-cd0a` (ten named missions, three facts each). Played once, spoken: it argued from the missions ("Prison bar brawl, I'm in.", "You put Buck Me at one when it needs a dialogue choice to share savings?") and never called the game unreleased. The facts are whatever the search found on day one and have not been checked by a person.

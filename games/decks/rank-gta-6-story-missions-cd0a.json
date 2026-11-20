@@ -1,0 +1,121 @@
+{
+  "id": "rank-gta-6-story-missions-cd0a",
+  "title": "Blind ranking: GTA 6 story missions",
+  "format": "blind-ranking",
+  "topic": "GTA 6 story missions, best to worst",
+  "slots": 5,
+  "items": [
+    {
+      "id": "clear-skies",
+      "name": "Clear Skies",
+      "blurb": "Plane radar dodge, then an airfield shootout with bikers",
+      "facts": [
+        "Features flying directly above another aircraft to evade radar detection.",
+        "Culminates in an intense shootout at an airfield against bikers.",
+        "Requires rescuing Donnie before he is killed by a spinning propeller."
+      ],
+      "picture": ""
+    },
+    {
+      "id": "down-to-earth",
+      "name": "Down to Earth",
+      "blurb": "Jason and Lucia's first armed smuggling job together",
+      "facts": [
+        "Marks the first armed criminal smuggling job Jason and Lucia share.",
+        "Requires pressure-washing a boat before piloting a drug-running seaplane.",
+        "A surprise inspection forces Jason to stash cocaine in a washer."
+      ],
+      "picture": ""
+    },
+    {
+      "id": "coming-home",
+      "name": "Coming Home",
+      "blurb": "Lucia gets out of prison and a bar brawl follows",
+      "facts": [
+        "Reunites Jason and Lucia upon her early release from prison.",
+        "Offers optional chores to dramatically boost Lucia's initial relationship meter.",
+        "Celebrations at the Rusty Anchor bar descend into a bar brawl."
+      ],
+      "picture": ""
+    },
+    {
+      "id": "island-dreams",
+      "name": "Island Dreams",
+      "blurb": "Scuba treasure hunting and babysitting hungover bachelor party guests",
+      "facts": [
+        "Jason uses scuba gear and a metal detector for sunken treasure.",
+        "Tasks the player with babysitting three hungover bachelor party guests.",
+        "Players can choose whether to rescue a diver from a shark."
+      ],
+      "picture": ""
+    },
+    {
+      "id": "gone-fishing",
+      "name": "Gone Fishing",
+      "blurb": "Jason's intro: boat retrieval, then rescuing Donnie from a swamp camp",
+      "facts": [
+        "Introduces Jason Duval while retrieving dropped cocaine packages by boat.",
+        "Requires infiltrating a swamp camp to rescue Donnie from Kingfishers.",
+        "Teaches boat navigation and basic firearm combat in Pelican Valley."
+      ],
+      "picture": ""
+    },
+    {
+      "id": "lab-fees",
+      "name": "Lab Fees",
+      "blurb": "Extort rent from a boutique's secret acid lab",
+      "facts": [
+        "Jason must extort unpaid rent from a boutique's secret acid lab.",
+        "Players can defuse the clerk or threaten him with violence.",
+        "Introduces the game's fencing mechanic for selling stolen narcotics."
+      ],
+      "picture": "rank-gta-6-story-missions-cd0a/lab-fees.jpg"
+    },
+    {
+      "id": "feng-shui",
+      "name": "Feng Shui",
+      "blurb": "Move furniture, play retro minigames, talk about fatherhood",
+      "facts": [
+        "Trades action for moving furniture around Jason's house with Cal.",
+        "Includes playable retro minigames on a parody gaming console.",
+        "Features poignant dialogue exploring Jason's doubts about fatherhood and family."
+      ],
+      "picture": "rank-gta-6-story-missions-cd0a/feng-shui.jpg"
+    },
+    {
+      "id": "gear-up",
+      "name": "Gear Up",
+      "blurb": "Buy a first rifle, then get ambushed",
+      "facts": [
+        "Tasks Jason with purchasing his first longarm firearm at Ammu-Nation.",
+        "Ends abruptly with an ambush shootout against Kingfisher gang members.",
+        "Forces players to spend scarce early-game funds on weapon upgrades."
+      ],
+      "picture": ""
+    },
+    {
+      "id": "pipework",
+      "name": "Pipework",
+      "blurb": "Unclog a sink and find a severed finger",
+      "facts": [
+        "Forces Jason to unclog a tenant's sink to collect rent.",
+        "The tenant Mandy aggressively attempts to flirt with Jason throughout.",
+        "The gross plumbing job culminates in unblocking a severed human finger."
+      ],
+      "picture": ""
+    },
+    {
+      "id": "buck-me",
+      "name": "Buck Me",
+      "blurb": "Open a joint bank account at Fleeca",
+      "facts": [
+        "Focuses on opening a joint bank account at a Fleeca branch.",
+        "Dialogue choices determine whether Jason shares his secret savings with Lucia.",
+        "Unlocks the BuckMe banking app to deposit cash into savings."
+      ],
+      "picture": ""
+    }
+  ],
+  "news": "Rockstar Games officially released Grand Theft Auto VI worldwide on November 19, 2026, for PlayStation 5 and Xbox Series X/S. The game introduces dual protagonists Jason and Lucia across the state of Leonida in an extensive five-chapter campaign. It features ninety-one main story missions that establish the pair's criminal partnership.",
+  "pictureWiki": "gta"
+}
