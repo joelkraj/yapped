@@ -164,6 +164,39 @@ What this changes in the plan:
 - **Short sessions keep the Shorts tier cheap**: a session's cost follows its length (live voice and transcription by the minute), so a cap on session length is also a cap on cost.
 - **Order:** prove Shorts on the creator's own channels first, then host the engine for the Shorts tier. Live and a native app are off the list for now, so the web app is enough.
 
+## Playing against a friend (stated 2026-11-20)
+
+A major feature, and the product's way of spreading. A host starts a game and sends a link. The friend opens it on their phone, with nothing to install and no account, and plays. Afterwards both of them see the finished Shorts on their phones. One paying host brings in several friends, and each friend has had fun and holds edited Shorts of themselves before being asked for anything.
+
+It also suits the formats: the Shorts being copied are mostly two people playing each other.
+
+**How it works**
+
+- **A room with a link.** Each player is on their own phone, which is that player's microphone, camera and private screen. That settles who said what, keeps secrets secret (a Who Am I card, a secret number), and gives the edit a clean camera and voice track per player.
+- **Seats.** A game is played by seats, each filled by a person or by the cohost, instead of by "the creator" and "the cohost". Every game is written for exactly those two today (`engine/src/game/game.ts`). The rules and arithmetic are already plain code, so each game's interface changes and its logic does not.
+- **The cohost takes the producer's chair** when two people play: it reads the items, referees and heckles both. The games already treat the producer as a third voice in the room. The cohost as a third player, or on a team, comes later.
+- **Live sound between the players** needs WebRTC. `PLAN.md` names LiveKit for "cloud and guests".
+- **A hosted engine.** A friend cannot reach an engine that only answers on the host's own machine. This is the hosting the phone-only product needs anyway.
+- **The edit** is the two cameras split-screen with the board. Each player gets their own cut, favouring their own camera and their own best moments, because the same video posted on two channels gets marked as reused content.
+- **Who pays.** The host. A guest plays free. A guest signs up to post their Shorts or to host a game of their own.
+
+**Order**
+
+1. Seats in one game. Secret Duel is the smallest (about 700 lines).
+2. A guest link for the creator and one friend, with the engine reachable through a tunnel or a small server. No accounts.
+3. The split-screen edit, and the guest's Shorts on the guest's phone.
+4. The rest of the games moved to seats.
+5. For customers: accounts, the invitation and sign-up path, and the host's billing.
+
+Steps 1 to 4 are not customer-only work: they make content for the creator's own channels, so they do not wait on the rule above that customer work starts once a channel is growing. Step 5 does wait on it, and on the hosted engine.
+
+**Not known yet**
+
+- **Two players in one room.** The same two phones, each line going to the phone that heard it loudest, and the cohost's voice coming from one phone only. Untested, and the riskiest part. One shared phone would mean telling voices apart, which is avoided.
+- **Whether the conversation still feels real** with two people and the cohost refereeing. Replay-test has only one person's recordings to check against.
+- **Cost per game** with a second microphone to transcribe and a second camera to cut.
+- **What a guest may do with their Shorts before signing up**: watch only, or download too. This sets how hard the sign-up pull is.
+
 ## Long sessions (2026-11-17)
 
 - Measured a real 22-minute session: $3.13 an hour and rising with length, two drops survived, memory and the story so far working. Details in `research/costs.md`.
