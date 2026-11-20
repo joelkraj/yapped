@@ -112,3 +112,14 @@ What they put on screen, and nothing else: the game's title; each player's money
 The studio layout now does the same: title, money, two builds at 480 pixels each, the thing on the block with its price; the two of them in one shot, cutting in to whoever has the floor for more than a second and back; the sounds louder. The board with its item count, slot names and footer is gone from this layout. The microphones and their arms are painted out of the room. The puppet's mouth stays shut while the reader reads (the reader is on the cohost's voice track, and its mouth followed that).
 
 Not done: music under it (there is none in the project); the whoosh and thud of a thing landing; a thing sliding into the build.
+
+## The studio, third pass (2026-11-20, evening)
+
+After the creator saw the second: everything the channel to beat does, and their board, large and in the middle, laid over the shot with nothing behind it.
+
+- **The shot fills the frame.** The desk is its wooden top only, running to the bottom of the frame; the dark front that was half the picture is gone. Three shots, each built at its own size from the sources so a close one is sharp: the two of them (with clear wall between them), and a close shot of each, with the wall behind a close shot a little soft. It opens on the two of them and stays there while the reader reads; otherwise whoever holds the floor for about a second has the frame. A punch in when a thing is sold.
+- **The board is title, money, two builds, and the thing on the block with its price**, straight on the shot. The builds were tried cut out of their own backgrounds and did not hold (the stage went and a glass was left), so they are whole pictures with a thin white edge.
+- **Sounds made once with a sound model** (`engine/assets/sounds/`, `scripts/make-sounds.ts`): a pop, a cash-register ring, a whoosh with a thud, and ninety seconds of light game-show music that loops under everything. A sound whose moment was cut out of the Short is now heard at the next thing kept: every sale's sound was being dropped, because a sale is usually in a gap the cut removes.
+- A model that listened to the mix heard the bids' sound and clear voices, and at the first level did not notice the music; it was raised.
+
+Still to do: a thing sliding from the middle into the build; the table is a stretched strip of wood and looks soft; the creator's camera frames to the chest, where theirs frames to the waist, so the close shot cannot show as much of the body as theirs does.

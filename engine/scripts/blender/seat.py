@@ -21,7 +21,7 @@ for engine in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT'):
 scene.render.film_transparent = True
 scene.render.image_settings.file_format = 'PNG'
 scene.render.image_settings.color_mode = 'RGBA'
-scene.render.resolution_x, scene.render.resolution_y = 1000, 1000
+scene.render.resolution_x, scene.render.resolution_y = 1800, 1800
 
 # The studio's light: bright, soft and white from the front, with a little lime from behind (its neon ring).
 for o in [o for o in bpy.data.objects if o.type == 'LIGHT']:

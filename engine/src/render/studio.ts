@@ -31,24 +31,64 @@ const H = 1920;
 const FPS = 30;
 /** The plate, 1024 by 1792, grown to the frame's width: the wall down to under its shelves, then the desk straight after. */
 // (Only a strip of the desk's top is kept: the room is for the two of them, and the front of the desk for the game.)
-const PLATE = { grow: W / 1024, wallRows: 815, deskRow: 1043, frontRow: 1100, rows: 1792, fill: '0x1b1b1d' };
+const PLATE = { grow: W / 1024, wallRows: 758, deskRow: 952, woodRows: 140, fill: '0xc9a877' };
 const WALL_H = Math.round(PLATE.wallRows * PLATE.grow);
 const DESK_FROM = Math.round(PLATE.deskRow * PLATE.grow);
-const DESK_H = Math.round((PLATE.rows - PLATE.deskRow) * PLATE.grow);
-const PANEL_TOP = WALL_H + Math.round((PLATE.frontRow - PLATE.deskRow) * PLATE.grow);
+/**
+ * The desk is its wooden top and nothing else, running from under the two of them to the bottom of the
+ * frame, the way a table does from a camera a little above it. The dark front it had was half the
+ * picture, and the game sat on it like a board with a background.
+ */
+const WOOD_H = Math.round(PLATE.woodRows * PLATE.grow);
+const DESK_H = 1140;
 /** Where each of them sits on the stage (the part of the frame above the desk). */
-const SEAT = { creator: { w: 480, x: 20, y: 60 }, cohost: { w: 860, x: 290, y: WALL_H - 705 } };
+// (With clear wall between them: his shoulder was over its ear.)
+const SEAT = { creator: { w: 420, x: 20, y: 60 }, cohost: { w: 660, x: 480, y: WALL_H - 541 } };
 /** A camera on its side shows the creator in the middle of a wide picture: drawn wider, and slid left so they sit in their half. */
-const WIDE_SEAT = { w: 1160, middleX: 290, below: 80 };
-/** The solo shots: the piece of the stage each is cut from, grown to fill it. */
-const SOLO: Record<Player, { x: number; y: number; w: number; h: number }> = { creator: { x: 0, y: WALL_H - 566, w: 710, h: 566 }, cohost: { x: 370, y: WALL_H - 566, w: 710, h: 566 } };
-const SOLO_MIN_SEC = 1.1;
-/** The game, on the front of the desk. */
-const GAME = { titleY: PANEL_TOP + 52, moneyY: PANEL_TOP + 118, build: 480, buildY: PANEL_TOP + 165, creatorX: 40, cohostX: 560, item: 270, priceDrop: 150 };
-const CAPTION_Y = WALL_H - 62;
+const WIDE_SEAT = { w: 900, middleX: 235, below: 62 };
+/**
+ * The shots. The camera is never moved in the room: each shot is a piece of the same picture of the two
+ * of them at the desk, grown to fill the frame, and built at that size from the sources so that a
+ * close shot is as sharp as the wide one. `x` and `y` are the piece's top-left corner in the wide shot.
+ */
+const SHOTS = {
+  two: { grow: 1.18, x: 82, y: 110 },
+  creator: { grow: 1.9, x: 0, y: 232 },
+  cohost: { grow: 1.9, x: 512, y: 215 },
+} as const;
+type ShotName = keyof typeof SHOTS;
+const SOLO_MIN_SEC = 0.9;
+/** A punch in on the shot, for the moment something lands. */
+const PUNCH = { grow: 1.13, sec: 0.9 };
+/** The game, large and in the middle of the frame, over the shot with nothing behind it. */
+const GAME = { titleY: 930, moneyY: 1012, build: 500, buildY: 1070, creatorX: 25, cohostX: 555, item: 290, priceDrop: 165 };
+/** The music under it all, and how loud each sound is against the voices. */
+const MUSIC_VOLUME = 0.2;
+const SOUND_FILES: Partial<Record<SoundCue['name'], string>> = { pop: 'pop.mp3', bid: 'cash.mp3', sale: 'whoosh.mp3' };
+const CAPTION_Y = 800;
 const GREEN = '&H4BE03B&';
 const WHITE = '&HFFFFFF&';
-const LOUD: Partial<Record<SoundCue['name'], number>> = { pop: 0.9, bid: 0.8, sale: 1, reveal: 0.8, win: 0.9 };
+const LOUD: Partial<Record<SoundCue['name'], number>> = { pop: 1.1, bid: 1, sale: 0.8, reveal: 0.8, win: 0.9 };
+
+/**
+ * Where a moment of the session lands in the Short. The cut keeps the talk and drops the gaps, and a
+ * sale or a reveal is often in a gap: every sale's sound was being thrown away. A moment that was cut
+ * out is moved to the start of the next stretch kept, if that is soon, or the end of the one before.
+ */
+function nearOutput(atSec: number, cuts: Cut[]): number | null {
+  const inside = onOutput(atSec, cuts);
+  if (inside !== null) return inside;
+  let out = 0;
+  for (const [i, cut] of cuts.entries()) {
+    if (cut.startSec > atSec) {
+      const before = cuts[i - 1];
+      if (cut.startSec - atSec <= 4) return out + 0.05;
+      return before && atSec - before.endSec <= 1.5 ? Math.max(0, out - 0.05) : null;
+    }
+    out += cut.endSec - cut.startSec;
+  }
+  return null;
+}
 
 const run = (cmd: string, args: string[]) =>
   new Promise<void>((resolve, reject) => {
@@ -101,11 +141,11 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   // 1. The camera, cut to the Short's own stretches, and nothing else: this is what gets cut out.
   const camCut = path.join(outDir, 'studio.cam.mp4');
   const matte = path.join(outDir, 'studio.matte.mp4');
-  const key = JSON.stringify([edit.cuts, wide]);
+  const key = JSON.stringify([edit.cuts, wide, 1920]);
   const keyFile = path.join(outDir, 'studio.cuts.json');
   const fresh = fs.existsSync(camCut) && fs.existsSync(matte) && fs.existsSync(keyFile) && (await fsp.readFile(keyFile, 'utf8')) === key;
   if (!fresh) {
-    const parts = edit.cuts.map((cut, i) => `[0:v]trim=start=${Math.max(0, cut.startSec - cam.offsetSec).toFixed(4)}:end=${Math.max(0, cut.endSec - cam.offsetSec).toFixed(4)},setpts=PTS-STARTPTS,fps=${FPS},scale=${wide ? '1280:-2' : '720:1280:force_original_aspect_ratio=increase,crop=720:1280'},setsar=1[v${i}]`);
+    const parts = edit.cuts.map((cut, i) => `[0:v]trim=start=${Math.max(0, cut.startSec - cam.offsetSec).toFixed(4)}:end=${Math.max(0, cut.endSec - cam.offsetSec).toFixed(4)},setpts=PTS-STARTPTS,fps=${FPS},scale=${wide ? '1920:-2' : '1080:1920:force_original_aspect_ratio=increase,crop=1080:1920'},setsar=1[v${i}]`);
     await ffmpeg(['-i', path.join(projectDir, cam.file), '-filter_complex', `${parts.join(';')};${edit.cuts.map((_, i) => `[v${i}]`).join('')}concat=n=${edit.cuts.length}:v=1:a=0[v]`, '-map', '[v]', '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-r', String(FPS), camCut]);
     say(`cutting the creator out of ${total.toFixed(0)} seconds of camera (on this machine: a few minutes)`);
     await run('python', [path.join(repoRoot, 'engine', 'scripts', 'cutout.py'), camCut, matte]);
@@ -138,7 +178,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
       '[Events]',
       [
         'Style: GameTitle,Impact,70,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,1,0,1,5,2,5,20,20,0,1',
-        'Style: GameMoney,Impact,58,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,1,0,1,4,2,5,20,20,0,1',
+        'Style: GameMoney,Impact,62,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,1,0,1,5,2,5,20,20,0,1',
         `Style: GamePrice,Impact,150,&H00${GREEN.slice(2, 8)},&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,8,3,5,0,0,0,1`,
         '',
         '[Events]',
@@ -159,43 +199,67 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   });
   graph.push(`${joined.join('')}concat=n=${edit.cuts.length}:v=0:a=1[ca]`);
 
-  // The stage: the wall, and the two of them in front of it. The desk goes on afterwards, over them.
+  // The room in pieces: the wall, the two of them, and the desk that goes over them.
+  const names3 = Object.keys(SHOTS) as ShotName[];
+  const each = (label: string) => names3.map((name) => `[${label}_${name}]`).join('');
   graph.push(`[0:v]scale=${W}:-2,setsar=1,fps=${FPS},split=2[pa][pb]`);
-  graph.push(`[pa]crop=${W}:${WALL_H}:0:0[wall]`);
-  graph.push(`[pb]crop=${W}:${DESK_H}:0:${DESK_FROM}[desk]`);
-  graph.push(`[2:v]format=gray,gblur=sigma=2.2[mt]`);
-  graph.push(`[1:v][mt]alphamerge,scale=${wide ? WIDE_SEAT.w : SEAT.creator.w}:-2[me]`);
-  graph.push(`[3:v]fps=${FPS},format=rgba,scale=${SEAT.cohost.w}:-1[puppet]`);
-  graph.push(`[wall][me]overlay=x=${wide ? WIDE_SEAT.middleX - WIDE_SEAT.w / 2 : SEAT.creator.x}:y=${wide ? WALL_H + WIDE_SEAT.below - wideH : SEAT.creator.y}:eof_action=repeat[w1]`);
-  graph.push(`[w1][puppet]overlay=x=${SEAT.cohost.x}:y='${SEAT.cohost.y}+5*sin(2*PI*t/2.8)':eof_action=repeat[stage]`);
-  // The shot: the two of them, cutting in to whoever has the floor for more than a moment, and back.
+  graph.push(`[pa]crop=${W}:${WALL_H}:0:0,split=3${each('wall')}`);
+  graph.push(`[pb]crop=${W}:${WOOD_H}:0:${DESK_FROM},scale=${W}:${DESK_H},split=3${each('desk')}`);
+  graph.push(`[2:v]format=gray,gblur=sigma=3[mt]`);
+  graph.push(`[1:v][mt]alphamerge,split=3${each('me')}`);
+  graph.push(`[3:v]fps=${FPS},format=rgba,split=3${each('puppet')}`);
+  const meW = wide ? WIDE_SEAT.w : SEAT.creator.w;
+  const meX = wide ? WIDE_SEAT.middleX - WIDE_SEAT.w / 2 : SEAT.creator.x;
+  const meY = wide ? WALL_H + WIDE_SEAT.below - wideH : SEAT.creator.y;
+  const even = (n: number) => Math.round(n / 2) * 2;
+  for (const name of names3) {
+    const shot = SHOTS[name];
+    const g = shot.grow;
+    const at = (x: number, y: number) => `x=${Math.round((x - shot.x) * g)}:y=${Math.round((y - shot.y) * g)}`;
+    // (A close shot's wall is a little soft, the way a lens leaves what is behind someone.)
+    graph.push(`color=c=${PLATE.fill}:s=${W}x${H}:r=${FPS}:d=${total.toFixed(3)}[floor_${name}]`);
+    graph.push(`[wall_${name}]scale=${even(W * g)}:${even(WALL_H * g)}${g > 1 ? ',gblur=sigma=5' : ''}[wall2_${name}]`);
+    graph.push(`[me_${name}]scale=${even(meW * g)}:-2[me2_${name}]`);
+    graph.push(`[puppet_${name}]scale=${even(SEAT.cohost.w * g)}:-1[puppet2_${name}]`);
+    graph.push(`[desk_${name}]scale=${even(W * g)}:${even(DESK_H * g)}[desk2_${name}]`);
+    graph.push(`[floor_${name}][wall2_${name}]overlay=${at(0, 0)}:shortest=1[a_${name}]`);
+    graph.push(`[a_${name}][me2_${name}]overlay=${at(meX, meY)}:eof_action=repeat[b_${name}]`);
+    graph.push(`[b_${name}][puppet2_${name}]overlay=x=${Math.round((SEAT.cohost.x - shot.x) * g)}:y='${Math.round((SEAT.cohost.y - shot.y) * g)}+${(5 * g).toFixed(1)}*sin(2*PI*t/2.8)':eof_action=repeat[c_${name}]`);
+    graph.push(`[c_${name}][desk2_${name}]overlay=${at(0, WALL_H)}[shot_${name}]`);
+  }
+  // Who has the frame: the two of them to begin with and while the reader reads; otherwise whoever is
+  // talking, for as long as they hold the floor.
+  const readerOut = captionsOnOutputClock(reading, edit.cuts);
   const solo = (player: Player) =>
     captionsOnOutputClock((edit.shots ?? []).filter((shot) => shot.on === player), edit.cuts)
-      .filter((span) => span.endSec - span.startSec >= SOLO_MIN_SEC && span.startSec > 1.5)
+      .filter((span) => span.endSec - span.startSec >= SOLO_MIN_SEC && span.startSec > 1.5 && !readerOut.some((read) => read.startSec < span.endSec && read.endSec > span.startSec))
       .map((span) => ({ startSec: span.startSec, endSec: span.endSec }));
-  graph.push('[stage]split=3[two][sc][sh]');
-  graph.push(`[sc]crop=${SOLO.creator.w}:${SOLO.creator.h}:${SOLO.creator.x}:${SOLO.creator.y},scale=${W}:${WALL_H}[solocreator]`);
-  graph.push(`[sh]crop=${SOLO.cohost.w}:${SOLO.cohost.h}:${SOLO.cohost.x}:${SOLO.cohost.y},scale=${W}:${WALL_H}[solocohost]`);
-  graph.push(`[two][solocreator]overlay=enable='${during(solo('creator'))}'[t1]`);
-  graph.push(`[t1][solocohost]overlay=enable='${during(solo('cohost'))}'[top]`);
-  graph.push(`color=c=${PLATE.fill}:s=${W}x${H}:r=${FPS}:d=${total.toFixed(3)}[floor]`);
-  graph.push('[floor][top]overlay=x=0:y=0:shortest=1[f1]');
-  graph.push(`[f1][desk]overlay=x=0:y=${WALL_H}[f2]`);
+  graph.push(`[shot_two][shot_creator]overlay=enable='${during(solo('creator'))}'[t1]`);
+  graph.push(`[t1][shot_cohost]overlay=enable='${during(solo('cohost'))}'[t2]`);
+  // A punch in when a thing is sold, and wherever the edit asked for one.
+  const sold = (edit.sounds ?? []).filter((cue) => cue.name === 'sale').map((cue) => nearOutput(cue.atSec, edit.cuts)).filter((at): at is number => at !== null).map((at) => ({ startSec: at, endSec: at + PUNCH.sec }));
+  const punches = [...sold, ...captionsOnOutputClock(edit.zooms ?? [], edit.cuts)];
+  const pw = even(W * PUNCH.grow);
+  const ph = even(H * PUNCH.grow);
+  graph.push('[t2]split=2[plain][topunch]');
+  graph.push(`[topunch]scale=${pw}:${ph},crop=${W}:${H}:${(pw - W) / 2}:${Math.round((ph - H) * 0.3)}[punched]`);
+  graph.push(`[plain][punched]overlay=enable='${during(punches)}'[f2]`);
   let layer = 'f2';
   const overlay = (input: string, place: string, enable?: string) => {
     const out = `p${graph.length}`;
     graph.push(`[${layer}][${input}]overlay=${place}${enable ? `:enable='${enable}'` : ''}:eof_action=pass[${out}]`);
     layer = out;
   };
-  // The two builds, side by side and large.
+  // The two builds, side by side and large, straight on the shot.
   for (const build of edit.builds ?? []) {
     const file = path.join(projectDir, build.file);
     const spans = captionsOnOutputClock([{ startSec: build.startSec, endSec: build.endSec }], edit.cuts);
     if (!fs.existsSync(file) || !spans.length) continue;
+    // (Cut out of their backgrounds they did not hold: the stage went and a glass was left. Whole, with a thin edge.)
     inputs.push('-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', file);
     const input = next++;
-    const inner = GAME.build - 12;
-    graph.push(`[${input}:v]format=rgba,crop=iw*0.9:ih*0.9,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${GAME.build}:${GAME.build}:6:6:${build.player === 'creator' ? '0x3FD0FF' : '0xFF8A1F'}[build${input}]`);
+    const inner = GAME.build - 8;
+    graph.push(`[${input}:v]format=rgba,crop=iw*0.92:ih*0.92,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${GAME.build}:${GAME.build}:4:4:white[build${input}]`);
     overlay(`build${input}`, `x=${build.player === 'creator' ? GAME.creatorX : GAME.cohostX}:y=${GAME.buildY}`, during(spans));
   }
   // The thing being bid on, in the middle, over the builds, until it is sold.
@@ -216,20 +280,31 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   }
   graph.push(`[${layer}]subtitles=studio.ass[v]`);
 
-  // The sounds: a pop as a thing comes up, a ring on each bid, and the sale.
+  // The sounds: a pop as a thing comes up, a cash register on each bid, a whoosh and a thud as it lands,
+  // and light music low under all of it (made once: scripts/make-sounds.ts).
+  const made = path.join(repoRoot, 'engine', 'assets', 'sounds');
   const files = await soundFiles(opts.soundDir);
-  const cues = (edit.sounds ?? []).map((cue) => ({ name: cue.name, at: onOutput(cue.atSec, edit.cuts) })).filter((cue): cue is { name: SoundCue['name']; at: number } => cue.at !== null);
+  const cues = (edit.sounds ?? []).map((cue) => ({ name: cue.name, at: nearOutput(cue.atSec, edit.cuts) })).sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).filter((cue): cue is { name: SoundCue['name']; at: number } => cue.at !== null);
   const mixed: string[] = ['[ca]'];
   for (const name of Object.keys(files) as SoundCue['name'][]) {
-    const mine = cues.filter((cue) => cue.name === name);
+    // (The same sentence is heard twice by the game now and then: two rings on top of each other are one.)
+    const mine = cues.filter((cue) => cue.name === name).filter((cue, i, all) => i === 0 || cue.at - all[i - 1]!.at > 0.25);
     if (!mine.length) continue;
-    inputs.push('-i', files[name]);
+    const own = SOUND_FILES[name] ? path.join(made, SOUND_FILES[name]!) : '';
+    inputs.push('-i', own && fs.existsSync(own) ? own : files[name]);
     const input = next++;
-    graph.push(`[${input}:a]asplit=${mine.length}${mine.map((_, i) => `[${name}${i}]`).join('')}`);
+    graph.push(`[${input}:a]aformat=sample_rates=48000:channel_layouts=stereo,asplit=${mine.length}${mine.map((_, i) => `[${name}${i}]`).join('')}`);
     mine.forEach((cue, i) => {
       graph.push(`[${name}${i}]adelay=${Math.round(cue.at * 1000)}:all=1,volume=${LOUD[name] ?? 0.6}[${name}d${i}]`);
       mixed.push(`[${name}d${i}]`);
     });
+  }
+  const music = path.join(made, 'music.mp3');
+  if (fs.existsSync(music)) {
+    inputs.push('-stream_loop', '-1', '-i', music);
+    const input = next++;
+    graph.push(`[${input}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:${total.toFixed(3)},volume=${MUSIC_VOLUME},afade=t=in:d=0.4,afade=t=out:st=${Math.max(0, total - 1.2).toFixed(3)}:d=1.2[bed]`);
+    mixed.push('[bed]');
   }
   graph.push(mixed.length > 1 ? `${mixed.join('')}amix=inputs=${mixed.length}:duration=first:normalize=0[aout]` : '[ca]anull[aout]');
 
