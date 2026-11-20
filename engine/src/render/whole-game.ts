@@ -263,6 +263,8 @@ export async function wholeGameMoment(projectDir: string, timeline: Timeline, na
   const chosen = await chooseColour(units, events, names);
   // The game with its talk left in, as long as it needs (YAPPED_WHOLE=tight asks for the fast cut instead).
   let plan = process.env.YAPPED_WHOLE === 'tight' ? null : planFullGame(units, events);
+  // (About a quarter of a game is dead air, so one of up to four minutes fits a Short's three once it is out.)
+  const everything = !!plan && process.env.YAPPED_WHOLE !== 'lines' && timeline.durationSec <= 235;
   if (!plan) {
     plan = planWholeGame(units, events, chosen?.colour);
     // Never past what a Short of this kind runs to: ask for less until it fits.
@@ -279,6 +281,11 @@ export async function wholeGameMoment(projectDir: string, timeline: Timeline, na
     why: `The whole game in ${Math.round(plan.sec)} seconds: ${plan.items.length} items, about ${Math.round((plan.sec - plan.ending.reduce((sum, i) => sum + seconds(units[i]!), 0)) / plan.items.length)} seconds each.`,
     whole: true,
     units: plan.kept,
-    beats: beatsFor(units, plan.kept, timeline),
+    // A game short enough to post whole is one stretch from its first word to its last: nothing said is
+    // left out, and only the dead air between lines goes (see cutsFromSpeech). A longer one is cut by line.
+    beats:
+      everything && units.length
+        ? [{ startSec: Math.max(0, units[0]!.startSec - 0.4), endSec: Math.min(timeline.durationSec, units.at(-1)!.endSec + 0.8) }]
+        : beatsFor(units, plan.kept, timeline),
   };
 }
