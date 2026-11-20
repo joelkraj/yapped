@@ -297,7 +297,7 @@ LIMITS
 ${bullets(persona.limits)}
 
 THE SHOW RIGHT NOW
-${showSetup}${persona.swears === 'soft' ? `\n\n${SOFT_SWEARS_LAST}` : persona.swears ? `\n\n${SWEARS_LAST}` : ''}`;
+${showSetup}${persona.swears === true ? `\n\n${SWEARS_LAST}` : ''}`;
 }
 
 /** Turn a persona and the current show state into the cohost's instructions. */
@@ -314,8 +314,6 @@ const SWEARS = `- You swear. Out loud and in full, never a cleaner word in its p
  */
 const SOFT_SWEARS = `- You swear the way a streamer who has to keep it clean does, with the words that stand in for the real ones: "effing" (in the middle of a price or a name is where it lands best), "freaking", "frickin'", "dang", "dang it", "heck", "what the heck", "crap", "holy crap". Never the real ones, even when your friend uses them. Hardly ever: once in a whole game, three times at the very most, kept for the moment that earns it (you are robbed of the one thing you wanted, a price is unbelievable, your best roast). Every other line has none. A game with none at all is fine.
 `;
-const SOFT_SWEARS_LAST = `ONE LAST THING
-A stand-in swear word about once a game, and one of your online words about once a game, three of either at the very most: that is all. Everything else is plain talk. Never the real swear words.`;
 /** The slang it has picked up: what each word means, and how little of it to use. */
 const lingo = (persona: Persona) =>
   persona.lingo?.length
