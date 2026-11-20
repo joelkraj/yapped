@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { BuildPicture, GameItem, Player } from '@yapped/shared';
-import { paint } from '../cohost/paint.js';
+import { paint, painter } from '../cohost/paint.js';
 import type { SessionEvent } from './autoedit.js';
 
 /**
@@ -44,9 +44,9 @@ export function buildSteps(events: SessionEvent[]): { goal: string; steps: Build
 }
 
 const BASE = (goal: string, title: string) =>
-  `Two players are each about to build their own version of the same thing, by winning parts for it one at a time. The game: "${title}". What each is building: ${goal}. Draw where they both start: the bare, empty version of it, before a single thing has been added. Plain and unfurnished, with room for things to be added. A clean, bright, bold cartoon illustration, the whole thing in view and centred, on a simple plain background. No words, letters or numbers anywhere in the picture.`;
+  `Two players are each about to build their own version of the same thing, by winning parts for it one at a time. The game: "${title}". What each is building: ${goal}. Draw where they both start: the ONE plain object or place that everything will be added to, completely bare. For a lunch that is an empty tray; for a tank, a plain stock tank; for a house, an empty plot with a bare shell; for a team, an empty stage. Nothing has been added yet, and there is plenty of room on it for a lot to be added. It fills the picture, seen whole from one clear angle. A clean, bright, bold cartoon illustration on a simple plain background. No words, letters or numbers anywhere in the picture.`;
 const ADD = (goal: string, item: string, blurb: string) =>
-  `This is a picture of a build in progress: ${goal}. Add one thing to it: ${item}${blurb ? ` (${blurb})` : ''}. Put it where it would really go, large enough to be seen at a glance on a phone. Keep everything already in the picture exactly as it is: the same style, the same framing, the same things in the same places. No words, letters or numbers anywhere in the picture.`;
+  `This is a picture of a build in progress: ${goal}. Add one thing to it: ${item}${blurb ? ` (${blurb})` : ''}. Make it a big, obvious change that reads at a glance on a phone: bolted on, piled on or set down where it would really go, larger than life if it helps, the way a mod on a tank or a dish on a tray is unmissable. Keep everything already in the picture exactly as it is: the same style, the same angle and framing, the same things in the same places. No words, letters or numbers anywhere in the picture.`;
 
 interface Manifest {
   goal: string;
@@ -113,4 +113,22 @@ export async function sessionBuilds(projectDir: string, durationSec: number): Pr
     mine.forEach((step, i) => out.push({ player, file: step.file, startSec: step.atSec, endSec: mine[i + 1]?.atSec ?? durationSec, item: step.item }));
   }
   return out.filter((picture) => picture.endSec > picture.startSec);
+}
+
+const painting = new Map<string, Promise<unknown>>();
+/**
+ * Paint a draft's builds if they have not been painted, once however many Shorts are being cut from the
+ * session at the same time. A session that is not a draft, a machine with no image model and a test run
+ * all go without, and so does a session whose painting failed: the Short is cut either way.
+ */
+export async function ensureBuilds(projectDir: string, events: SessionEvent[], items: GameItem[], say: (line: string) => void = (line) => console.log(`[builds] ${line}`)): Promise<void> {
+  if (process.env.YAPPED_BUILDS === 'off' || process.env.NODE_TEST_CONTEXT || !painter() || !buildSteps(events)) return;
+  if (fs.existsSync(path.join(projectDir, 'builds', 'manifest.json'))) return;
+  // (The careful setting takes minutes a picture; these are small on screen.)
+  process.env.YAPPED_ART_QUALITY ??= 'medium';
+  const title = String(events.find((event) => event.type === 'game' && event.title)?.title ?? 'a build-off');
+  const run = painting.get(projectDir) ?? paintBuilds(projectDir, events, items, title, say).catch((err: unknown) => say(`could not be painted: ${err instanceof Error ? err.message : err}`));
+  painting.set(projectDir, run);
+  await run;
+  painting.delete(projectDir);
 }

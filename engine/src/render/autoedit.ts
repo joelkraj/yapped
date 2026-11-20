@@ -4,7 +4,7 @@ import type { Caption, Cut, Deck, EditDecision, GameBoardFrame, GameBoardSlot, G
 import { getDeck } from '../game/decks.js';
 import { think } from '../game/think.js';
 import { loudness, posesIn } from './avatar.js';
-import { sessionBuilds } from './builds.js';
+import { ensureBuilds, sessionBuilds } from './builds.js';
 import { sessionWords, type Word } from './words.js';
 
 // The numbers here come from measuring seventeen game Shorts with between 5 and 52 million views
@@ -393,6 +393,7 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   const poses = await choosePoses(turns, words, posesIn(opts.avatarDir), opts.names, await editorialCharacter(opts.avatarDir));
 
   // A build-off's two builds, painted after the session (see builds.ts): there only if they have been made.
+  await ensureBuilds(projectDir, events, items);
   const builds = await sessionBuilds(projectDir, timeline.durationSec);
   return { id: opts.id, title: opts.title, layout: 'speaker', cuts, captions, labels, boards, poses, shots: withReactions, zooms, stamps, pops, sounds, hook: opts.hook, names: opts.names, ...(builds.length ? { builds } : {}), ...(corrections.length ? { corrections } : {}) };
 }
