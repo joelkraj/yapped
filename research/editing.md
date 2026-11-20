@@ -123,3 +123,11 @@ After the creator saw the second: everything the channel to beat does, and their
 - A model that listened to the mix heard the bids' sound and clear voices, and at the first level did not notice the music; it was raised.
 
 Still to do: a thing sliding from the middle into the build; the table is a stretched strip of wood and looks soft; the creator's camera frames to the chest, where theirs frames to the waist, so the close shot cannot show as much of the body as theirs does.
+
+## Their sound, measured (2026-11-20, night)
+
+The creator said the effects were not as good as theirs and that they use no music. Asked to listen, models said three different things about the same Short. A spectrogram of its soundtrack settled it: one short bright bell, three steady partials at about 2.2, 4.85 and 7.75 kHz for six tenths of a second, at every sale (6.4, 20.2, 30.4 and 38.0 seconds) and nowhere else. Nothing on a bid. No music, no pop, no whoosh.
+
+The studio edit now has that and only that: a bell made to those tones (`engine/assets/sounds/ding.wav`), at each sale. A spectrogram of our own output shows it in the same place in the same shape.
+
+Also fixed: a bid reaches the game's record about a second after it is said, and the cut drops the silence between, so the price on screen was a line late or skipped. Each bid is now timed to the bidder's own words with that number in them. The price sits under the picture of the thing, not over it.

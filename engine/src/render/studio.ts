@@ -61,15 +61,23 @@ const SOLO_MIN_SEC = 0.9;
 /** A punch in on the shot, for the moment something lands. */
 const PUNCH = { grow: 1.13, sec: 0.9 };
 /** The game, large and in the middle of the frame, over the shot with nothing behind it. */
-const GAME = { titleY: 930, moneyY: 1012, build: 500, buildY: 1070, creatorX: 25, cohostX: 555, item: 290, priceDrop: 165 };
+const GAME = { titleY: 930, moneyY: 1012, build: 500, buildY: 1070, creatorX: 25, cohostX: 555, item: 290, priceDrop: 352 };
 /** The music under it all, and how loud each sound is against the voices. */
 // (The channel to beat uses none, and the bed made for this was wrong for it: off unless asked for with YAPPED_MUSIC.)
 const MUSIC_VOLUME = Number(process.env.YAPPED_MUSIC ?? 0) || 0;
-const SOUND_FILES: Partial<Record<SoundCue['name'], string>> = { pop: 'pop.mp3', bid: 'cash.mp3', sale: 'whoosh.mp3' };
+/**
+ * The one sound the channel to beat uses: a short, bright bell when a thing is won, and nothing else.
+ * Measured off their soundtrack (a spectrogram, 2026-11-20): three steady partials at about 2.2, 4.85
+ * and 7.75 kHz for six tenths of a second, at every sale and at no bid; no music, no pop, no whoosh.
+ * Two models asked to listen said there was a cash register on every bid and a music bed, and a third
+ * said there were no effects at all: none of them is to be believed about sound.
+ */
+const SOUND_FILES: Partial<Record<SoundCue['name'], string>> = { sale: 'ding.wav' };
+const SOUNDS_USED: SoundCue['name'][] = ['sale', 'win'];
 const CAPTION_Y = 800;
 const GREEN = '&H4BE03B&';
 const WHITE = '&HFFFFFF&';
-const LOUD: Partial<Record<SoundCue['name'], number>> = { pop: 1.1, bid: 1, sale: 0.8, reveal: 0.8, win: 0.9 };
+const LOUD: Partial<Record<SoundCue['name'], number>> = { sale: 0.55, win: 0.6 };
 
 /**
  * Where a moment of the session lands in the Short. The cut keeps the talk and drops the gaps, and a
@@ -90,6 +98,8 @@ function nearOutput(atSec: number, cuts: Cut[]): number | null {
   }
   return null;
 }
+
+const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
 
 const run = (cmd: string, args: string[]) =>
   new Promise<void>((resolve, reject) => {
@@ -162,7 +172,33 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   const items = await sessionItems(projectDir);
   const title = String(game.find((event) => event.title)?.title ?? edit.title).replace(/[{}\\]/g, '').toUpperCase();
   const money = held(game, timeline.durationSec, (event) => (event.budgets ? { creator: event.budgets.creator ?? 0, cohost: event.budgets.cohost ?? 0 } : null));
-  const onBlock = held(game, timeline.durationSec, (event) => (event.phase === 'bidding' && event.item ? { item: event.item, price: event.highBid?.amount ?? 0 } : null));
+  // A bid reaches the game's record about a second after it is said, and the cut drops the silence in
+  // between: the price on screen changed a line late, or not at all, and its sound went with it. So each
+  // bid is moved back to the words that made it: the bidder's own line with that number in it.
+  const said = (by: Player, amount: number, at: number): number => {
+    const forms = [String(amount), `$${amount}`, NUMBER_WORDS[amount] ?? ''].filter(Boolean);
+    const line = edit.captions
+      .filter((cap) => (cap.speaker ?? 'creator') === by && cap.startSec >= at - 4 && cap.startSec <= at + 0.4)
+      .filter((cap) => cap.text.toLowerCase().replace(/[^a-z0-9$ ]/g, ' ').split(/\s+/).some((word) => forms.includes(word)))
+      .at(-1);
+    return line ? line.startSec + 0.12 : at - 0.9;
+  };
+  let lastBid = '';
+  let clock = 0;
+  const bidAt: number[] = [];
+  const timed = game.map((event) => {
+    const bid = event.highBid;
+    const key = bid ? `${event.item}|${bid.by}|${bid.amount}` : '';
+    let t = event.t;
+    if (bid && key !== lastBid) {
+      t = Math.min(event.t, said(bid.by, bid.amount, event.t));
+      bidAt.push(Math.max(clock + 0.01, t));
+    }
+    lastBid = key || lastBid;
+    clock = Math.max(clock + 0.01, t);
+    return { ...event, t: clock };
+  });
+  const onBlock = held(timed, timeline.durationSec, (event) => (event.phase === 'bidding' && event.item ? { item: event.item, price: event.highBid?.amount ?? 0 } : null));
   const lines: string[] = [];
   const add = (start: number, end: number, style: string, text: string) => lines.push(`Dialogue: 1,${assTime(start)},${assTime(end)},${style},,0,0,0,,${text}`);
   add(0, total, 'GameTitle', `{\\pos(${W / 2},${GAME.titleY})\\fs${title.length > 30 ? 50 : title.length > 22 ? 60 : 70}}${title}`);
@@ -285,7 +321,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   // and light music low under all of it (made once: scripts/make-sounds.ts).
   const made = path.join(repoRoot, 'engine', 'assets', 'sounds');
   const files = await soundFiles(opts.soundDir);
-  const cues = (edit.sounds ?? []).map((cue) => ({ name: cue.name, at: nearOutput(cue.atSec, edit.cuts) })).sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).filter((cue): cue is { name: SoundCue['name']; at: number } => cue.at !== null);
+  const cues = (edit.sounds ?? []).filter((cue) => SOUNDS_USED.includes(cue.name)).map((cue) => ({ name: cue.name, at: nearOutput(cue.atSec, edit.cuts) })).sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).filter((cue): cue is { name: SoundCue['name']; at: number } => cue.at !== null);
   const mixed: string[] = ['[ca]'];
   for (const name of Object.keys(files) as SoundCue['name'][]) {
     // (The same sentence is heard twice by the game now and then: two rings on top of each other are one.)
