@@ -85,3 +85,13 @@ All nine, as little standing text as would do.
 - **His name**, **one-word reactions**: one clause each. "Five. I need the original, Joel."
 
 Found on the way, and worth more than any of the nine: in the ranking game it was reading its private argument notes out as they were written ("Driving stolen cars in streets." "It plays through a detailed crime drama."). The notes now say never to use their own words. In the replay there were none. And a boast was being judged a shot at it; it is not one.
+
+## News it does not know (2026-11-20)
+
+Told that Robert Pattinson had been cast as James Bond (announced four days before), the cohost said "You are completely delulu", "That's complete cap", "Source: trust me, bro" and "Show me these headlines", and its laugh was played over the creator insisting. Its knowledge stops about a year back, and it took what it did not know for a lie. Three changes.
+
+- **It is told what it is**: a fan who goes deep, whose knowledge stops about a year back, and who is never happier to be wrong than about news. Told something has happened, it is surprised, wants the details and has a take.
+- **The news is looked up while they are still on it.** The quick model that hears each sentence for a shot or a joke also says when it is news; the searching model checks it (about 17 seconds on the Pattinson line: true, announced 16 November, Villeneuve directing, who he beat to it, how people are taking it) and the cohost is handed that with its next cue, to use as someone who follows this stuff. Five a session at most. And a sentence that is news is no longer laughed at.
+- **Decks carry more.** Three to five facts an item, at least one that only someone who follows it closely would bring up.
+
+Not yet heard in a game.

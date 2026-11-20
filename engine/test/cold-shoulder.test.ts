@@ -145,10 +145,10 @@ test('what was looked up goes with the items it is about', async () => {
   const { withFacts, looked } = await import('../src/game/deck-writer.js');
   const found = parseLookUp('Here: {"news":"It came out on 19 November 2026.","things":[{"name":"Grand Theft Auto VI","facts":["set in Leonida","two leads, Jason and Lucia","x","y"]},{"name":"Made Up","facts":[]}]}');
   assert.ok(found);
-  assert.equal(found.things[0]!.facts.length, 3);
+  assert.equal(found.things[0]!.facts.length, 4);
   assert.match(looked(found), /Grand Theft Auto VI: set in Leonida/);
   const deck = withFacts({ id: 'rank-x', title: 'T', format: 'blind-ranking', topic: 't', items: [{ id: 'gta-vi', name: 'GTA VI', aliases: ['Grand Theft Auto VI'] }, { id: 'other', name: 'Other' }] }, found);
-  assert.deepEqual(deck.items[0]!.facts, ['set in Leonida', 'two leads, Jason and Lucia', 'x']);
+  assert.deepEqual(deck.items[0]!.facts, ['set in Leonida', 'two leads, Jason and Lucia', 'x', 'y']);
   assert.equal(deck.items[1]!.facts, undefined);
   assert.equal((deck as { news?: string }).news, 'It came out on 19 November 2026.');
   assert.equal(parseLookUp('nothing here'), null);

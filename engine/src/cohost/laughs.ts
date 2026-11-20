@@ -52,9 +52,10 @@ export function shortened(pcm: Buffer, longestMs = LONGEST_LAUGH_MS): Buffer {
 export const HEARD_JUDGE = `Two friends are playing a party game on a call and teasing each other. One of them has just said the line you are given to the other. Answer with ONE word:
 SHOT if it is an insult aimed at the LISTENER personally (their skill at the game, their brains, what they are, telling them to be quiet or go away). A question is never a shot. A remark about a thing in the game, a pick, a price or a rank is not a shot, and neither is a disagreement ("you are out of your mind", "that is way too high").
 FUNNY if the speaker is being funny on purpose: an absurd picture, an exaggeration, a daft comparison, a joke about a thing or a person in the game ("he would lose a fight to a pigeon with a grudge", "that fog machine has seen more drama than my ex").
+NEWS if the speaker is telling the listener, as a fact, about something that has happened in the real world lately (a casting, a release, a trade, an announcement, a result), or insisting that it is true, or asking whether the listener has heard about it. Not an opinion, and not something about the game being played.
 NO for anything else: a bid, a rank, a plain opinion, an argument, a question, ordinary talk.`;
 
-export const verdictOf = (reply: string | null | undefined): 'shot' | 'funny' | 'no' => (/^\W*shot/i.test(reply ?? '') ? 'shot' : /^\W*funny/i.test(reply ?? '') ? 'funny' : 'no');
+export const verdictOf = (reply: string | null | undefined): 'shot' | 'funny' | 'news' | 'no' => (/^\W*shot/i.test(reply ?? '') ? 'shot' : /^\W*funny/i.test(reply ?? '') ? 'funny' : /^\W*news/i.test(reply ?? '') ? 'news' : 'no');
 
 /** Chooses the laughs: never the one before, and not too often. */
 export function createLaughs(takes: Buffer[]) {

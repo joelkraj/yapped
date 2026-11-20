@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -28,6 +28,8 @@ const FPS = 30;
 const PLATE = { lift: 75, deskBack: 937, fill: '0x1b1b1d' };
 /** Where each of them sits: how wide they are drawn and where their top-left corner goes. */
 const SEAT = { creator: { w: 540, x: 0, y: 70 }, cohost: { w: 760, x: 350, y: 310 } };
+/** A camera on its side shows the creator in the middle of a wide picture: drawn wider, and slid left so they sit in their half. */
+const WIDE_SEAT = { w: 1010, middleX: 285, bottom: 1010 };
 const BUILD = { size: 330, y: 1376, creatorX: 102, cohostX: 648 };
 
 const run = (cmd: string, args: string[]) =>
@@ -52,14 +54,18 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   await fsp.mkdir(outDir, { recursive: true });
   const total = edit.cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0);
 
+  // (Which way up the camera is: a phone on its end, or a webcam on its side.)
+  const shape = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', path.join(projectDir, cam.file)], { encoding: 'utf8' }).stdout.trim().split(',').map(Number);
+  const wide = (shape[0] ?? 0) > (shape[1] ?? 1);
+  const wideH = wide ? Math.round((WIDE_SEAT.w * (shape[1] ?? 9)) / (shape[0] ?? 16) / 2) * 2 : 0;
   // 1. The camera, cut to the Short's own stretches, and nothing else: this is what gets cut out.
   const camCut = path.join(outDir, 'studio.cam.mp4');
   const matte = path.join(outDir, 'studio.matte.mp4');
-  const key = JSON.stringify(edit.cuts);
+  const key = JSON.stringify([edit.cuts, wide]);
   const keyFile = path.join(outDir, 'studio.cuts.json');
   const fresh = fs.existsSync(camCut) && fs.existsSync(matte) && fs.existsSync(keyFile) && (await fsp.readFile(keyFile, 'utf8')) === key;
   if (!fresh) {
-    const parts = edit.cuts.map((cut, i) => `[0:v]trim=start=${Math.max(0, cut.startSec - cam.offsetSec).toFixed(4)}:end=${Math.max(0, cut.endSec - cam.offsetSec).toFixed(4)},setpts=PTS-STARTPTS,fps=${FPS},scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1[v${i}]`);
+    const parts = edit.cuts.map((cut, i) => `[0:v]trim=start=${Math.max(0, cut.startSec - cam.offsetSec).toFixed(4)}:end=${Math.max(0, cut.endSec - cam.offsetSec).toFixed(4)},setpts=PTS-STARTPTS,fps=${FPS},scale=${wide ? '1280:-2' : '720:1280:force_original_aspect_ratio=increase,crop=720:1280'},setsar=1[v${i}]`);
     await ffmpeg(['-i', path.join(projectDir, cam.file), '-filter_complex', `${parts.join(';')};${edit.cuts.map((_, i) => `[v${i}]`).join('')}concat=n=${edit.cuts.length}:v=1:a=0[v]`, '-map', '[v]', '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-r', String(FPS), camCut]);
     say(`cutting the creator out of ${total.toFixed(0)} seconds of camera (on this machine: a few minutes)`);
     await run('python', [path.join(repoRoot, 'engine', 'scripts', 'cutout.py'), camCut, matte]);
@@ -88,9 +94,9 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   graph.push(`[room2]crop=${W}:${H - PLATE.deskBack}:0:${PLATE.deskBack}[desk]`);
   // The creator, cut out with a soft edge; the cohost, breathing a little.
   graph.push(`[2:v]format=gray,gblur=sigma=2.2[mt]`);
-  graph.push(`[1:v][mt]alphamerge,scale=${SEAT.creator.w}:-2[me]`);
+  graph.push(`[1:v][mt]alphamerge,scale=${wide ? WIDE_SEAT.w : SEAT.creator.w}:-2[me]`);
   graph.push(`[3:v]fps=${FPS},format=rgba,scale=${SEAT.cohost.w}:-1[puppet]`);
-  graph.push(`[room][me]overlay=x=${SEAT.creator.x}:y=${SEAT.creator.y}:eof_action=repeat[s1]`);
+  graph.push(`[room][me]overlay=x=${wide ? WIDE_SEAT.middleX - WIDE_SEAT.w / 2 : SEAT.creator.x}:y=${wide ? WIDE_SEAT.bottom - wideH : SEAT.creator.y}:eof_action=repeat[s1]`);
   graph.push(`[s1][puppet]overlay=x=${SEAT.cohost.x}:y='${SEAT.cohost.y}+5*sin(2*PI*t/2.8)':eof_action=repeat[s2]`);
   graph.push(`[s2][desk]overlay=x=0:y=${PLATE.deskBack}[s3]`);
   let layer = 's3';

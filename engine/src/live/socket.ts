@@ -5,6 +5,7 @@ import { env } from '../env.js';
 import { getPersona, slipIn, slipNote } from '../cohost/persona.js';
 import { createColdShoulder, isDig, justAMove, LONG_SILENCE_MS, PILED_ON, REVERSAL_CHANCE, ROAST_NOW, SHOT_REVERSED, SHOT_TAKEN } from '../cohost/dig.js';
 import { createBoasts, isBoast, VERDICT_GIVEN } from '../cohost/chemistry.js';
+import { checkClaim, checkedNote } from '../trends.js';
 import { createLaughs, HEARD_JUDGE, LAUGH_CHANCE, LAUGH_KEEPS_MS, loadLaughs, verdictOf } from '../cohost/laughs.js';
 import { UserError } from '../http-util.js';
 import { getDeck } from '../game/decks.js';
@@ -412,6 +413,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   let deliveredAt = 0; // when the cohost's voice last went out to the studio
   const shoulder = createColdShoulder();
   const boasts = createBoasts();
+  let newsLooked = 0; // how many things they have told it that were looked up
+  let newsAt = 0;
   let verdictGiven = false; // it has said its piece on the finished game, and been told that it has
   let laughs = createLaughs([]);
   let laughDue: { pcm: Buffer; until: number } | null = null; // a laugh waiting for the reply it goes in front of
@@ -435,6 +438,19 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           if (beatUntil === verdictBy) beatUntil = 0;
           // (A boast is not a shot: "I guarantee I win the next one" was judged one, and got hurt feelings back.)
           if (verdict === 'shot') return isBoast(said) ? undefined : holdFor(shoulder.shot(Date.now(), false), said);
+          // News from the last year is newer than the cohost knows. It is looked up while they are still on
+          // it (a few seconds), and the cohost is handed what is true: a few times a session at most.
+          if (verdict === 'news') {
+            if (newsLooked >= 5 || Date.now() - newsAt < 15_000) return;
+            newsLooked += 1;
+            newsAt = Date.now();
+            log({ type: 'trace', what: `they told it some news ("${said.slice(0, 70)}"): looking it up` });
+            return void checkClaim(said, deckUsed?.title ?? '').then((found) => {
+              if (!found || ended) return;
+              log({ type: 'news', said: said.slice(0, 200), ...found });
+              cohost?.note(checkedNote(said, found), false, 0, 'news');
+            });
+          }
           if (verdict !== 'funny') return;
           const now = Date.now();
           const sounding = now - deliveredAt < 400 || now < audibleUntil;

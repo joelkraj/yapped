@@ -157,7 +157,7 @@ Search the web for what the game would be played with, and report only what is p
 Reply with JSON only, no code fence:
 {"news":"if anything in the theme is from the last twelve months: two or three plain sentences saying what happened and when, as fact, for someone who has heard nothing since last year. Otherwise an empty string.",
  "things":[{"name":"exact name","facts":["a true thing about it that two friends could argue from, twelve words or fewer", "..."]}]}
-Ten to sixteen things, two or three facts each.`;
+Ten to sixteen things, three to five facts each: at least one that everybody knows, and at least one that only someone who follows this closely would bring up (who nearly got the part, the issue it happened in, the record it broke).`;
 
 export function parseLookUp(reply: string): LookedUp | null {
   let raw: { news?: unknown; things?: unknown };
@@ -169,7 +169,7 @@ export function parseLookUp(reply: string): LookedUp | null {
   const things: LookedUp['things'] = [];
   for (const entry of Array.isArray(raw.things) ? (raw.things as Record<string, unknown>[]) : []) {
     const name = clean(entry?.name, 60);
-    const facts = (Array.isArray(entry?.facts) ? entry.facts : []).map((fact) => clean(fact, 120)).filter(Boolean).slice(0, 3);
+    const facts = (Array.isArray(entry?.facts) ? entry.facts : []).map((fact) => clean(fact, 120)).filter(Boolean).slice(0, 5);
     if (name && !NOT_A_GAME.test(name) && !things.some((thing) => thing.name.toLowerCase() === name.toLowerCase())) things.push({ name, facts });
   }
   const news = clean(raw.news, 500);
@@ -201,6 +201,61 @@ export async function lookUp(theme: string, game: string, notes = '', now = new 
     console.log(`[decks] could not look the theme up: ${err instanceof Error ? err.message : err}`);
     return null;
   }
+}
+
+/**
+ * Something the creator has just told the cohost as news. The cohost's knowledge stops about a year
+ * back, and told that an actor had been cast it called the creator a liar four times and laughed at
+ * them. A friend who follows this stuff says "wait, really?" and then knows all about it. So it is
+ * looked up while they are still talking about it, and the cohost is handed what is true.
+ */
+export interface Checked {
+  verdict: 'true' | 'false' | 'unclear';
+  what: string;
+  details: string[];
+}
+
+const CHECK = (today: string, said: string, about: string) => `Today is ${today}. On a live show about ${about || 'pop culture'}, one host has just told the other this, as news: "${said}"
+
+Search the web and say whether it is true as of today. Reply with JSON only, no code fence:
+{"verdict":"true | false | unclear","what":"one or two plain sentences: what is actually the case, and when it happened or was reported","details":["three short things a fan who follows this closely would bring up about it: who else was up for it, what it means, what people are saying; twelve words or fewer each"]}
+If it is a rumour or reported but not confirmed, the verdict is "unclear" and "what" says exactly how far it has got.`;
+
+export function parseChecked(reply: string): Checked | null {
+  try {
+    const raw = JSON.parse(reply.match(/\{[\s\S]*\}/)?.[0] ?? '') as { verdict?: unknown; what?: unknown; details?: unknown };
+    const verdict = /^true/i.test(String(raw.verdict)) ? 'true' : /^false/i.test(String(raw.verdict)) ? 'false' : 'unclear';
+    const what = clean(raw.what, 320);
+    const details = (Array.isArray(raw.details) ? raw.details : []).map((detail) => clean(detail, 110)).filter(Boolean).slice(0, 3);
+    return what ? { verdict, what, details } : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function checkClaim(said: string, about = '', now = new Date()): Promise<Checked | null> {
+  const key = geminiKey();
+  if (!key || said.trim().split(/\s+/).length < 4) return null;
+  try {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: CHECK(now.toDateString(), said.slice(0, 300), about) }] }], tools: [{ google_search: {} }], generationConfig: { temperature: 0.1, maxOutputTokens: 3000 } }),
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
+    return parseChecked((json.candidates?.[0]?.content?.parts ?? []).filter((part) => !part.thought).map((part) => part.text ?? '').join(''));
+  } catch {
+    return null;
+  }
+}
+
+/** What the cohost is told once the news has been looked up. */
+export function checkedNote(said: string, found: Checked): string {
+  const lead = found.verdict === 'true' ? 'It is TRUE.' : found.verdict === 'false' ? 'It is NOT true.' : 'It is not settled.';
+  const own = found.verdict === 'true' ? ' If you doubted them, they were right and you were behind: say so, loudly, and then have a take on it.' : found.verdict === 'false' ? ' You can tell them so, with what is actually the case.' : '';
+  return `They told you: "${said.trim().slice(0, 160)}". It has just been looked up. ${lead} ${found.what}${found.details.length ? ` What a fan would bring up: ${found.details.join('; ')}.` : ''}${own} Bring it into your next line or two in your own words, as someone who follows this stuff: never say that you looked it up or were told.`;
 }
 
 /** What the deck writer is told about a topic newer than it knows. */
