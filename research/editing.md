@@ -84,3 +84,11 @@ Put the motion maths in one shared module so the phone and the renderer use the 
 5. A loop ending.
 
 **4. Later: rebuild Gremlin in Rive** once the den and the motion have proved themselves. Skip AI video and 3D.
+
+## Two things the top channels' edits do, built (2026-11-20)
+
+**The build that changes.** In a "build a better X" draft the best channel hands the same picture to an image editor again and again: each thing a player wins is added to their copy, and the viewer watches two builds grow apart. Done here after the session, from the game's record of who won what and when (`engine/src/render/builds.ts`, `scripts/make-builds.ts <project>`): one bare starting picture, then each player's chain, every picture made from the one before it with the image model's edit endpoint. The Short carries each player's build on their side of the board in place of the row of small pictures, and it comes up big for a moment when something is added. Tried on the bunker draft of 17 November: nine pictures in about three minutes, the same bunker throughout, each thing where it would go. The image model's checker refused one prompt (a flamethrower in a bunker for the end of the world); asked again as a toy in a cartoon it passed, and a thing refused twice is left out.
+
+**The card on the head.** In Guess Who the card was a label and a thumbnail at the top of the frame, for whoever had the frame. It is now one white card with the picture on it and the name under the picture, over the head of whoever has the frame, and the other player's card, small, over their corner: who is who at every cut, and plainly on their heads, where neither can see their own.
+
+**The three games to make.** By views on every channel measured (`what-works.md`): Guess Who (the card on the head), the mystery draft (the category hidden), and the build-off draft. Blind ranking and Top 10 are near the bottom everywhere.

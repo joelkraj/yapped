@@ -19,8 +19,19 @@ const CAPTION_Y_WITH_BOARD = 930;
 const STAMP = { x: 700, y: 1420, size: 260 };
 const AVATAR_BIG = 1180;
 const AVATAR_SMALL = 440;
-/** The picture of what is on the card, under the card's name. */
-const CARD_PICTURE = { size: 300, y: 228 };
+/**
+ * The card on a player's head, as the game is played in a room: one white card, the picture on it and
+ * the name under the picture, sitting over the head of whoever has the frame. The other player's card is
+ * there too, small, over their corner, so a viewer always knows who is who, and that neither can see
+ * their own.
+ */
+const CARD = { w: 340, y: 40, edge: 10, band: 80 };
+const SMALL_CARD = { w: 156, edge: 6, band: 40 };
+/** Where the corner player's small card sits: over the cohost's sticker in the creator's shot, over the creator's inset in the cohost's. */
+const cornerCard = (shotOf: Player, hasBoard: boolean) =>
+  shotOf === 'creator'
+    ? { x: 6 + (AVATAR_SMALL - SMALL_CARD.w) / 2, y: (hasBoard ? 610 : H - AVATAR_SMALL - 190) - SMALL_CARD.w - SMALL_CARD.band + 46 }
+    : { x: 24 + (342 - SMALL_CARD.w) / 2, y: (hasBoard ? 500 : H - 598 - 150) - SMALL_CARD.w - SMALL_CARD.band - 14 };
 /** The cohost's den: where the chalkboard is, so the score can be written on it either side of the card. */
 const BOARD = { left: 317, right: 787, y: 345 };
 /** Body motion: how high a hop goes and how long it takes, how far a mood change punches in, how hard a shake is. */
@@ -30,6 +41,8 @@ const SHAKE = { px: 14, sec: 0.4, poses: ['outraged', 'shocked'] };
 
 /** A picture that pops up when a thing is named: its width once grown, and where its middle sits. */
 const POP_PICTURE = { size: 580, middleY: 680, growSec: 0.12 };
+/** A player's build, in place of the row of small pictures: where it sits on each side of the board, and how big it comes up when something is added. */
+const BUILD = { size: 330, y: 1376, creatorX: 102, cohostX: 648, pop: 640, popSec: 1.3 };
 /** Persistent game state lives below the faces and above the Shorts controls. */
 const GAME_BOARD = { top: 1110, bottom: 1715, pictureY: 1390, picture: 82 };
 
@@ -98,16 +111,55 @@ export function buildAss(edit: EditDecision, shots: Shot[], den = false): string
   const add = (start: number, end: number, style: string, text: string) => lines.push(`Dialogue: 0,${assTime(start)},${assTime(end)},${style},,0,0,0,,${text}`);
 
   // What is on each card, over the head of whoever has the frame.
-  const tags: { startSec: number; endSec: number; text: string }[] = [];
+  const tags: { startSec: number; endSec: number; text: string; carded: boolean; corner?: Player }[] = [];
+  const other = (player: Player): Player => (player === 'creator' ? 'cohost' : 'creator');
+  const pictured = (label: NonNullable<EditDecision['labels']>[number], player: Player) => !!(player === 'creator' ? label.creatorPicture : label.cohostPicture);
   for (const shot of shots) {
     for (const label of edit.labels ?? []) {
-      const text = label[shot.on];
       const startSec = Math.max(shot.startSec, label.startSec);
       const endSec = Math.min(shot.endSec, label.endSec);
-      if (text && endSec - startSec > 0.05) tags.push({ startSec, endSec, text });
+      if (endSec - startSec <= 0.05) continue;
+      const text = label[shot.on];
+      if (text) tags.push({ startSec, endSec, text, carded: pictured(label, shot.on) });
+      // The one in the corner has a card too: its name goes on the small card over them.
+      const theirs = label[other(shot.on)];
+      if (theirs && pictured(label, other(shot.on))) tags.push({ startSec, endSec, text: theirs, carded: true, corner: shot.on });
     }
   }
-  for (const tag of captionsOnOutputClock(tags, edit.cuts)) add(tag.startSec, tag.endSec, 'Card', `{\\pos(${W / 2},70)}${tag.text.replace(/[{}]/g, '').replace(/\r?\n/g, '\\N')}`);
+  const hookEnds = edit.hook ? (edit.hook.sec ?? 2.5) : 0;
+  const popped = (edit.pops ?? [])
+    .map((pop) => onOutput(pop.atSec, edit.cuts))
+    .filter((at): at is number => at !== null)
+    .map((at) => ({ startSec: at, endSec: at + POP_SEC }))
+    .sort((a, b) => a.startSec - b.startSec);
+  /** What the card says: the thing on it, not whose it is (the card is on their head). */
+  const nameOn = (text: string) => text.replace(/[{}]/g, '').split(/\r?\n/).filter(Boolean).at(-1) ?? '';
+  for (const tag of captionsOnOutputClock(tags, edit.cuts)) {
+    if (!tag.carded) {
+      add(tag.startSec, tag.endSec, 'Card', `{\\pos(${W / 2},70)}${tag.text.replace(/[{}]/g, '').replace(/\r?\n/g, '\\N')}`);
+      continue;
+    }
+    const start = Math.max(tag.startSec, hookEnds);
+    if (tag.endSec <= start) continue;
+    const name = nameOn(tag.text).toUpperCase();
+    if (!tag.corner) {
+      // The big card steps aside while a big picture is up, and its name goes with it.
+      const size = name.length > 16 ? 34 : name.length > 11 ? 42 : 52;
+      let from = start;
+      for (const pop of popped.filter((each) => each.endSec > start && each.startSec < tag.endSec)) {
+        if (pop.startSec > from) add(from, pop.startSec, 'CardName', `{\\pos(${W / 2},${CARD.y + CARD.w + CARD.band / 2 - 4})\\fs${size}}${name}`);
+        from = Math.max(from, pop.endSec);
+      }
+      if (tag.endSec > from) add(from, tag.endSec, 'CardName', `{\\pos(${W / 2},${CARD.y + CARD.w + CARD.band / 2 - 4})\\fs${size}}${name}`);
+      continue;
+    }
+    if (tag.corner) {
+      const at = cornerCard(tag.corner, hasBoard);
+      add(start, tag.endSec, 'CardName', `{\\pos(${Math.round(at.x + SMALL_CARD.w / 2)},${Math.round(at.y + SMALL_CARD.w + SMALL_CARD.band / 2 - 2)})\\fs${name.length > 12 ? 17 : 22}}${name}`);
+    } else {
+      add(start, tag.endSec, 'CardName', `{\\pos(${W / 2},${CARD.y + CARD.w + CARD.band / 2 - 4})\\fs${name.length > 16 ? 34 : name.length > 11 ? 42 : 52}}${name}`);
+    }
+  }
 
   // The score, chalked on the board in the cohost's den either side of its card, while the cohost has the frame.
   if (den) {
@@ -156,6 +208,8 @@ export function buildAss(edit: EditDecision, shots: Shot[], den = false): string
         // font with one in it: the body, and the shackle over it.
         add(board.startSec, board.endSec, 'Stamp', `{\\an7\\pos(${x - 126},${GAME_BOARD.top + 216})\\c${COLOUR[player]}\\fscx30\\fscy30\\bord2\\shad0\\p1}m 12 44 l 88 44 88 100 12 100 m 26 44 l 26 30 b 26 -8 74 -8 74 30 l 74 44 60 44 60 30 b 60 10 40 10 40 30 l 40 44{\\p0}`);
       }
+      // (With the builds painted, the picture is the lineup: no row of names under it.)
+      if (edit.builds?.length) continue;
       side.slots.slice(0, 10).forEach((slot, i) => {
         const layout = boardSlotLayout(player, i, boardCounts[player]);
         const sx = layout.x + layout.size / 2;
@@ -196,6 +250,8 @@ export function buildAss(edit: EditDecision, shots: Shot[], den = false): string
     'Style: Cap,Arial Black,80,&H00FFFFFF,&H003FD2FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,8,2,5,70,70,60,1',
     // A white box with black words: reads as a card.
     'Style: Card,Arial Black,50,&H00000000,&H000000FF,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,0,0,3,14,0,8,60,60,60,1',
+    // The name written on a card: black, no outline, centred on its point.
+    'Style: CardName,Arial Black,52,&H00000000,&H000000FF,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1',
     `Style: Title,Arial Black,112,&H003FD2FF,&H000000FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,9,3,5,50,50,60,1`,
     // Chalk on the den's board: soft white, a faint smudge instead of a hard outline.
     'Style: Chalk,Comic Sans MS,60,&H20F4F4F4,&H000000FF,&H60303030,&H00000000,-1,0,0,0,100,100,2,0,1,2,0,5,0,0,0,1',
@@ -305,7 +361,7 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
 
   // With card pictures at the top, the cohost's avatar moves down to make room for them.
   const carded = (edit.labels ?? []).some((label) => label.creatorPicture || label.cohostPicture);
-  const avatarY = carded ? 430 : 230;
+  const avatarY = carded ? 500 : 230;
 
   // The cohost's shot: its avatar, big, with the creator in the corner.
   // In its den when there is one: the cohost sits in its chair, in front of its desk.
@@ -349,18 +405,46 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
       if (picture && endSec - startSec > 0.05) cardSpans.set(picture, [...(cardSpans.get(picture) ?? []), { startSec, endSec }]);
     }
   }
-  const inner = CARD_PICTURE.size - 16;
+  const inner = CARD.w - CARD.edge * 2;
   for (const [picture, spans] of cardSpans) {
     const file = picturePath(picture);
     if (!file || !fs.existsSync(file)) continue;
     inputs.push('-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', file);
     const input = next++;
-    graph.push(`[${input}:v]format=rgba,scale=${inner}:${inner},pad=${CARD_PICTURE.size}:${CARD_PICTURE.size}:8:8:white[card${input}]`);
+    // One white card: the picture, and a band under it for the name.
+    graph.push(`[${input}:v]format=rgba,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${CARD.w}:${CARD.w + CARD.band}:${CARD.edge}:${CARD.edge}:white[card${input}]`);
     // Not under the opening title, and not while a big picture is up: the card seems to grow into it.
     const shown = captionsOnOutputClock(spans, edit.cuts)
       .map((span) => ({ ...span, startSec: Math.max(span.startSec, hookUntil) }))
       .filter((span) => span.endSec > span.startSec);
-    overlay(`card${input}`, `x=${(W - CARD_PICTURE.size) / 2}:y=${CARD_PICTURE.y}`, `(${during(shown)})*not(${during(popSpans)})`);
+    overlay(`card${input}`, `x=${(W - CARD.w) / 2}:y=${CARD.y}`, `(${during(shown)})*not(${during(popSpans)})`);
+  }
+  // The other player's card, small, over their corner: who is who, at every cut.
+  const cornerSpans = new Map<string, { picture: string; shotOf: Player; spans: { startSec: number; endSec: number }[] }>();
+  for (const shot of shots) {
+    for (const label of edit.labels ?? []) {
+      const picture = shot.on === 'creator' ? label.cohostPicture : label.creatorPicture;
+      const startSec = Math.max(shot.startSec, label.startSec);
+      const endSec = Math.min(shot.endSec, label.endSec);
+      if (!picture || endSec - startSec <= 0.05) continue;
+      const key = `${shot.on}|${picture}`;
+      const found = cornerSpans.get(key) ?? { picture, shotOf: shot.on, spans: [] };
+      found.spans.push({ startSec, endSec });
+      cornerSpans.set(key, found);
+    }
+  }
+  for (const { picture, shotOf, spans } of cornerSpans.values()) {
+    const file = picturePath(picture);
+    if (!file || !fs.existsSync(file)) continue;
+    inputs.push('-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', file);
+    const input = next++;
+    const small = SMALL_CARD.w - SMALL_CARD.edge * 2;
+    graph.push(`[${input}:v]format=rgba,scale=${small}:${small}:force_original_aspect_ratio=increase,crop=${small}:${small},pad=${SMALL_CARD.w}:${SMALL_CARD.w + SMALL_CARD.band}:${SMALL_CARD.edge}:${SMALL_CARD.edge}:white[corner${input}]`);
+    const at = cornerCard(shotOf, hasBoard);
+    const shown = captionsOnOutputClock(spans, edit.cuts)
+      .map((span) => ({ ...span, startSec: Math.max(span.startSec, hookUntil) }))
+      .filter((span) => span.endSec > span.startSec);
+    overlay(`corner${input}`, `x=${Math.round(at.x)}:y=${Math.round(at.y)}`, during(shown));
   }
   // The board owns item thumbnails by slot. A picture stays in exactly the same place through camera cuts.
   const boardPictures = new Map<string, { picture: string; player: Player; index: number; spans: { startSec: number; endSec: number }[] }>();
@@ -377,7 +461,7 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
   }
   for (const { picture, player, index, spans } of boardPictures.values()) {
     const file = picturePath(picture);
-    if (!file || !fs.existsSync(file)) continue;
+    if (!file || !fs.existsSync(file) || edit.builds?.length) continue;
     inputs.push('-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', file);
     const input = next++;
     const count = Math.max(1, ...(edit.boards ?? []).map((board) => board.sides[player].slots.slice(0, 10).length));
@@ -385,6 +469,25 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
     const inner = layout.size - 8;
     graph.push(`[${input}:v]format=rgba,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${layout.size}:${layout.size}:4:4:white[bp${input}]`);
     overlay(`bp${input}`, `x=${layout.x.toFixed(1)}:y=${layout.y}`, during(captionsOnOutputClock(spans, edit.cuts)));
+  }
+  // A build-off: each player's build on their side of the board, changing as they win things, and coming
+  // up big for a moment each time something is added to it.
+  for (const build of edit.builds ?? []) {
+    const file = path.join(projectDir, build.file);
+    const spans = captionsOnOutputClock([{ startSec: build.startSec, endSec: build.endSec }], edit.cuts);
+    if (!fs.existsSync(file) || !spans.length) continue;
+    inputs.push('-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', file);
+    const input = next++;
+    const inner = BUILD.size - 12;
+    graph.push(`[${input}:v]format=rgba,crop=iw*0.86:ih*0.86,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${BUILD.size}:${BUILD.size}:6:6:${build.player === 'creator' ? '0x3FD0FF' : '0xFF8A1F'}[build${input}]`);
+    overlay(`build${input}`, `x=${build.player === 'creator' ? BUILD.creatorX : BUILD.cohostX}:y=${BUILD.y}`, during(spans));
+    const at = build.item ? onOutput(build.startSec + 0.25, edit.cuts) : null;
+    if (at === null) continue;
+    inputs.push('-loop', '1', '-framerate', String(FPS), '-t', String(BUILD.popSec), '-i', file);
+    const big = next++;
+    const grow = `${BUILD.pop}*min(1\,0.55+0.45*t/${POP_PICTURE.growSec})`;
+    graph.push(`[${big}:v]format=rgba,pad=iw+28:ih+28:14:14:${build.player === 'creator' ? '0x3FD0FF' : '0xFF8A1F'},scale=w='${grow}':h=-1:eval=frame,setpts=PTS+${at.toFixed(3)}/TB[buildpop${big}]`);
+    overlay(`buildpop${big}`, `x=(W-w)/2:y=${POP_PICTURE.middleY}-h/2`);
   }
   for (const pop of edit.pops ?? []) {
     const at = onOutput(pop.atSec, edit.cuts);

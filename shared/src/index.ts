@@ -60,6 +60,17 @@ export interface Label {
   score?: { creator: number; cohost: number };
 }
 
+/** A player's build as it stands for a stretch of the session: the starting picture with everything won so far added to it. */
+export interface BuildPicture {
+  player: Player;
+  /** The picture, relative to the project folder. */
+  file: string;
+  startSec: number;
+  endSec: number;
+  /** What was added to make it, when it is not the bare starting picture. */
+  item?: string;
+}
+
 /** A picture that pops up big the moment a thing is named, the way the big game channels do it. */
 export interface PicturePop {
   atSec: number;
@@ -154,6 +165,8 @@ export interface EditDecision {
   zooms?: Cut[];
   stamps?: Stamp[];
   pops?: PicturePop[];
+  /** In a build-off, each player's build as a picture, from one thing won to the next (see render/builds.ts). */
+  builds?: BuildPicture[];
   sounds?: SoundCue[];
   /** Big words over the first seconds of the video: the game, and what is at stake. */
   hook?: { text: string; sub?: string; sec?: number };
