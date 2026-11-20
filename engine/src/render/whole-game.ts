@@ -178,6 +178,42 @@ export function planWholeGame(units: Unit[], events: SessionEvent[], colour: Rec
   return plan;
 }
 
+/** A Short can run to three minutes. This is as long as the whole game is let run, with a little in hand. */
+const FULL_LIMIT_SEC = 172;
+
+/**
+ * The whole game with its talk left in.
+ *
+ * The tight cut above was made to the other channel's pace, about ten seconds an item, and on a game
+ * where the two of them argue it kept the skeleton and threw the argument away: the creator's own
+ * one-word bids went as filler, a long line was a "speech", and a reply was kept without the line it
+ * answered. What is worth watching here is the back and forth. So everything said is kept, in order,
+ * and only what nobody would miss goes: a grunt, a line that only asks for the next item, and silence
+ * (which the edit takes out anyway). If that is over a Short's limit, the longest lines that are not
+ * moves go first, a line together with whatever answered it.
+ */
+export function planFullGame(units: Unit[], events: SessionEvent[], limitSec = FULL_LIMIT_SEC): WholeGamePlan | null {
+  const game = gameItems(events);
+  if (!game || game.items.length < 3) return null;
+  const worth = (unit: Unit) => unit.speaker === 'producer' || isMove(unit) || (!FILLER.test(unit.text.trim()) && !NOT_A_LINE.test(unit.text.trim()));
+  let kept = units.map((unit, i) => ({ unit, i })).filter(({ unit }) => worth(unit)).map(({ i }) => i);
+  const total = () => kept.reduce((sum, i) => sum + seconds(units[i]!), 0);
+  // Over the limit: the longest things said that are not moves or the reader go, longest first, each with the line that answered it.
+  const droppable = () => kept.filter((i) => units[i]!.speaker !== 'producer' && !isMove(units[i]!)).sort((a, b) => seconds(units[b]!) - seconds(units[a]!));
+  for (let guard = 0; total() > limitSec && guard < 200; guard++) {
+    const longest = droppable()[0];
+    if (longest === undefined) break;
+    const answer = kept.find((i) => i > longest && units[i]!.speaker !== units[longest]!.speaker && units[i]!.speaker !== 'producer' && !isMove(units[i]!) && units[i]!.startSec - units[longest]!.endSec < 2.5);
+    kept = kept.filter((i) => i !== longest && i !== answer);
+  }
+  if (kept.length < 6) return null;
+  const items = game.items.map((item) => {
+    const mine = kept.filter((i) => units[i]!.startSec >= item.startSec - 1.5 && units[i]!.startSec < item.endSec - 0.5);
+    return { name: item.name, kept: mine, sec: mine.reduce((sum, i) => sum + seconds(units[i]!), 0) };
+  });
+  return { kept, items, ending: game.finishedSec === null ? [] : kept.filter((i) => units[i]!.startSec >= game.finishedSec! - 1), sec: total() };
+}
+
 const ASK = `You are cutting a whole party game between a creator and their AI cohost down to one fast Short of about eighty seconds: every item, about ten seconds each. The bids, passes and ranks are kept by rule already. Your job is the one or two OTHER lines per item that make it worth watching.
 
 The best are, in this order: how a player feels the moment an item goes ("Damn it." "I wanted that." "Let's go."); a grudging word for the other one's good move; a short, funny reason for wanting the thing or a quick line about the thing itself; a short jab that lands. Short beats long: four to eight words. Never a speech, never a line that needs an earlier line to make sense, never a line that only repeats a bid.
@@ -225,9 +261,13 @@ export async function wholeGameMoment(projectDir: string, timeline: Timeline, na
   const { units, events } = await sessionUnits(projectDir, timeline);
   if (!gameItems(events)) return null;
   const chosen = await chooseColour(units, events, names);
-  let plan = planWholeGame(units, events, chosen?.colour);
-  // Never past what a Short of this kind runs to: ask for less until it fits.
-  for (let target = TARGET_SEC - 10; plan && plan.sec > LONGEST_SEC && target >= 45; target -= 10) plan = planWholeGame(units, events, chosen?.colour, target);
+  // The game with its talk left in, as long as it needs (YAPPED_WHOLE=tight asks for the fast cut instead).
+  let plan = process.env.YAPPED_WHOLE === 'tight' ? null : planFullGame(units, events);
+  if (!plan) {
+    plan = planWholeGame(units, events, chosen?.colour);
+    // Never past what a Short of this kind runs to: ask for less until it fits.
+    for (let target = TARGET_SEC - 10; plan && plan.sec > LONGEST_SEC && target >= 45; target -= 10) plan = planWholeGame(units, events, chosen?.colour, target);
+  }
   if (!plan || plan.kept.length < 6) return null;
   const deckTitle = (events as GameEvent[]).find((event) => event.type === 'game' && event.title)?.title ?? 'The whole game';
   let id = 'whole-game';

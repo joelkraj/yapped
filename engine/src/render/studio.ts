@@ -63,7 +63,8 @@ const PUNCH = { grow: 1.13, sec: 0.9 };
 /** The game, large and in the middle of the frame, over the shot with nothing behind it. */
 const GAME = { titleY: 930, moneyY: 1012, build: 500, buildY: 1070, creatorX: 25, cohostX: 555, item: 290, priceDrop: 165 };
 /** The music under it all, and how loud each sound is against the voices. */
-const MUSIC_VOLUME = 0.2;
+// (The channel to beat uses none, and the bed made for this was wrong for it: off unless asked for with YAPPED_MUSIC.)
+const MUSIC_VOLUME = Number(process.env.YAPPED_MUSIC ?? 0) || 0;
 const SOUND_FILES: Partial<Record<SoundCue['name'], string>> = { pop: 'pop.mp3', bid: 'cash.mp3', sale: 'whoosh.mp3' };
 const CAPTION_Y = 800;
 const GREEN = '&H4BE03B&';
@@ -300,7 +301,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     });
   }
   const music = path.join(made, 'music.mp3');
-  if (fs.existsSync(music)) {
+  if (MUSIC_VOLUME > 0 && fs.existsSync(music)) {
     inputs.push('-stream_loop', '-1', '-i', music);
     const input = next++;
     graph.push(`[${input}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:${total.toFixed(3)},volume=${MUSIC_VOLUME},afade=t=in:d=0.4,afade=t=out:st=${Math.max(0, total - 1.2).toFixed(3)}:d=1.2[bed]`);
