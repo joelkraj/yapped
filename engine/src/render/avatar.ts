@@ -74,6 +74,8 @@ export interface AvatarOptions {
   fps: number;
   /** Where to write the frame list for ffmpeg's concat reader. */
   listFile: string;
+  /** Stretches of the session where the voice track is not the cohost talking (the reader reads on the same track): its mouth stays shut. */
+  silent?: Cut[];
 }
 
 /** When the body should move, on the finished video's clock. */
@@ -128,7 +130,8 @@ export async function writeAvatarFrames(opts: AvatarOptions): Promise<AvatarMoti
         if (lastPose) motion.changes.push({ atSec: out, pose });
         lastPose = pose;
       }
-      const level = loud[Math.floor((t - opts.voiceOffsetSec) / window)] ?? 0;
+      const hushed = (opts.silent ?? []).some((span) => t >= span.startSec && t < span.endSec);
+      const level = hushed ? 0 : (loud[Math.floor((t - opts.voiceOffsetSec) / window)] ?? 0);
       const loudNow = level >= MOUTH_OPENS_AT;
       if (loudNow && quiet >= HOP_AFTER_QUIET_SEC) motion.hops.push(out);
       quiet = loudNow ? 0 : quiet + window;

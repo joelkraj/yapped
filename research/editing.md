@@ -102,3 +102,13 @@ One room, one desk, one shot, in place of cutting between the creator's room and
 - **The creator.** Cut out of their own camera on this machine (`engine/scripts/cutout.py`, rembg, about five frames a second), only for the stretches a Short uses, and seated on the left. The desk is drawn over both of them.
 - **To render:** `pnpm --filter @yapped/engine exec tsx scripts/studio-edit.ts latest all`, after the Shorts have been cut. The speaker layout is still what the Shorts are cut in by default.
 - **Where it stands.** The room, the puppet, the board on the front of the desk and the builds all work in a rendered Short. The creator's cut-out does not, on every recording there is: a dark shirt and dark hair in a dark room come out as a smear. It needs a recording with the lights on, the creator sat back far enough for head and shoulders with room above the head, and ideally not in black.
+
+## The studio, cut the way the channel to beat cuts a build-off (2026-11-20, afternoon)
+
+The creator said the first studio edit felt off and overly complex beside theirs. Two of their build Shorts were downloaded and looked at frame by frame (`lab/research/makeshift/vids/`), and one was described by a model as an editor would copy it (`edit-y73.json`).
+
+What they put on screen, and nothing else: the game's title; each player's money under it, the figure in green; the two builds side by side and large; the thing being bid on in the middle, over the builds, with the price over it in big green figures that change with each bid; and the words as captions. One person in shot at a time, about two and a half seconds a shot, a punch in on a reaction. A pop as a thing comes up, a cash-register ring on each bid, a whoosh and a thud as it lands on a tray, and light music low underneath.
+
+The studio layout now does the same: title, money, two builds at 480 pixels each, the thing on the block with its price; the two of them in one shot, cutting in to whoever has the floor for more than a second and back; the sounds louder. The board with its item count, slot names and footer is gone from this layout. The microphones and their arms are painted out of the room. The puppet's mouth stays shut while the reader reads (the reader is on the cohost's voice track, and its mouth followed that).
+
+Not done: music under it (there is none in the project); the whoosh and thud of a thing landing; a thing sliding into the build.
