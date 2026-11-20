@@ -3,7 +3,8 @@ import type { LiveCommand, LiveEvent, Persona } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { env } from '../env.js';
 import { getPersona, slipIn, slipNote } from '../cohost/persona.js';
-import { createColdShoulder, isDig, justAMove, LONG_SILENCE_MS, PILED_ON, ROAST_NOW, SHOT_TAKEN } from '../cohost/dig.js';
+import { createColdShoulder, isDig, justAMove, LONG_SILENCE_MS, PILED_ON, REVERSAL_CHANCE, ROAST_NOW, SHOT_REVERSED, SHOT_TAKEN } from '../cohost/dig.js';
+import { createBoasts, isBoast, VERDICT_GIVEN } from '../cohost/chemistry.js';
 import { createLaughs, HEARD_JUDGE, LAUGH_CHANCE, LAUGH_KEEPS_MS, loadLaughs, verdictOf } from '../cohost/laughs.js';
 import { UserError } from '../http-util.js';
 import { getDeck } from '../game/decks.js';
@@ -287,6 +288,11 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           go(0);
         }
       }
+      // Its verdict on a finished game is given once: pushed on it, it gave it four times in five lines.
+      if (!verdictGiven && cohostSaid.trim() && game && (game.state() as { phase?: string }).phase === 'finished' && cohost?.remember) {
+        verdictGiven = true;
+        cohost.remember(VERDICT_GIVEN);
+      }
       if (cohostSaid.trim()) cohostLines.push(cohostSaid.trim());
       // A line with no move in it that plainly was one (see Game.onCohostSaid).
       if (cohostSaid.trim() && !movedInReply) game?.onCohostSaid?.(cohostSaid.trim());
@@ -405,6 +411,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   let beatUntil = 0;
   let deliveredAt = 0; // when the cohost's voice last went out to the studio
   const shoulder = createColdShoulder();
+  const boasts = createBoasts();
+  let verdictGiven = false; // it has said its piece on the finished game, and been told that it has
   let laughs = createLaughs([]);
   let laughDue: { pcm: Buffer; until: number } | null = null; // a laugh waiting for the reply it goes in front of
   let judged = { key: '', at: 0 };
@@ -425,7 +433,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           const verdict = verdictOf(reply);
           // The verdict is in: its answer is let go at once, unless something else is holding it.
           if (beatUntil === verdictBy) beatUntil = 0;
-          if (verdict === 'shot') return holdFor(shoulder.shot(Date.now(), false), said);
+          // (A boast is not a shot: "I guarantee I win the next one" was judged one, and got hurt feelings back.)
+          if (verdict === 'shot') return isBoast(said) ? undefined : holdFor(shoulder.shot(Date.now(), false), said);
           if (verdict !== 'funny') return;
           const now = Date.now();
           const sounding = now - deliveredAt < 400 || now < audibleUntil;
@@ -447,8 +456,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     // In the middle of a bid the game's own cue wins, and the shot went unanswered ("Six."). So the
     // cohost is told, with whatever it is asked next, that one is owed. Not for long: a roast that
     // arrives three items later is about nothing.
-    cohost?.note(beat >= LONG_SILENCE_MS ? PILED_ON : SHOT_TAKEN, false, 0, 'shot');
-    roastOwedAt = beat >= LONG_SILENCE_MS ? 0 : now;
+    const reversed = beat < LONG_SILENCE_MS && Math.random() < REVERSAL_CHANCE;
+    if (reversed) log({ type: 'trace', what: 'this shot gets the reversal, not the roast' });
+    cohost?.note(beat >= LONG_SILENCE_MS ? PILED_ON : reversed ? SHOT_REVERSED : SHOT_TAKEN, false, 0, 'shot');
+    roastOwedAt = beat >= LONG_SILENCE_MS || reversed ? 0 : now;
     clearTimeout(shotTimer);
     shotTimer = setTimeout(() => cohost?.note('', false, 0, 'shot'), 12_000);
     shotTimer.unref();
@@ -746,6 +757,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     send({ type: 'you-text', text: said });
     fromEars = false;
     desk?.creatorSaid(said);
+    // A boast or a guarantee of theirs is held, to be given back when it goes wrong (see cohost/chemistry.ts).
+    const boast = game ? boasts.heard(said, now) : '';
+    if (boast) {
+      log({ type: 'trace', what: `they staked themselves on something ("${said.slice(0, 60)}"): the cohost is told to hold on to it` });
+      cohost?.note(boast, false, 0, 'boast');
+    }
     const board = game ? JSON.stringify(game.logEntry()) : '';
     game?.onCreatorSaid(said, startedAt);
     // A move the game took from these words (a bid, a rank, a pass) is real speech by definition.

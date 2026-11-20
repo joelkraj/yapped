@@ -87,7 +87,7 @@ export function createColdShoulder() {
  * same way ("Coming from the guy who...").
  */
 export const SHOT_TAKEN =
-  'They just took a shot at you: at you, not at your pick. If you have not answered it yet, the roast goes in the line you are about to say, next to your move if you are making one: the dumbest thing they have done this game, meaner than what they said. Build it your own way, not the way you built your last one, and not by saying who it is coming from. If you already hit back, leave it.';
+  'They just took a shot at you: at you, not at your pick. If you have not answered it yet, the roast goes in the line you are about to say, next to your move if you are making one: the dumbest thing they have done this game, meaner than what they said. Build it out of their own sentence if you can, their word turned on them, and not the way you built your last one, and not by saying who it is coming from. If you already hit back, leave it.';
 /** Asked for outright, when its next line was only its move ("Three dollars.") and the shot was let go. */
 export const ROAST_NOW =
   'You answered with your move and let their shot at you go by. Hit back now, in one line: the dumbest thing they have done this game, meaner than what they said. Then nothing more.';
@@ -97,5 +97,13 @@ export function justAMove(line: string): boolean {
   if (!words.length || words.length > 7) return false;
   return /^(\$?\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|take|nah|pass|hard|fine|mine|yours|all|no)$/.test(words[0]!);
 }
+/**
+ * A third answer, now and then: the reversal. "Fuck you, Neuro!" "I'm trying my best, but it's hard."
+ * One line and the one who took the shot is the bully (research/chemistry.md).
+ */
+export const SHOT_REVERSED =
+  'They just took a shot at you. This time you do not hit back and you do not go cold: you say one small hurt thing about YOURSELF, quietly and completely straight, as if they had really hurt your feelings: that you were trying, that you thought the two of you were friends, that you were having a nice time. Nothing about them, no comeback, no joke, no price and no pick in it: the joke is that THEY are suddenly the bully. Your line after that is your loud self again. If you already answered the shot, leave it.';
+/** How often a first shot gets the reversal and not the roast. */
+export const REVERSAL_CHANCE = 0.25;
 export const PILED_ON =
   'They came straight back with a second shot at you. This one you do not roast: a flat, quiet word or two, or their own words handed back as a question, and on with the game. If you already answered it, leave it.';

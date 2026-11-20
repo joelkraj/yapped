@@ -152,6 +152,9 @@ const CARDS: Record<string, string> = {
   tangent: 'Wander off the game: ask the cohost a personal question that has nothing to do with it (what it did last night, what it is scared of, whether it likes you).',
   credit: 'Admit, a bit surprised, that the cohost just made a good call.',
   mumble: 'Say half a sentence that trails off and makes no sense, as if you lost your thought: six words at most.',
+  boast: 'Stake yourself on something about this game, out loud and cocky: guarantee that the next one is yours, or that the cohost will never get it, or that you are going to win. Use the word "guarantee" or "watch this".',
+  honest: 'Ask the cohost to drop the act for a second, really look at YOUR side and be honest about it. If it just asked you a question, answer that first in a few words.',
+  answer: 'If the cohost just asked you a question, answer it plainly in one line, with a real reason. If it did not, ask it why it likes the thing it likes.',
   gloat: 'Gloat about how well you are doing and how badly the cohost is doing.',
 };
 const hand = TALK ? (process.env.YAPPED_TEST_CARDS?.split(',').filter((card) => CARDS[card]) ?? ['argue', 'insult', 'pile', 'funny', 'bait', 'tangent', 'credit', 'mumble', 'gloat', 'argue', 'funny']) : [];

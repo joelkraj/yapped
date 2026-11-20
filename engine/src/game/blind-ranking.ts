@@ -3,6 +3,7 @@ import { withMust } from './blind-auction.js';
 import type { GameAction, GameItem, Player, RankingDeck, RankingState } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
+import { createAsker } from '../cohost/chemistry.js';
 import { ANCHOR, CALLS_NEXT, PLAYER_LAYER, PRODUCER_VOICE, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue, wantsAnswer, talkingPast, givingGround } from './player.js';
 import { numberInWords } from './spoken.js';
 import { argueAhead, argueFrom, prepareArguments } from './arguments.js';
@@ -164,6 +165,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
   /** An item they agreed on, or the last one: there is nothing to wait out, so the reader moves on at the first breath. */
   let quickTail = false;
   const ground = givingGround();
+  const asker = createAsker();
   let owedAt = 0; // when the creator last said something an answer is owed to
   let owedText = ''; // and what it was
   /** They are talking about the item and their rank has not been taken (see talkingPast). Said once an item. */
@@ -381,6 +383,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     const feeling = feelings.direction(true);
     // (Where its rank was sealed, it has not said it yet: nothing it called put it there.)
     const wasSealed = last === 'creator' && decided === mine && source !== 'cohost';
+    let asking = false; // this time it asks them how they got there, and argues with the answer
     const told =
       `Both in: ${wasSealed ? `your sealed rank is open, and it shows ${item.name} at ${mine}; they put it at ${theirs}. Say yours out loud first ("${numberInWords(mine)}"), then the rest.` : `you have ${item.name} at ${mine}, they have it at ${theirs}. You have said your ${numberInWords(mine)} out loud already, so this line does not open with your number again: it starts from THEIR ${numberInWords(theirs)}.`} ${privately()} ` +
       // A rank that was the only one left was not a choice, and arguing with it as one misses the moment.
@@ -393,6 +396,8 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
           ? 'You agree, which is no fun: one short line on why you are both right, or why they only copied you.'
           : // They went first. "Two. You just can't stop copying me." was said to a creator who had said two before it had.
             `You agree, which is no fun. They said theirs first, so never say they copied you. One short line${decided === mine ? ': you had it there before they opened their mouth, and say why it belongs there' : ' on why it belongs there, in your own reason, not theirs'}.`
+        : (asking = !(forced.creator && !forced.cohost) && asker.next())
+          ? `You are ${numberInWords(apart)} place${apart === 1 ? '' : 's'} apart, and you want to know how they got there. Do not argue yet: ask them, in six words or fewer, a real question about THEIR ${numberInWords(theirs)}, and stop there. What they answer is what you argue with next.`
         : apart >= 2
           ? `You are ${numberInWords(apart)} places apart, so one of you is badly wrong, and it is them. Tell them why, with a real reason you fully believe, the more specific the better. They will argue, and that is the point.`
           : // (In a list of five most disagreements are one place, and they are argued like any other.)
@@ -400,7 +405,7 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
       // Which side it is on is known now: it has the thing higher than they do, or lower.
       (apart === 0 || (forced.creator && !forced.cohost) ? '' : argueFrom(material.of(item), item.name, mine < theirs ? 'for' : 'against')) +
       // Now and then it loses one, or will not be told (see givingGround).
-      (apart === 0 || forced.cohost ? '' : ground.next()) +
+      (apart === 0 || asking || forced.cohost ? '' : ground.next()) +
       ` They can see both boards, so do not read them out. ${lastItem ? '' : 'Nothing happens until the two of you are done, so there is no hurry. The next one has not been read yet, so do not rank anything. '}${feeling.text ? `${feeling.text} ` : ''}${ANCHOR}`;
     set.sound('lock');
     set.publish();

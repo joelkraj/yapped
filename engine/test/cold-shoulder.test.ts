@@ -129,3 +129,13 @@ test('a line that is only its move is told from one that hit back', async () => 
   for (const line of ["Six. And you paid nine dollars for a napkin, so sit down.", 'You paid six dollars for Tommy and you are talking?', '']) assert.equal(justAMove(line), false, line);
   assert.equal(isDig('shut it, clanker'), true);
 });
+
+test("a boast of the creator's is held, and not every sentence is one", async () => {
+  const { createBoasts, isBoast } = await import('../src/cohost/chemistry.js');
+  for (const line of ["I guarantee it's gonna be better than lasagna.", "This next one is mine.", "You're not getting him, trust me.", "I'm gonna cook you this round.", 'Easy win.  Watch this.']) assert.equal(isBoast(line), true, line);
+  for (const line of ['Four dollars.', "I'm putting that at three.", 'Do you guarantee that?', 'He is the best one on the board.']) assert.equal(isBoast(line), false, line);
+  const boasts = createBoasts();
+  assert.match(boasts.heard("I guarantee it's better than lasagna.", 0), /better than lasagna/);
+  assert.equal(boasts.heard('This one is mine.', 5000), '', 'two in a row is a tic');
+  assert.notEqual(boasts.heard('This one is mine.', 60_000), '');
+});

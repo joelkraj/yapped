@@ -2,6 +2,7 @@ import { readWants, reasonFor, thing, wantsAsk, WANTS_WRITER, type Want } from '
 import type { AuctionDeck, AuctionState, GameAction, GameItem, Player } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
+import { createAsker } from '../cohost/chemistry.js';
 import { ANCHOR, CALLS_NEXT, FACE_THEM, PRODUCER_VOICE, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue, wantsAnswer, talkingPast, givingGround } from './player.js';
 import { cohostGivesUp, numberInWords, readCohostBid, readSpokenMove, numbersIn } from './spoken.js';
 import { argueFrom, prepareArguments } from './arguments.js';
@@ -266,6 +267,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   let stuckFor = -1; // the move their talk is being counted since
   const feelings = createFeelings();
   const ground = givingGround();
+  const asker = createAsker();
   if (options.character?.mood) feelings.seed(options.character.mood);
   /**
    * How much the cohost wants each thing, 1 to 10, and why: decided as the character it is, and the
@@ -874,8 +876,9 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       feelings.feel('anger', 'let-go', 0.15);
       if (big) remember(ammo, `they blew a fortune on ${current.name}`);
       // (Half the time it runs the thing down, as it always did; half the time it lets on that it was not a bad buy.)
-      beat =
-        Math.random() < 0.5
+      beat = asker.next()
+        ? 'They got it and you let them, and you want to know what on earth they want it for. Ask them, in six words or fewer, a real question, and stop there. What they answer is what you go at next.'
+        : Math.random() < 0.5
           ? 'They got it and you let them. Call it a garbage pick, and sound like you only half believe it.'
           : 'They got it and you let them. It was not a bad buy at that price and you know it: say so, grudgingly, in a few words, and why you still did not want it.';
     }

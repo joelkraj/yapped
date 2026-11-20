@@ -189,7 +189,8 @@ export function prepareArguments(set: Set, items: GameItem[], game: string): { o
  * (Handed some notes, it worked one into an answer about something else: "smarter than Skynet and
  * dispenses snacks". So the notes say what they are for, by name and with no pronouns.)
  */
-const onlyFor = (name: string) => ` These notes are only for an argument about ${name}: in any other talk, leave the notes out. Make up nothing about ${name}.`;
+// (And said as written they were: "Driving stolen cars in streets." "It plays through a detailed crime drama.")
+const onlyFor = (name: string) => ` These notes are only for an argument about ${name}: in any other talk, leave the notes out. Make up nothing about ${name}. A note is a fact on a card, and said as it is written it sounds read out: never say one in its own words. Say what a person would, starting from yourself or from them: what you did with it, how it felt, what they are missing.`;
 
 /**
  * The notes for the side the cohost is on, worded for a cue. Empty when there are none.

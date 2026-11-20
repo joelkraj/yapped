@@ -70,3 +70,18 @@ Each is small and said once. Where it can be a cue from the game at the right mo
 8. **Say his name** a little more, at the moments that matter.
 9. **More reactions that are only a sound or a word.**
 10. **For streams, later: talk to chat.**
+
+## Built (2026-11-19, late night), and what six spoken games showed
+
+All nine, as little standing text as would do.
+
+- **Questions.** Told in its character to ask "about one line in five", it asked nothing in two games: in a game its lines answer the game's cues. So the game asks for the question: after a disagreement on a rank, or a sale it let go, about half the time (never the first, never twice running, four a game at most) the cue is "ask them how they got there, in six words or fewer, and stop". Heard: "Putting Liberty City at five?" "Four for that unfinished tech demo?"
+- **One thing given up, and the verdict once.** After its first line on a finished game it is told the verdict is said and not to be said again, and that asked for honesty it gives up one true thing by name. Not yet seen: the test creator's "be honest" came after the game had ended.
+- **Boasts.** A guarantee or a boast of the creator's is noticed by its words (`isBoast`), and the cohost is told to hold it and give it back when it goes wrong; three a game at most. Noticed every time; to the second one in a game it said "I've heard that one before." Not yet seen thrown back at the moment it failed.
+- **Comebacks from their words.** One clause in its character and in the roast cue. "What kind of clown builds a Bond team around a drink?"
+- **Warmth** every minute or two, not once a game: "Okay, that was actually a funny moment."
+- **Agreement** out loud. It used the example line word for word ("Right? Best one so far."), which is in its examples from before.
+- **The reversal**, for one first shot in four, chosen by the engine. Not yet heard: the first wording got a roast anyway, and it was reworded; the second wording did not come up.
+- **His name**, **one-word reactions**: one clause each. "Five. I need the original, Joel."
+
+Found on the way, and worth more than any of the nine: in the ranking game it was reading its private argument notes out as they were written ("Driving stolen cars in streets." "It plays through a detailed crime drama."). The notes now say never to use their own words. In the replay there were none. And a boast was being judged a shot at it; it is not one.
