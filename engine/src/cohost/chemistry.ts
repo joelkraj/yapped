@@ -69,4 +69,4 @@ export function createAsker(chance = 0.5, most = 4) {
 
 /** Told once, after its verdict on a finished game. */
 export const VERDICT_GIVEN =
-  'You have given your verdict on this game. It stands, and it is said: do not give it again, in these words or any others, however they push. From here you are just two friends talking it over. If they ask you to be honest, to look at theirs again or to admit something, give up one true thing about their side, by name, through your teeth, and then say something you have not said yet.';
+  'The verdict is said. Do not repeat it. You are two friends talking it over now: if they make a good case, give them that specific point and leave room for them.';

@@ -25,8 +25,10 @@ test('slips are caught: stage directions, apologies and banned phrases, but not 
   const persona = await getPersona('gremlin');
   assert.equal(slipIn('Silence.', persona)?.kind, 'stage');
   assert.equal(slipIn('Letting go.', persona)?.kind, 'stage');
-  assert.equal(slipIn('My mistake. Do I involve cars?', persona)?.kind, 'apology');
-  assert.equal(slipIn('Fine, let\'s go next.', persona)?.kind, 'apology');
+  assert.equal(slipIn('My mistake. Do I involve cars?', persona), null);
+  assert.equal(slipIn("Fine, let's go next.", persona), null);
+  assert.equal(slipIn('Well played. You got me.', persona), null);
+  assert.equal(slipIn('My apologies for the inconvenience.', persona)?.kind, 'apology');
   assert.equal(slipIn('Great question, honestly.', persona)?.kind, 'banned');
   assert.equal(slipIn('Nope. Am I from space?', persona), null);
   assert.equal(slipIn('Take him. He\'s mid.', persona), null);

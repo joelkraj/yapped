@@ -2,6 +2,8 @@
 
 Written for whoever picks the work up next. Everything here is on `main` at commit `375fe8c` unless it says otherwise. The detail behind each section is in `research/` (named below); this file is the map.
 
+**Replay update (21 Nov):** Joel played all three games after this handover. The real baselines in `projects/_live-logs/` start at `04-29-10` (bunker), `04-32-50` (mystery lift draft) and `04-37-24` (Marvel, turn-based Who Am I), UTC. Gremlin's bids and tastes held up; all three endings pushed it to argue even after a point was settled. Current changes target those game cues, the premature Groot ruling and repeat questions, and voice playback/turn-taking. The next live comparison is against **these** sessions. No new audio verdict yet. Look for browser `playback-gaps` events in the next live log; these measure missing time in Gremlin's playback queue, not gaps in Joel's recorded mic.
+
 ## What this is
 
 One person runs a content brand from one app. The proof being built is **Gremlin**, an AI cohost that plays viral Shorts games against the creator (Joel) by voice, live. The end goal is daily 2 to 5 hour livestreams; Shorts are the validation step. The benchmark is to outdo the channels the games are copied from, chiefly Makeshift Project and The Last Picks.

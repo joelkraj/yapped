@@ -24,6 +24,7 @@ function play(remembered: string[] = [], theDeck: Deck = deck, options: { cohost
   const read: string[] = [];
   const sounds: string[] = [];
   const cues: string[] = [];
+  const interjections: string[] = [];
   const talkingFor = { ms: 0 };
   const quiet = { ms: 60_000 };
   const set: Set = {
@@ -33,7 +34,7 @@ function play(remembered: string[] = [], theDeck: Deck = deck, options: { cohost
     cue: (text) => cues.push(text),
     publish: () => undefined,
     recentLines: () => ['Ready to lose?'],
-    interject: (text) => cues.push(text),
+    interject: (text) => interjections.push(text),
     creatorTalkingFor: () => talkingFor.ms,
     quietFor: () => quiet.ms,
     pace: () => 1,
@@ -50,7 +51,7 @@ function play(remembered: string[] = [], theDeck: Deck = deck, options: { cohost
     ahead += ms;
     game.tick();
   };
-  return { game, state, said, read, sounds, cues, cohostBids, talkingFor, quiet, wait };
+  return { game, state, said, read, sounds, cues, interjections, cohostBids, talkingFor, quiet, wait };
 }
 
 const money = (s: AuctionState, who: 'creator' | 'cohost') => s.players[who].budget + s.players[who].lineup.reduce((sum, slot) => sum + slot.price, 0);
@@ -252,6 +253,9 @@ test('when a player runs out of money, the reader hands out the rest and the gam
   assert.equal(money(s, 'creator'), 20);
   assert.equal(money(s, 'cohost'), 20);
   assert.match(cues.at(-1) ?? '', /handed out what was left/);
+  assert.match(cues.at(-1) ?? '', /Give your honest first read/);
+  assert.match(cues.at(-1) ?? '', /outcome is subjective and belongs with the viewers/i);
+  assert.doesNotMatch(cues.at(-1) ?? '', /claim the win|defend every pick/);
 });
 
 test('items nobody bid on are handed out when the items run out', () => {
@@ -328,21 +332,35 @@ test('memories from earlier games open the next one', () => {
   assert.match(cues[0] ?? '', /took Thor off you/);
 });
 
-test('a creator who will not stop talking gets cut in on, but not constantly', () => {
-  const { game, cues, talkingFor } = play();
-  talkingFor.ms = 8000;
-  const before = cues.length;
-  game.tick();
-  assert.equal(cues.length, before); // not within the first 25 s of the game
+test('a long creator turn is left alone until they finish', () => {
+  const { interjections, talkingFor, quiet, wait } = play();
+  talkingFor.ms = 20_000;
+  quiet.ms = 0;
+  wait(41_000);
+  assert.deepEqual(interjections, []);
 });
 
-test('being told it is wrong cues the cohost to argue back', () => {
+test('being challenged cues the cohost to hear the joke or exact point, without forcing a comeback', () => {
   const { game, cues } = play();
   game.onCreatorSaid("No, he's dead. He died.", Date.now());
-  assert.match(cues.at(-1) ?? '', /Argue back/);
+  assert.match(cues.at(-1) ?? '', /a joke, a real argument, or both/);
+  assert.match(cues.at(-1) ?? '', /answer the exact reason/);
+  assert.match(cues.at(-1) ?? '', /no counter, subject change or last word is required/);
   const before = cues.length;
   game.onCreatorSaid('Alright, bring on the first item.', Date.now() + 1);
   assert.equal(cues.length, before, 'ordinary talk is not an argument');
+});
+
+test('mystery cues qualify theories while ordinary build-off cues do not', () => {
+  const mystery = play([], { ...deck, title: 'Mystery $20 draft', style: 'draft', secret: true });
+  assert.match(mystery.game.rules, /Treat every category theory as a guess/);
+  assert.match(mystery.cues.at(-1) ?? '', /never call their theory correct, wrong or a win until the producer reveals/);
+  assert.match(mystery.game.rules, /credit is earned by something concrete they just did/);
+
+  const buildOff = play();
+  assert.doesNotMatch(buildOff.game.rules, /Treat every category theory as a guess/);
+  assert.doesNotMatch(buildOff.cues.at(-1) ?? '', /category theory as a guess/);
+  assert.match(buildOff.game.rules, /credit is earned by something concrete they just did/);
 });
 
 test('the cohost reports a bid it heard from the creator, and it counts like a spoken one', () => {

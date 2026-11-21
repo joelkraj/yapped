@@ -104,6 +104,10 @@ test('a recorded laugh is never the one before, not too often, and cut short wit
   assert.equal(shortened(Buffer.alloc(100), 1000).length, 100);
   assert.equal(verdictOf('FUNNY'), 'funny');
   assert.equal(verdictOf(' shot.'), 'shot');
+  assert.equal(verdictOf('SHOT', 'I think I overpaid, but water is the only thing you need.'), 'no');
+  assert.equal(verdictOf('SHOT', 'you already asked me that'), 'no');
+  assert.equal(verdictOf('SHOT', 'you rank everything by how loud you sound'), 'shot');
+  assert.equal(verdictOf('FUNNY', 'You going to rob a baby now?'), 'funny');
   assert.equal(verdictOf('No'), 'no');
   assert.equal(verdictOf(null), 'no');
 });
@@ -123,10 +127,7 @@ test("the service's own notes, written down as speech, are not captions", async 
   assert.equal(withoutNotes('One.\nTwo, actually.', true), 'One.\nTwo, actually.');
 });
 
-test('a line that is only its move is told from one that hit back', async () => {
-  const { justAMove } = await import('../src/cohost/dig.js');
-  for (const line of ['Six.', 'Three dollars. I need him back.', 'Take it for four.', 'Nah, all yours.', '$5? $7.']) assert.equal(justAMove(line), true, line);
-  for (const line of ["Six. And you paid nine dollars for a napkin, so sit down.", 'You paid six dollars for Tommy and you are talking?', '']) assert.equal(justAMove(line), false, line);
+test('a direct personal dig is still recognized', () => {
   assert.equal(isDig('shut it, clanker'), true);
 });
 

@@ -88,6 +88,15 @@ export function sameWords(one: string, other: string): boolean {
   return mine.length > 0 && mine.filter((word) => theirs.has(word)).length / mine.length >= 0.6;
 }
 
+/** Whether open-mic silence leaves an actual question waiting, rather than an ordinary remark. */
+export function expectsSpokenAnswer(text: string): boolean {
+  const line = text.trim();
+  if (!line) return false;
+  const last = line.split(/(?<=[.!?])\s+/).at(-1) ?? line;
+  if (/\?\s*$/.test(last)) return true;
+  return /^(?:who|what|when|where|why|how|which|whose|do|does|did|is|are|am|can|could|would|will|have|has|had|should|was|were)\b/i.test(last);
+}
+
 /**
  * The cohost on Google's Gemini Live. It speaks a different protocol from
  * the other two (one `setup` message, then `realtimeInput` going up and
@@ -226,10 +235,27 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   let wordlessAt = 0;
   const wordless = () => {
     handlers.onTrace?.('a reply had a voice and no words (their own line said back, or a stray sound): not played');
-    // Once: if the next one is wordless too, asking a third time will not help.
-    if (Date.now() - wordlessAt < 10_000) return;
-    wordlessAt = Date.now();
+    const now = Date.now();
     const said = options.creatorSaidSince?.(Date.now() - 10_000).trim() ?? '';
+    const answerOwed = expectsSpokenAnswer(said) || !!toolCall?.waited || !!owed;
+    // A funny remark may already have selected one of the persona's recorded laughs. The raw Gemini
+    // sound remains suppressed; the socket may substitute a complete start/audio/done reply of its own.
+    const reply = replyNumber + 1;
+    const since = Math.max(creatorStoppedAt, askedAt);
+    if (handlers.onSuppressedWordless?.({ reply, latencyMs: since ? now - since : 0, answerOwed })) {
+      replyNumber = reply;
+      handlers.onTrace?.('the suppressed wordless turn was answered with a selected recorded laugh');
+      return;
+    }
+    // Once: if the next one is wordless too, asking a third time will not help.
+    if (now - wordlessAt < 10_000) return;
+    wordlessAt = now;
+    // A laugh, breath or empty turn after a plain remark is not the creator being ignored. Game moves
+    // keep their own chase-up path below; this open-mic recovery is only for a question awaiting words.
+    if (!answerOwed) {
+      handlers.onTrace?.(`the unheard line was not a question; not asking for a second reply${said ? ` ("${said.slice(0, 80)}")` : ''}`);
+      return;
+    }
     ask(
       said
         ? `PRODUCER: They just said to you: "${said.slice(0, 200)}". You gave them nothing back, and they are waiting. Answer it now, to their face, in one short sentence.`

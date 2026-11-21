@@ -71,6 +71,12 @@ export interface LiveCohostHandlers {
   onEvent(event: LiveEvent): void;
   /** Cohost speech, same format as the mic audio. */
   onAudio(pcm: Buffer): void;
+  /**
+   * Gemini received a voiced turn with no transcript and suppressed its audio. The handler may replace
+   * that social turn with a fully framed local reply (for example, a selected recorded laugh). It must
+   * return false when a spoken answer or game move is still owed.
+   */
+  onSuppressedWordless?(turn: { reply: number; latencyMs: number; answerOwed: boolean }): boolean;
   /** For the session log: what the voice service sent, and anything odd about the conversation's state. */
   onTrace?(what: string): void;
   /** What the voice service says it has counted so far (tokens in and out), each time it says. */

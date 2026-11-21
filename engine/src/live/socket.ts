@@ -3,7 +3,7 @@ import type { LiveCommand, LiveEvent, Persona } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { env } from '../env.js';
 import { getPersona, slipIn, slipNote } from '../cohost/persona.js';
-import { createColdShoulder, isDig, justAMove, LONG_SILENCE_MS, PILED_ON, REVERSAL_CHANCE, ROAST_NOW, SHOT_REVERSED, SHOT_TAKEN } from '../cohost/dig.js';
+import { createColdShoulder, isDig, LONG_SILENCE_MS, PILED_ON, REVERSAL_CHANCE, SHOT_REVERSED, SHOT_TAKEN } from '../cohost/dig.js';
 import { createBoasts, isBoast, VERDICT_GIVEN } from '../cohost/chemistry.js';
 import { checkClaim, checkedNote } from '../trends.js';
 import { createLaughs, HEARD_JUDGE, LAUGH_CHANCE, LAUGH_KEEPS_MS, loadLaughs, verdictOf } from '../cohost/laughs.js';
@@ -16,7 +16,7 @@ import { createGame, type Game, type Set } from '../game/game.js';
 import { asksForNext } from '../game/player.js';
 import { numberInWords, readSpokenMove } from '../game/spoken.js';
 import { spokenRank } from '../game/blind-ranking.js';
-import { heardAfterMs, sameWords } from './gemini-live.js';
+import { expectsSpokenAnswer, heardAfterMs, sameWords } from './gemini-live.js';
 import { liveSessions } from './open.js';
 import { judgeBid } from '../game/referee.js';
 import { think, thinkWell } from '../game/think.js';
@@ -118,6 +118,22 @@ export function looksForeign(line: string): boolean {
   return foreign >= 2 && foreign > english;
 }
 const TICK_MS = 250;
+/** Only exceptionally quick natural replies need a chance for the creator to finish a breath. */
+const NATURAL_REPLY_GAP_MS = 600;
+
+/**
+ * How much longer the first delivery of a natural reply should wait. The replay's two mid-sentence
+ * replies began after only 303 ms and 171 ms; ordinary replies and game moves keep their fast path.
+ */
+export function naturalReplyHoldMs(now: number, lastVoiceAt: number, replyLatencyMs: number | null, gameMove: boolean): number {
+  if (gameMove || lastVoiceAt <= 0 || replyLatencyMs === null || replyLatencyMs >= NATURAL_REPLY_GAP_MS) return 0;
+  return Math.max(0, NATURAL_REPLY_GAP_MS - Math.max(0, now - lastVoiceAt));
+}
+
+/** A recorded laugh may stand in for a wordless social reply, but never for a game move. */
+export function wordlessLaughCanStandAlone(words: string, movedInReply: boolean, gameMoveOwed: boolean, interrupted: boolean): boolean {
+  return !words.trim() && !movedInReply && !gameMoveOwed && !interrupted;
+}
 
 // Ceilings on a live session. The voice service bills by the minute, so a session
 // that is forgotten, or opened by something that should not have, cannot run on.
@@ -244,6 +260,23 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       spokenMoves(true); // whatever it said last, with or without a full stop
       sentencesTaken = 0;
       doneAt = Date.now();
+      // The funny-line verdict can select a recorded laugh even when the voice itself returns no audio.
+      // Let that laugh be the whole social answer, but never consume a move the game is still owed or
+      // resurrect a reply the creator has interrupted. A due laugh belongs to this turn only.
+      const dueLaugh = laughDue;
+      laughDue = null;
+      const now = Date.now();
+      if (
+        dueLaugh?.until && dueLaugh.until >= now &&
+        wordlessLaughCanStandAlone(cohostSaid, movedInReply, game?.expectsCohostMove?.() === true, currentReply === cutReply) &&
+        now - deliveredAt > 400 && now >= audibleUntil && now - micLoudAt >= 250
+      ) {
+        const pcm = Buffer.concat([dueLaugh.pcm, Buffer.alloc(Math.round(LIVE_SAMPLE_RATE * 0.12) * 2)]);
+        laughedInReply = true;
+        replyAudioMs += (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
+        log({ type: 'laugh', ms: Math.round(dueLaugh.pcm.length / ((LIVE_SAMPLE_RATE * 2) / 1000)) });
+        deliverReplyAudio(pcm);
+      }
       // The line is over: whatever its move did is shown now. (Unless it is still sounding: a line that
       // waited behind the reader is handed over whole, and its board still goes up at its number.)
       if (heldForLine.length && Date.now() >= audibleUntil - 150) showHeld();
@@ -274,21 +307,6 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         log({ type: 'trace', what: `it said "${again.slice(0, 60)}" again; telling it so` });
         cohost.remember(`You have just said "${again}" again, in the same words as before, and they heard it both times. Do not say it again, or another version of it: answer the exact thing they say next, in a sentence you have not used.`);
       }
-      // A shot taken while it was bidding got its bid and nothing else ("Three dollars."): the note that
-      // rides with a move's result is not enough. So it is asked once, outright, when they are quiet.
-      if (roastOwedAt && cohostSaid.trim()) {
-        const owed = Date.now() - roastOwedAt < 15_000 && justAMove(cohostSaid);
-        roastOwedAt = 0;
-        if (owed) {
-          log({ type: 'trace', what: `its line after their shot was only its move ("${cohostSaid.trim().slice(0, 40)}"): asked to hit back` });
-          const go = (tries: number) => {
-            if (ended) return;
-            if (Date.now() - micLoudAt < 500 && tries < 25) return void setTimeout(() => go(tries + 1), 120).unref();
-            cohost?.note(ROAST_NOW, true);
-          };
-          go(0);
-        }
-      }
       // Its verdict on a finished game is given once: pushed on it, it gave it four times in five lines.
       if (!verdictGiven && cohostSaid.trim() && game && (game.state() as { phase?: string }).phase === 'finished' && cohost?.remember) {
         verdictGiven = true;
@@ -303,7 +321,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       // To them that is being ignored, so the cohost is put back on it, once for that sentence.
       const unanswered = lastSaid;
       // (Not when they were asking the producer for the next item: saying nothing to that is right.)
-      if (!cohostSaid.trim() && unanswered && !unanswered.nudged && Date.now() - unanswered.at < 8000 && unanswered.text.split(/\s+/).length >= 3 && cueAskedAt < unanswered.at && !(game && asksForNext(unanswered.text))) {
+      const answerOwed = !!unanswered && (expectsSpokenAnswer(unanswered.text) || game?.expectsCohostMove?.() === true);
+      if (!cohostSaid.trim() && !laughedInReply && answerOwed && unanswered && !unanswered.nudged && Date.now() - unanswered.at < 8000 && cueAskedAt < unanswered.at && !(game && asksForNext(unanswered.text))) {
         unanswered.nudged = true;
         log({ type: 'trace', what: `said nothing in answer to "${unanswered.text.slice(0, 80)}"; asking again` });
         cohost?.note(`They just said to you: "${unanswered.text.slice(0, 200)}". You gave them nothing back, and they are waiting. Answer it now, to their face, in one short sentence.`, true);
@@ -326,6 +345,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       replyStartedAt = Date.now();
       audibleFrom = audibleUntil = Date.now();
       replyLoudMs = 0;
+      laughedInReply = false;
       // Its line has begun, so its last move was heard: it stands, whatever is cut off after this.
       lastOwnMove = null;
       game?.settle?.();
@@ -388,6 +408,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   /** Which item the game is on, so a move taken back on one item is never made again on the next. */
   const itemNow = () => (game?.state() as { itemNumber?: number } | undefined)?.itemNumber ?? -1;
   let replyLoudMs = 0; // how much of the reply now arriving is actual sound
+  let laughedInReply = false; // a delivered laugh is a natural answer even when no words follow it
   let movedInReply = false; // the cohost made a move of its own since its last line ended
   let doneAt = 0; // when the cohost last finished a line
   let cueAskedAt = 0; // when the game last asked the cohost for a reply
@@ -433,7 +454,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       if (laughs.have && Date.now() - deliveredAt > 400 && Date.now() >= audibleUntil) beatUntil = Math.max(beatUntil, (verdictBy = Date.now() + 900));
       void think(HEARD_JUDGE, said.slice(0, 300))
         .then((reply) => {
-          const verdict = verdictOf(reply);
+          const verdict = verdictOf(reply, said);
           // The verdict is in: its answer is let go at once, unless something else is holding it.
           if (beatUntil === verdictBy) beatUntil = 0;
           // (A boast is not a shot: "I guarantee I win the next one" was judged one, and got hurt feelings back.)
@@ -475,29 +496,42 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     const reversed = beat < LONG_SILENCE_MS && Math.random() < REVERSAL_CHANCE;
     if (reversed) log({ type: 'trace', what: 'this shot gets the reversal, not the roast' });
     cohost?.note(beat >= LONG_SILENCE_MS ? PILED_ON : reversed ? SHOT_REVERSED : SHOT_TAKEN, false, 0, 'shot');
-    roastOwedAt = beat >= LONG_SILENCE_MS || reversed ? 0 : now;
     clearTimeout(shotTimer);
     shotTimer = setTimeout(() => cohost?.note('', false, 0, 'shot'), 12_000);
     shotTimer.unref();
   };
   let shotTimer: NodeJS.Timeout | undefined;
-  let roastOwedAt = 0; // when a first shot was taken that it has not yet said a line after
   const heldUntil = () => Math.max(readerUntil + READER_TAIL_MS, beatUntil);
   const direction = { depth: 0 };
   const spokenOnly = (delta: string) => withoutDirections(delta, direction);
+  /** A suspiciously quick natural reply waits only before its first delivery, never between PCM chunks. */
+  let naturalHoldLatency: number | null = null;
+  let naturalHoldUntil = 0;
   const flushOutput = () => {
     outputTimer = undefined;
-    const wait = heldUntil() - Date.now();
+    const now = Date.now();
+    const wait = heldUntil() - now;
     if (wait > 0) return void (outputTimer = setTimeout(flushOutput, wait));
-    if (Date.now() - micLoudAt < 250 && wait > -HOLD_FOR_BREATH_MS) return void (outputTimer = setTimeout(flushOutput, 80));
+    const naturalWait = now < naturalHoldUntil ? naturalReplyHoldMs(now, micLoudAt, naturalHoldLatency, false) : 0;
+    if (naturalWait > 0) return void (outputTimer = setTimeout(flushOutput, Math.min(80, naturalWait, naturalHoldUntil - now)));
+    if (now - micLoudAt < 250 && wait > -HOLD_FOR_BREATH_MS) return void (outputTimer = setTimeout(flushOutput, 80));
     const queue = heldOutput;
     heldOutput = [];
+    naturalHoldLatency = null;
+    naturalHoldUntil = 0;
     for (const deliver of queue) deliver();
   };
-  const afterReader = (deliver: () => void) => {
-    if (!heldOutput.length && Date.now() >= heldUntil()) return deliver();
+  const afterReader = (deliver: () => void, natural?: { latencyMs: number | null; gameMove: boolean }) => {
+    const now = Date.now();
+    const naturalWait = natural ? naturalReplyHoldMs(now, micLoudAt, natural.latencyMs, natural.gameMove) : 0;
+    if (naturalWait > 0) {
+      naturalHoldLatency = natural!.latencyMs;
+      naturalHoldUntil = now + HOLD_FOR_BREATH_MS;
+      log({ type: 'trace', what: `holding a quick natural reply for a full breath (${now - micLoudAt} ms quiet so far)` });
+    }
+    if (!heldOutput.length && now >= heldUntil() && naturalWait <= 0) return deliver();
     heldOutput.push(deliver);
-    if (!outputTimer) outputTimer = setTimeout(flushOutput, Math.max(0, heldUntil() - Date.now()));
+    if (!outputTimer) outputTimer = setTimeout(flushOutput, Math.max(0, heldUntil() - now, naturalWait));
   };
   /** The span in which the cohost's current reply can be heard, and when the creator last talked over one. */
   let audibleFrom = 0;
@@ -540,6 +574,18 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   let serviceHeardAt = 0; // when the voice service last wrote down something the creator said
   let serviceSaid = ''; // and what it wrote
   let replyStartedAt = 0; // when the cohost last began a reply
+  /** Account for and emit one contiguous block of cohost audio, including a recorded laugh when present. */
+  function deliverReplyAudio(pcm: Buffer): void {
+    if (currentReply !== cutReply) audibleUntil = Math.max(audibleUntil, Date.now()) + (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
+    for (let at = 0, size = Math.round(LIVE_SAMPLE_RATE / 50) * 2; at + size <= pcm.length; at += size) {
+      let sum = 0;
+      for (let i = at; i < at + size; i += 2) sum += (pcm.readInt16LE(i) / 32768) ** 2;
+      if (Math.sqrt(sum / (size / 2)) > 0.01) replyLoudMs += 20;
+    }
+    recording.replyAudio(currentReply, pcm);
+    deliveredAt = Date.now();
+    if (ws.readyState === ws.OPEN) ws.send(pcm);
+  }
   /** Sentences a transcriber makes up when nobody is talking. */
   const STOCK_PHRASE = /^(thank you( so much| very much)?( for watching)?|thanks( for watching)?|bye( bye)?|okay|you|so)[.!]*$/i;
   /** The last sentence the producer's own ears finished, and the start time it was filed under. */
@@ -1195,8 +1241,13 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
             if (!delta) return;
             event = { ...event, delta };
           } else if (event.type === 'cohost-done') direction.depth = 0;
-          // What the cohost says waits for the reader to finish; everything else goes at once.
-          if (event.type === 'cohost-start' || event.type === 'cohost-text' || event.type === 'cohost-done') afterReader(() => send(event));
+          // What the cohost says waits for the reader to finish; everything else goes at once. A
+          // natural reply that arrived inside a breath gets the same first-delivery hold. A game move
+          // does not: a bid or rank is already a complete turn and must stay immediate.
+          if (event.type === 'cohost-start') {
+            const gameMove = event.overTalk === true || !!lastOwnMove || game?.expectsCohostMove?.() === true;
+            afterReader(() => send(event), { latencyMs: event.latencyMs, gameMove });
+          } else if (event.type === 'cohost-text' || event.type === 'cohost-done') afterReader(() => send(event));
           else send(event);
           // The same sentence may already have come from the producer's own ears: it keeps that start time.
           if (event.type === 'you-start') creatorStartedAt = Date.now() - lastEars.at < 3000 ? lastEars.startedAt : Date.now();
@@ -1237,22 +1288,37 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
               const laugh = laughDue.until >= Date.now() ? laughDue.pcm : null;
               laughDue = null;
               if (laugh) {
+                laughedInReply = true;
                 log({ type: 'laugh', ms: Math.round(laugh.length / ((LIVE_SAMPLE_RATE * 2) / 1000)) });
                 const head = Buffer.concat([laugh, Buffer.alloc(Math.round(LIVE_SAMPLE_RATE * 0.12) * 2)]);
                 pcm = Buffer.concat([head, pcm]);
                 replyAudioMs += (head.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
               }
             }
-            if (currentReply !== cutReply) audibleUntil = Math.max(audibleUntil, Date.now()) + (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
-            for (let at = 0, size = Math.round(LIVE_SAMPLE_RATE / 50) * 2; at + size <= pcm.length; at += size) {
-              let sum = 0;
-              for (let i = at; i < at + size; i += 2) sum += (pcm.readInt16LE(i) / 32768) ** 2;
-              if (Math.sqrt(sum / (size / 2)) > 0.01) replyLoudMs += 20;
-            }
-            recording.replyAudio(currentReply, pcm);
-            deliveredAt = Date.now();
-            if (ws.readyState === ws.OPEN) ws.send(pcm);
+            deliverReplyAudio(pcm);
           });
+        },
+        onSuppressedWordless: ({ reply, latencyMs, answerOwed }) => {
+          // The suppressed Gemini audio never opened a reply, so a selected laugh is sent only by opening
+          // and closing a real local reply around it. No bare PCM is allowed to inherit an older reply id.
+          const dueLaugh = laughDue;
+          laughDue = null;
+          const now = Date.now();
+          if (
+            !dueLaugh || dueLaugh.until < now || answerOwed ||
+            !wordlessLaughCanStandAlone('', movedInReply, game?.expectsCohostMove?.() === true, false) ||
+            now - deliveredAt <= 400 || now < audibleUntil
+          ) return false;
+          const pcm = Buffer.concat([dueLaugh.pcm, Buffer.alloc(Math.round(LIVE_SAMPLE_RATE * 0.12) * 2)]);
+          afterReader(() => {
+            send({ type: 'cohost-start', reply, latencyMs });
+            laughedInReply = true;
+            replyAudioMs += (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
+            log({ type: 'laugh', ms: Math.round(dueLaugh.pcm.length / ((LIVE_SAMPLE_RATE * 2) / 1000)) });
+            deliverReplyAudio(pcm);
+            send({ type: 'cohost-done' });
+          }, { latencyMs, gameMove: false });
+          return true;
         },
         onTrace: (what) => log({ type: 'trace', what }),
         onSent: (kind, text) => log({ type: 'sent', kind, text }),
@@ -1345,7 +1411,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     }
     // (A still from the camera is not written into the log: it is a picture of the creator, and a
     // session of them would be most of the file.)
-    if (command.type !== 'frame') log({ from: 'creator', ...command });
+    // Playback health is logged only after its counters are validated below.
+    if (command.type !== 'frame' && command.type !== 'playback-gaps') log({ from: 'creator', ...command });
     if (command.type === 'text' || command.type === 'game') recording.note({ from: 'creator', ...command });
     if (command.type === 'text' && typeof command.text === 'string' && command.text.trim()) {
       const text = command.text.trim().slice(0, 2000);
@@ -1383,6 +1450,14 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         cohost?.heldBack?.(true);
         log({ type: 'trace', what: 'the reply was held under their voice and has started again' });
       }
+    } else if (
+      command.type === 'playback-gaps' &&
+      Number.isInteger(command.reply) && command.reply > 0 &&
+      Number.isInteger(command.count) && command.count > 0 && command.count <= 10_000 &&
+      Number.isFinite(command.maxGapMs) && command.maxGapMs >= 0 && command.maxGapMs <= 60_000 &&
+      Number.isFinite(command.totalGapMs) && command.totalGapMs >= command.maxGapMs && command.totalGapMs <= 3_600_000
+    ) {
+      log({ from: 'creator', type: 'playback-gaps', reply: command.reply, count: command.count, maxGapMs: command.maxGapMs, totalGapMs: command.totalGapMs });
     } else if (command.type === 'recording' && typeof command.sessionId === 'string') {
       const project = getSession(command.sessionId);
       // The start time comes from this machine's own clock a moment ago; anything else is nonsense.

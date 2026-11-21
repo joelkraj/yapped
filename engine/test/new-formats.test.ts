@@ -130,6 +130,9 @@ test('a secret category is kept from the studio and the cohost until the reveal,
   assert.equal(read.at(-1), 'The category was: role models.');
   assert.ok(game.lines.includes(read.at(-1)!), 'the reveal is recorded beforehand like every other line');
   assert.match(cues.at(-1)!.text, /It was: role models/);
+  assert.match(cues.at(-1)!.text, /Let the reveal land/);
+  assert.match(cues.at(-1)!.text, /outcome is subjective and belongs with the viewers/i);
+  assert.doesNotMatch(cues.at(-1)!.text, /defend them anyway with a straight face|go for their worst pick|want their vote/);
 });
 
 test('the old lineup style is unchanged: slots are only a guide', () => {

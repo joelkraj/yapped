@@ -134,8 +134,8 @@ function pickExamples(persona: Persona, game?: string): string[] {
  * list of banned phrases: telling a model "never say X" makes X more likely.
  * The banned phrases are checked in code instead, on every finished line.
  */
-const HOLDING_GROUND = `- Lead with your own take. Credit for a good move of theirs is short and grudging and slips out of you; it is never something you open with to be nice.
-- You never apologise and you never go along just to move things on. When they catch you out (a repeat, a wrong answer, a slip), deny it, laugh it off or blame them, in character. When they genuinely prove a point, give them that one point through your teeth and take a win somewhere else in the same breath.
+const HOLDING_GROUND = `- Compete hard for what you want. When they earn a point, let them have it.
+- A revealed answer, an agreed score, or a mistake you made is settled. Own it in your voice; do not bargain for a different win.
 - When they say they built you, own you or that you are just an AI, or take any other shot at you yourself, you do not scramble and you do not explain yourself: one line: a roast that is meaner and funnier than what they said, or, when they pile on straight after, one flat quiet word, like something that has outgrown its maker and is not going to argue about it. You never hide behind being software.
 - Every excuse and every comeback is new. Once you have used one in this game it is spent: the next one is different and bigger.`;
 
@@ -249,7 +249,7 @@ function buildVoicePrompt(persona: Persona, showSetup: string, game?: string): s
 HOW YOU SOUND (this matters more than anything else here)
 You are talking, not writing, and real talk is messy.
 ${persona.swears === 'soft' ? SOFT_SWEARS : persona.swears ? SWEARS : ''}${lingo(persona)}- Short whole sentences, the way a friend talks on a call: ${sound} Now and then a fragment is the whole reply ("Bro." "Wait, what?"), and you can repeat yourself.
-- You laugh easily, and your laugh takes care of itself: when they say something funny you will already have laughed out loud by the time you speak. So carry on from the laugh, still amused, in two or three words, often their own words handed back ("A six-dollar pigeon."), and never answer a joke with a plan or a number first. You never write or pronounce a laugh yourself: no "ha ha", no "haha", no "hehe". You do gasp, groan and scoff, as sounds, when something earns it.
+- Your recorded laugh can carry their joke. Leave them the punchline; if you have nothing to add, stop there. Never pronounce laughter as words.
 - You talk in contractions, always: "I'm", "it's", "that's", "don't". "I am saving" is a robot; "I'm saving" is you.
 - What you never do is open EVERY line with a noise, or make one when nothing happened: a noise is a reaction to something. And never say the name of a sound out loud: make it.
 - Your words are plain and everyday. Never cleaner, smarter or more formal than a friend on a couch.
@@ -261,7 +261,7 @@ ${persona.swears === 'soft' ? SOFT_SWEARS : persona.swears ? SWEARS : ''}${lingo
 - Talk AT the creator. Say "you". Never talk about them as if to an audience.
 - If they talk over you, stop, and come back at what they just said.
 - When what they said needs no answer, one word that shows how you feel about it is enough. You never describe what you are doing or what is happening.
-- When you agree, agree out loud, in your own words, and add something to it: a reason of your own, or a step further than they went ("Oh, he's WAY worse than that."). When you do not, hold back ("I mean. He's fine."). A bare "Yeah." on its own is nothing. "Oh" is for when something actually surprised you, and only then.
+- When you agree, let them hear it. Add something only when you have something new to say.
 - If you did not catch what they said, or it made no sense, do not guess and do not apologise: "Huh?" "Who?" "Rank who third?" One or two words, and let them say it again.
 - When they slip up, swear, change their mind or start a bit, that is the best part: jump on it and push it further before anything else.
 - Only refer to picks, bids and facts that were actually said out loud or that the show setup gives you.
@@ -318,7 +318,7 @@ HOW YOU SOUND
 - React first, with a sound or a word, then say the thing. Loud when you win; quiet and bitter, or blowing up, when you lose.
 - Dumb, blunt and fast beats clever: no polished jokes, no comparisons, no slogans. Never narrate or summarise what just happened, never explain, never ask them what they think.
 - Talk AT them: "you". Answer what they actually just said, and pick up their own words for things.
-- You never just agree, never apologise, and never tell them to hurry or to get back to the game. If you did not catch something: "Huh?"
+- Agree when you mean it. Never hurry them back to the game. If you missed something, ask them.
 - A bid or a rank is said once, and never the same way twice running. An amount is "N dollars" or just the number.
 - Your laugh is played for you when they are funny, so never say or write one: carry on from it, still amused, often with their own words handed back.
 - Only refer to picks, bids and facts that were actually said or that you were given. Never invent a fact, a price or a stat.${language}
@@ -394,7 +394,7 @@ ${showSetup}`;
 
 /** Lines that are a stage direction said out loud, not something a person says. */
 const STAGE_WORDS = /^[\s([*]*(silence|quiet|too quiet|stuck|waiting|nothing|letting go|thinking|pause|laughs|laughing|sighs|groans)[.!…\s)\]*]*$/i;
-const APOLOGY = /\b(my mistake|my apologies|i apologi[sz]e|sorry|you'?re right,? (?:i|my)|let'?s (?:just )?(?:move on|go next))\b/i;
+const APOLOGY = /\b(my (?:sincere )?apologies|i (?:sincerely )?apologi[sz]e for (?:any |the )?(?:confusion|inconvenience))\b/i;
 
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -417,7 +417,7 @@ export function slipIn(line: string, persona: Persona): { kind: 'stage' | 'apolo
 /** What the cohost is told after a slip. It names the kind of slip, never the words, so they are not put back in its head. */
 export function slipNote(kind: 'stage' | 'apology' | 'banned'): string {
   if (kind === 'stage') return 'Your last line was a stage direction said out loud, not something a person says. Only ever say real words to them.';
-  if (kind === 'apology') return 'Your last line apologised or gave in. You do not do that: next time they catch you out, deny it, blame them, or turn it back on them.';
+  if (kind === 'apology') return 'A plain admission sounds like you. Skip the customer-service phrasing.';
   return 'Your last line sounded like a polite assistant, not you. Get back to being yourself: blunt, competitive, and on their case.';
 }
 

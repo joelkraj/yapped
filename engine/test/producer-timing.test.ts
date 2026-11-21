@@ -288,8 +288,10 @@ test('how to take an argument is for the answer about to be given, not for the n
   game.tick();
   game.onCreatorSaid("No, there's no way you can beat me. You're just an AI.", Date.now());
   assert.equal(asides.length, 1);
-  assert.match(asides[0]!, /They are arguing with you/);
-  assert.ok(!cues.some((cue) => /arguing with you/.test(cue)));
+  assert.match(asides[0]!, /They just came back at your point/);
+  assert.match(asides[0]!, /a joke, a real argument, or both/);
+  assert.match(asides[0]!, /no counter, subject change or last word is required/);
+  assert.ok(!cues.some((cue) => /came back at your point/.test(cue)));
 });
 
 test('what winds an argument down, and what is just part of it', () => {
@@ -423,7 +425,7 @@ test('the shape of a line is dealt, so a game has fragments, a sound now and the
   // Not every line the same any more: under half are the tidy whole sentence.
   assert.ok(count(/a short whole sentence, no noise/) <= 20);
   // What never changes rides on every one of them.
-  assert.ok(dealt.every((line) => /^Talk like a friend on a call, in plain words\./.test(line) && /[Nn]ever apologise/.test(line)));
+  assert.ok(dealt.every((line) => /^Talk like a friend on a call, in plain words\./.test(line) && !/never apologise|never just go along/i.test(line)));
   // What each line is about is dealt as well: mostly the thing, itself and the game; a jab two times
   // in ten; and one in ten it is with them, on a line that does not end by telling it never to go along.
   const about = (pattern: RegExp) => dealt.filter((line) => pattern.test(line)).length;
@@ -432,7 +434,7 @@ test('the shape of a line is dealt, so a game has fragments, a sound now and the
   within(about(/: the game\./), 6, 10, 'about the game');
   within(about(/: them\. One jab/), 6, 10, 'a jab');
   within(about(/for once you are with them/), 3, 5, 'with them');
-  assert.ok(dealt.filter((line) => /for once you are with them/.test(line)).every((line) => !/never just go along/.test(line) && /straight back to beating them\.$/.test(line)));
+  assert.ok(dealt.filter((line) => /for once you are with them/.test(line)).every((line) => /No jab/.test(line)));
   assert.ok(dealt.every((line) => /A number or a rank you have to say is said first/.test(line)));
 });
 
@@ -446,7 +448,7 @@ test('now and then it can lose an argument or dig in: never the first of a game,
   assert.match(plan.next(), /This is one you can lose\..*do NOT tack a comeback on/);
   assert.match(plan.next(), /This is one you can lose/);
   assert.equal(plan.next(), ''); // it has lost two: no more
-  assert.match(plan.next(), /not giving an inch.*Being stubborn is the point/);
+  assert.match(plan.next(), /personal favourites/);
   assert.equal(plan.next(), ''); // and dug in once
   assert.equal(plan.next(), '');
 });

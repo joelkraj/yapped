@@ -50,12 +50,21 @@ export function shortened(pcm: Buffer, longestMs = LONGEST_LAUGH_MS): Buffer {
  * is it meant to be funny, or neither. (The shot is what cohost/dig.ts is about.)
  */
 export const HEARD_JUDGE = `Two friends are playing a party game on a call and teasing each other. One of them has just said the line you are given to the other. Answer with ONE word:
-SHOT if it is an insult aimed at the LISTENER personally (their skill at the game, their brains, what they are, telling them to be quiet or go away). A question is never a shot. A remark about a thing in the game, a pick, a price or a rank is not a shot, and neither is a disagreement ("you are out of your mind", "that is way too high").
+SHOT only for a clear personal insult aimed at the listener. Criticism of a pick, the speaker owning a mistake, or pointing out a repeat or scoring error is not a shot.
 FUNNY if the speaker is being funny on purpose: an absurd picture, an exaggeration, a daft comparison, a joke about a thing or a person in the game ("he would lose a fight to a pigeon with a grudge", "that fog machine has seen more drama than my ex").
 NEWS if the speaker is telling the listener, as a fact, about something that has happened in the real world lately (a casting, a release, a trade, an announcement, a result), or insisting that it is true, or asking whether the listener has heard about it. Not an opinion, and not something about the game being played.
 NO for anything else: a bid, a rank, a plain opinion, an argument, a question, ordinary talk.`;
 
-export const verdictOf = (reply: string | null | undefined): 'shot' | 'funny' | 'news' | 'no' => (/^\W*shot/i.test(reply ?? '') ? 'shot' : /^\W*funny/i.test(reply ?? '') ? 'funny' : /^\W*news/i.test(reply ?? '') ? 'news' : 'no');
+export function verdictOf(reply: string | null | undefined, said?: string): 'shot' | 'funny' | 'news' | 'no' {
+  if (/^\W*shot/i.test(reply ?? '')) {
+    // The classifier only gets one line, sometimes just its tail. Don't treat self-criticism
+    // or ordinary gameplay corrections as a personal attack. Explicit digs bypass this fallback.
+    if (said !== undefined && (!/\b(you|your|youre|gremlin)\b/i.test(said) ||
+      /\b(overpaid|my (?:bad|mistake)|already asked|asked (?:me )?that (?:already|before)|(?:fix|check) your memory)\b/i.test(said))) return 'no';
+    return 'shot';
+  }
+  return /^\W*funny/i.test(reply ?? '') ? 'funny' : /^\W*news/i.test(reply ?? '') ? 'news' : 'no';
+}
 
 /** Chooses the laughs: never the one before, and not too often. */
 export function createLaughs(takes: Buffer[]) {

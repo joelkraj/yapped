@@ -1,7 +1,35 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { heardAfterMs, sameWords, whereSaid } from '../src/live/gemini-live.js';
-import { finishedSentences, looksForeign, repeatsItself } from '../src/live/socket.js';
+import { expectsSpokenAnswer, heardAfterMs, sameWords, whereSaid } from '../src/live/gemini-live.js';
+import { finishedSentences, looksForeign, naturalReplyHoldMs, repeatsItself, wordlessLaughCanStandAlone } from '../src/live/socket.js';
+
+test('only an unusually quick natural reply waits for the rest of a breath', () => {
+  const now = 10_000;
+  // The two premature replies in the replay began after 303 ms and 171 ms of quiet.
+  assert.equal(naturalReplyHoldMs(now, now - 303, 303, false), 297);
+  assert.equal(naturalReplyHoldMs(now, now - 171, 171, false), 429);
+  // Once the mic has stayed quiet for the full gap, an already-complete turn is not slowed.
+  assert.equal(naturalReplyHoldMs(now, now - 600, 303, false), 0);
+  assert.equal(naturalReplyHoldMs(now, now - 300, 900, false), 0);
+  // Bids, ranks and other game moves always bypass the conversational hold.
+  assert.equal(naturalReplyHoldMs(now, now - 100, 100, true), 0);
+  assert.equal(naturalReplyHoldMs(now, now - 100, null, false), 0);
+});
+
+test('open-mic recovery distinguishes questions from remarks and jokes', () => {
+  for (const line of ['What are you doing?', 'Am I a villain', 'Why would you buy that?', 'Can I fly']) assert.ok(expectsSpokenAnswer(line), line);
+  for (const line of ['I think I overpaid.', 'Five dollars for a clanker connection.', 'That was ridiculous.', 'Okay buddy, I win.']) assert.ok(!expectsSpokenAnswer(line), line);
+  // A question already followed by a new remark is not chased as if it were still the open turn.
+  assert.ok(!expectsSpokenAnswer('What are you doing? Never mind, I see it now.'));
+});
+
+test('a selected laugh may answer a wordless joke but never replace a game turn', () => {
+  assert.ok(wordlessLaughCanStandAlone('', false, false, false));
+  assert.ok(!wordlessLaughCanStandAlone('Nice one.', false, false, false));
+  assert.ok(!wordlessLaughCanStandAlone('', true, false, false));
+  assert.ok(!wordlessLaughCanStandAlone('', false, true, false));
+  assert.ok(!wordlessLaughCanStandAlone('', false, false, true));
+});
 
 test('the board follows the voice to the number, not the written words', () => {
   // Where the voice reached the number in recorded lines, in seconds from the start of the line.

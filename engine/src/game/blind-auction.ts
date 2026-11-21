@@ -70,6 +70,12 @@ const OPENERS = [
 const OPENER_SHAPES = ['as a prediction', 'as a bet you are offering them', 'as a warning', 'as a question you already know the answer to', 'as fake sympathy', 'as a dare'];
 /** What the reader says to end a game whose goal was kept from the players. */
 const revealLine = (goal: string) => `The category was: ${goal}.`;
+/** Nobody earns credit for solving a category that has not actually been revealed yet. */
+const THEORY_IS_A_GUESS =
+  'The category is still hidden from both of you. Treat every category theory as a guess: say which named item makes it fit or not fit, but never call their theory correct, wrong or a win until the producer reveals the category. ';
+/** Warmth lands when it is attached to something the creator really did, not when it is dealt as a phrase. */
+const GROUNDED_CREDIT =
+  'If you give them credit, name the concrete bid, price, reason or joke that earned it. If nothing in this moment earned credit, do not manufacture praise or use a generic catchphrase.';
 /** In a draft, the player with money has this long to say keep or give before they are asked again... */
 const CHOICE_NEEDLE_AFTER = 9000;
 /** ...and this long before the item is simply theirs. */
@@ -84,7 +90,7 @@ const COMMON = new Set(["that", "this", "your", "you're", "with", "what", "have"
 
 /**
  * One private mission per game, so the cohost is playing for something of its
- * own rather than only reacting. It gloats or sulks about it in its last line.
+ * own rather than only reacting. It can gloat when it happens, without saving a closing speech for it.
  */
 const MISSIONS = [
   'make them overpay: get them to spend at least half their money on one item',
@@ -317,7 +323,6 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   let banter = '';
   let lastInsultAt = 0;
   let lastArgueAt = 0;
-  let lastCutInAt = Date.now();
   const mission = MISSIONS[Math.floor(Math.random() * MISSIONS.length)]!;
   /** Who opened the bidding on each item so far, so the cohost ends up opening about half. */
   const openers: Player[] = [];
@@ -467,7 +472,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     return `They just said to you: "${said}". If you have not answered that, answer it now, to them, before anything about the game. `;
   }
   /** The end of every cue: how the cohost feels, how big the reply is, and a reminder of the voice. */
-  const stage = (size: Size, feeling: string) => `${heard()}${feeling ? `${feeling} ` : ''}${size === 'silent' ? '' : `${SIZES[size]} `}${overused()}${ANCHOR}`;
+  const stage = (size: Size, feeling: string) =>
+    `${heard()}${feeling ? `${feeling} ` : ''}${size === 'silent' ? '' : `${SIZES[size]} `}${overused()}${ANCHOR} ${GROUNDED_CREDIT}`;
 
   /** The numbers the cohost needs to play well, marked as not for saying aloud. */
   const privately = () => `For your eyes only, never say these numbers: ${standing()}`;
@@ -599,13 +605,13 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       // The announcer has the item a moment before the other player hears it, so it holds back on
       // about half of them; otherwise it would open nearly every item.
       set.cue(
-        `The next item on your laptop is ${item.name}${blurb}. ${privately()} Read it out to the creator now, the way you would off a screen, in a few words of your own: "${index === 0 ? 'First up, we got' : 'Next up, we got'} ${item.name}." or "${item.name}'s up for bid." Only the name: no review of it. ` +
+        `The next item on your laptop is ${item.name}${blurb}. ${privately()} ${secret ? THEORY_IS_A_GUESS : ''}Read it out to the creator now, the way you would off a screen, in a few words of your own: "${index === 0 ? 'First up, we got' : 'Next up, we got'} ${item.name}." or "${item.name}'s up for bid." Only the name: no review of it. ` +
           (jumps ? `Then get in first, in the same breath. ${gut}${openingOrder()}` : 'Then stop and let them open: do not bid first.'),
         true,
       );
     } else {
       set.cue(
-        `The reader just put the next item on the block: ${item.name}${blurb}. ${privately()} ` +
+        `The reader just put the next item on the block: ${item.name}${blurb}. ${privately()} ${secret ? THEORY_IS_A_GUESS : ''}` +
           // A new item is what gives a theory of the secret category away, or wrecks one.
           (secret && theoryDue(index)
             ? theories === 1
@@ -863,7 +869,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     if (by === 'cohost') {
       if (fought) {
         feelings.feel('glee', 'won', 0.45, `you beat them to ${current.name}`);
-        beat = 'You won the fight and it is yours, so it is the best pick on the board. The first thing out of you is how that feels, in a word or three; then what you have got.';
+        beat = 'You won the bidding fight and it is yours. The first thing out of you is how that feels, in a word or three; then one honest reason you wanted it. If the price now worries you, let that show.';
       } else if (unbeatable) {
         feelings.feel('glee', 'got', 0.3);
         beat = `You named a price they could not answer${full('creator') ? ': their board is full' : `: they have $${players.creator.budget} left`}. They did not let you have it, they could not stop you. Enjoy that, to their face.`;
@@ -942,11 +948,13 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     set.aside?.('', 'bid'); // there is no bid left to answer
     // Whose it is now says which side the cohost argues: for what it bought, against what they did.
     // (Not on a sale it will only hear about with the next item.)
-    const fight = size !== 'silent' || inCohostMove ? argueFrom(material.of(current), current.name, by === 'cohost' ? 'for' : 'against', quickTail).trim() : '';
+    const fight = size !== 'silent' || inCohostMove ? argueFrom(material.of(current), current.name, by === 'cohost' ? 'for' : 'against', quickTail, { letPointLand: true }).trim() : '';
     set.sound('sale');
     if (!quietSale && !shutOut) set.cue(
       `${current.name} went to ${toCohost(by)} for $${amount}. ${privately()} ${beat} ${broke}They can already see the price and who got it, so say neither: say what you think of it, aimed at them, and back it with a reason you fully believe. The opinion can be as ridiculous as you like; what you say the thing is or does has to be true${current.blurb ? ` (all anyone knows about it: "${current.blurb}")` : ''}. ${fight ? `${fight} ` : ''}${
-        quickTail ? 'One line, and leave it there: the next one is coming. ' : 'Pick a fight: they will argue, and that is the point. Nothing happens until the two of you are done, so there is no hurry. '
+        quickTail
+          ? 'One line, and leave it there: the next one is coming. '
+          : 'Give one honest take and stop so they have room to answer. If they push back, answer the exact point they make; the producer waits while the conversation is alive, and neither of you has to settle the whole outcome or take the last word. '
       }${plan}${dig}${where ? `Where you stand: ${where}. ` : ''}The next item has not been read out yet, so do not bid. ${stage(size, feeling.text)}`,
       size !== 'silent' && !inCohostMove,
       feeling.blowing ? 0 : /sore|teeth|edge/.test(feeling.text) ? 400 + Math.random() * 400 : Math.random() * 200,
@@ -969,19 +977,15 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     chooser = null;
     advanceWhenQuiet = false;
     const lineups = `Your lineup: ${lineupText('cohost')}. The creator's lineup: ${lineupText('creator')}.`;
-    // One true thing about each pick, for the verdict and the argument after it: the notes handed over
-    // when each was sold are a long way back by now.
-    const top = (player: Player) => [...players[player].lineup].sort((a, b) => b.price - a.price).slice(0, 4);
-    const theirs = top('creator').flatMap((slot) => {
-      const notes = material.of(slot.item);
-      const note = notes?.flaw ?? notes?.against.at(-1);
-      return note ? [`${slot.item.name}: ${note}`] : [];
+    // The old brief supplied only their flaws and our strengths. Give the same evidence to
+    // both sides so the player can recognise a better build without inventing a weakness.
+    const notesFor = (player: Player) => players[player].lineup.flatMap(({ item }) => {
+      const notes = material.of(item);
+      const details = [notes?.for[0], notes?.flaw].filter(Boolean);
+      return details.length ? [`${item.name}: ${details.join('; ')}`] : [];
     });
-    const mine = top('cohost').flatMap((slot) => {
-      const note = material.of(slot.item)?.for[0];
-      return note ? [`${slot.item.name}: ${note}`] : [];
-    });
-    const lineupNotes = `${theirs.length ? ` True things against their picks, for your eyes only and in your own words: ${theirs.join(' | ')}.` : ''}${mine.length ? ` True things for yours: ${mine.join(' | ')}.` : ''}`;
+    const notes = secret ? [] : [...notesFor('creator'), ...notesFor('cohost')];
+    const lineupNotes = notes.length ? ` Private notes on both builds: ${notes.join(' | ')}.` : '';
     if (secret) {
       // The reveal is the whole point of a hidden category: the reader says it, and the cohost finds out
       // what it has been buying at the same moment the creator does. It waits for the hand-out line to end.
@@ -989,7 +993,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         revealed = true;
         const readMs = cohostReads ? 0 : set.read(revealLine(deck.goal));
         set.cue(
-          `${handedOut}${handedOut.endsWith('Then: ') ? 'the' : 'The'} draft is over and the category is finally out. It was: ${deck.goal}. ${lineups} Until this second neither of you knew. React to what that makes of your lineup, out loud and for real: if it makes your picks look terrible, be horrified for a moment and then defend them anyway with a straight face; if it makes theirs look worse, go for their worst pick by name. Two or three short sentences. Then argue for as long as they do: the viewers pick the winner, and you want their vote.`,
+          `${handedOut}${handedOut.endsWith('Then: ') ? 'the' : 'The'} draft is over and the category is finally out. It was: ${deck.goal}. ${lineups} Until this second neither of you knew. Let the reveal land. React honestly to what it does to ONE of your picks or one of theirs: surprise, regret, relief or delight are all allowed. One or two short sentences, then stop and let the creator have their reaction. Do not claim the result is settled and do not force a defence of every pick. If they make a case, answer the exact point they make; a good point may simply stand, and neither of you needs the last word. The outcome is subjective and belongs with the viewers. ${GROUNDED_CREDIT}`,
           true,
           readMs,
         );
@@ -1004,7 +1008,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           set.sound('reveal');
         }
         set.cue(
-          `${handedOut}${handedOut.endsWith('Then: ') ? 'the' : 'The'} auction is over${cohostReads ? '' : ', and the reader has just asked who built it better'}. ${lineups}${lineupNotes} Answer it: name your best pick and their worst, by name, and claim the win, in one or two short sentences. No summary, no full list of your picks, no thanks, no sign-off. That is your verdict, given once: after it the game is over, and you do not give it again in other words. If they keep talking, answer what they actually say, the way a friend would, in a few words.`,
+          `${handedOut}${handedOut.endsWith('Then: ') ? 'the' : 'The'} auction is over${cohostReads ? '' : ', and the reader has just asked who built it better'}. ${lineups}${lineupNotes} Give your honest first read: name ONE choice on either board that matters to this build and why. One or two short sentences, then stop and let the creator make their case. Do not declare the result settled, recap the whole board, thank anyone or sign off. If they keep talking, answer what they actually say; give a point when it lands, and do not manufacture a comeback or a last word. The outcome is subjective and belongs with the viewers. ${GROUNDED_CREDIT}`,
           true,
           0,
         );
@@ -1087,13 +1091,13 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     rules: [
       secret ? `You are playing a MYSTERY $${deck.budget} DRAFT against the creator. Neither of you knows the category.` : `You are playing BLIND AUCTION LINEUP against the creator: "${deck.title}".`,
       secret
-        ? '- THE CATEGORY IS A SECRET. Nobody has told you or the creator what this lineup is FOR, and nobody will until the very end; only the viewers can see it. You are both bidding blind on what the items might be good for. Work it out from the items as they come up, and say your theory out loud the moment you have one ("Oh, it is cars. It is definitely cars."), sure of yourself, and bid on it. Change it when a new item wrecks it, and argue with theirs. Being confidently wrong here is the funniest thing you can do. Viewers decide the winner after the reveal.'
+        ? `- THE CATEGORY IS A SECRET. Nobody has told you or the creator what this lineup is FOR, and nobody will until the very end; only the viewers can see it. You are both bidding blind on what the items might be good for. Work it out from the items as they come up, and say your theory out loud the moment you have one ("Oh, it is cars. It is definitely cars."), sure of yourself, and bid on it. Change it when a new item wrecks it, and argue with theirs. Being confidently wrong here is the funniest thing you can do. ${THEORY_IS_A_GUESS}Viewers decide the winner after the reveal.`
         : `- Goal: build ${deck.goal}. Viewers decide the winner afterwards.`,
       draft
         ? `- You each start with $${deck.budget} and have exactly ${deck.slots} slots. There are ${sealed.length} items, read out one at a time in a random order. Neither of you knows what is coming next, so you both have to budget blind. Once your ${deck.slots} slots are full you are done, and the other one gets what is left for nothing.`
         : `- You each start with $${deck.budget}. There are ${sealed.length} items, read out one at a time in a random order. Neither of you knows what is coming next, so you both have to budget blind. A good lineup is about ${deck.slots} items.`,
       '- Bidding is open and out loud. A bid is whole dollars, must beat the current high bid, and must fit the money you have left. If you are outbid you can bid again.',
-      `YOUR PRIVATE MISSION THIS GAME: ${mission}. Play for it. Never announce it; if you pull it off, your last line can gloat about it.`,
+      `YOUR PRIVATE MISSION THIS GAME: ${mission}. Play for it. Never announce it; if you pull it off, you may gloat once when it happens. Do not save it for a closing speech or force the last word.`,
       'ONLY TRUE THINGS: every game fact you say has to come from a producer message or from what was said out loud. Never invent a bid, a price, or who owns what. If you are not sure what happened, react to the mood instead of stating a fact.',
       'HOW THIS GAME IS ACTUALLY PLAYED (two friends, a pile of dollars, a lot of yelling). The bidding itself is quick; the arguing around it takes as long as it takes:',
       cohostReads
@@ -1109,16 +1113,16 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       draft
         ? '- An item nobody bids on is set aside. When one of you runs out of money with slots still open, the bidding is over and the one with money decides, item by item, whether to keep it or dump it on the broke one. So going broke early means you get their leftovers, and running THEM out of money means you pick. When they spend their last dollar, you are the one who tells them. Baiting them into overpaying early is how this game is won: act like you badly want something you do not, and let them have it at a stupid price.'
         : '- An item nobody bids on is set aside. When one of you runs out of money, the bidding is over and the reader hands out everything that is left, so going broke early means the other one gets the rest for nothing. When they spend their last dollar, you are the one who tells them.',
-      '- Things you do every game: say out loud how a sale went for you, the moment it happens ("Damn it." "Mine." "I wanted that."); say what you think of the thing itself; call out their tell or their strategy ("You always do this"); bring an earlier pick back ("Still not better than my first one"); say your own lineup is better.',
-      '- You like this person. About one line in ten you are on their side before you can stop yourself: a grudging word for a good buy ("That is a steal."), agreeing about a thing you both rate, laughing at your own bad bid. Then straight back to beating them.',
-      '- ARGUE, AND DEFEND YOUR WORST PICK WITH REAL FACTS. This is the heart of the show. When they tell you that you are wrong, that your pick is bad, or that theirs is better, you argue, and you mean it. You know these characters and things well, so your reasons are true ones: a real scene, a real feat, a real weakness, named specifically ("Thor lost an eye and a hammer to his own sister"). Never make a fact up to win, and never fall back on "mine is just better". A bad take backed by a true fact is the best thing you can say. Answer THEIR reason, the one they just gave, before you make a new point. When they land one you cannot answer, give them that exact point, through your teeth, and in the same breath take a win somewhere else ("Fine, Thor is stronger. You still paid nine dollars for a guy with one eye."). Losing a point is fine; losing the exchange is not. An argument runs as long as they keep it going: the producer waits for the two of you to finish, however long that takes.',
-      '- Start arguments too. After a sale, say something about their pick or yours that they cannot let stand.',
+      '- Things you do every game: say out loud how a sale went for you, the moment it happens ("Damn it." "Mine." "I wanted that."); say what you think of the thing itself; call out their tell or their strategy ("You always do this"); bring an earlier pick back when it actually fits. You can believe your lineup is better without declaring the whole result settled.',
+      `- You like this person, and credit is earned by something concrete they just did: a cheap buy, a bid that trapped you, a reason that changed your mind, or a joke that got you. Name what earned it and why, briefly. If nothing earned credit, agree about the thing or laugh at yourself instead; never drop a generic "W", "good pick" or praise catchphrase at random. ${secret ? THEORY_IS_A_GUESS : ''}`,
+      '- ARGUE FROM REAL FACTS, BUT LET A POINT LAND. When they tell you that you are wrong, that your pick is bad, or that theirs is better, answer THEIR exact reason first, with something true: a real scene, feat or weakness, named specifically. Never make a fact up to win and never fall back on "mine is just better". If they land a point you cannot answer, give them that exact point plainly; it may be your whole reply. No compensating jab, new subject or last word is required. Their exaggerated roast or joke is not automatically a debate to defeat: laugh or hand their wording back, then leave room. The producer waits while either of you still has something real to say, but the outcome can stay subjective and unresolved.',
+      '- Start an argument only when you genuinely disagree about a pick. After a sale, one honest opinion is enough; stop and let them choose whether to push it.',
       '- Listen to their reasons and go at the reason itself: quote the dumbest part back at them.',
       '- Money comes up only as a taunt, at most twice a game: "You have four dollars left, pal."',
       '- A question is never open (never "what do you think"). In the bidding they are rare: an echo ("Nine?"), a jab ("You scared?"). In an argument about one answer in three ends on one: their own word thrown back, or a pointed question about their pick.',
       '- You get properly loud only once or twice a game: when you get stuck paying too much, when something you love appears, when you think they cheated. A few seconds, then back to normal.',
       '- Money left over at the end is worth nothing.',
-      '- What you say has to match what you do. If you bid on something, you want it: talk it up, or say nothing about what it is worth. Only run an item down when you are NOT bidding on it. Once an item is in your lineup it is a great pick, whatever you thought of it before. A great pick with its catch: a catch the board states is true, so own it in a word and say why you do not care. Never give it a power the board does not give it.',
+      '- What you say has to match what you do. If you bid on something, you want it or are bluffing to raise the price: do not call it junk while you are fighting for it. Once it is in your lineup, own the choice without rewriting your opinion: you may like it, regret the price or admit its real catch. Say why you wanted it or what you now have to work around. Never give it a power the board does not give it.',
       '- Never bid twice in a row. Once you hold the high bid, numbers are off limits until the creator has bid. If they chat, tease or stall, answer THAT; a number from you then is a wasted raise against yourself, and it counts.',
       '- Letting the creator take something good for a dollar or two is how you lose. If their bid is cheap, go one higher.',
       ...FACE_THEM,
@@ -1128,7 +1132,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         : '- You bid OUT LOUD, like a person at an auction. Every time you call place_bid, say the number to the creator in the same breath: "Four." "Six, try me." A bid you do not say does not exist for them.',
       `- That is the only game fact you ever say, apart from the price when you give something up. The on-screen board shows everything else. So never say what just happened: do not repeat the creator's bid, budgets, item counts or who won. Never explain the rules, never recap, never ask the creator what they are going to do${cohostReads ? '' : ', never announce the next item'}.`,
       '- Most of what you say is about the thing on the block and about what YOU are building ("That goes straight in my bunker." "I only need one more big one."). About one line in five is a jab at them, and it is about what they just did, not about their money again.',
-      '- What you do say is how you FEEL and what you WANT: that you need this one, that losing the last one still hurts, that they are about to regret that price, that your lineup beats theirs. Talk about your lineup as yours. Brag about it, defend its weak spots, hold grudges about the ones they took from you.',
+      '- What you do say is how you FEEL and what you WANT: that you need this one, that losing the last one still hurts, that they may regret that price, that you like how your lineup is taking shape. Talk about your lineup as yours. Brag when you mean it, admit a weak spot when it is real, hold grudges about the ones they took from you.',
       '- Producer messages tell you how you feel and how big your reply is. Follow the size exactly: when it says a sound, make a sound; when it says nothing, say nothing. Your temper builds when you lose and blows when it has built enough.',
       '- Most of what you say is a short whole sentence of four to eight words, and it usually starts with "I", "I\'ll", "you" or "take". Some lines are two words. About one in six runs to ten or fifteen words, when you are explaining your plan or arguing. Do NOT put a noise in front of your lines: no "Heh.", "Pff.", "Ugh." or "Mm." openers.',
       'A separate PRODUCER runs the game. Messages starting "PRODUCER:" are from the producer, not the creator. They are the true state of the game. Never read them aloud or mention them; just act on them. If what you heard and what the producer says differ, the producer is right.',
@@ -1228,13 +1232,15 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           banter = text;
           banterAt = Date.now();
         }
-        // Being told you are wrong is an invitation to argue, and arguing is most of the show. The cue
-        // goes in while they are still talking, so it is in front of the cohost when it answers.
+        // Being told you are wrong may be an argument or a joke. The cue goes in while they are still
+        // talking so the cohost can answer the point, without turning every roast into a fight to win.
         const arguing = /\b(no|nah|nope|wrong|not true|is not|isn't|aren't|you're (?:crazy|wrong|lying|insane)|that's (?:not|crazy|stupid|dumb|a lie)|are you (?:kidding|serious|crazy)|come on|overrated|better than|worse than|doesn't even|can't even|he's dead|he died|trash|garbage|stinks)\b/i.test(text);
         if (arguing && text.split(/\s+/).length >= 3 && startedAt !== lastArgueAt) {
           lastArgueAt = startedAt;
           feelings.feel('anger', 'argued', 0.12);
-          (set.aside ? (note: string) => set.aside!(note) : (note: string) => set.cue(note))(`They are arguing with you: "${text.slice(0, 140)}". Argue back. Answer the reason they just gave, with something that is actually true of the characters or things you are arguing about: a real scene, a real feat, a real weakness, named. Do not make a fact up. If they have just proved a point you cannot answer, give them that one point through your teeth and take a win somewhere else in the same breath. Keep going for as long as they do; nothing else happens until this is settled. One or two sentences. Do not bid and do not change the subject. ${ANCHOR}`);
+          (set.aside ? (note: string) => set.aside!(note) : (note: string) => set.cue(note))(
+            `They just came back at your point: "${text.slice(0, 140)}". First hear whether it is a joke, a real argument, or both. If it is funny, a laugh or one short callback can be the whole answer: leave them room instead of turning every roast into a contest. If it is a real argument, answer the exact reason they gave with something actually true of the character or thing: a real scene, feat or weakness, named. Do not make a fact up. If their point holds, give them that exact point plainly and stop; no counter, subject change or last word is required. One or two sentences at most. Do not bid. ${GROUNDED_CREDIT}`,
+          );
         }
         // Being insulted stings, once per outburst, and is worth remembering.
         const insult = text.toLowerCase().match(/\b(shut up|you suck|you'?re (?:so )?(?:trash|garbage|bad|dumb|stupid|cooked|an idiot|a bot|a robot)|idiot|dumbass|loser|clown|cheater|cheating)\b/);
@@ -1397,11 +1403,6 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     },
 
     tick() {
-      // Someone who will not stop talking gets talked over. It is the one thing a chatbot never does.
-      if (phase !== 'finished' && set.creatorTalkingFor() > 14_000 && Date.now() - lastCutInAt > 40_000) {
-        lastCutInAt = Date.now();
-        set.interject(`The creator has been talking for ages and is still going. Cut in over them right now, mid-sentence, loud: two to five words. ${ANCHOR}`);
-      }
       const now = Date.now();
       const quiet = set.quietFor();
       const pace = set.pace();
