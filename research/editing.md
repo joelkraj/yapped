@@ -160,3 +160,9 @@ Measured, not described: cuts by scene change, sound by steady tones in the spec
 - **Words:** no captions. **Sound:** the same short bell at a sale. No music. **Length:** 154 and 177 s.
 
 So: nobody captions; nobody uses music; the only sound is one bell; the board is words and small pictures laid straight on the shot. The build-off and Who Am I cut fast between single shots; the mystery draft does not cut at all.
+
+## Who Am I in the studio (2026-11-20, night)
+
+Played a turn at a time, one card each: the creator guesses until they have it or give up, then the cohost. Each round is its own Short, whole.
+
+The first cut of it had the pair in a wide shot over half a frame of empty table. The creator asked for what its makers do: one close shot or the other, never both. So it is two close shots that each fill three quarters of the frame, cutting to the cohost whenever it talks and back; the desk's edge sits lower than in the other games so more of each of them shows; the title is on the table. Each of them wears their own character for the whole of both Shorts, over their head, where its makers put the answer in a corner: the creator asked for the card on the head to stay.

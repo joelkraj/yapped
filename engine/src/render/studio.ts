@@ -59,7 +59,10 @@ const SHOTS = {
 type ShotName = keyof typeof SHOTS;
 const SOLO_MIN_SEC = 0.9;
 /** Who Am I: the card over each head, in the wide shot's own measure (it is grown with the shot). */
-const HEAD_CARD = { size: 170, creator: { x: 150, y: 215 }, cohost: { x: 725, y: 185 } };
+const HEAD_CARD = { size: 170, creator: { x: 150, y: 215 }, cohost: { x: 725, y: 178 } };
+/** Who Am I's two close shots, and where the desk's edge sits in them (lower than the wide shot's, so more of each of them shows). */
+const WHO_SHOTS = { creator: { grow: 2.2, x: 0, y: 206 }, cohost: { grow: 2.2, x: 565, y: 170 } } as const;
+const WHO_DESK = 850;
 /** A punch in on the shot, for the moment something lands. */
 const PUNCH = { grow: 1.13, sec: 0.9 };
 /** The game, large and in the middle of the frame, over the shot with nothing behind it. */
@@ -225,7 +228,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     const over = game.find((event) => event.phase === 'finished');
     const overAt = over ? onOutput(over.t, edit.cuts) ?? nearOutput(over.t, edit.cuts) : null;
     if (overAt !== null && overAt < total) add(overAt, total, 'GameTitle', `{\\pos(${W / 2},${MYSTERY.revealY})\\fs92}Final Reveal`);
-  } else add(0, total, 'GameTitle', `{\\pos(${W / 2},${game.some((event) => event.format === 'who-am-i') ? 1400 : GAME.titleY})\\fs${title.length > 30 ? 50 : title.length > 22 ? 60 : 70}}${title}`);
+  } else add(0, total, 'GameTitle', `{\\pos(${W / 2},${game.some((event) => event.format === 'who-am-i') ? 1590 : GAME.titleY})\\fs${title.length > 30 ? 50 : title.length > 22 ? 60 : 70}}${title}`);
   for (const span of captionsOnOutputClock(money, edit.cuts)) {
     add(span.startSec, span.endSec, 'GameMoney', `{\\pos(${W / 2},${mystery ? MYSTERY.moneyY : GAME.moneyY})}${names.creator}: {\\c${GREEN}}$${span.value.creator}{\\c${WHITE}}      ${names.cohost}: {\\c${GREEN}}$${span.value.cohost}`);
   }
@@ -291,20 +294,32 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
       carded.set(`${player}|${picture}`, found);
     }
   }
+  // Who Am I: each of them has a character for the game (their own round's), and each wears it for the
+  // whole of both Shorts, the way two people playing in a room each have a card on their head throughout.
+  const whoAmI = game.some((event) => event.format === 'who-am-i');
+  if (whoAmI) {
+    carded.clear();
+    const all = await sessionItems(projectDir);
+    for (const player of ['creator', 'cohost'] as Player[]) {
+      const name = game.map((event) => (event.cards as Record<string, unknown> | null | undefined)?.[player]).find((card): card is string => typeof card === 'string' && !!card);
+      const picture = all.find((item) => item.name.toLowerCase() === (name ?? '').toLowerCase())?.picture;
+      if (picture) carded.set(player, { player, picture, spans: [{ startSec: 0, endSec: timeline.durationSec }] });
+    }
+  }
   for (const { player, picture, spans } of carded.values()) {
     const file = picturePath(picture);
-    const shown = captionsOnOutputClock(spans, edit.cuts);
+    const shown = whoAmI ? [{ startSec: 0, endSec: total }] : captionsOnOutputClock(spans, edit.cuts);
     if (!file || !fs.existsSync(file) || !shown.length) continue;
     inputs.push('-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', file);
     const input = next++;
     graph.push(`[${input}:v]format=rgba,scale=300:300:force_original_aspect_ratio=increase,crop=300:300,pad=324:324:12:12:white,split=3${names3.map((name) => `[card${input}_${name}]`).join('')}`);
     cards.push({ input, player, spans: shown });
   }
-  // Who Am I has no board, so the pair sit lower in a close shot: the card has the wall above them to
-  // itself, and the title goes on the table instead of across a face.
-  const whoAmI = game.some((event) => event.format === 'who-am-i');
+  // Who Am I has no board, and its makers never show the pair together: it is one close shot or the
+  // other, each filling the frame, with the card over the head and the desk low in the picture.
   for (const name of names3) {
-    const shot = whoAmI && name !== 'two' ? { ...SHOTS[name], y: SHOTS[name].y - 80 } : SHOTS[name];
+    const shot = whoAmI && name !== 'two' ? WHO_SHOTS[name] : SHOTS[name];
+    const deskAt = whoAmI ? WHO_DESK : WALL_H;
     const g = shot.grow;
     const at = (x: number, y: number) => `x=${Math.round((x - shot.x) * g)}:y=${Math.round((y - shot.y) * g)}`;
     // (A close shot's wall is a little soft, the way a lens leaves what is behind someone.)
@@ -323,7 +338,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
       graph.push(`[${stage}][card2_${card.input}_${name}]overlay=${at(place.x, place.y)}:enable='${during(card.spans)}'[cd_${card.input}_${name}]`);
       stage = `cd_${card.input}_${name}`;
     }
-    graph.push(`[${stage}][desk2_${name}]overlay=${at(0, WALL_H)}[shot_${name}]`);
+    graph.push(`[${stage}][desk2_${name}]overlay=${at(0, deskAt)}[shot_${name}]`);
   }
   // Who has the frame: the two of them to begin with and while the reader reads; otherwise whoever is
   // talking, for as long as they hold the floor.
@@ -332,8 +347,15 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     captionsOnOutputClock((edit.shots ?? []).filter((shot) => shot.on === player), edit.cuts)
       .filter((span) => !mystery && span.endSec - span.startSec >= SOLO_MIN_SEC && span.startSec > 1.5 && !readerOut.some((read) => read.startSec < span.endSec && read.endSec > span.startSec))
       .map((span) => ({ startSec: span.startSec, endSec: span.endSec }));
-  graph.push(`[shot_two][shot_creator]overlay=enable='${during(solo('creator'))}'[t1]`);
-  graph.push(`[t1][shot_cohost]overlay=enable='${during(solo('cohost'))}'[t2]`);
+  if (whoAmI) {
+    // One of them always has the frame: the cohost whenever it is talking, the creator the rest of the time.
+    const cohostHas = captionsOnOutputClock((edit.shots ?? []).filter((shot) => shot.on === 'cohost'), edit.cuts).filter((span) => span.endSec - span.startSec >= 0.5);
+    graph.push('[shot_two]nullsink');
+    graph.push(`[shot_creator][shot_cohost]overlay=enable='${during(cohostHas)}'[t2]`);
+  } else {
+    graph.push(`[shot_two][shot_creator]overlay=enable='${during(solo('creator'))}'[t1]`);
+    graph.push(`[t1][shot_cohost]overlay=enable='${during(solo('cohost'))}'[t2]`);
+  }
   // A punch in when a thing is sold, and wherever the edit asked for one.
   const sold = (edit.sounds ?? []).filter((cue) => cue.name === 'sale').map((cue) => nearOutput(cue.atSec, edit.cuts)).filter((at): at is number => at !== null).map((at) => ({ startSec: at, endSec: at + PUNCH.sec }));
   const punches = mystery ? [] : [...sold, ...captionsOnOutputClock(edit.zooms ?? [], edit.cuts)];
