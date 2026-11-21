@@ -86,12 +86,14 @@ export function leader(tally: Record<Player, Tally[]>): Player | null {
 export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string, remembered: string[] = [], options: GameOptions = {}): Game {
   // (One card each unless the deck asks for more: the creator guesses until they have it or give up, then
   // the cohost does, and each of those is a Short of its own.)
-  const rounds = Math.max(1, Math.min(deck.rounds ?? 1, Math.floor(deck.items.length / 2)));
+  // (Every deck written so far says three, from when a game was three cards each. YAPPED_WHO_CARDS asks for more.)
+  const rounds = Math.max(1, Math.min(Number(process.env.YAPPED_WHO_CARDS) || (process.env.NODE_TEST_CONTEXT ? (deck.rounds ?? 1) : 1), Math.floor(deck.items.length / 2)));
   const turns = rounds * 2;
   const sealed = shuffle(deck.items).slice(0, turns);
   let phase: WhoAmIState['phase'] = 'intro';
   let turn = 0;
   let guesser: Player = 'creator';
+  let toldNoCardAt = 0;
   let card: GameItem | null = null;
   let asked = 0; // questions asked about the card now on, guesses and hints included
   const tally: Record<Player, Tally[]> = { creator: [], cohost: [] };
@@ -219,6 +221,9 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
     const readMs = set.read(readerLine(turn));
     dealtAt = Date.now() + readMs;
     pushAt = dealtAt + PUSH_AFTER * set.pace();
+    // The creator is told on the screen whose turn it is and what to do: in the first game played this
+    // way they did not know it was theirs ("Oh, it's my turn. I didn't know that.") or where the card was.
+    set.announce?.(guesser === 'creator' ? `Your turn to guess. A card is on YOUR head: ${cohostName} can see it and you can't. Ask yes-or-no questions, or say "I give up".` : `${cohostName}'s turn to guess. The card on its head is ${card.name}. Answer its questions yes or no.`);
     if (guesser === 'creator') {
       set.cue(
         `${turn === 1 ? 'The first card is on, and it is on THEIR head.' : 'A new card, on THEIR head this time: it is their turn to guess.'} It says: ${card.name}${card.blurb ? ` (${card.blurb})` : ''}. They cannot see it. Never say that name, any word in it, or anything that describes it. ` +
@@ -391,6 +396,16 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
       set.cue(openingCue, true);
       advanceWhenQuiet = true;
       set.publish();
+    },
+
+    onCohostSaid(line) {
+      // With the card on the creator's head the cohost has none, and it asked about one anyway ("Nope.
+      // Not on that one. Do I fly?"), which left the creator thinking both of them had cards. What is
+      // said is said; it is told at once, so that it is not said twice.
+      if (phase === 'asking' && guesser === 'creator' && /\b(am i|do i|did i|can i|was i|have i|is my|does my)\b[^.!?]*\?/i.test(line) && Date.now() - toldNoCardAt > 20_000) {
+        toldNoCardAt = Date.now();
+        (set.aside ? (note: string) => set.aside!(note, 'no-card') : (note: string) => set.cue(note))('You just asked a question about yourself. You have NO card on this turn: there is nothing for you to ask or guess, and it confuses them. From here every line of yours is an answer to THEIR question, and whatever you add is about their card or their guessing, never a question about you.');
+      }
     },
 
     onCreatorSaid(text, startedAt) {
