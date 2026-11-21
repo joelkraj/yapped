@@ -63,7 +63,7 @@ const PUNCH = { grow: 1.13, sec: 0.9 };
 /** The game, large and in the middle of the frame, over the shot with nothing behind it. */
 const GAME = { titleY: 930, moneyY: 1012, build: 500, buildY: 1070, creatorX: 25, cohostX: 555, item: 290, priceDrop: 352 };
 /** The draft where they do not know the category: title and category at the top, the thing on the block under them, money and lists across the pair. */
-const MYSTERY = { titleY: 150, item: 250, itemY: 330, moneyY: 1010, listY: 1060, listX: { creator: 70, cohost: 590 }, revealY: 520 };
+const MYSTERY = { titleY: 150, item: 250, itemY: 330, moneyY: 1010, listY: 1090, listX: { creator: 36, cohost: 556 }, revealY: 520 };
 /** The music under it all, and how loud each sound is against the voices. */
 // (The channel to beat uses none, and the bed made for this was wrong for it: off unless asked for with YAPPED_MUSIC.)
 const MUSIC_VOLUME = Number(process.env.YAPPED_MUSIC ?? 0) || 0;
@@ -216,7 +216,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     for (const span of captionsOnOutputClock(won, edit.cuts)) {
       for (const player of ['creator', 'cohost'] as Player[]) {
         const x = player === 'creator' ? MYSTERY.listX.creator : MYSTERY.listX.cohost;
-        const rows = Array.from({ length: slots }, (_, i) => `${i + 1}. ${(span.value[player][i] ?? '').replace(/[{}\\]/g, '').slice(0, 22)}`);
+        const rows = Array.from({ length: slots }, (_, i) => `${i + 1}. ${(span.value[player][i] ?? '').replace(/[{}\\]/g, '').slice(0, 17)}`);
         add(span.startSec, span.endSec, 'GameList', `{\\an7\\pos(${x},${MYSTERY.listY})}${rows.join('\\N')}`);
       }
     }
@@ -241,7 +241,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
       [
         'Style: GameTitle,Impact,70,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,1,0,1,5,2,5,20,20,0,1',
         'Style: GameRed,Arial Black,40,&H003030F0,&H000000FF,&H00FFFFFF,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,5,20,20,0,1',
-        'Style: GameList,Arial Black,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,1,7,20,20,0,1',
+        'Style: GameList,Arial Black,50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,1,7,20,20,0,1',
         'Style: GameMoney,Impact,62,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,1,0,1,5,2,5,20,20,0,1',
         `Style: GamePrice,Impact,150,&H00${GREEN.slice(2, 8)},&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,8,3,5,0,0,0,1`,
         '',
