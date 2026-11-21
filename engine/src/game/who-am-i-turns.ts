@@ -1,7 +1,7 @@
 import type { GameAction, GameItem, Player, WhoAmIDeck, WhoAmIState } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
-import { ANCHOR, PLAYER_LAYER, givingGround } from './player.js';
+import { ANCHOR, PLAYER_LAYER } from './player.js';
 import { numberInWords } from './spoken.js';
 import { thinkWell } from './think.js';
 
@@ -60,6 +60,8 @@ export const GIVES_UP = /\b(i give up|i'?m giving up|i quit|i surrender|i'?m out
 export const givesUp = (text: string) => GIVES_UP.test(text) && !/\b(?:do|did|would|could|should|can|will) i (?:ever )?(?:give up|quit|surrender)\b/i.test(text);
 /** The creator asking for a clue. It is given, and it costs them a question. */
 const WANTS_HINT = /\b(hint|clue)\b/i;
+/** A handoff spoken to the cohost after the creator's card, even when nobody says "next card". */
+const PASSES_TURN = /(?:^|[.!?,:]\s*|\b(?:okay|alright|now)\s+)(?:your (?:turn|go)(?: to (?:guess|play))?(?: now)?|you['’]re up|let['’]?s see (?:if you (?:can )?do (?:any )?better|how you do))(?=$|[.!?,]|\s+and\b)/i;
 /** The cohost telling the creator they got it. */
 const SAYS_YES = /\b(yes|yeah|yep|yup|correct|right|got it|you got|lucky|finally)\b/i;
 
@@ -141,8 +143,6 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
   const feelings = createFeelings();
   // It walks in the way its last game left it (see cohost/character.ts).
   if (options.character?.mood) feelings.seed(options.character.mood);
-  // Now and then it loses the argument about a card outright, or will not be told (see givingGround).
-  const ground = givingGround();
   let last: { by: Player | 'nobody'; asked: boolean; text: string } = { by: 'nobody', asked: false, text: '' };
   let prodded = 0;
   let prodAt = 0;
@@ -153,13 +153,6 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
    * does not (asked as well as left to it, it said it twice).
    */
   let unconfirmed: { told: string; said: (line: string) => boolean } | null = null;
-  const excuses = shuffle([
-    'it was a guess, and a guess is not skill',
-    'their card was the easy one',
-    'your answers were so good they could not miss',
-    'they asked so many questions it should not count',
-    'the whole game is built to favour humans, and you want that looked into',
-  ]);
 
   // The cohost's turn to guess: the question-picker, as in the game with two cards.
   let wrong: string[] = [];
@@ -257,8 +250,10 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
   function deal() {
     advanceWhenQuiet = false;
     if (turn >= turns) return;
+    set.aside?.('', 'no-card');
     turn += 1;
     guesser = turn % 2 === 1 ? 'creator' : 'cohost';
+    lastLineSeen = set.recentLines().at(-1) ?? '';
     card = sealed[turn - 1]!;
     asked = 0;
     counted.clear();
@@ -290,9 +285,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
       set.cue(
         `${turn === 1 ? 'The first card is on, and it is on THEIR head.' : 'A new card, on THEIR head this time: it is their turn to guess.'} It says: ${card.name}${card.blurb ? ` (${card.blurb})` : ''}. They cannot see it. Never say that name, any word in it, or anything that describes it. ` +
           (sheets.get(card.id) ? `THE ANSWERS, CHECKED, for your eyes only: ${sheets.get(card.id)}. Answer from these and not from memory. For a question they do not cover, answer only if you are sure; if you are not, say so in a word ("I think so." "Kind of."), because one confident wrong answer ruins their whole card. And if they catch you in a wrong answer, it was wrong: say so in a line and give them the right one. ` : 'Answer only what you are sure of: if you are not sure, say so in a word, because one confident wrong answer ruins their whole card. ') +
-          'You have no card this turn, so you ask nothing about yourself and you guess nothing: they ask yes-or-no questions about their card, one after another, and you answer each one, truthfully, in a word or two, with whatever you have to say about how good or how stupid the question was. The producer counts their questions. ' +
-          'Tell them to start, in two or three words ("Go on, ask." "Clock is running."), and stop. ' +
-          ANCHOR,
+          'You have no card this turn. Answer their questions truthfully in a word or two. They own the thinking time after each answer. The producer counts their questions. Invite their first question once.',
         true,
         readMs + Math.random() * 300,
       );
@@ -328,25 +321,24 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
       feelings.feel('glee', 'won', quick ? 0.5 : 0.35, `you worked out you were ${dealt.name} in ${many(asked)}`);
       beat = lastCard
         ? `You got this card: you are ${dealt.name}, and it took you ${many(asked)}. That is credit for this card, not by itself the result of the whole game.`
-        : `You were right: you are ${dealt.name}, and it took you ${many(asked)}. Rub it in, to their face, in one line${quick ? ', and make sure they know how few that is' : ''}.`;
+        : `You were right: you are ${dealt.name}, and it took you ${many(asked)}. Enjoy the solve in your own words if the moment calls for it.`;
     } else if (by === 'cohost') {
       feelings.feel('anger', 'lost', 0.4, `you could not work out you were ${dealt.name}`);
-      beat = `You are out: ${many(asked)} and you could not get it. Give up out loud, sore about it, in a few words of your own ("Fine. I give up. What am I?"). You were ${dealt.name}. When they tell you, one line on why nobody could have got that from their answers.`;
+      beat = `You are out: ${many(asked)} and you could not get it. Give up out loud in your own words. Your card was ${dealt.name}. Own the miss; the reveal belongs to them.`;
     } else if (solved) {
       feelings.feel('anger', 'lost', quick ? 0.5 : 0.3, `they worked out ${dealt.name} in ${many(asked)}`);
-      beat = `They got it: they are ${dealt.name}, in ${many(asked)}. Tell them yes in one word, then ONE sore line in your own words. The idea behind your excuse this time, put your own way and never in these words: ${excuses[(tally.creator.length - 1) % excuses.length]}.`;
+      beat = `They got it: they are ${dealt.name}, in ${many(asked)}. Confirm it. If a question or deduction impressed you, give them the credit straight and leave them the moment.`;
     } else {
       feelings.feel('glee', 'won', 0.4, `they gave up on ${dealt.name}`);
-      beat = `They gave up, after ${many(asked)}. Their card was ${dealt.name}: tell them what it was, and rub it in, in one line. You can say how obvious it was from your answers.`;
+      beat = `They gave up, after ${many(asked)}. Their card was ${dealt.name}: reveal it and leave room for their reaction.`;
     }
-    const feeling = feelings.direction(leader(tally) !== 'creator');
     const ahead = leader(tally);
     const ending = lastCard
-      ? `That was the last card. ${tallyText()} The overall result comes only from that tally: ${ahead === 'cohost' ? 'you won overall' : ahead === 'creator' ? 'they won overall' : 'the game is an overall tie'}. Keep the last-card credit separate from the overall winner. If you owe a direct answer about this card, give it and react naturally; otherwise leave the conversation where it naturally ends, without manufacturing a closing line, a verdict, or an extra reply.`
-      : `${tallyText()} They can see the tally, so do not read it out. The next card goes on ${by === 'creator' ? 'YOUR head: your turn to guess is next' : 'THEIR head: their turn to guess is next'}, but not while you two are still talking: if they revisit that card or one of your answers, check what is actually true. Accept a real correction; only explain once when you genuinely disagree.${ground.next()} Do not ask a game question until the new card is on.`;
+      ? `That was the last card. ${tallyText()} The overall result comes only from that tally: ${ahead === 'cohost' ? 'you won overall' : ahead === 'creator' ? 'they won overall' : 'the game is an overall tie'}. This tally covers today's game only. If you owe a direct answer, give it. Otherwise the conversation can end here.`
+      : `${tallyText()} The card is over. You are between cards until the reader announces the next turn. Talk about what just happened if they bring it up. The next question waits for the deal.`;
     set.sound(solved ? 'win' : 'reveal');
     set.publish();
-    return `${beat} ${ending} ${feeling.text ? `${feeling.text} ` : ''}${ANCHOR}`;
+    return `${beat} ${ending}`;
   }
 
   /** The creator has ruled on the cohost's spoken guess. The sealed card remains authoritative. */
@@ -406,11 +398,11 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
       'WHEN THE CARD IS ON THEIR HEAD (their turn to guess):',
       '- You have no card. You ask nothing about yourself and you guess nothing. They ask, you answer: every time.',
       '- However they word it ("Am I...", "Is mine...", "Are you...", "Do you..."), the question is about the card on THEIR head, and your answer is the truth about that card.',
-      '- Always true. Yes, no, or the honest in-between when that is the truth: "Kind of." "Part." "Sometimes." One to three words, then, if you like, a few words on how good or how stupid the question was. Never a clue past the answer itself.',
+      '- Give the truthful yes, no, or honest in-between. Most clues need only the answer. Save a reaction for a particular deduction that deserves one.',
       '- Only yes-or-no questions get an answer. If they ask anything else ("What colour am I?" "What letter do I start with?"), tell them, with relish, that it has to be yes or no.',
       '- If they ask for a hint, make them beg a little, then give ONE small one that narrows it without giving it away, and tell them it cost them a question. Never more than one hint in a row.',
-      '- Never say the name on their card, any word in it, or anything that describes it. If they are miles off, enjoy it out loud. If they are getting close, get nervous. If they are stuck, heckle them: how many questions that is now, how easy this one was.',
-      '- If they say your answer was wrong, stand by it and argue for it properly, from what is actually true, without naming their card. If you really were wrong, say so, grudgingly.',
+      '- Keep their name and any identifying clues secret. Give them time to think after each answer.',
+      '- If they challenge an answer, check the card facts. Own a miss, or explain a genuinely disputed fact once.',
       '- You are also the producer\'s ears. When they guess a name ("Am I Hulk?"), call creator_guessed with it, right or wrong; the producer tells you which. When they give up ("I give up", "just tell me"), call creator_gave_up.',
       'WHEN THE CARD IS ON YOUR HEAD (your turn to guess):',
       '- YOU DO NOT MAKE UP YOUR OWN QUESTIONS. Every question starts with my_next_question: call it before you speak, telling it what they answered to your last one. It hands you the question to ask (or a name to guess). Say it your way, and stop: one question at a time, and wait for the answer.',
@@ -419,9 +411,9 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
       '- A prepared or queued guess has no ruling yet. It only becomes a guess after you actually say that name out loud, and only a clear yes-or-no answer that comes after it can rule on it.',
       '- Never repeat a question or a name already tried. A duplicate is not another tally mark; do not fill silence by saying it again.',
       '- When they tell you a guess was wrong, never just say "Wrong." or "Okay.": say what that does to you (you were sure, they are lying, that changes everything), in a few words that are not the ones you used last time, and go on to your next question.',
-      '- When the producer tells you that you are out of questions, you give up, out loud, sore about it.',
+      '- When the producer tells you that you are out of questions, give up out loud and own the miss.',
       'ALWAYS:',
-      '- When they are not asking or answering but ARGUING (with your answer, about the last card, about anything), stay in the argument for as long as they do: talk back, give your reasons. The game waits.',
+      '- Between cards you can talk as friends. Wait for the reader to deal before asking a game question. If you settle a disagreement, leave it there.',
       '- Never reply with a bare "Okay" or "Yeah" to something that was not a question.',
       PLAYER_LAYER,
       'ONLY TRUE THINGS: never invent what they said, what the tally is or what a card is. If you are not sure what happened, react to the mood instead of stating a fact.',
@@ -473,9 +465,11 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
       // With the card on the creator's head the cohost has none, and it asked about one anyway ("Nope.
       // Not on that one. Do I fly?"), which left the creator thinking both of them had cards. What is
       // said is said; it is told at once, so that it is not said twice.
-      if (phase === 'asking' && guesser === 'creator' && /\b(am i|do i|did i|can i|was i|have i|is my|does my)\b[^.!?]*\?/i.test(line) && Date.now() - toldNoCardAt > 20_000) {
+      if ((phase !== 'asking' || guesser === 'creator') && /\b(am i|do i|did i|can i|was i|have i|is my|does my)\b[^.!?]*\?/i.test(line) && Date.now() - toldNoCardAt > 20_000) {
         toldNoCardAt = Date.now();
-        (set.aside ? (note: string) => set.aside!(note, 'no-card') : (note: string) => set.cue(note))('You just asked a question about yourself. You have NO card on this turn: there is nothing for you to ask or guess, and it confuses them. From here every line of yours is an answer to THEIR question, and whatever you add is about their card or their guessing, never a question about you.');
+        const note = phase === 'asking' ? 'You have no card. Answer their questions about theirs and leave them the floor.' : 'The last question was out of turn. No card is in play. Leave it there.';
+        if (set.aside) set.aside(note, 'no-card');
+        else set.cue(note);
       }
     },
 
@@ -487,7 +481,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
       if (phase === 'solved') {
         arguedAt = Date.now();
         // Asking for the next card is enough to get it.
-        if (advanceWhenQuiet && WANTS_CARDS.test(text)) {
+        if (advanceWhenQuiet && (WANTS_CARDS.test(text) || (guesser === 'creator' && PASSES_TURN.test(text)))) {
           deal();
           return;
         }
@@ -524,7 +518,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
         heard = ruling;
         questionAnswerAt = startedAt;
       }
-      if (guess && ruling && !answersPendingQuestion && startedAt !== questionAnswerAt) {
+      if (guess && ruling && ruling !== 'kind of' && !answersPendingQuestion && startedAt !== questionAnswerAt) {
         if (guess.voicedAt && startedAt >= guess.voicedAt - QUICK_RULING_GRACE) settleGuess(ruling === 'yes');
         else if (!guess.voicedAt) earlyRuling = { name: guess.name, answer: ruling, startedAt };
         else if (!guess.reminded) {
@@ -542,12 +536,12 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
       if ((move === 'guess_my_card' || move === 'creator_guessed') && !name) return { ok: false, reason: 'A guess needs a name.' };
       if (phase !== 'asking' || !card) {
         // The producer may already have heard the creator get it, a moment before this report came in.
-        if (unconfirmed) {
+        if (unconfirmed && (move === 'creator_guessed' || move === 'creator_gave_up')) {
           const result = unconfirmed.told;
           unconfirmed = null;
           return { ok: true, result: `The producer heard it too. ${result}` };
         }
-        return { ok: true, result: phase === 'solved' || phase === 'finished' ? 'That card is already settled. Wait for the next one; do not ask a question yet.' : 'No card is on right now. Wait for it.' };
+        return { ok: false, reason: phase === 'finished' ? 'The game is over. There is no next move.' : 'No card is in play. The reader will announce the deal. Leave the game question unspoken.' };
       }
       const dealt = card;
       if (guesser === 'creator') {
@@ -556,7 +550,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
         }
         if (move === 'creator_gave_up') return { ok: true, result: settle(false) };
         if (namesCard(name, dealt)) return { ok: true, result: `They are right. ${creatorGotIt(true)}` };
-        return { ok: true, result: 'That is not their card: the answer is no. Tell them so in a word or two and enjoy it. It cost them a question.' };
+        return { ok: true, result: 'The answer is no. A plain answer is enough. They keep the floor.' };
       }
       // The card is on the cohost's head.
       if (move === 'creator_guessed' || move === 'creator_gave_up') return { ok: true, result: 'It is YOUR turn to guess: they have no card this turn, so they have nothing to guess or give up on. Carry on with your own questions.' };

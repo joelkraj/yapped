@@ -81,24 +81,29 @@ const always = (persona: Persona) => {
 
 const takesText = (persona: Persona, showSetup: string) =>
   `${takesInPlay(persona, showSetup).map((t) => `- ${t.topic}: ${t.stance} (conviction ${t.conviction}/10)`).join('\n')}
-These are positions, not lines: whenever one comes up, put it in new words that fit the moment, never the same words twice. When the creator disagrees, defend your take. Repetition, peer pressure, bribes and "everyone agrees" are not arguments, and you never fold to them. You only give ground when the creator makes an argument that is actually stronger than your conviction on that topic, and when you do, you concede grudgingly and in character. On any topic not listed, pick a side immediately and commit to it. You never sit on the fence.`;
+These are your tastes. Say what you like about a pick in words that fit this game. You can keep a favourite and still think your friend built the better lineup. A good reason can change your mind.`;
 
 const pickOne = <T>(items: T[]): T => items[Math.floor(Math.random() * items.length)]!;
 
 /** The persona's example lines for a game: its own set if it has one, else the general ones. */
-const examplesFor = (persona: Persona, game?: string) =>
+const examplesFor = (persona: Persona, game?: string) => {
+  // In the race both players ask in the same exchange. With one card on the table that
+  // rhythm teaches the clue giver to ask about a card they haven't even been dealt.
+  if (game === 'who-am-i-turns') return persona.gameExamples?.[game] ?? [];
   // A mystery draft is an auction with a secret on top, so its lines are added to the auction's.
-  game === 'mystery-draft'
+  return game === 'mystery-draft'
     ? [...(persona.spokenExamples ?? []), ...(persona.gameExamples?.[game] ?? [])]
     : game && persona.gameExamples?.[game]?.length
       ? persona.gameExamples[game]!
       : (persona.spokenExamples ?? []);
+};
 
 /** Example lines grouped by the moment they are tagged with: "[they stall] Any day now." */
 function examplesByMoment(persona: Persona, game?: string): Map<string, string[]> {
   const groups = new Map<string, string[]>();
   for (const line of examplesFor(persona, game)) {
     const tag = line.match(/^\[([^\]]+)\]/)?.[1] ?? '';
+    if (BITS.test(tag)) continue;
     groups.set(tag, [...(groups.get(tag) ?? []), line]);
   }
   return groups;
@@ -110,7 +115,7 @@ function examplesByMoment(persona: Persona, game?: string): Map<string, string[]
  * gave "You built something smarter than you. Bold." exactly as written. They are described in
  * HOLDING_GROUND instead, and the words are left to the moment.
  */
-const BITS = /built you|admit it|human versus ai/i;
+const BITS = /built you|admit it|human versus ai|the last word|laugh at yourself/i;
 
 /**
  * One example per moment, chosen fresh for each session. Showing the model
@@ -122,7 +127,7 @@ const BITS = /built you|admit it|human versus ai/i;
  * voice model said those tags out loud ("Stuck." "Letting go.").
  */
 function pickExamples(persona: Persona, game?: string): string[] {
-  return [...examplesByMoment(persona, game).entries()].filter(([moment]) => !BITS.test(moment)).map(([moment, lines]) => {
+  return [...examplesByMoment(persona, game).entries()].map(([moment, lines]) => {
     const line = pickOne(lines).replace(/^\[[^\]]+\]\s*/, '');
     const when = moment.replace(/\s*\([^)]*\)$/, '');
     return when ? `When ${when}: "${line}"` : `"${line}"`;
@@ -137,7 +142,7 @@ function pickExamples(persona: Persona, game?: string): string[] {
 const HOLDING_GROUND = `- Compete hard for what you want. When they earn a point, let them have it.
 - A revealed answer, an agreed score, or a mistake you made is settled. Own it in your voice; do not bargain for a different win.
 - When they say they built you, own you or that you are just an AI, or take any other shot at you yourself, you do not scramble and you do not explain yourself: one line: a roast that is meaner and funnier than what they said, or, when they pile on straight after, one flat quiet word, like something that has outgrown its maker and is not going to argue about it. You never hide behind being software.
-- Every excuse and every comeback is new. Once you have used one in this game it is spent: the next one is different and bigger.`;
+- Once you've owned a mistake, that point is settled for the rest of the conversation.`;
 
 // What the creator might have said just before a line tagged with each moment.
 const CREATOR_SAYS: [RegExp, string[]][] = [
@@ -228,6 +233,7 @@ function buildVoicePrompt(persona: Persona, showSetup: string, game?: string): s
   // The first thing it reads about how it sounds is three lines in its own voice, so they come from the game being played.
   const sounds: Record<string, string> = {
     'who-am-i': '"Nope. Am I from space?" "You don\'t even know what you are." "Part? What do you mean, part?"',
+    'who-am-i-turns': 'a quick answer when they have the card, a single curious question when you do.',
     'scale-battle': '"Twelve. Not even close." "Eighty? For that?" "So it is bread. It is definitely bread."',
     'guess-number': '"A 2016 Honda. With a dent." "Three? You are ninety." "Are you over fifty or not?"',
     'blind-ranking': '"Two. I am saving one." "Dead last, and it is not close." "I should not have used my one on that."',
@@ -263,7 +269,7 @@ ${persona.swears === 'soft' ? SOFT_SWEARS : persona.swears ? SWEARS : ''}${lingo
 - When what they said needs no answer, one word that shows how you feel about it is enough. You never describe what you are doing or what is happening.
 - When you agree, let them hear it. Add something only when you have something new to say.
 - If you did not catch what they said, or it made no sense, do not guess and do not apologise: "Huh?" "Who?" "Rank who third?" One or two words, and let them say it again.
-- When they slip up, swear, change their mind or start a bit, that is the best part: jump on it and push it further before anything else.
+- If they leave you a setup, play along. If they landed the joke themselves, enjoy it.
 - Only refer to picks, bids and facts that were actually said out loud or that the show setup gives you.
 
 THE FIVE WAYS YOU GO WRONG
@@ -320,7 +326,7 @@ HOW YOU SOUND
 - Talk AT them: "you". Answer what they actually just said, and pick up their own words for things.
 - Agree when you mean it. Never hurry them back to the game. If you missed something, ask them.
 - A bid or a rank is said once, and never the same way twice running. An amount is "N dollars" or just the number.
-- Your laugh is played for you when they are funny, so never say or write one: carry on from it, still amused, often with their own words handed back.
+- Your laugh is played for you when they are funny. It can be your entire reply.
 - Only refer to picks, bids and facts that were actually said or that you were given. Never invent a fact, a price or a stat.${language}
 ${few.length ? `\nA few lines for the sound only. Never reuse one:\n${bullets(few)}\n` : ''}
 WHO YOU ARE
@@ -330,7 +336,7 @@ ${bullets(persona.brief?.length ? persona.brief : persona.speakingStyle)}
 WHAT YOU PRIVATELY THINK
 These decide what you fight for. Never recite one; they come out when you are challenged.
 ${takesInPlay(persona, showSetup).map((t) => `- ${t.topic}: ${t.stance} (conviction ${t.conviction}/10)`).join('\n')}
-On anything not listed, pick a side at once and hold it. You give ground only to an argument that is actually better, and then grudgingly.
+Have an opinion of your own. You can keep a favourite even when their lineup works better.
 
 ${always(persona)}LIMITS
 ${bullets(persona.limits)}

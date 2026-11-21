@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { expectsSpokenAnswer, heardAfterMs, sameWords, whereSaid } from '../src/live/gemini-live.js';
-import { finishedSentences, looksForeign, naturalReplyHoldMs, repeatsItself, wordlessLaughCanStandAlone } from '../src/live/socket.js';
+import { EventEmitter } from 'node:events';
+import WebSocket from 'ws';
+import type { LiveEvent } from '@yapped/shared';
+import { getPersona } from '../src/cohost/persona.js';
+import { verdictOf } from '../src/cohost/laughs.js';
+import { expectsSpokenAnswer, heardAfterMs, openGeminiCohost, sameWords, whereSaid } from '../src/live/gemini-live.js';
+import { finishedSentences, looksForeign, naturalReplyHoldMs, repeatsItself, samePunchline, wordlessLaughCanStandAlone } from '../src/live/socket.js';
 
 test('only an unusually quick natural reply waits for the rest of a breath', () => {
   const now = 10_000;
@@ -29,6 +34,63 @@ test('a selected laugh may answer a wordless joke but never replace a game turn'
   assert.ok(!wordlessLaughCanStandAlone('', true, false, false));
   assert.ok(!wordlessLaughCanStandAlone('', false, true, false));
   assert.ok(!wordlessLaughCanStandAlone('', false, false, true));
+});
+
+test('only the same self-contained punchline remains eligible after another transcript arrives', () => {
+  const joke = 'i m going to drink toilet water for ten years';
+  assert.equal(verdictOf('PUNCHLINE'), 'punchline');
+  assert.equal(verdictOf('FUNNY'), 'funny');
+  assert.ok(samePunchline(joke, "I'm going to drink toilet water. For ten years."));
+  assert.ok(!samePunchline(joke, "I'm going to drink toilet water for ten years?"));
+  assert.ok(!samePunchline(joke, "I'm going to drink toilet water for ten years. How do you top that?"));
+  assert.ok(!samePunchline(joke, 'Wait, I take it back.'));
+});
+
+test('a selected punchline plays only the recorded laugh and remembers it, then the next game cue gets its spoken reply', async (t) => {
+  const messages: string[] = [];
+  const events: LiveEvent[] = [];
+  const audio: Buffer[] = [];
+  const laugh = Buffer.alloc(4800, 30);
+  const voice = Buffer.alloc(4800, 20);
+  const wire = Object.assign(new EventEmitter(), {
+    readyState: WebSocket.OPEN, send: (data: string) => messages.push(data), close() {},
+  });
+  const savedKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'offline-test';
+  t.after(() => {
+    if (savedKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = savedKey;
+  });
+  let optionsToLaugh = 0;
+  const cohost = openGeminiCohost(await getPersona('gremlin'), '', {
+    onEvent: (event) => events.push(event),
+    onAudio: (pcm) => audio.push(pcm),
+    takePunchlineLaugh: () => { optionsToLaugh++; return laugh; },
+  }, {}, () => wire as unknown as WebSocket);
+  t.after(() => cohost.close());
+  const receive = (message: object) => wire.emit('message', JSON.stringify(message));
+  const generated = { modelTurn: { parts: [{ inlineData: { data: voice.toString('base64') } }] } };
+  const replies = () => events.filter((e) => e.type.startsWith('cohost-'));
+  receive({ setupComplete: {} });
+  receive({ serverContent: { inputTranscription: { text: 'The toilet water is my backup.' } } });
+  receive({ serverContent: generated }); // opening PCM may arrive ahead of the first word
+  receive({ serverContent: { ...generated, outputTranscription: { text: 'Haha.' } } });
+  receive({ serverContent: { ...generated, outputTranscription: { text: ' You are cooked.' }, turnComplete: true } });
+  assert.deepEqual(audio, [laugh]);
+  assert.deepEqual(replies().map((e) => e.type), ['cohost-start', 'cohost-done']);
+  assert.ok(messages.some((line) => line.includes('None of the words you composed were spoken') && JSON.parse(line).clientContent.turnComplete === false));
+  events.length = audio.length = 0;
+  cohost.note('Give your ruling.', true);
+  receive({ serverContent: { ...generated, outputTranscription: { text: 'You got it.' }, turnComplete: true } });
+  assert.equal(optionsToLaugh, 1);
+  assert.deepEqual(audio, [voice]);
+  assert.deepEqual(replies().map((e) => e.type), ['cohost-start', 'cohost-text', 'cohost-done']);
+  events.length = audio.length = 0;
+  receive({ serverContent: { inputTranscription: { text: 'What was my best pick?' } } });
+  receive({ serverContent: { ...generated, outputTranscription: { text: 'Radio.' }, turnComplete: true } });
+  assert.equal(optionsToLaugh, 1);
+  assert.deepEqual(audio, [voice]);
+  assert.deepEqual(replies().map((e) => e.type), ['cohost-start', 'cohost-text', 'cohost-done']);
 });
 
 test('the board follows the voice to the number, not the written words', () => {

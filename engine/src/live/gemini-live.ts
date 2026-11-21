@@ -109,7 +109,7 @@ export function expectsSpokenAnswer(text: string): boolean {
  * trigger a reply are held back and delivered with the next thing that does,
  * because a text message to this service always asks for an answer.
  */
-export function openGeminiCohost(persona: Persona, showSetup: string, handlers: LiveCohostHandlers, options: LiveCohostOptions = {}): LiveCohost {
+export function openGeminiCohost(persona: Persona, showSetup: string, handlers: LiveCohostHandlers, options: LiveCohostOptions = {}, connectSocket = (url: string) => new WebSocket(url)): LiveCohost {
   const key = geminiKey();
   if (!key) throw new UserError('Gemini Live needs a GEMINI_API_KEY (or GOOGLE_API_KEY). Add it to the .env file and restart the engine.');
   const voice = options.voice ?? 'Fenrir';
@@ -126,6 +126,8 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   let replyBytes = 0;
   let replyStartedAt = 0;
   let replyText = '';
+  let laughingInstead = false; // only the recorded laugh goes to the studio for this turn
+  let laughContextDue = false;
   let heldText = ''; // transcript that may still be the start of a placeholder
   let written = { raw: '', out: '' }; // this turn's account of its words, and how much of it has been passed on
   let holding = 0;
@@ -332,6 +334,11 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   const send = (message: Record<string, unknown>) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
   };
+  const rememberLaugh = () => {
+    if (!laughContextDue || ws.readyState !== WebSocket.OPEN) return;
+    laughContextDue = false;
+    send({ clientContent: { turns: [{ role: 'user', parts: [{ text: 'PRODUCER: The only thing they heard from you in that reply was a laugh at their joke. None of the words you composed were spoken.' }] }], turnComplete: false } });
+  };
   /**
    * The creator's microphone, held back from the service between a move and the line that goes with it.
    * The service drops a reply it has not started saying the moment it hears the creator, and a creator
@@ -422,7 +429,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   };
 
   /** The cohost's voice, to be heard: starts a reply if one is not under way. */
-  const hear = (pcm: Buffer) => {
+  const hear = (pcm: Buffer, recordedLaugh = false) => {
     if (!speaking) {
       if (micHoldUntil) releaseMic(); // the line has started: what the creator said meanwhile can be heard now
       cutAt = null;
@@ -452,7 +459,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
     replyBytes += pcm.length;
     replyLoud += loudMs([pcm]);
     playbackEndsAt = options.instantPlayback ? Date.now() : replyStartedAt + replyBytes / BYTES_PER_MS;
-    handlers.onAudio(pcm);
+    handlers.onAudio(pcm, recordedLaugh);
   };
 
   /**
@@ -460,7 +467,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
    * one simply drops, so this is called again when that happens and the conversation carries on.
    */
   function connect() {
-    ws = new WebSocket(`${URL}?key=${encodeURIComponent(key!)}`);
+    ws = connectSocket(`${URL}?key=${encodeURIComponent(key!)}`);
     ws.on('open', () => {
       const tools = options.tools?.length
         ? [{ functionDeclarations: options.tools.map((tool) => ({ name: tool.name, description: tool.description, ...(Object.keys((tool.parameters as { properties?: object }).properties ?? {}).length ? { parameters: tool.parameters } : {}) })) }]
@@ -519,6 +526,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       }
       responding = false;
       lastDoneAt = Date.now();
+      laughingInstead = false;
       muted = null;
       suspect = null;
       toolCall = null;
@@ -559,6 +567,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         // Mark it ready first: the game cues its opening line the moment it hears "ready".
         const first = !ready;
         ready = true;
+        rememberLaugh();
         if (first) handlers.onEvent({ type: 'ready', voice });
         return;
       }
@@ -681,7 +690,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           unaskedUntil = 0;
           responding = true;
         }
-        if (muted) continue;
+        if (muted || laughingInstead) continue;
         // A reply that starts by itself straight after a move, with the last line still fresh, may be that line again.
         if (!speaking && !suspect && !expected && !toolCall?.waited && Date.now() - moveAnsweredAt < 8000 && lastLine.text && Date.now() - lastLine.at < 12_000) {
           suspect = { audio: [], text: '' };
@@ -717,6 +726,16 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       }
       if (content.turnComplete) written = { raw: '', out: '' };
       const words = spoken && !/^[.\u2026\s]*$/.test(spoken) ? spoken : '';
+      if (words && !wordsAt && !speaking && !suspect && !muted && !lastAsk && !waiting.length &&
+        !toolCall && !owed && !movedThisTurn && !overTalkNext && !options.holdsFloor?.() && !content.interrupted &&
+        (expected || Date.now() >= unaskedUntil) && !expectsSpokenAnswer(creatorText)) {
+        const laugh = handlers.takePunchlineLaugh?.();
+        if (laugh) {
+          lead = []; // no part of the generated reply has gone out yet
+          laughingInstead = laughContextDue = true;
+          hear(laugh, true);
+        }
+      }
       if (words && !wordsAt) wordsAt = Date.now();
       if (words && lead.length) startLead(); // words for it: it is a reply
       if (muted) muted.text += words;
@@ -742,7 +761,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
             suspect = null;
           }
         }
-      } else if (words) {
+      } else if (words && !laughingInstead) {
         replyText += words;
         handlers.onEvent({ type: 'cohost-text', delta: words });
       }
@@ -773,6 +792,8 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           muted = null;
         }
         responding = false;
+        laughingInstead = false;
+        rememberLaugh();
         strikes = 0;
         lastDoneAt = Date.now();
         if (spoke) swallowed = 0;
@@ -1076,6 +1097,8 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         toolCall = null;
         suspect = null;
         muted = null;
+        laughingInstead = false;
+        rememberLaugh();
         movedThisTurn = false;
         lineDueBy = 0;
         replyText = '';

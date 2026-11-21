@@ -51,11 +51,12 @@ export function shortened(pcm: Buffer, longestMs = LONGEST_LAUGH_MS): Buffer {
  */
 export const HEARD_JUDGE = `Two friends are playing a party game on a call and teasing each other. One of them has just said the line you are given to the other. Answer with ONE word:
 SHOT only for a clear personal insult aimed at the listener. Criticism of a pick, the speaker owning a mistake, or pointing out a repeat or scoring error is not a shot.
-FUNNY if the speaker is being funny on purpose: an absurd picture, an exaggeration, a daft comparison, a joke about a thing or a person in the game ("he would lose a fight to a pigeon with a grudge", "that fog machine has seen more drama than my ex").
+PUNCHLINE for a self-contained joke where the speaker has landed the funny part and a laugh would fully answer them. Never use it for a question, request, challenge, boast, disagreement, correction, or game move.
+FUNNY for other intentional humor: a playful exaggeration, absurd picture, or funny setup that leaves room for an answer.
 NEWS if the speaker is telling the listener, as a fact, about something that has happened in the real world lately (a casting, a release, a trade, an announcement, a result), or insisting that it is true, or asking whether the listener has heard about it. Not an opinion, and not something about the game being played.
 NO for anything else: a bid, a rank, a plain opinion, an argument, a question, ordinary talk.`;
 
-export function verdictOf(reply: string | null | undefined, said?: string): 'shot' | 'funny' | 'news' | 'no' {
+export function verdictOf(reply: string | null | undefined, said?: string): 'shot' | 'punchline' | 'funny' | 'news' | 'no' {
   if (/^\W*shot/i.test(reply ?? '')) {
     // The classifier only gets one line, sometimes just its tail. Don't treat self-criticism
     // or ordinary gameplay corrections as a personal attack. Explicit digs bypass this fallback.
@@ -63,6 +64,7 @@ export function verdictOf(reply: string | null | undefined, said?: string): 'sho
       /\b(overpaid|my (?:bad|mistake)|already asked|asked (?:me )?that (?:already|before)|(?:fix|check) your memory)\b/i.test(said))) return 'no';
     return 'shot';
   }
+  if (/^\W*punchline\b/i.test(reply ?? '')) return 'punchline';
   return /^\W*funny/i.test(reply ?? '') ? 'funny' : /^\W*news/i.test(reply ?? '') ? 'news' : 'no';
 }
 

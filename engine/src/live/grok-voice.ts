@@ -70,7 +70,9 @@ export interface LiveCohost {
 export interface LiveCohostHandlers {
   onEvent(event: LiveEvent): void;
   /** Cohost speech, same format as the mic audio. */
-  onAudio(pcm: Buffer): void;
+  onAudio(pcm: Buffer, recordedLaugh?: boolean): void;
+  /** A fresh social punchline can be answered with just this laugh, before any generated words or sound go out. */
+  takePunchlineLaugh?(): Buffer | null;
   /**
    * Gemini received a voiced turn with no transcript and suppressed its audio. The handler may replace
    * that social turn with a fully framed local reply (for example, a selected recorded laugh). It must

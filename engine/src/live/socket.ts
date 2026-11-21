@@ -135,6 +135,13 @@ export function wordlessLaughCanStandAlone(words: string, movedInReply: boolean,
   return !words.trim() && !movedInReply && !gameMoveOwed && !interrupted;
 }
 
+const wordsKey = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/** A second transcript may repunctuate the joke. New words or a question still need their own reply. */
+export function samePunchline(key: string, latest: string): boolean {
+  return key === wordsKey(latest) && !latest.includes('?') && !expectsSpokenAnswer(latest);
+}
+
 // Ceilings on a live session. The voice service bills by the minute, so a session
 // that is forgotten, or opened by something that should not have, cannot run on.
 const MAX_SESSION_MINUTES = Math.max(1, Number(env('YAPPED_MAX_SESSION_MINUTES')) || 30);
@@ -314,7 +321,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       }
       if (cohostSaid.trim()) cohostLines.push(cohostSaid.trim());
       // A line with no move in it that plainly was one (see Game.onCohostSaid).
-      if (cohostSaid.trim() && !movedInReply) game?.onCohostSaid?.(cohostSaid.trim());
+      if (cohostSaid.trim() && !movedInReply) {
+        if (currentReply !== cutReply) game?.onSpokenTurn?.('cohost', cohostSaid.trim(), replyStartedAt);
+        game?.onCohostSaid?.(cohostSaid.trim());
+      }
       movedInReply = false;
       if (cohostLines.length > 12) cohostLines.shift();
       // The creator said a whole sentence and the answer was nothing at all: a breath, a placeholder.
@@ -438,25 +448,34 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   let newsAt = 0;
   let verdictGiven = false; // it has said its piece on the finished game, and been told that it has
   let laughs = createLaughs([]);
-  let laughDue: { pcm: Buffer; until: number } | null = null; // a laugh waiting for the reply it goes in front of
+  let laughDue: { pcm: Buffer; until: number; punchline?: { key: string; at: number } } | null = null;
+  let latestHumanWords = '';
   let judged = { key: '', at: 0 };
   let verdictBy = 0; // until when its answer is held for the verdict on what they just said
   const tookAShot = (said: string, whole = false) => {
+    if (whole) {
+      latestHumanWords = said;
+      if (laughDue?.punchline && !samePunchline(laughDue.punchline.key, said)) laughDue = null;
+    }
     // A whole sentence the patterns pass is put to the quick model: most shots use none of their words.
     // (And the same call says whether they were being funny, which is when it laughs: see cohost/laughs.ts.)
     if (whole && !isDig(said) && said.trim().split(/\s+/).length >= 4 && !ended) {
-      const key = said.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const key = wordsKey(said);
       // (The same sentence comes twice, from the producer's ears and as the service wrote it down, and
       // not always in the same words: "Bet he's been" and "Betty's been".)
       if (Date.now() - judged.at < 2500 || (key === judged.key && Date.now() - judged.at < 5000)) return;
-      judged = { key, at: Date.now() };
+      const line = { key, at: Date.now() };
+      judged = line;
+      const postVerdict = verdictGiven && game?.state().phase === 'finished';
       // Its answer is not let out until the verdict is in, or a laugh would land in the middle of it.
-      if (laughs.have && Date.now() - deliveredAt > 400 && Date.now() >= audibleUntil) beatUntil = Math.max(beatUntil, (verdictBy = Date.now() + 900));
+      const holdBy = Date.now() + 900;
+      if (laughs.have && Date.now() - deliveredAt > 400 && Date.now() >= audibleUntil) beatUntil = Math.max(beatUntil, (verdictBy = holdBy));
       void think(HEARD_JUDGE, said.slice(0, 300))
         .then((reply) => {
           const verdict = verdictOf(reply, said);
           // The verdict is in: its answer is let go at once, unless something else is holding it.
-          if (beatUntil === verdictBy) beatUntil = 0;
+          if (beatUntil === holdBy && verdictBy === holdBy) beatUntil = 0;
+          if (ended || judged !== line) return;
           // (A boast is not a shot: "I guarantee I win the next one" was judged one, and got hurt feelings back.)
           if (verdict === 'shot') return isBoast(said) ? undefined : holdFor(shoulder.shot(Date.now(), false), said);
           // News from the last year is newer than the cohost knows. It is looked up while they are still on
@@ -472,12 +491,17 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
               cohost?.note(checkedNote(said, found), false, 0, 'news');
             });
           }
-          if (verdict !== 'funny') return;
+          if (verdict !== 'funny' && verdict !== 'punchline') return;
           const now = Date.now();
+          if (now - line.at >= LAUGH_KEEPS_MS || doneAt >= line.at) return;
+          if (postVerdict && verdict === 'punchline' && !samePunchline(key, latestHumanWords)) return;
           const sounding = now - deliveredAt < 400 || now < audibleUntil;
           const laugh = sounding || Math.random() >= LAUGH_CHANCE ? null : laughs.next(now);
           log({ type: 'trace', what: `they were being funny ("${said.slice(0, 60)}"): ${laugh ? 'a laugh goes in front of its answer' : sounding ? 'its answer has begun, so no laugh' : 'no laugh this time (it laughed a moment ago, the dice said no, or it has none recorded)'}` });
-          if (laugh) laughDue = { pcm: laugh, until: now + LAUGH_KEEPS_MS };
+          if (laugh) laughDue = {
+            pcm: laugh, until: line.at + LAUGH_KEEPS_MS,
+            ...(postVerdict && verdict === 'punchline' && !said.includes('?') && !expectsSpokenAnswer(said) ? { punchline: line } : {}),
+          };
         })
         .catch(() => undefined);
       return;
@@ -826,6 +850,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       cohost?.note(boast, false, 0, 'boast');
     }
     const board = game ? JSON.stringify(game.logEntry()) : '';
+    game?.onSpokenTurn?.('creator', said, startedAt);
     game?.onCreatorSaid(said, startedAt);
     // A move the game took from these words (a bid, a rank, a pass) is real speech by definition.
     const moved = !!game && JSON.stringify(game.logEntry()) !== board;
@@ -1071,6 +1096,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         go(0);
       },
       aside: (text, name) => cohost?.note(text, false, 0, name ?? true),
+      inform: (text) => {
+        if (cohost?.remember) cohost.remember(text);
+        else cohost?.note(text, false);
+      },
       interject: (text) => cohost?.interject(text),
       creatorTalkingFor: () => cohost?.creatorTalkingFor() ?? 0,
       publish: () => game && present({ type: 'game', state: game.state() }),
@@ -1146,7 +1175,6 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       const news = (deckUsed as { news?: string }).news;
       if (news) setup += `\n\nNEWER THAN YOU KNOW, AND TRUE: ${news} You know this the way everyone does this week. Never talk about it as something still to come.`;
     }
-    // Friends use each other's names, but only when they are needling or delivering a verdict.
     // Whether it makes small sounds while they talk: asked for by the studio, and only if this cohost has any recorded.
     if (url.searchParams.get('murmurs') === 'on') murmurs = await loadMurmurs(persona.id);
     if (url.searchParams.get('laughs') !== 'off') laughs = createLaughs(await loadLaughs(persona.id));
@@ -1160,7 +1188,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       setup += `\n${walksIn}`;
       log({ type: 'trace', what: `mood carried in: ${walksIn.slice(0, 90)}` });
     }
-    if (creatorName) setup += `\nThe creator's name is ${creatorName}. Use it rarely, once or twice a game, and only to needle them or land a verdict: "Now you have four dollars left, ${creatorName}."`;
+    if (creatorName) setup += `\nThe creator's name is ${creatorName}. Use it sparingly, the way you would with a friend.`;
 
     if (!isTest && env('YAPPED_MEMORY') !== 'off') {
       desk = new MemoryDesk(persona.id, { creator: creatorName || 'Creator', cohost: persona.name }, 
@@ -1229,6 +1257,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     log({ type: 'model', model });
     // The studio went away while this was being set up (a phone that locked): nothing is opened for nobody.
     if (ended) return;
+    const board = game?.state();
+    let voiceGame: string | undefined = board?.format;
+    if (board?.format === 'who-am-i' && 'guesser' in board) voiceGame = 'who-am-i-turns';
+    if (board?.format === 'blind-auction' && board.secret) voiceGame = 'mystery-draft';
     cohost = openCohost(
       model,
       persona,
@@ -1257,7 +1289,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
             tookAShot(event.text, true);
             // Without ears of the producer's own, the service's account of the sentence is all there is.
             if (!ears) lastSaid = { text: event.text, at: Date.now(), nudged: lastSaid?.text === event.text ? lastSaid.nudged : false };
+            // Grok/OpenAI emit the complete transcription here. Gemini streams partial words until you-stop.
+            if (!ears && model !== 'gemini') game?.onSpokenTurn?.('creator', event.text, creatorStartedAt);
             game?.onCreatorSaid(event.text, creatorStartedAt);
+          }
+          else if (event.type === 'you-stop' && !ears && model === 'gemini') {
+            game?.onSpokenTurn?.('creator', serviceSaid, creatorStartedAt);
           }
           else if (event.type === 'ready' && game) {
             game.start();
@@ -1277,10 +1314,27 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           // Kept as the service sent it, so the cost can be worked out again if the prices or the reading change.
           log({ type: 'usage-report', usage });
         },
-        onAudio: (pcm) => {
-          used.spoke(pcm.length);
+        takePunchlineLaugh: () => {
+          const due = laughDue;
+          const now = Date.now();
+          if (!due?.punchline || due.until < now || !samePunchline(due.punchline.key, latestHumanWords) ||
+            (earsSaying && earsSaying.at > due.punchline.at && wordsKey(earsSaying.text) !== due.punchline.key) ||
+            Math.max(doneAt, cueAskedAt, talkedOverAt, speechStartedAt) >= due.punchline.at ||
+            !verdictGiven || game?.state().phase !== 'finished' || movedInReply || lastOwnMove || game.expectsCohostMove?.() ||
+            now - micLoudAt < 250 || now - deliveredAt <= 400 || now < audibleUntil ||
+            heldOutput.length || now < heldUntil()) return null;
+          laughDue = null;
+          return due.pcm;
+        },
+        onAudio: (pcm, recordedLaugh) => {
+          if (!recordedLaugh) used.spoke(pcm.length);
           replyAudioMs += (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
           afterReader(() => {
+            if (recordedLaugh) {
+              laughedInReply = true;
+              keep({ type: 'laugh', mode: 'alone', reply: currentReply, ms: Math.round(pcm.length / (LIVE_SAMPLE_RATE * 2) * 1000) });
+              return deliverReplyAudio(pcm);
+            }
             // They said something funny a moment ago: its laugh comes first, in the same voice and the same
             // stream, so it is heard, recorded and in the Short. (Decided as the voice goes out, not as it
             // arrives: an answer held back for the verdict had arrived before there was a laugh to give it.)
@@ -1380,7 +1434,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           return { ok: result?.ok !== false, reason: result?.reason };
         },
       },
-      { tools: game?.tools, voice, instantPlayback: url.searchParams.get('playback') === 'instant', game: deckUsed?.format === 'blind-auction' && deckUsed.secret ? 'mystery-draft' : deckUsed?.format, creatorTalking: () => Date.now() - micLoudAt < 600, creatorSaidSince, holdsFloor: () => game?.expectsCohostMove?.() === true },
+      { tools: game?.tools, voice, instantPlayback: url.searchParams.get('playback') === 'instant', game: voiceGame, creatorTalking: () => Date.now() - micLoudAt < 600, creatorSaidSince, holdsFloor: () => game?.expectsCohostMove?.() === true },
     );
     if (ws.readyState !== ws.OPEN) end();
   } catch (err) {
@@ -1417,6 +1471,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     if (command.type === 'text' && typeof command.text === 'string' && command.text.trim()) {
       const text = command.text.trim().slice(0, 2000);
       // The game goes first, so anything it has to tell the cohost about this line travels with the line.
+      game?.onSpokenTurn?.('creator', text, Date.now());
       game?.onCreatorSaid(text, Date.now());
       tookAShot(text, true);
       cohost?.sendText(text);

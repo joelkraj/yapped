@@ -1,5 +1,5 @@
 import type { Want } from '../cohost/character.js';
-import type { Deck, GameAction, GameState } from '@yapped/shared';
+import type { Deck, GameAction, GameState, Player } from '@yapped/shared';
 import type { CohostTool } from '../live/grok-voice.js';
 import { createBlindAuction } from './blind-auction.js';
 import { createBlindRanking } from './blind-ranking.js';
@@ -25,6 +25,8 @@ export interface Set {
   sound(name: 'sale' | 'lock' | 'win' | 'reveal'): void;
   /** Tell the cohost something privately. With `respond`, cue it to speak. */
   cue(text: string, respond?: boolean, delayMs?: number): void;
+  /** Give the cohost context for an ongoing conversation without asking it to take a turn. */
+  inform?(text: string): void;
   /**
    * Something for the cohost to have in front of it while it answers what was just said to it, and
    * worth nothing once it has answered: how to take an argument, say. Missing on a set that has no
@@ -73,6 +75,8 @@ export interface Game {
   start(): void;
   /** The creator said something (in a line they began at `startedAt`); it may contain a move. */
   onCreatorSaid(text: string, startedAt: number): void;
+  /** A complete spoken turn. Unlike onCreatorSaid, this excludes provisional transcript fragments. */
+  onSpokenTurn?(by: Player, text: string, startedAt: number): void;
   /** The cohost made a move. The return value is what it is told happened. */
   onCohostMove(name: string, args: Record<string, unknown>): unknown;
   /** The creator took the controls by hand. */

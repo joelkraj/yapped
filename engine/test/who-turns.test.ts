@@ -203,12 +203,43 @@ test('a queued guess cannot be ruled on until that name is spoken, and silence i
   game.tick();
   assert.equal(announced.length, reminders); // one reminder only
   assert.equal(shown(game).phase, 'asking');
+  game.onCreatorSaid('Kind of.', at() + 1000); // a hedge is not a rejection of the named guess
+  assert.equal(shown(game).phase, 'asking');
 
   game.onCreatorSaid('No.', at() + 1000);
   assert.equal(shown(game).phase, 'solved');
   assert.deepEqual(shown(game).tally!.cohost, [{ card, questions: 2, gaveUp: false }]);
   assert.match(read.at(-1)!, new RegExp(`Referee correction.*${card}`, 'i'));
   assert.deepEqual((game.logEntry() as { learned: string[] }).learned, ['Do I wear green? yes']);
+});
+
+test('a between-card tool call cannot claim a move or consume the confirmation owed to the creator', () => {
+  const { set, said, read, cues } = table();
+  const game = createGame(deck, set, 'Gremlin');
+  game.start();
+  game.tick();
+  const card = (game.logEntry().cards as { creator: string }).creator;
+  game.onCreatorSaid(`Am I ${card}?`, at());
+  assert.equal(shown(game).phase, 'solved');
+  const blocked = game.onCohostMove('my_next_question', {}) as { ok: boolean; reason: string };
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.reason, /No card is in play/i);
+  const confirmed = game.onCohostMove('creator_guessed', { name: card }) as { result: string };
+  assert.match(confirmed.result, /They got it/);
+  assert.doesNotMatch(confirmed.result, /sore line|your excuse/i);
+
+  said.push('Ha, cheat? I play fair. Let\'s see: Am I human?');
+  game.onCohostSaid!(said.at(-1)!);
+  assert.match(cues.at(-1)!, /No card is in play/);
+  game.onCreatorSaid("It isn't your turn. Did I do good?", at());
+  assert.equal(shown(game).phase, 'solved');
+  game.onCreatorSaid("All right, man. Let's see if you do better and don't cheat this time.", at());
+  assert.equal(read.at(-1), "Gremlin's turn.");
+  assert.equal(shown(game).guesser, 'cohost');
+  game.tick();
+  assert.equal(shown(game).questions.cohost, 0); // the line before the deal stays on that side of it
+  const opening = game.onCohostMove('my_next_question', {}) as { result: string };
+  assert.match(opening.result, /Your next question/);
 });
 
 test('a quick ruling over the tail of the spoken guess is kept when it cannot belong to a prior question', () => {

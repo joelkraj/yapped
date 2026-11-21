@@ -24,6 +24,7 @@ function play(remembered: string[] = [], theDeck: Deck = deck, options: { cohost
   const read: string[] = [];
   const sounds: string[] = [];
   const cues: string[] = [];
+  const context: string[] = [];
   const interjections: string[] = [];
   const talkingFor = { ms: 0 };
   const quiet = { ms: 60_000 };
@@ -32,6 +33,7 @@ function play(remembered: string[] = [], theDeck: Deck = deck, options: { cohost
     read: (text) => (read.push(text), 0),
     sound: (name) => sounds.push(name),
     cue: (text) => cues.push(text),
+    inform: (text) => context.push(text),
     publish: () => undefined,
     recentLines: () => ['Ready to lose?'],
     interject: (text) => interjections.push(text),
@@ -51,7 +53,7 @@ function play(remembered: string[] = [], theDeck: Deck = deck, options: { cohost
     ahead += ms;
     game.tick();
   };
-  return { game, state, said, read, sounds, cues, interjections, cohostBids, talkingFor, quiet, wait };
+  return { game, state, said, read, sounds, cues, context, interjections, cohostBids, talkingFor, quiet, wait };
 }
 
 const money = (s: AuctionState, who: 'creator' | 'cohost') => s.players[who].budget + s.players[who].lineup.reduce((sum, slot) => sum + slot.price, 0);
@@ -142,6 +144,51 @@ test('the cohost goes first on some items and waits on others', () => {
   let jumped = 0;
   for (let i = 0; i < 60; i++) if (/Get in first/.test(play().cues.at(-1) ?? '')) jumped += 1;
   assert.ok(jumped > 10 && jumped < 50, `went first on ${jumped} of 60`);
+});
+
+test('a draft leaves an item unsold once when both players explicitly decline its opening', () => {
+  const draftDeck: Deck = { ...deck, style: 'draft' };
+  for (const first of ['creator', 'cohost'] as const) {
+    const { game, state, sounds } = play([], draftDeck);
+    const second = first === 'creator' ? 'cohost' : 'creator';
+    const pass = (player: typeof first) => game.onSpokenTurn!(player, player === 'creator' ? "I'm gonna pass." : 'Nah, all yours.', Date.now());
+    pass(first);
+    pass(first);
+    assert.equal(state().phase, 'bidding');
+    pass(second);
+    pass(second);
+    assert.equal(state().phase, 'sold');
+    assert.equal(state().unsold.length, 1);
+    assert.equal(state().lastResult, null);
+    assert.deepEqual(sounds, []);
+    assert.deepEqual(state().players.creator, { budget: 20, lineup: [] });
+    assert.deepEqual(state().players.cohost, { budget: 20, lineup: [] });
+  }
+});
+
+test('a single pass leaves bidding open, and reactions, partials and a withdrawn pass cannot skip a draft item', () => {
+  const { game, state, cohostBids, wait } = play([], { ...deck, style: 'draft' });
+  const opened = Date.now();
+  const turn = (who: 'creator' | 'cohost', text: string, at = Date.now()) => game.onSpokenTurn!(who, text, at);
+  turn('creator', 'I pass.', opened - 60_000);
+  turn('cohost', 'I pass.');
+  assert.equal(state().phase, 'bidding', 'an utterance from before this reveal cannot be a pass');
+  game.onCreatorSaid('I pass.', opened); // provisional transcript, not a finished turn
+  for (const line of ['Ew. No.', 'Are you passing?', 'You pass.', 'You go.', 'Take it for five.', 'I pass. Actually, two dollars.']) {
+    turn('creator', line);
+  }
+  assert.equal(state().phase, 'bidding');
+  turn('cohost', "I'm not passing.");
+  turn('creator', 'I pass.');
+  assert.equal(state().phase, 'bidding');
+  assert.equal(cohostBids(2).ok, true);
+  assert.deepEqual(state().highBid, { by: 'cohost', amount: 2 });
+  game.onCreatorSaid('Pass.', Date.now());
+  assert.equal(state().lastResult?.price, 2);
+  wait(20_000);
+  assert.equal(state().phase, 'bidding');
+  turn('cohost', 'I pass.');
+  assert.equal(state().phase, 'bidding', 'the previous item did not pass for the creator');
 });
 
 test('giving up your own high bid is explained on screen, not silently ignored', () => {
@@ -270,6 +317,36 @@ test('items nobody bid on are handed out when the items run out', () => {
   assert.equal(s.players.creator.lineup.length, 2);
   assert.equal(s.players.cohost.lineup.length, 2);
   assert.deepEqual(read.slice(-2), ['The rest get handed out.', "That's the auction. Who built it better?"]);
+});
+
+test('after the reveal, a request to concede steers the conversation once without triggering another reply', () => {
+  for (const secret of [false, true]) {
+    const { game, state, cues, context, wait } = play([], {
+      ...deck, style: 'draft', secret, goal: 'a twelve-hour elevator ride', slots: 1,
+      items: [{ id: 'mechanic', name: 'A lift repairman', blurb: 'Fixes lifts for a living.' }, { id: 'ex', name: 'Your ex', blurb: 'It ended badly.' }],
+    });
+    game.onCreatorSaid('Just concede.', Date.now());
+    assert.deepEqual(context, [], 'a fighting bid is still a fighting bid');
+    game.onAction({ kind: 'bid', amount: 20 });
+    wait(20_000);
+    assert.equal(state().phase, 'finished');
+    const reveal = cues.at(-1) ?? '';
+    assert.match(reveal, /Fixes lifts for a living/);
+    assert.match(reveal, /when their lineup solves the problem better, give them the round/);
+    assert.match(reveal, /A real tradeoff can stay a tradeoff/);
+    if (secret) assert.match(reveal, /Compare your actual guess to the reveal/);
+
+    const before = cues.length;
+    game.onCreatorSaid('Yeah.', Date.now());
+    assert.deepEqual(context, []);
+    game.onCreatorSaid("You've gotta admit", Date.now());
+    game.onCreatorSaid("You've gotta admit, my repairman gets us out.", Date.now() + 500);
+    game.onCreatorSaid('Just concede.', Date.now() + 5000);
+    assert.equal(context.length, 1);
+    assert.match(context[0]!, /a twelve-hour elevator ride/);
+    assert.match(context[0]!, /a new scoring rule does not answer them/);
+    assert.equal(cues.length, before, 'the note must not ask for a second voice turn');
+  }
 });
 
 test('a deck deals only as many items as one game takes', () => {
@@ -486,7 +563,10 @@ test('the opening line is about the game on the table, and a memory only comes i
   const fresh = play();
   assert.match(fresh.cues[0] ?? '', /eight words or fewer, about .+\. Today's game is Test deck\./);
   const rematch = play(['they beat you two to one at Who Am I, and you want it back']);
-  assert.match(rematch.cues[0] ?? '', /says today goes differently/);
+  assert.match(rematch.cues[0] ?? '', /own their win if they beat you/);
+  const defending = play(['you beat them at Who Am I, on fewer questions']);
+  assert.match(defending.cues[0] ?? '', /invite them to get even if you beat them/);
+  assert.doesNotMatch(defending.cues[0] ?? '', /got lucky last time/i);
   assert.match(rematch.cues[0] ?? '', /Today's game is Test deck/);
 });
 

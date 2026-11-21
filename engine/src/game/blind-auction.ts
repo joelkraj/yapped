@@ -76,6 +76,10 @@ const THEORY_IS_A_GUESS =
 /** Warmth lands when it is attached to something the creator really did, not when it is dealt as a phrase. */
 const GROUNDED_CREDIT =
   'If you give them credit, name the concrete bid, price, reason or joke that earned it. If nothing in this moment earned credit, do not manufacture praise or use a generic catchphrase.';
+const SETTLING_THE_DRAFT = /\b(?:concede|admit|give (?:me|you) (?:that|credit)|(?:you|i) (?:win|won)|who (?:won|wins)|w for (?:me|you))\b/i;
+// These are whole turns about an unopened item. A question, a taunt or a price makes it ambiguous.
+const DECLINES_OPENING = /^(?:(?:nah|yeah|no|okay|ok|fine|well|alright|all right)[,\s]+)*(?:(?:i(?:'ll| will|'m gonna| am gonna|'m going to| am going to)? )?pass(?: on (?:it|that|this))?|i(?:'m| am) (?:out|passing)|i (?:don't|do not) want (?:it|that|this)|(?:it's |it is )?all yours|(?:you can )?(?:have|take|keep) (?:it|him|her|them))[.!]*$/i;
+const TAKES_PASS_BACK = /\bi (?:didn't pass|did not pass|changed my mind|want (?:it|that)|take (?:it|that) back)\b|\bi(?:'m| am) (?:not passing|back in)\b/i;
 /** In a draft, the player with money has this long to say keep or give before they are asked again... */
 const CHOICE_NEEDLE_AFTER = 9000;
 /** ...and this long before the item is simply theirs. */
@@ -241,6 +245,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
 
   let undoStack: AuctionState['highBid'][] = []; // the high bid before each bid on this item
   let revealedAt = 0;
+  let biddingFrom = 0; // when the reader finishes naming this item
+  let openingPass: Player | null = null;
   /** When the last move was made. Just after a reveal it is the moment the reader finishes. */
   let lastMoveAt = Date.now();
   /** When the last item was settled (or the game began): the clock the next reveal runs on. */
@@ -346,9 +352,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   let choiceNeedled = false;
   /** A secret goal has been read out. */
   let revealed = false;
+  let discussingBoards = false;
+  let verdictAsked = false;
   /** How many times the cohost has been asked to say what it thinks the secret category is. */
   let theories = 0;
-  const lineupText = (player: Player) => players[player].lineup.map((slot) => `${slot.item.name} ${slot.price ? `$${slot.price}` : '(handed out)'}`).join(', ') || 'nothing yet';
   /**
    * With what each thing is, as its card has it. An item's card was last in front of the cohost when it
    * sold, and minutes later it said "your doctor is useless without supplies" three times about "a real
@@ -561,6 +568,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     advanceWhenQuiet = false;
     nextAskedAt = 0;
     lastCohostBid = null;
+    openingPass = null;
     unbeatable = false;
     quickTail = false;
     bidTurn += 1;
@@ -585,6 +593,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     // When the cohost is the one reading, it is cued to say the line itself, below.
     const readMs = cohostReads ? ANNOUNCE_MS : set.read(readerLine(item, index === 0));
     lastMoveAt = revealedAt + readMs;
+    biddingFrom = lastMoveAt;
     shown = !cohostReads;
     showAt = revealedAt + SHOW_AFTER_MS;
 
@@ -771,6 +780,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     }
     if (highBid && amount <= highBid.amount) return { ok: false, reason: `The bid must beat the high bid of $${highBid.amount}.` };
     if (amount > players[by].budget) return { ok: false, reason: `That is more than the $${players[by].budget} left.` };
+    openingPass = null;
 
     // What this bid changes, in case it has to be taken back (see retract). A bid of the creator's
     // settles the one before it: that one was heard and answered.
@@ -976,7 +986,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     highBid = null;
     chooser = null;
     advanceWhenQuiet = false;
-    const lineups = `Your lineup: ${lineupText('cohost')}. The creator's lineup: ${lineupText('creator')}.`;
+    const lineups = `Your lineup: ${cardsText('cohost')}. The creator's lineup: ${cardsText('creator')}.`;
+    const verdict = 'Play out the situation on the cards. Give your own vote if asked: when their lineup solves the problem better, give them the round and name the pick or idea that did it. A real tradeoff can stay a tradeoff. Once you grant a point, it stays granted. Leave the next beat to them. The outcome is subjective and belongs with the viewers.';
     // The old brief supplied only their flaws and our strengths. Give the same evidence to
     // both sides so the player can recognise a better build without inventing a weakness.
     const notesFor = (player: Player) => players[player].lineup.flatMap(({ item }) => {
@@ -991,9 +1002,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       // what it has been buying at the same moment the creator does. It waits for the hand-out line to end.
       const reveal = () => {
         revealed = true;
+        discussingBoards = true;
         const readMs = cohostReads ? 0 : set.read(revealLine(deck.goal));
         set.cue(
-          `${handedOut}${handedOut.endsWith('Then: ') ? 'the' : 'The'} draft is over and the category is finally out. It was: ${deck.goal}. ${lineups} Until this second neither of you knew. Let the reveal land. React honestly to what it does to ONE of your picks or one of theirs: surprise, regret, relief or delight are all allowed. One or two short sentences, then stop and let the creator have their reaction. Do not claim the result is settled and do not force a defence of every pick. If they make a case, answer the exact point they make; a good point may simply stand, and neither of you needs the last word. The outcome is subjective and belongs with the viewers. ${GROUNDED_CREDIT}`,
+          `${handedOut}${handedOut.endsWith('Then: ') ? 'the' : 'The'} draft is over and the category is finally out. It was: ${deck.goal}. ${lineups} Let the reveal land. Compare your actual guess to the reveal. If you missed, own it. If you never offered a theory, react to one pick. One or two short sentences, then let them react. Judge both boards by this category for the rest of the conversation. ${verdict}`,
           true,
           readMs,
         );
@@ -1003,12 +1015,13 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       else reveal();
     } else {
       const call = () => {
+        discussingBoards = true;
         if (!cohostReads) {
           set.read(FINAL_LINE);
           set.sound('reveal');
         }
         set.cue(
-          `${handedOut}${handedOut.endsWith('Then: ') ? 'the' : 'The'} auction is over${cohostReads ? '' : ', and the reader has just asked who built it better'}. ${lineups}${lineupNotes} Give your honest first read: name ONE choice on either board that matters to this build and why. One or two short sentences, then stop and let the creator make their case. Do not declare the result settled, recap the whole board, thank anyone or sign off. If they keep talking, answer what they actually say; give a point when it lands, and do not manufacture a comeback or a last word. The outcome is subjective and belongs with the viewers. ${GROUNDED_CREDIT}`,
+          `${handedOut}${handedOut.endsWith('Then: ') ? 'the' : 'The'} auction is over${cohostReads ? '' : ', and the reader has just asked who built it better'}. Goal: ${deck.goal}. ${lineups}${lineupNotes} Give your honest first read: name one choice on either board that matters to this build and why. Then hear their case. If their pick covers a real hole in yours, say what you needed. Both players get the same assumptions about the world outside their build. ${verdict}`,
           true,
           0,
         );
@@ -1197,7 +1210,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         (cohostReads
           ? `You open the video. Say what the game is in one loud line of your own, like "Who can build the better lineup with ${numberInWords(deck.budget)} dollars!" but about this game: ${secret ? 'a draft where neither of you knows the category' : deck.title}. Then one short jab at the creator. `
           : remembered.length
-          ? `You have played this creator before, and one thing from an EARLIER game still stands between you: ${remembered[0]}. Open with one short line that throws it at them and says today goes differently, in your own words ("You got lucky last time. Not today."). Today's game is ${secret ? 'a draft with a secret category' : deck.title}: it is a new game and nothing has been read out yet, so do not talk as if any item is in front of you. `
+          ? `You have played this creator before. From an earlier game: ${remembered[0]}. Open with one short, friendly challenge for today's game. Keep who won or lost straight: own their win if they beat you, or invite them to get even if you beat them. If there was no result, play off what actually happened. Today's game is ${secret ? 'a draft with a secret category' : deck.title}: it is a new game and nothing has been read out yet, so do not talk as if any item is in front of you. `
           : `Open with one short line of trash talk aimed at the creator, eight words or fewer, about ${OPENERS[Math.floor(Math.random() * OPENERS.length)]}, ${OPENER_SHAPES[Math.floor(Math.random() * OPENER_SHAPES.length)]}, in words of your own (the words here are the subject, not the line). Today's game is ${secret ? 'a draft where neither of you knows the category' : deck.title}. Nothing has happened yet, so do not mention past picks, past games or any item. `) + `${cohostReads ? '' : 'Do not explain the game or mention the budget. '}No item has been read out yet, so do not bid.`;
       set.cue(openingCue, true);
       advanceWhenQuiet = true;
@@ -1205,6 +1218,15 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     },
 
     onCreatorSaid(text, startedAt) {
+      if (phase === 'finished') {
+        // Both transcribers can deliver the same request, in fragments and in full. The advice
+        // remains true for this board and goes into the conversation just once, without a reply cue.
+        if (discussingBoards && !verdictAsked && SETTLING_THE_DRAFT.test(text)) {
+          verdictAsked = true;
+          set.inform?.(`They are settling a point about "${deck.goal}". Hear the rest of their sentence. Acknowledge the particular strength or weakness they showed. If their board won you over, give them your vote out loud. If they gave you a point, take it graciously and give them any fair point they kept. Use the items already on the boards; a new scenario or a new scoring rule does not answer them. A settled point carries forward. Nothing to add after that is fine.`);
+        }
+        return;
+      }
       // What they last said, in their own words (not the cohost's report of it).
       if (!inCohostMove) {
         lastWords = { text, at: Date.now() };
@@ -1280,11 +1302,11 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         // "You go." with a bid on the table is talk, not a pass: only the opening can be handed over that way.
         if (highBid && move.opening) return;
         if (highBid?.by === 'cohost') letGo('creator');
-        else if (!highBid && !askedToOpen && canBid('cohost')) {
+        else if (!highBid && !askedToOpen && canBid('cohost') && (openingPass !== 'cohost' || move.opening)) {
           // With no bids there is nothing to give up, but "you go" is a fair way to hand over the opening.
           askedToOpen = true;
           lastMoveAt = Date.now();
-          set.cue(`The creator does not want to open on ${current!.name}. Open the bidding if you want it. ${openingOrder()}`, !inCohostMove);
+          set.cue(`The creator does not want to open on ${current!.name}. Open the bidding if you want it. ${openingOrder()}${draft ? ' If you would also pass, say that plainly instead.' : ''}`, !inCohostMove);
         } else if (highBid?.by === 'creator' && passNoted !== index) {
           // The creator cannot give up their own bid. Say so on screen, so they know where things stand.
           passNoted = index;
@@ -1299,6 +1321,15 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         // "You can have Wi-Fi for five", at the cohost's own five: the price is the one being conceded.
         letGo('creator');
       } else askReferee(text);
+    },
+
+    onSpokenTurn(by, text, startedAt) {
+      if (!draft || phase !== 'bidding' || highBid || startedAt < biddingFrom) return;
+      const line = text.trim().replace(/’/g, "'");
+      if (openingPass === by && TAKES_PASS_BACK.test(line)) openingPass = null;
+      if (!DECLINES_OPENING.test(line)) return;
+      if (openingPass && openingPass !== by) noTakers();
+      else openingPass = by;
     },
 
     onCohostMove(move, args) {
