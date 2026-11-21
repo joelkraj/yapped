@@ -62,6 +62,8 @@ const SOLO_MIN_SEC = 0.9;
 const PUNCH = { grow: 1.13, sec: 0.9 };
 /** The game, large and in the middle of the frame, over the shot with nothing behind it. */
 const GAME = { titleY: 930, moneyY: 1012, build: 500, buildY: 1070, creatorX: 25, cohostX: 555, item: 290, priceDrop: 352 };
+/** The draft where they do not know the category: title and category at the top, the thing on the block under them, money and lists across the pair. */
+const MYSTERY = { titleY: 150, item: 250, itemY: 330, moneyY: 1010, listY: 1060, listX: { creator: 70, cohost: 590 }, revealY: 520 };
 /** The music under it all, and how loud each sound is against the voices. */
 // (The channel to beat uses none, and the bed made for this was wrong for it: off unless asked for with YAPPED_MUSIC.)
 const MUSIC_VOLUME = Number(process.env.YAPPED_MUSIC ?? 0) || 0;
@@ -143,6 +145,12 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     .filter(Boolean)
     .map((line) => JSON.parse(line) as SessionEvent);
   const game = events.filter((event) => event.type === 'game');
+  // A draft where the two of them do not know the category is cut the way its makers cut it (see
+  // research/editing.md): one shot of the pair that never changes, the category told to the viewer in
+  // red at the top, and what each has won as a numbered list of words.
+  const mystery = game.some((event) => (event as { secret?: boolean }).secret === true);
+  const category = String(game.find((event) => event.category)?.category ?? '').replace(/[{}\\]/g, '');
+  const slots = Math.max(1, Math.min(6, ...game.map((event) => (event as { slots?: number }).slots ?? 0).filter((n) => n > 0), 6));
 
   // (Which way up the camera is: a phone on its end, or a webcam on its side.)
   const shape = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', path.join(projectDir, cam.file)], { encoding: 'utf8' }).stdout.trim().split(',').map(Number);
@@ -201,20 +209,39 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   const onBlock = held(timed, timeline.durationSec, (event) => (event.phase === 'bidding' && event.item ? { item: event.item, price: event.highBid?.amount ?? 0 } : null));
   const lines: string[] = [];
   const add = (start: number, end: number, style: string, text: string) => lines.push(`Dialogue: 1,${assTime(start)},${assTime(end)},${style},,0,0,0,,${text}`);
-  add(0, total, 'GameTitle', `{\\pos(${W / 2},${GAME.titleY})\\fs${title.length > 30 ? 50 : title.length > 22 ? 60 : 70}}${title}`);
+  if (mystery) {
+    add(0, total, 'GameTitle', `{\\pos(${W / 2},${MYSTERY.titleY})\\fs84}${title.length > 24 ? 'MYSTERY DRAFT' : title}`);
+    add(0, total, 'GameRed', `{\\pos(${W / 2},${MYSTERY.titleY + 86})}They don't know the category:\\N(${category || 'a secret'})`);
+    const won = held(game, timeline.durationSec, (event) => (event.lineups ? { creator: (event.lineups.creator ?? []).map((slot) => slot.item), cohost: (event.lineups.cohost ?? []).map((slot) => slot.item) } : null));
+    for (const span of captionsOnOutputClock(won, edit.cuts)) {
+      for (const player of ['creator', 'cohost'] as Player[]) {
+        const x = player === 'creator' ? MYSTERY.listX.creator : MYSTERY.listX.cohost;
+        const rows = Array.from({ length: slots }, (_, i) => `${i + 1}. ${(span.value[player][i] ?? '').replace(/[{}\\]/g, '').slice(0, 22)}`);
+        add(span.startSec, span.endSec, 'GameList', `{\\an7\\pos(${x},${MYSTERY.listY})}${rows.join('\\N')}`);
+      }
+    }
+    const over = game.find((event) => event.phase === 'finished');
+    const overAt = over ? onOutput(over.t, edit.cuts) ?? nearOutput(over.t, edit.cuts) : null;
+    if (overAt !== null && overAt < total) add(overAt, total, 'GameTitle', `{\\pos(${W / 2},${MYSTERY.revealY})\\fs92}Final Reveal`);
+  } else add(0, total, 'GameTitle', `{\\pos(${W / 2},${GAME.titleY})\\fs${title.length > 30 ? 50 : title.length > 22 ? 60 : 70}}${title}`);
   for (const span of captionsOnOutputClock(money, edit.cuts)) {
-    add(span.startSec, span.endSec, 'GameMoney', `{\\pos(${W / 2},${GAME.moneyY})}${names.creator}: {\\c${GREEN}}$${span.value.creator}{\\c${WHITE}}      ${names.cohost}: {\\c${GREEN}}$${span.value.cohost}`);
+    add(span.startSec, span.endSec, 'GameMoney', `{\\pos(${W / 2},${mystery ? MYSTERY.moneyY : GAME.moneyY})}${names.creator}: {\\c${GREEN}}$${span.value.creator}{\\c${WHITE}}      ${names.cohost}: {\\c${GREEN}}$${span.value.cohost}`);
   }
-  const itemY = GAME.buildY + (GAME.build - GAME.item) / 2;
+  const itemSize = mystery ? MYSTERY.item : GAME.item;
+  const itemY = mystery ? MYSTERY.itemY : GAME.buildY + (GAME.build - GAME.item) / 2;
   for (const span of captionsOnOutputClock(onBlock, edit.cuts)) {
-    if (span.value.price > 0) add(span.startSec, span.endSec, 'GamePrice', `{\\pos(${W / 2},${itemY + GAME.priceDrop})\\fscx70\\fscy70\\t(0,90,\\fscx100\\fscy100)}$${span.value.price}`);
+    if (mystery) add(span.startSec, span.endSec, 'GameList', `{\\an8\\pos(${W / 2},${itemY + itemSize + 8})}${span.value.item.replace(/[{}\\]/g, '')}`);
+    if (span.value.price > 0) add(span.startSec, span.endSec, 'GamePrice', `{\\pos(${W / 2},${itemY + (mystery ? itemSize + 110 : GAME.priceDrop)})\\fscx70\\fscy70\\t(0,90,\\fscx100\\fscy100)}$${span.value.price}`);
   }
-  const base = buildAss({ ...edit, boards: [], labels: [], stamps: [], hook: undefined }, [], false).replaceAll(`\\pos(${W / 2},1050)`, `\\pos(${W / 2},${CAPTION_Y})`);
+  // (None of the channels measured puts the words on screen. YAPPED_CAPTIONS=on puts ours back.)
+  const base = buildAss({ ...edit, captions: process.env.YAPPED_CAPTIONS === 'on' ? edit.captions : [], boards: [], labels: [], stamps: [], hook: undefined }, [], false).replaceAll(`\\pos(${W / 2},1050)`, `\\pos(${W / 2},${CAPTION_Y})`);
   const styled = base
     .replace(
       '[Events]',
       [
         'Style: GameTitle,Impact,70,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,1,0,1,5,2,5,20,20,0,1',
+        'Style: GameRed,Arial Black,40,&H003030F0,&H000000FF,&H00FFFFFF,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,5,20,20,0,1',
+        'Style: GameList,Arial Black,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,1,7,20,20,0,1',
         'Style: GameMoney,Impact,62,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,1,0,1,5,2,5,20,20,0,1',
         `Style: GamePrice,Impact,150,&H00${GREEN.slice(2, 8)},&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,8,3,5,0,0,0,1`,
         '',
@@ -269,13 +296,13 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   const readerOut = captionsOnOutputClock(reading, edit.cuts);
   const solo = (player: Player) =>
     captionsOnOutputClock((edit.shots ?? []).filter((shot) => shot.on === player), edit.cuts)
-      .filter((span) => span.endSec - span.startSec >= SOLO_MIN_SEC && span.startSec > 1.5 && !readerOut.some((read) => read.startSec < span.endSec && read.endSec > span.startSec))
+      .filter((span) => !mystery && span.endSec - span.startSec >= SOLO_MIN_SEC && span.startSec > 1.5 && !readerOut.some((read) => read.startSec < span.endSec && read.endSec > span.startSec))
       .map((span) => ({ startSec: span.startSec, endSec: span.endSec }));
   graph.push(`[shot_two][shot_creator]overlay=enable='${during(solo('creator'))}'[t1]`);
   graph.push(`[t1][shot_cohost]overlay=enable='${during(solo('cohost'))}'[t2]`);
   // A punch in when a thing is sold, and wherever the edit asked for one.
   const sold = (edit.sounds ?? []).filter((cue) => cue.name === 'sale').map((cue) => nearOutput(cue.atSec, edit.cuts)).filter((at): at is number => at !== null).map((at) => ({ startSec: at, endSec: at + PUNCH.sec }));
-  const punches = [...sold, ...captionsOnOutputClock(edit.zooms ?? [], edit.cuts)];
+  const punches = mystery ? [] : [...sold, ...captionsOnOutputClock(edit.zooms ?? [], edit.cuts)];
   const pw = even(W * PUNCH.grow);
   const ph = even(H * PUNCH.grow);
   graph.push('[t2]split=2[plain][topunch]');
@@ -288,7 +315,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     layer = out;
   };
   // The two builds, side by side and large, straight on the shot.
-  for (const build of edit.builds ?? []) {
+  for (const build of mystery ? [] : (edit.builds ?? [])) {
     const file = path.join(projectDir, build.file);
     const spans = captionsOnOutputClock([{ startSec: build.startSec, endSec: build.endSec }], edit.cuts);
     if (!fs.existsSync(file) || !spans.length) continue;
@@ -311,9 +338,9 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     if (!file || !fs.existsSync(file) || !shown.length) continue;
     inputs.push('-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', file);
     const input = next++;
-    const inner = GAME.item - 16;
-    graph.push(`[${input}:v]format=rgba,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${GAME.item}:${GAME.item}:8:8:white[item${input}]`);
-    overlay(`item${input}`, `x=${(W - GAME.item) / 2}:y=${itemY}`, during(shown));
+    const inner = itemSize - 16;
+    graph.push(`[${input}:v]format=rgba,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${itemSize}:${itemSize}:8:8:white[item${input}]`);
+    overlay(`item${input}`, `x=${(W - itemSize) / 2}:y=${itemY}`, during(shown));
   }
   graph.push(`[${layer}]subtitles=studio.ass[v]`);
 
