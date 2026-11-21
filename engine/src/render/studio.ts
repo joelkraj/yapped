@@ -53,13 +53,13 @@ const WIDE_SEAT = { w: 900, middleX: 235, below: 62 };
  */
 const SHOTS = {
   two: { grow: 1.18, x: 82, y: 110 },
-  creator: { grow: 1.9, x: 0, y: 232 },
-  cohost: { grow: 1.9, x: 512, y: 215 },
+  creator: { grow: 1.9, x: 0, y: 205 },
+  cohost: { grow: 1.9, x: 512, y: 175 },
 } as const;
 type ShotName = keyof typeof SHOTS;
 const SOLO_MIN_SEC = 0.9;
 /** Who Am I: the card over each head, in the wide shot's own measure (it is grown with the shot). */
-const HEAD_CARD = { size: 170, creator: { x: 150, y: 196 }, cohost: { x: 725, y: 150 } };
+const HEAD_CARD = { size: 170, creator: { x: 150, y: 215 }, cohost: { x: 725, y: 185 } };
 /** A punch in on the shot, for the moment something lands. */
 const PUNCH = { grow: 1.13, sec: 0.9 };
 /** The game, large and in the middle of the frame, over the shot with nothing behind it. */
