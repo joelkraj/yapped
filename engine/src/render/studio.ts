@@ -58,6 +58,8 @@ const SHOTS = {
 } as const;
 type ShotName = keyof typeof SHOTS;
 const SOLO_MIN_SEC = 0.9;
+/** Who Am I: the card over each head, in the wide shot's own measure (it is grown with the shot). */
+const HEAD_CARD = { size: 170, creator: { x: 150, y: 196 }, cohost: { x: 725, y: 150 } };
 /** A punch in on the shot, for the moment something lands. */
 const PUNCH = { grow: 1.13, sec: 0.9 };
 /** The game, large and in the middle of the frame, over the shot with nothing behind it. */
@@ -276,6 +278,28 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   const meX = wide ? WIDE_SEAT.middleX - WIDE_SEAT.w / 2 : SEAT.creator.x;
   const meY = wide ? WALL_H + WIDE_SEAT.below - wideH : SEAT.creator.y;
   const even = (n: number) => Math.round(n / 2) * 2;
+  // Who Am I: the card over the head of whoever it is on. It is part of the room, so it is in every
+  // shot at that shot's size, and the one wearing it is the only one who cannot see it.
+  const cards: { input: number; player: Player; spans: Cut[] }[] = [];
+  const carded = new Map<string, { player: Player; picture: string; spans: Cut[] }>();
+  for (const label of edit.labels ?? []) {
+    for (const player of ['creator', 'cohost'] as Player[]) {
+      const picture = player === 'creator' ? label.creatorPicture : label.cohostPicture;
+      if (!picture) continue;
+      const found = carded.get(`${player}|${picture}`) ?? { player, picture, spans: [] };
+      found.spans.push({ startSec: label.startSec, endSec: label.endSec });
+      carded.set(`${player}|${picture}`, found);
+    }
+  }
+  for (const { player, picture, spans } of carded.values()) {
+    const file = picturePath(picture);
+    const shown = captionsOnOutputClock(spans, edit.cuts);
+    if (!file || !fs.existsSync(file) || !shown.length) continue;
+    inputs.push('-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', file);
+    const input = next++;
+    graph.push(`[${input}:v]format=rgba,scale=300:300:force_original_aspect_ratio=increase,crop=300:300,pad=324:324:12:12:white,split=3${names3.map((name) => `[card${input}_${name}]`).join('')}`);
+    cards.push({ input, player, spans: shown });
+  }
   for (const name of names3) {
     const shot = SHOTS[name];
     const g = shot.grow;
@@ -289,7 +313,14 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     graph.push(`[floor_${name}][wall2_${name}]overlay=${at(0, 0)}:shortest=1[a_${name}]`);
     graph.push(`[a_${name}][me2_${name}]overlay=${at(meX, meY)}:eof_action=repeat[b_${name}]`);
     graph.push(`[b_${name}][puppet2_${name}]overlay=x=${Math.round((SEAT.cohost.x - shot.x) * g)}:y='${Math.round((SEAT.cohost.y - shot.y) * g)}+${(5 * g).toFixed(1)}*sin(2*PI*t/2.8)':eof_action=repeat[c_${name}]`);
-    graph.push(`[c_${name}][desk2_${name}]overlay=${at(0, WALL_H)}[shot_${name}]`);
+    let stage = `c_${name}`;
+    for (const card of cards) {
+      const place = card.player === 'creator' ? HEAD_CARD.creator : HEAD_CARD.cohost;
+      graph.push(`[card${card.input}_${name}]scale=${even(HEAD_CARD.size * g)}:-1[card2_${card.input}_${name}]`);
+      graph.push(`[${stage}][card2_${card.input}_${name}]overlay=${at(place.x, place.y)}:enable='${during(card.spans)}'[cd_${card.input}_${name}]`);
+      stage = `cd_${card.input}_${name}`;
+    }
+    graph.push(`[${stage}][desk2_${name}]overlay=${at(0, WALL_H)}[shot_${name}]`);
   }
   // Who has the frame: the two of them to begin with and while the reader reads; otherwise whoever is
   // talking, for as long as they hold the floor.

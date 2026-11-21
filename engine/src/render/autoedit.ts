@@ -215,7 +215,7 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
     return { ...beat, startSec: Math.min(startSec, beat.startSec), endSec };
   });
   // (One beat that runs for a minute or more is a whole conversation, not picked lines: see cutsFromSpeech.)
-  const whole = beats.some((beat) => beat.endSec - beat.startSec > 60);
+  const whole = beats.some((beat) => beat.endSec - beat.startSec > 30);
   let cuts = cutsFromSpeech(beats, [...spoke.creator, ...spoke.cohost, ...readerSpans], whole);
   // A Short stops at three minutes: a whole conversation over that gives up its longer pauses first.
   for (const gap of [0.9, 0.7, 0.5, 0.35]) {

@@ -256,6 +256,46 @@ async function chooseColour(units: Unit[], events: SessionEvent[], names: { crea
   }
 }
 
+/**
+ * Who Am I played a turn at a time: each card is a Short of its own, whole. The creator guessing theirs,
+ * then the cohost guessing its own: from the card going on someone's head to how it ended and the first
+ * thing said about that.
+ */
+export async function turnMoments(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }): Promise<Moment[]> {
+  const { units, events } = await sessionUnits(projectDir, timeline);
+  type Who = SessionEvent & { guesser?: 'creator' | 'cohost' | null; round?: number };
+  const game = (events as Who[]).filter((event) => event.type === 'game' && event.format === 'who-am-i' && event.guesser);
+  const out: Moment[] = [];
+  let open: { guesser: 'creator' | 'cohost'; card: string; from: number } | null = null;
+  const close = (until: number) => {
+    if (!open) return;
+    const startSec = Math.max(0, open.from - 2);
+    const endSec = Math.min(timeline.durationSec, until);
+    const inside = units.map((unit, i) => ({ unit, i })).filter(({ unit }) => unit.startSec >= startSec && unit.startSec < endSec).map(({ i }) => i);
+    if (inside.length >= 4 && endSec - startSec >= 12) {
+      const who = open.guesser === 'creator' ? names.creator : names.cohost;
+      let id = `who-${out.length + 1}-${open.guesser}`;
+      while (fs.existsSync(path.join(projectDir, 'edits', `${id}.json`))) id = `${id}-again`;
+      out.push({ id, title: `Can ${who} guess ${open.card}?`.slice(0, 80), stake: open.guesser === 'creator' ? 'Human guessing' : 'AI guessing', why: `${who}'s card, whole: ${Math.round(endSec - startSec)} seconds.`, whole: true, units: inside, beats: [{ startSec, endSec }] });
+    }
+    open = null;
+  };
+  for (const [i, event] of game.entries()) {
+    const held = (event.cards as Record<string, unknown> | null | undefined)?.[event.guesser!];
+    const card = typeof held === 'string' ? held : ((held as { name?: string } | null | undefined)?.name ?? '');
+    if (event.phase === 'asking' && card && (!open || open.card !== card || open.guesser !== event.guesser)) {
+      close(event.t - 0.5);
+      open = { guesser: event.guesser!, card, from: event.t };
+    } else if (open && (event.phase === 'solved' || event.phase === 'finished')) {
+      // How it ended, and a few seconds of what they say about it, but never into the next card.
+      const next = game.slice(i + 1).find((later) => later.phase === 'asking');
+      close(Math.min(event.t + 9, next ? next.t - 0.5 : Infinity));
+    }
+  }
+  close(timeline.durationSec);
+  return out;
+}
+
 /** The whole game as one Short, or null when the session is not a game that goes item by item (or stopped too early to be one). */
 export async function wholeGameMoment(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }): Promise<Moment | null> {
   const { units, events } = await sessionUnits(projectDir, timeline);

@@ -84,7 +84,9 @@ export function leader(tally: Record<Player, Tally[]>): Player | null {
  * question-picker in who-am-i.ts), so they cannot leak what it is looking at.
  */
 export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string, remembered: string[] = [], options: GameOptions = {}): Game {
-  const rounds = Math.max(1, Math.min(deck.rounds ?? 3, Math.floor(deck.items.length / 2)));
+  // (One card each unless the deck asks for more: the creator guesses until they have it or give up, then
+  // the cohost does, and each of those is a Short of its own.)
+  const rounds = Math.max(1, Math.min(deck.rounds ?? 1, Math.floor(deck.items.length / 2)));
   const turns = rounds * 2;
   const sealed = shuffle(deck.items).slice(0, turns);
   let phase: WhoAmIState['phase'] = 'intro';
