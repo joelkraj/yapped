@@ -51,8 +51,8 @@ export function shortened(pcm: Buffer, longestMs = LONGEST_LAUGH_MS): Buffer {
  */
 export const HEARD_JUDGE = `Two friends are playing a party game on a call and teasing each other. One of them has just said the line you are given to the other. Answer with ONE word:
 SHOT only for a clear personal insult aimed at the listener. Criticism of a pick, the speaker owning a mistake, or pointing out a repeat or scoring error is not a shot.
-PUNCHLINE for a self-contained joke where the speaker has landed the funny part and a laugh would fully answer them. Never use it for a question, request, challenge, boast, disagreement, correction, or game move.
-FUNNY for other intentional humor: a playful exaggeration, absurd picture, or funny setup that leaves room for an answer.
+PUNCHLINE for a finished funny observation, playful exaggeration, absurd image, or joke. If two friends could simply laugh together at what was said, this is PUNCHLINE. The possibility of adding another joke does not make it a setup.
+FUNNY for a distinctly funny setup that invites the listener to play along. Use NO for a straightforward vote, game question, correction, or challenge.
 NEWS if the speaker is telling the listener, as a fact, about something that has happened in the real world lately (a casting, a release, a trade, an announcement, a result), or insisting that it is true, or asking whether the listener has heard about it. Not an opinion, and not something about the game being played.
 NO for anything else: a bid, a rank, a plain opinion, an argument, a question, ordinary talk.`;
 
@@ -70,17 +70,19 @@ export function verdictOf(reply: string | null | undefined, said?: string): 'sho
 
 /** Chooses the laughs: never the one before, and not too often. */
 export function createLaughs(takes: Buffer[]) {
-  let last = -1;
+  let last: Buffer | null = null;
   let lastAt = -Infinity;
   return {
     have: takes.length > 0,
-    /** A laugh for something funny said now, or null if it laughed a moment ago or has none. */
-    next(now: number, dice = Math.random()): Buffer | null {
+    /** An eligible take. Speech can continue before it plays, so choosing one never spends the cooldown. */
+    choose(now: number, dice = Math.random()): Buffer | null {
       if (!takes.length || now - lastAt < LAUGH_EVERY_MS) return null;
-      const others = takes.map((_, i) => i).filter((i) => i !== last || takes.length === 1);
-      last = others[Math.min(others.length - 1, Math.floor(dice * others.length))]!;
+      const others = takes.length === 1 ? takes : takes.filter((take) => take !== last);
+      return others[Math.min(others.length - 1, Math.floor(dice * others.length))]!;
+    },
+    played(take: Buffer, now: number) {
+      last = take;
       lastAt = now;
-      return takes[last]!;
     },
   };
 }

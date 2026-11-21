@@ -332,7 +332,8 @@ test('after the reveal, a request to concede steers the conversation once withou
     assert.equal(state().phase, 'finished');
     const reveal = cues.at(-1) ?? '';
     assert.match(reveal, /Fixes lifts for a living/);
-    assert.match(reveal, /when their lineup solves the problem better, give them the round/);
+    assert.match(reveal, /Back your own lineup when it solves the problem better/);
+    assert.match(reveal, /When theirs does, give them the round/);
     assert.match(reveal, /A real tradeoff can stay a tradeoff/);
     if (secret) assert.match(reveal, /Compare your actual guess to the reveal/);
 
@@ -344,8 +345,19 @@ test('after the reveal, a request to concede steers the conversation once withou
     game.onCreatorSaid('Just concede.', Date.now() + 5000);
     assert.equal(context.length, 1);
     assert.match(context[0]!, /a twelve-hour elevator ride/);
+    assert.match(context[0]!, /If yours still works better, stand by the deciding pick/);
     assert.match(context[0]!, /a new scoring rule does not answer them/);
     assert.equal(cues.length, before, 'the note must not ask for a second voice turn');
+    const granted = 'Getting out of the lift definitely wins that round.';
+    game.onSpokenTurn!('cohost', granted, Date.now());
+    game.onCreatorSaid('Who gets your vote?', Date.now());
+    game.onCreatorSaid('Who gets your vote for this elevator?', Date.now());
+    assert.equal(context.length, 2);
+    assert.ok(context[1]!.includes(granted));
+    assert.ok(context[1]!.includes(`Your picks: ${state().players.cohost.lineup[0]!.item.name}.`));
+    assert.ok(context[1]!.includes(`The creator's picks: ${state().players.creator.lineup[0]!.item.name}.`));
+    assert.match(context[1]!, /unless they brought a new argument/);
+    assert.equal(cues.length, before);
   }
 });
 
@@ -371,11 +383,11 @@ test('once the cohost is bidding, it is told not to run the item down', () => {
   assert.match(cues.at(-1) ?? '', /never call it overrated/);
 });
 
-test('a bid past what the item is worth to it tells the cohost to give it up, with the price', () => {
+test('a bid past what the item is worth tells the cohost to give it up without having to quote a price', () => {
   const { game, cues } = play();
   game.onAction({ kind: 'bid', amount: 17 });
   assert.match(cues.at(-1) ?? '', /give it up unless you love it/);
-  assert.match(cues.at(-1) ?? '', /Take it for seventeen/);
+  assert.match(cues.at(-1) ?? '', /Leave the price on the board/);
 });
 
 test('what the creator says that is not a bid is handed to the cohost to answer', () => {

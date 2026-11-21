@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
 import type { LiveEvent } from '@yapped/shared';
 import { getPersona } from '../src/cohost/persona.js';
-import { verdictOf } from '../src/cohost/laughs.js';
+import { createLaughs, LAUGH_EVERY_MS, verdictOf } from '../src/cohost/laughs.js';
 import { expectsSpokenAnswer, heardAfterMs, openGeminiCohost, sameWords, whereSaid } from '../src/live/gemini-live.js';
-import { finishedSentences, looksForeign, naturalReplyHoldMs, repeatsItself, samePunchline, wordlessLaughCanStandAlone } from '../src/live/socket.js';
+import { finishedSentences, looksForeign, naturalReplyHoldMs, repeatsItself, samePunchline, settledJokeWindow, wordlessLaughCanStandAlone } from '../src/live/socket.js';
+
+function useOfflineGeminiKey(t: TestContext) {
+  const savedKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'offline-test';
+  t.after(() => {
+    if (savedKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = savedKey;
+  });
+}
 
 test('only an unusually quick natural reply waits for the rest of a breath', () => {
   const now = 10_000;
@@ -44,6 +53,26 @@ test('only the same self-contained punchline remains eligible after another tran
   assert.ok(!samePunchline(joke, "I'm going to drink toilet water for ten years?"));
   assert.ok(!samePunchline(joke, "I'm going to drink toilet water for ten years. How do you top that?"));
   assert.ok(!samePunchline(joke, 'Wait, I take it back.'));
+  const elevator = 'twelve hours later the elevator music filed for workers compensation';
+  assert.ok(samePunchline(elevator, "12 hours later the elevator music filed for workers' compensation."));
+  assert.ok(samePunchline('by hour ten even the music gave up', 'By our 10:00 even the music gave up.'));
+  const beans = 'beans with a side of smaller beans';
+  assert.ok(samePunchline(beans, 'My restaurant has one menu item. Beans with a side of smaller beans.'));
+  assert.ok(!samePunchline(beans, 'Beans with a side of smaller beans. Tell me your best pick.'));
+  assert.ok(!samePunchline(beans, 'Did you pick the beans? Beans with a side of smaller beans.'));
+  assert.ok(!samePunchline(beans, 'Give me your vote. Beans with a side of smaller beans.'));
+});
+
+test('a finished joke belongs to the same settled round, sale, or already-delivered verdict', () => {
+  const sale = { format: 'blind-auction', phase: 'sold', itemNumber: 2 };
+  const round = { format: 'who-am-i', phase: 'solved', round: 1 };
+  assert.ok(settledJokeWindow(sale, false));
+  assert.notEqual(settledJokeWindow(sale, false), settledJokeWindow({ ...sale, itemNumber: 3 }, false));
+  assert.equal(settledJokeWindow({ ...sale, phase: 'bidding' }, false), null);
+  assert.ok(settledJokeWindow(round, false));
+  assert.equal(settledJokeWindow({ ...round, phase: 'asking' }, false), null);
+  assert.equal(settledJokeWindow({ ...round, phase: 'finished' }, false), null);
+  assert.ok(settledJokeWindow({ ...round, phase: 'finished' }, true));
 });
 
 test('a selected punchline plays only the recorded laugh and remembers it, then the next game cue gets its spoken reply', async (t) => {
@@ -55,16 +84,14 @@ test('a selected punchline plays only the recorded laugh and remembers it, then 
   const wire = Object.assign(new EventEmitter(), {
     readyState: WebSocket.OPEN, send: (data: string) => messages.push(data), close() {},
   });
-  const savedKey = process.env.GEMINI_API_KEY;
-  process.env.GEMINI_API_KEY = 'offline-test';
-  t.after(() => {
-    if (savedKey === undefined) delete process.env.GEMINI_API_KEY;
-    else process.env.GEMINI_API_KEY = savedKey;
-  });
+  useOfflineGeminiKey(t);
   let optionsToLaugh = 0;
+  let release!: () => void;
+  let judging = new Promise<void>((resolve) => { release = resolve; });
   const cohost = openGeminiCohost(await getPersona('gremlin'), '', {
     onEvent: (event) => events.push(event),
     onAudio: (pcm) => audio.push(pcm),
+    waitForPunchline: () => judging,
     takePunchlineLaugh: () => { optionsToLaugh++; return laugh; },
   }, {}, () => wire as unknown as WebSocket);
   t.after(() => cohost.close());
@@ -76,6 +103,11 @@ test('a selected punchline plays only the recorded laugh and remembers it, then 
   receive({ serverContent: generated }); // opening PCM may arrive ahead of the first word
   receive({ serverContent: { ...generated, outputTranscription: { text: 'Haha.' } } });
   receive({ serverContent: { ...generated, outputTranscription: { text: ' You are cooked.' }, turnComplete: true } });
+  // In the replay Gemini had already generated its words while the studio held the first sound.
+  assert.deepEqual(audio, []);
+  assert.deepEqual(replies(), []);
+  release();
+  await Promise.resolve();
   assert.deepEqual(audio, [laugh]);
   assert.deepEqual(replies().map((e) => e.type), ['cohost-start', 'cohost-done']);
   assert.ok(messages.some((line) => line.includes('None of the words you composed were spoken') && JSON.parse(line).clientContent.turnComplete === false));
@@ -91,6 +123,181 @@ test('a selected punchline plays only the recorded laugh and remembers it, then 
   assert.equal(optionsToLaugh, 1);
   assert.deepEqual(audio, [voice]);
   assert.deepEqual(replies().map((e) => e.type), ['cohost-start', 'cohost-text', 'cohost-done']);
+  events.length = audio.length = 0;
+  judging = new Promise<void>((resolve) => { release = resolve; });
+  receive({ serverContent: { inputTranscription: { text: 'The elevator ate my lunch.' } } });
+  receive({ serverContent: generated });
+  receive({ serverContent: { inputTranscription: { text: ' What did you buy?' } } });
+  receive({ serverContent: { ...generated, outputTranscription: { text: 'A radio.' }, turnComplete: true } });
+  release();
+  await Promise.resolve();
+  assert.equal(optionsToLaugh, 1, 'a question added during the wait must keep its answer');
+  assert.deepEqual(audio, [voice, voice]);
+  assert.deepEqual(replies().map((e) => e.type), ['cohost-start', 'cohost-text', 'cohost-done']);
+  events.length = audio.length = 0;
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  receive({ serverContent: { inputTranscription: { text: 'My resume says assistant manager of snacks.' } } });
+  receive({ serverContent: { ...generated, outputTranscription: { text: 'Oh wow.' } } });
+  await Promise.resolve();
+  now += 5000;
+  cohost.floorBusy(); // the local laugh is over but the provider has not closed its turn
+  receive({ serverContent: { turnComplete: true } });
+  assert.deepEqual(audio, [laugh]);
+  assert.deepEqual(replies().map((e) => e.type), ['cohost-start', 'cohost-done']);
+  assert.ok(!messages.some((message) => message.includes('You went quiet')));
+});
+
+test('a selected setup can grow into a two-sentence mic joke before its one laugh spends the cooldown', async (t) => {
+  useOfflineGeminiKey(t);
+  const laugh = Buffer.alloc(4800, 30);
+  const takes = createLaughs([laugh, Buffer.alloc(4800, 35)]);
+  const setup = 'my basketball team has five imaginary friends';
+  const whole = setup + ' even they called in sick';
+  let take = takes.choose(128200, 0);
+  assert.equal(take, laugh);
+  const wire = Object.assign(new EventEmitter(), { readyState: WebSocket.OPEN, close() {}, send() {} });
+  let words = '';
+  const audio: Buffer[] = [];
+  const cohost = openGeminiCohost(await getPersona('gremlin'), '', {
+    onEvent(event) { if (event.type === 'you-text') words = event.text; },
+    takePunchlineLaugh: () => samePunchline(whole, words) ? take : null,
+    onAudio(pcm, recorded) {
+      audio.push(pcm);
+      if (recorded) takes.played(pcm, 132600);
+    },
+  }, {}, () => wire as unknown as WebSocket);
+  t.after(() => cohost.close());
+  const receive = (message: object) => wire.emit('message', JSON.stringify(message));
+  const hears = (text: string) => receive({ serverContent: { inputTranscription: { text } } });
+  receive({ setupComplete: {} });
+  hears('My basketball team has five imaginary friends.');
+  hears(' Even they');
+  assert.ok(!samePunchline(setup, words) && !samePunchline(whole, words));
+  hears(' called in sick.');
+  assert.ok(samePunchline(whole, words));
+  take = takes.choose(131600, 0);
+  assert.equal(take, laugh, 'the unheard setup spent neither the cooldown nor the take');
+  receive({ serverContent: { outputTranscription: { text: 'Bro.' }, turnComplete: true } });
+  assert.deepEqual(audio, [laugh]);
+  assert.equal(takes.choose(132600 + LAUGH_EVERY_MS - 1), null);
+  assert.notEqual(takes.choose(132600 + LAUGH_EVERY_MS, 0), laugh);
+});
+
+test('identical single-card requests read the current score and the question that was heard', async (t) => {
+  const answers: string[] = [];
+  const wire = Object.assign(new EventEmitter(), {
+    readyState: WebSocket.OPEN, close() {},
+    send(data: string) {
+      const response = JSON.parse(data).toolResponse?.functionResponses[0];
+      if (response) answers.push(response.response.result.result);
+    },
+  });
+  useOfflineGeminiKey(t);
+  let boardReply = '';
+  const cohost = openGeminiCohost(await getPersona('gremlin'), '', {
+    onEvent() {}, onAudio() {}, onToolCall: () => ({ ok: true, result: boardReply }),
+  }, { game: 'who-am-i-turns' }, () => wire as unknown as WebSocket);
+  t.after(() => cohost.close());
+  wire.emit('message', JSON.stringify({ setupComplete: {} }));
+  const call = (name: string, args: Record<string, string>, reply: string) => {
+    boardReply = reply;
+    wire.emit('message', JSON.stringify({ toolCall: { functionCalls: [{ id: String(answers.length), name, args }] } }));
+  };
+  call('my_next_question', { their_answer: 'none' }, 'Ask about the Avengers.');
+  call('my_next_question', { their_answer: 'none' }, 'They heard that question. Wait for their answer.');
+  call('creator_guessed', { name: 'Hulk' }, 'They got Hulk.');
+  call('creator_guessed', { name: 'Hulk' }, 'Their score already stands.');
+  assert.deepEqual(answers, ['Ask about the Avengers.', 'They heard that question. Wait for their answer.', 'They got Hulk.', 'Their score already stands.']);
+});
+
+test('a missing end packet after an audible Who guess leaves the ruling to the creator', async (t) => {
+  const messages: string[] = [];
+  const events: LiveEvent[] = [];
+  const wire = Object.assign(new EventEmitter(), { readyState: WebSocket.OPEN, close() {}, send: (data: string) => messages.push(data) });
+  useOfflineGeminiKey(t);
+  const cohost = openGeminiCohost(await getPersona('gremlin'), '', {
+    onEvent: (e) => events.push(e), onAudio() {},
+  }, { game: 'who-am-i-turns' }, () => wire as unknown as WebSocket);
+  t.after(() => cohost.close());
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  wire.emit('message', JSON.stringify({ setupComplete: {} }));
+  wire.emit('message', JSON.stringify({ serverContent: {
+    modelTurn: { parts: [{ inlineData: { data: Buffer.alloc(4800, 20).toString('base64') } }] },
+    outputTranscription: { text: 'Am I Scarlet Witch?' },
+  } }));
+  assert.ok(events.some((e) => e.type === 'cohost-start'));
+  now += 5000;
+  cohost.floorBusy();
+  assert.ok(events.some((e) => e.type === 'cohost-done'));
+  assert.ok(!messages.some((message) => message.includes('You went quiet')));
+});
+
+test('an incorrect handover reaches neither playback nor the board, and a replacement passes at the standing bid', async (t) => {
+  const sent: string[] = [];
+  const events: LiveEvent[] = [];
+  const audio: Buffer[] = [];
+  const voice = Buffer.alloc(4800, 20);
+  const wire = Object.assign(new EventEmitter(), {
+    readyState: WebSocket.OPEN, send: (data: string) => sent.push(data), close() {},
+  });
+  useOfflineGeminiKey(t);
+  let bid = { item: 1, price: 5, sold: false };
+  const cohost = openGeminiCohost(await getPersona('gremlin'), '', {
+    onEvent: (e) => events.push(e), onAudio: (pcm) => audio.push(pcm),
+  }, { handoverPrice: () => bid }, () => wire as unknown as WebSocket);
+  t.after(() => cohost.close());
+  const packet = (delta: string, complete = false) => wire.emit('message', JSON.stringify({ serverContent: {
+    modelTurn: { parts: [{ inlineData: { data: voice.toString('base64') } }] },
+    outputTranscription: { text: delta }, turnComplete: complete,
+  } }));
+  const words = () => events.flatMap((e) => e.type === 'cohost-text' ? [e.delta] : []).join('');
+  const replies = () => events.filter((e) => e.type.startsWith('cohost-'));
+  const retries = () => sent.filter((line) => line.includes('Hand this item to them'));
+  wire.emit('message', JSON.stringify({ setupComplete: {} }));
+  packet('');
+  packet('Take it');
+  packet(' for ');
+  assert.equal(replies().length, 0);
+  packet('six.', true);
+  assert.deepEqual(audio, []);
+  assert.deepEqual(replies(), []);
+  assert.equal(retries().length, 1);
+  packet('I pass. You can have it for $6.', true);
+  assert.deepEqual(audio, []);
+  assert.equal(retries().length, 1);
+  packet('Take it for five.', true);
+  assert.deepEqual(audio, [voice]);
+  assert.equal(words(), 'Take it for five.');
+  assert.deepEqual(replies().map((e) => e.type), ['cohost-start', 'cohost-text', 'cohost-done']);
+  audio.length = events.length = 0;
+  packet("I'll take it for six.");
+  assert.deepEqual(audio, []);
+  wire.emit('message', JSON.stringify({ serverContent: { generationComplete: true } }));
+  assert.deepEqual(audio, [voice]);
+  assert.equal(words(), "I'll take it for six.");
+  packet('', true);
+  audio.length = events.length = 0;
+  packet('Six.');
+  packet(' Actually, take it for six.', true);
+  assert.deepEqual(audio, []);
+  assert.deepEqual(replies(), []);
+  packet('Take it');
+  bid = { item: 2, price: 5, sold: false };
+  packet(' for five.', true);
+  assert.deepEqual(audio, []);
+  assert.deepEqual(replies(), []);
+  assert.equal(retries().length, 1, 'an old handover is never chased on a new item');
+  packet('Take it for');
+  wire.emit('message', JSON.stringify({ serverContent: { interrupted: true } }));
+  packet(' six.', true);
+  assert.deepEqual(audio, []);
+  assert.deepEqual(replies(), []);
+  wire.emit('message', JSON.stringify({ serverContent: { outputTranscription: { text: 'Take it.' }, turnComplete: true } }));
+  assert.deepEqual(replies(), [], 'a transcript without any voice cannot sell an item');
+  packet('All yours.', true);
+  assert.equal(words(), 'All yours.');
 });
 
 test('the board follows the voice to the number, not the written words', () => {

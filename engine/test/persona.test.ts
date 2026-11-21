@@ -21,6 +21,17 @@ test('takes the show mentions are always in play', async () => {
   }
 });
 
+test('wins and laughter have no planted lines to recite in these three games', async () => {
+  const persona = await getPersona('gremlin');
+  const planted = /\[(?:you got it cheap|you just won one|celebrating too early|they said something funny|you got yours first)\b|Four dollars\. Four dollars!|Stop\. Stop, I can't\.|Mine\. Finally\./i;
+  assert.doesNotMatch(JSON.stringify([persona.spokenExamples, persona.gameExamples?.['who-am-i'], persona.speakingStyle]), planted);
+  assert.doesNotMatch(JSON.stringify(persona.lingo), /massive W/i);
+  for (const mode of ['blind-auction', 'mystery-draft', 'who-am-i-turns']) {
+    assert.doesNotMatch(buildSystemPrompt(persona, 'Two friends playing.', 'voice', mode), planted);
+    assert.doesNotMatch(JSON.stringify(rehearsal(persona, 100, mode)), planted);
+  }
+});
+
 test('the single-card voice never rehearses asking its own question as clue giver', async () => {
   const persona = await getPersona('gremlin');
   const prompt = (mode: string) => buildSystemPrompt(persona, 'Guess your card.', 'voice', mode);

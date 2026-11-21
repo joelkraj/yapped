@@ -1,8 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cohostGivesUp, numberInWords, readCohostBid, readSpokenMove } from '../src/game/spoken.js';
+import { cohostGivesUp, numberInWords, readCohostBid, readSpokenMove, wrongHandoverPrice } from '../src/game/spoken.js';
 
 const bid = (amount: number) => ({ kind: 'bid', amount, sure: true });
+
+test('only a handover quotes the selling price, including a named item and a changed price in a second clause', () => {
+  for (const line of ['Fine, take him for $6.', "It's all yours for six.", 'I guess you can have the lift mechanic for six.', 'I pass. Yours for six.', 'Take it for five, take it for six.']) {
+    assert.ok(wrongHandoverPrice(line, 5), line);
+    assert.ok(cohostGivesUp(line.split('. ').at(-1)!), line);
+    assert.equal(readCohostBid(line), null, line);
+  }
+  for (const line of ['Take it for five.', 'Take it, I still have six dollars.', "I'll take it for six.", 'Can you take it for six?', 'Take it for six minutes.']) {
+    assert.ok(!wrongHandoverPrice(line, 5), line);
+  }
+});
 
 test('plain bids are read and trusted', () => {
   const lines: [string, number][] = [

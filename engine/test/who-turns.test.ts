@@ -193,8 +193,11 @@ test('a queued guess cannot be ruled on until that name is spoken, and silence i
   assert.deepEqual(shown(game).tally!.cohost, []);
   const duplicate = game.onCohostMove('guess_my_card', { name: card }) as { result: string };
   assert.match(duplicate.result, /already queued but has not been heard yet/);
+  const pickerRetry = () => game.onCohostMove('my_next_question', {}) as { result: string; quiet?: boolean };
+  assert.match(pickerRetry().result, /already queued but has not been heard yet/);
 
   said.push(`Am I ${card}?`);
+  assert.equal(pickerRetry().quiet, true);
   game.tick(); // table() reports long silence; that may remind, but must not reveal or settle
   assert.equal(shown(game).phase, 'asking');
   assert.equal(shown(game).questions.cohost, 2);
@@ -224,9 +227,14 @@ test('a between-card tool call cannot claim a move or consume the confirmation o
   const blocked = game.onCohostMove('my_next_question', {}) as { ok: boolean; reason: string };
   assert.equal(blocked.ok, false);
   assert.match(blocked.reason, /No card is in play/i);
+  const report = (name: string) => game.onCohostMove('creator_guessed', { name }) as { ok: boolean; quiet?: boolean };
+  assert.equal(report(`Red ${card}`).ok, false);
+  assert.equal((game.onCohostMove('creator_gave_up', {}) as { ok: boolean }).ok, false);
   const confirmed = game.onCohostMove('creator_guessed', { name: card }) as { result: string };
   assert.match(confirmed.result, /They got it/);
   assert.doesNotMatch(confirmed.result, /sore line|your excuse/i);
+  assert.equal(report(card).quiet, true);
+  assert.deepEqual(shown(game).tally!.creator, [{ card, questions: 1, gaveUp: false }]);
 
   said.push('Ha, cheat? I play fair. Let\'s see: Am I human?');
   game.onCohostSaid!(said.at(-1)!);
@@ -240,6 +248,102 @@ test('a between-card tool call cannot claim a move or consume the confirmation o
   assert.equal(shown(game).questions.cohost, 0); // the line before the deal stays on that side of it
   const opening = game.onCohostMove('my_next_question', {}) as { result: string };
   assert.match(opening.result, /Your next question/);
+});
+
+test('a correct report after a spoken confirmation is quiet, including a card alias', () => {
+  const { set, said } = table();
+  const items = deck.items.map((item, i) => ({ ...item, aliases: [`Nickname ${i}`] }));
+  const game = createGame({ ...deck, items }, set, 'Gremlin');
+  game.start();
+  game.tick();
+  const card = (game.logEntry().cards as { creator: string }).creator;
+  const alias = items.find((item) => item.name === card)!.aliases[0]!;
+  game.onCreatorSaid(`Am I ${card}?`, at());
+  said.push('Yes.');
+  game.tick();
+  const report = () => game.onCohostMove('creator_guessed', { name: alias }) as { ok: boolean; quiet?: boolean };
+  assert.equal(report().ok, true);
+  assert.equal(report().quiet, true);
+  game.onAction({ kind: 'next' });
+  assert.equal(report().quiet, true);
+  assert.equal(shown(game).questions.cohost, 0);
+  assert.deepEqual(shown(game).tally!.creator, [{ card, questions: 1, gaveUp: false }]);
+});
+
+test('reported names cost one guess even when the creator transcript arrives later', () => {
+  const { set } = table();
+  const game = createGame(deck, set, 'Gremlin');
+  game.start();
+  game.tick();
+  const card = (game.logEntry().cards as { creator: string }).creator;
+  const wrong = deck.items.find((item) => item.name !== card)!.name;
+  for (const name of [wrong, card]) {
+    game.onCohostMove('creator_guessed', { name });
+    game.onCreatorSaid(`Am I ${name}?`, at());
+  }
+  assert.deepEqual(shown(game).tally!.creator, [{ card, questions: 2, gaveUp: false }]);
+});
+
+test('picker retries keep an unspoken clue, go quiet once heard and consume a human answer once', () => {
+  const { set, said } = table();
+  const game = createGame(deck, set, 'Gremlin');
+  game.start();
+  game.tick();
+  game.onCreatorSaid('I give up.', at());
+  game.onAction({ kind: 'next' });
+  const pick = (answer: string) => game.onCohostMove('my_next_question', { their_answer: answer }) as { result: string; quiet?: boolean };
+  const opener = pick('none');
+  assert.deepEqual(pick('none'), opener);
+  const first = /"([^"]+\?)"/.exec(opener.result)![1]!;
+  said.push(first); // the tool call can precede tick()
+  assert.equal(pick('none').quiet, true);
+  game.tick();
+  game.onCreatorSaid('No.', at());
+  const second = /"([^"]+\?)"/.exec(pick('no').result)![1]!;
+  assert.notEqual(second, first);
+  said.push(second);
+  game.tick();
+  assert.equal(pick('no').quiet, true); // old tool reply with the same arguments
+  game.onCreatorSaid('No.', at());
+  const third = pick('no'); // an actual second no is fresh
+  assert.match(third.result, /Your next question/);
+  assert.deepEqual(game.logEntry().learned, [`${first} no`, `${second} no`]);
+  assert.equal(shown(game).questions.cohost, 2);
+  const thirdQuestion = /"([^"]+\?)"/.exec(third.result)![1]!;
+  said.push(thirdQuestion);
+  game.onCreatorSaid('No.', at()); // fast answer before tick(), with the same words as the last one
+  assert.match(pick('no').result, /Your next question/);
+  assert.equal(shown(game).questions.cohost, 3);
+});
+
+test('clipped starts and reworded powers clues leave room for a distinct follow-up', () => {
+  const { set, said } = table();
+  const game = createGame(deck, set, 'Gremlin');
+  game.start();
+  game.tick();
+  const started = at();
+  game.onCreatorSaid('Perfect. Am I', started);
+  assert.equal(shown(game).questions.creator, 0);
+  game.onCreatorSaid('Perfect. Am I old?', started);
+  assert.equal(shown(game).questions.creator, 1);
+  game.onCreatorSaid('I give up.', at());
+  const card = (game.logEntry().cards as { creator: string }).creator;
+  assert.equal((game.onCohostMove('creator_guessed', { name: card }) as { ok: boolean }).ok, false);
+  const giveUp = () => game.onCohostMove('creator_gave_up', {}) as { ok: boolean; quiet?: boolean };
+  assert.equal(giveUp().ok, true);
+  assert.equal(giveUp().quiet, true);
+  game.onAction({ kind: 'next' });
+  for (const [line, count] of [
+    ['Perfect. Am I', 0], ['Well, am I a?', 0], ['Do I have superpowers?', 1],
+    ['Do I have powers?', 1], ['Do I have any super powers?', 1],
+    ['Do I have fire powers?', 2], ['Do I have ice powers?', 3], ['Am I old?', 4],
+  ] as const) {
+    said.push(line);
+    game.tick();
+    assert.equal(shown(game).questions.cohost, count, line);
+  }
+  const learned = game.logEntry().learned as string[];
+  assert.ok(learned.every((fact) => !fact.includes('Perfect') && !fact.includes('Well')));
 });
 
 test('a quick ruling over the tail of the spoken guess is kept when it cannot belong to a prior question', () => {

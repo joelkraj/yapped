@@ -4,7 +4,7 @@ import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
 import { createAsker } from '../cohost/chemistry.js';
 import { ANCHOR, CALLS_NEXT, FACE_THEM, PRODUCER_VOICE, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue, wantsAnswer, talkingPast, givingGround } from './player.js';
-import { cohostGivesUp, numberInWords, readCohostBid, readSpokenMove, numbersIn } from './spoken.js';
+import { cohostGivesUp, numberInWords, readCohostBid, readSpokenMove, numbersIn, wrongHandoverPrice } from './spoken.js';
 import { argueFrom, prepareArguments } from './arguments.js';
 
 /** Wait this long for a sentence to finish being transcribed before asking the referee about it. */
@@ -77,6 +77,7 @@ const THEORY_IS_A_GUESS =
 const GROUNDED_CREDIT =
   'If you give them credit, name the concrete bid, price, reason or joke that earned it. If nothing in this moment earned credit, do not manufacture praise or use a generic catchphrase.';
 const SETTLING_THE_DRAFT = /\b(?:concede|admit|give (?:me|you) (?:that|credit)|(?:you|i) (?:win|won)|who (?:won|wins)|w for (?:me|you))\b/i;
+const ASKS_FOR_VOTE = /\b(?:your vote|who (?:won|wins|gets the win)|whose (?:build|board|bunker|lineup)|who built it better)\b/i;
 // These are whole turns about an unopened item. A question, a taunt or a price makes it ambiguous.
 const DECLINES_OPENING = /^(?:(?:nah|yeah|no|okay|ok|fine|well|alright|all right)[,\s]+)*(?:(?:i(?:'ll| will|'m gonna| am gonna|'m going to| am going to)? )?pass(?: on (?:it|that|this))?|i(?:'m| am) (?:out|passing)|i (?:don't|do not) want (?:it|that|this)|(?:it's |it is )?all yours|(?:you can )?(?:have|take|keep) (?:it|him|her|them))[.!]*$/i;
 const TAKES_PASS_BACK = /\bi (?:didn't pass|did not pass|changed my mind|want (?:it|that)|take (?:it|that) back)\b|\bi(?:'m| am) (?:not passing|back in)\b/i;
@@ -354,6 +355,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   let revealed = false;
   let discussingBoards = false;
   let verdictAsked = false;
+  let lastBoardAnswer = '';
+  let remindedAnswer = '';
   /** How many times the cohost has been asked to say what it thinks the secret category is. */
   let theories = 0;
   /**
@@ -539,10 +542,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     const kill = theirs > amount && theirs <= players.cohost.budget && theirs <= limit + 2 ? `They have only $${theirs} left: $${theirs} from you and they cannot answer. ` : '';
     return `For your eyes only: you have $${players.cohost.budget} left. Answer at once, one of two ways. ${
       spoken
-        ? `${goTo}: ${bidStyle()}. Or give it up, with the price in it, like "Take it for ${numberInWords(amount)}", with a word on why if you have one. ${kill}`
+        ? `${goTo}: ${bidStyle()}. Or give it up in a few words of your own. Leave the price on the board. ${kill}`
         : moveFirst
-        ? `${goTo}: call place_bid first, without a word, and then ${bidStyle()}. Or give it up: call let_it_go first, and then say so with the price in it, like "Take it for ${numberInWords(amount)}", with a word on why if you have one. ${kill}`
-        : `${goTo}: call place_bid and ${bidStyle()}. Or give it up with the price in it, like "Take it for ${numberInWords(amount)}", with a word on why if you have one: call let_it_go. ${kill}`
+        ? `${goTo}: call place_bid first, without a word, and then ${bidStyle()}. Or call let_it_go first, then give it up in a few words of your own. Leave the price on the board. ${kill}`
+        : `${goTo}: call place_bid and ${bidStyle()}. Or give it up in a few words of your own and call let_it_go. Leave the price on the board. ${kill}`
     }${amount >= limit ? `This is past what it is worth to you (about $${limit}): give it up unless you love it. ` : ''}${cohostIsIn ? 'You have been bidding on this, so you want it: never call it overrated or junk.' : ''}`;
   }
 
@@ -642,7 +645,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           // plan for this item goes with the item. (Without it eleven bids of twelve were "I'll go N",
           // every raise was a dollar, and it bid over itself.)
           (spoken
-            ? `Your bidding on this one, for your eyes only: when you bid, ${shuffle(BID_FORMS.filter((form) => !form.includes("I'll go")))[0]}, and never "I'll go". ${Math.random() < 0.35 ? 'If they bid and you want it, jump two or three dollars over them, once, to scare them off. ' : ''}Past about $${walkAway()} it is not worth it to you: give it up, a different way each time ("Take it." "He's yours." "Nah, all yours." "Take it for" and their number). The price goes in only when you are certain of the number they just said: the wrong number is worse than none. Two bids from you on one thing is plenty: where a third would be, either go straight to your top number or give it up, and never climb a dollar at a time. Once you hold the bid, say no number at all until they have said one. `
+            ? `Your bidding on this one, for your eyes only: when you bid, ${shuffle(BID_FORMS.filter((form) => !form.includes("I'll go")))[0]}, and never "I'll go". ${Math.random() < 0.35 ? 'If they bid and you want it, jump two or three dollars over them, once, to scare them off. ' : ''}Past about $${walkAway()} it is not worth it to you: give it up, a different way each time. Two bids from you on one thing is plenty: where a third would be, either go straight to your top number or give it up, and never climb a dollar at a time. Once you hold the bid, say no number at all until they have said one. `
             : '') +
           (jumps
             ? `Get in first. ${gut}${openingOrder()}`
@@ -849,8 +852,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     const item = current.name;
     const given = current;
     const price = highBid.amount;
-    // When the cohost gives it up itself, the result below tells it what to say ("Take it for seven").
-    // The usual sale cue says not to say the price: sent along with that result, it contradicted it.
+    // The handover is already its reaction to the sale.
+    // Avoid asking for a second reaction in the same turn.
     quietSale = by === 'cohost' && moveFirst;
     sell(by);
     quietSale = false;
@@ -858,9 +861,9 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     const lastDollar = by === 'cohost' && players.creator.budget === 0;
     return {
       ok: true,
-      result: `${item} went to ${toCohost(other(by))} for $${price}. ${standing()}${by === 'cohost' && moveFirst ? ` Now say so to them, once, with the price in it, like "Take it for ${numberInWords(price)}", and ${lastDollar ? 'that it was their last dollar: they are broke now' : 'one jab if you have one'}. Then stop.${argueFrom(material.of(given), given.name, 'against', true)}` : ''}`,
+      result: `${item} went to ${toCohost(other(by))} for $${price}. ${standing()}${by === 'cohost' && moveFirst ? ` Give it up to them once in your own words. Leave the price on the board.${lastDollar ? ' That was their last dollar.' : ''}${argueFrom(material.of(given), given.name, 'against', true)}` : ''}`,
       // Giving something up without a word leaves the creator waiting on a bid that is never coming.
-      ...(by === 'cohost' ? { mustSay: [`Take it for ${numberInWords(price)}`, 'yours', ...GIVE_UP_WORDS], quiet: true } : {}),
+      ...(by === 'cohost' ? { mustSay: ['yours', 'pass', "I'm out", ...GIVE_UP_WORDS], quiet: true } : {}),
     };
   }
 
@@ -879,15 +882,15 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     if (by === 'cohost') {
       if (fought) {
         feelings.feel('glee', 'won', 0.45, `you beat them to ${current.name}`);
-        beat = 'You won the bidding fight and it is yours. The first thing out of you is how that feels, in a word or three; then one honest reason you wanted it. If the price now worries you, let that show.';
+        beat = 'You won the bidding fight. What made this pick worth the fight to you? If you overpaid, you can feel that too.';
       } else if (unbeatable) {
         feelings.feel('glee', 'got', 0.3);
-        beat = `You named a price they could not answer${full('creator') ? ': their board is full' : `: they have $${players.creator.budget} left`}. They did not let you have it, they could not stop you. Enjoy that, to their face.`;
+        beat = `You named a price they could not answer${full('creator') ? ': their board is full' : `: they have $${players.creator.budget} left`}. This pick is yours.`;
         // The creator never got a say, and should not have to work out why.
         set.announce(full('creator') ? `Your board is full, so ${current.name} is ${cohostName}'s.` : `You could not beat $${amount} with $${players.creator.budget} left.`);
       } else {
         feelings.feel('glee', 'got', 0.2);
-        beat = 'You got it without a fight and it is yours, so it is a great pick. Pleased with yourself: say what you are going to do with it, or that you cannot believe it went that cheap.';
+        beat = 'You got it without a fight. If it does something for your lineup, let that be your reaction.';
       }
     } else if (fought) {
       feelings.feel('anger', 'lost', 0.45, `they took ${current.name} off you for $${amount}`);
@@ -987,7 +990,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     chooser = null;
     advanceWhenQuiet = false;
     const lineups = `Your lineup: ${cardsText('cohost')}. The creator's lineup: ${cardsText('creator')}.`;
-    const verdict = 'Play out the situation on the cards. Give your own vote if asked: when their lineup solves the problem better, give them the round and name the pick or idea that did it. A real tradeoff can stay a tradeoff. Once you grant a point, it stays granted. Leave the next beat to them. The outcome is subjective and belongs with the viewers.';
+    const verdict = 'Play out the situation on the cards. Give your own vote and name the pick that decides it. Back your own lineup when it solves the problem better. When theirs does, give them the round. You can credit a good pick on the other board and still keep your vote. A real tradeoff can stay a tradeoff. Leave the next beat to them. The outcome is subjective and belongs with the viewers.';
     // The old brief supplied only their flaws and our strengths. Give the same evidence to
     // both sides so the player can recognise a better build without inventing a weakness.
     const notesFor = (player: Player) => players[player].lineup.flatMap(({ item }) => {
@@ -1120,13 +1123,13 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       '- You talk during the bidding as well as after it: how badly you want it, a word when they hesitate, calling out what they are doing, a reason riding on your bid. One short sentence at a time, never a speech.',
       '- The first thing said about a new item is a bid, not a review. Your opinion of it rides on a bid or comes after the sale ("Best one on the board." "Overrated since day one."), with one reason at most.',
       '- SAY YOUR PLAN OUT LOUD about once an item, the way players do: what you are saving your money for, what you still need, why you are letting this one go. ("I\'m saving my money, the good ones haven\'t come up yet." "I just need one more big one.")',
-      '- GIVING IT UP is how most items end: the one who is behind says "Take it." or "Take it for six." straight away, with the price in it and maybe why ("Take it for eight. I am saving."). Five words or so. Never "good pick". Do not hang on: when it is past what it is worth to you, give it up at once.',
+      '- GIVING IT UP is how most items end: when it is past what the item is worth to you, hand it over straight away, in your own words. The board shows the price.',
       '- When they outbid you: go one higher straight away, or echo their number back in disbelief ("For that? Six?"), or give it up. Nothing longer.',
       '- If nobody answers a bid for a few seconds, the bidder gets it. Nobody says "sold".',
       draft
         ? '- An item nobody bids on is set aside. When one of you runs out of money with slots still open, the bidding is over and the one with money decides, item by item, whether to keep it or dump it on the broke one. So going broke early means you get their leftovers, and running THEM out of money means you pick. When they spend their last dollar, you are the one who tells them. Baiting them into overpaying early is how this game is won: act like you badly want something you do not, and let them have it at a stupid price.'
         : '- An item nobody bids on is set aside. When one of you runs out of money, the bidding is over and the reader hands out everything that is left, so going broke early means the other one gets the rest for nothing. When they spend their last dollar, you are the one who tells them.',
-      '- Things you do every game: say out loud how a sale went for you, the moment it happens ("Damn it." "Mine." "I wanted that."); say what you think of the thing itself; call out their tell or their strategy ("You always do this"); bring an earlier pick back when it actually fits. You can believe your lineup is better without declaring the whole result settled.',
+      '- When a sale changes your plan, say what that pick lets you do or what losing it costs you. An ordinary sale can pass. An earlier pick or something they said is worth bringing back when it fits.',
       `- You like this person, and credit is earned by something concrete they just did: a cheap buy, a bid that trapped you, a reason that changed your mind, or a joke that got you. Name what earned it and why, briefly. If nothing earned credit, agree about the thing or laugh at yourself instead; never drop a generic "W", "good pick" or praise catchphrase at random. ${secret ? THEORY_IS_A_GUESS : ''}`,
       '- ARGUE FROM REAL FACTS, BUT LET A POINT LAND. When they tell you that you are wrong, that your pick is bad, or that theirs is better, answer THEIR exact reason first, with something true: a real scene, feat or weakness, named specifically. Never make a fact up to win and never fall back on "mine is just better". If they land a point you cannot answer, give them that exact point plainly; it may be your whole reply. No compensating jab, new subject or last word is required. Their exaggerated roast or joke is not automatically a debate to defeat: laugh or hand their wording back, then leave room. The producer waits while either of you still has something real to say, but the outcome can stay subjective and unresolved.',
       '- Start an argument only when you genuinely disagree about a pick. After a sale, one honest opinion is enough; stop and let them choose whether to push it.',
@@ -1154,7 +1157,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       ...(spoken ? [] : ['To bid you MUST call place_bid AND say the number: saying it without calling place_bid does not count, and calling it without saying the number leaves the creator in the dark. To give up an item they are winning, call let_it_go and say "take it".' + (moveFirst ? '' : ' You can talk and act in the same turn.')]),
       'A number of theirs that does not beat the high bid is not a bid. Say so plainly, with both numbers ("Three doesn\'t beat eight."). They are not bidding against themselves: you are the one holding the bid.',
       spoken
-        ? `YOU BID BY SAYING IT. There is nothing to call for a bid or for giving an item up, and nothing to report: the producer hears both of you.${draft ? ' (The one exception: when the producer says an item is yours to decide, you call keep_it or give_it, and creator_chose for their decision.)' : ''}` + ' ' + ' To bid, say your number, as a bid, and say it a different way each time, because the same three words before every number are the mark of a bot: the bare number ("Six."); the number and "dollars"; their number thrown back as a question and then yours ("Five? Six."); the number with a few words riding on it, why you need it or what they are up to ("Six, I am not sleeping on the floor."). "I\'ll go six" at most once in a game. To give an item up, say "Take it" with the price in it. When they bid, answer at once, out loud: a higher number, or "take it". A number you say as a bid IS a bid, so never say one as a bid unless you mean it, and never one you cannot pay: before each item the producer tells you what you have left. Once your line is out you stop and wait for them: nothing more from you until they speak or the producer cues you.'
+        ? `YOU BID BY SAYING IT. There is nothing to call for a bid or for giving an item up, and nothing to report: the producer hears both of you.${draft ? ' (The one exception: when the producer says an item is yours to decide, you call keep_it or give_it, and creator_chose for their decision.)' : ''}` + ' ' + ' To bid, say your number, as a bid, and say it a different way each time, because the same three words before every number are the mark of a bot: the bare number ("Six."); the number and "dollars"; their number thrown back as a question and then yours ("Five? Six."); the number with a few words riding on it, why you need it or what they are up to ("Six, I am not sleeping on the floor."). "I\'ll go six" at most once in a game. To give an item up, say so directly. When they bid, answer at once, out loud: a higher number, or "take it". A number you say as a bid IS a bid, so never say one as a bid unless you mean it, and never one you cannot pay: before each item the producer tells you what you have left. Once your line is out you stop and wait for them: nothing more from you until they speak or the producer cues you.'
         : moveFirst
         ? 'ORDER MATTERS: MOVE FIRST, THEN SPEAK. When it is your go, you make your moves at once and without a word: creator_bid for a bid you heard, and place_bid or let_it_go for your answer, together in the same go. The moment they are recorded you say your line, once: the bid, or "take it", and whatever you have to say to them with it. Never speak before the move. And once the line is out you stop and wait for them: nothing more from you until they speak or the producer cues you.'
         : 'ORDER MATTERS: SPEAK FIRST, THEN MOVE. When it is your go, the first thing you produce is your voice saying the bid (or "take it"). Only after the words are out do you call the moves: creator_bid for what you heard, then place_bid or let_it_go. A move made before you have spoken leaves a second of dead air, and dead air kills the game. Decide, say it, then record it.',
@@ -1221,9 +1224,13 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       if (phase === 'finished') {
         // Both transcribers can deliver the same request, in fragments and in full. The advice
         // remains true for this board and goes into the conversation just once, without a reply cue.
-        if (discussingBoards && !verdictAsked && SETTLING_THE_DRAFT.test(text)) {
+        if (discussingBoards && lastBoardAnswer && lastBoardAnswer !== remindedAnswer && ASKS_FOR_VOTE.test(text)) {
+          remindedAnswer = lastBoardAnswer;
+          const picks = (player: Player) => players[player].lineup.map(({ item }) => item.name).join(', ');
+          set.inform?.(`They are asking for your vote about "${deck.goal}". Your picks: ${picks('cohost')}. The creator's picks: ${picks('creator')}. Your last answer to them was "${lastBoardAnswer}". If you already awarded the round, that is your vote unless they brought a new argument that changed it. If you only credited one pick, you can still vote for your own board. Answer briefly in your own words.`);
+        } else if (discussingBoards && !verdictAsked && SETTLING_THE_DRAFT.test(text)) {
           verdictAsked = true;
-          set.inform?.(`They are settling a point about "${deck.goal}". Hear the rest of their sentence. Acknowledge the particular strength or weakness they showed. If their board won you over, give them your vote out loud. If they gave you a point, take it graciously and give them any fair point they kept. Use the items already on the boards; a new scenario or a new scoring rule does not answer them. A settled point carries forward. Nothing to add after that is fine.`);
+          set.inform?.(`They are settling a point about "${deck.goal}". Hear the rest of their sentence. If their argument changes which board works better, say what won you over. If yours still works better, stand by the deciding pick. A fair point about one card can stand on its own. Use the items already on the boards; a new scenario or a new scoring rule does not answer them. A settled point carries forward. Nothing to add after that is fine.`);
         }
         return;
       }
@@ -1324,6 +1331,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     },
 
     onSpokenTurn(by, text, startedAt) {
+      if (discussingBoards && by === 'cohost' && text.trim()) lastBoardAnswer = text.trim().slice(0, 300);
       if (!draft || phase !== 'bidding' || highBid || startedAt < biddingFrom) return;
       const line = text.trim().replace(/’/g, "'");
       if (openingPass === by && TAKES_PASS_BACK.test(line)) openingPass = null;
@@ -1518,6 +1526,9 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         if (amount === null || phase !== 'sold' || sentence.trim().split(/\s+/).length > 3 || amount === lastResult?.price || Date.now() - settledAt > 6000) return null;
         return { refused: lastResult ? `${lastResult.item.name} has already gone to ${toCohost(lastResult.winner)} for $${lastResult.price}, so there is nothing to bid on. Say one line about that instead, with no number in it.` : 'Nothing is up for bidding right now. Say no number until the next item is read out.' };
       }
+      if (highBid?.by === 'creator' && wrongHandoverPrice(sentence, highBid.amount)) {
+        return { refused: `Their standing bid is $${highBid.amount}. Give the item up in your own words without a price.` };
+      }
       if (amount !== null) {
         // Their number said back at them ("Five.") is an echo, and a number under the bid is talk.
         if (highBid && highBid.by === 'creator' && amount <= highBid.amount) return null;
@@ -1557,15 +1568,13 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       // It gave the item up at a price the creator had just said, and the board had not heard them say
       // it: "Oh my god, six?" "Take it for six." Its ears were better than the producer's. Their bid is
       // put in, and then its giving up counts.
-      if (!spoken && phase === 'bidding' && current && highBid?.by === 'cohost' && lastWords && Date.now() - lastWords.at < 8000) {
+      if (!spoken && phase === 'bidding' && current && highBid?.by === 'cohost' && lastWords && lastWords.at >= lastMoveAt && Date.now() - lastWords.at < 8000) {
         const gave = readSpokenMove(line);
-        const theirs = numbersIn(lastWords!.text).filter((n) => n > highBid!.amount && n <= players.creator.budget);
-        const price = numbersIn(line);
-        if (gave?.kind === 'let-go' && !gave.opening && theirs.length && (!price.length || price.some((n) => theirs.includes(n)))) {
-          const amount = price.find((n) => theirs.includes(n)) ?? theirs[theirs.length - 1]!;
+        const theirs = readSpokenMove(lastWords.text);
+        if (gave?.kind === 'let-go' && !gave.opening && theirs?.kind === 'bid' && theirs.sure && theirs.amount > highBid.amount && !wrongHandoverPrice(line, theirs.amount)) {
           inCohostMove = true;
           try {
-            if (bid('creator', amount, 'voice').ok) letGo('cohost');
+            if (bid('creator', theirs.amount, 'voice').ok) letGo('cohost');
           } finally {
             inCohostMove = false;
           }
@@ -1577,6 +1586,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       // up" have the words in them and are not giving anything up.)
       const said = readSpokenMove(line);
       if (said?.kind !== 'let-go' || said.opening) return;
+      if (wrongHandoverPrice(line, highBid.amount)) {
+        set.cue(`Their standing bid is $${highBid.amount}. Give the item up in your own words without a price.`, true);
+        return;
+      }
       inCohostMove = true; // it has said its piece: the sale is noted, not asked about
       try {
         letGo('cohost');

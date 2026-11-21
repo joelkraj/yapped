@@ -87,12 +87,15 @@ test('a recorded laugh is never the one before, not too often, and cut short wit
   const { createLaughs, LAUGH_EVERY_MS, shortened, verdictOf } = await import('../src/cohost/laughs.js');
   const takes = [Buffer.alloc(4, 1), Buffer.alloc(4, 2), Buffer.alloc(4, 3)];
   const laughs = createLaughs(takes);
-  const first = laughs.next(1000, 0);
+  const first = laughs.choose(1000, 0);
   assert.ok(first);
-  assert.equal(laughs.next(1000 + LAUGH_EVERY_MS - 1), null); // it laughed a moment ago
-  const second = laughs.next(1000 + LAUGH_EVERY_MS, 0);
+  assert.equal(laughs.choose(2800, 0), first, 'a second sentence superseded the first take before it played');
+  const deliveredAt = 4100;
+  laughs.played(first, deliveredAt);
+  assert.equal(laughs.choose(deliveredAt + LAUGH_EVERY_MS - 1), null);
+  const second = laughs.choose(deliveredAt + LAUGH_EVERY_MS, 0);
   assert.ok(second && second !== first);
-  assert.equal(createLaughs([]).next(0), null);
+  assert.equal(createLaughs([]).choose(0), null);
   assert.equal(createLaughs([]).have, false);
   // 24 kHz, 16 bit: a three-second take comes back at the longest a laugh may be, ending in silence.
   const long = Buffer.alloc(24000 * 2 * 3);

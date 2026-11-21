@@ -17,7 +17,37 @@ const SHEET_WRITER = `You are the fact-checker for a game of Who Am I. One playe
 For the card you are given, write the true answer to what a guesser is most likely to ask, one per line, as "thing asked: yes | no | kind of, and the reason in a few words". Cover every one of these that applies: real or made up; a person, an animal, a machine or something else; male or female; a hero, a villain or neither; powers or special abilities (say exactly which, and whether they are natural, from a suit or gadget, magic or training: a healing factor, enhanced strength from a herb and a suit that takes a hit are all powers); what it looks like (hair, colours, costume, mask, size); where it comes from (the maker, the network, the series, the team, the country); when it is from; what it is best known for; who it is usually with. Then four more questions a guesser would ask about this kind of card.
 
 Only what is true and well known. Where people would honestly argue the answer, write "kind of" and give both sides in a few words. Sixteen lines at most, no heading, nothing else.`;
-import { ANSWERS, GUESSES_SELF, PICKER, SELF_STARTS, WANTS_CARDS, argues, asMove, asksSomething, namesCard, questionIn, readAnswer, sameQuestion, tokens, type Answer, type Move } from './who-am-i.js';
+import { ANSWERS, ASKS_ABOUT_SELF, GUESSES_SELF, PICKER, SELF_STARTS, WANTS_CARDS, argues, asMove, asksSomething, namesCard, readAnswer, sameQuestion, tokens, type Answer, type Move } from './who-am-i.js';
+
+/** Check the clause that asks the question. A lead-in must not turn a cut-off "Am I" into a clue. */
+function questionSaid(text: string): string {
+  for (const sentence of text.trim().split(/(?<=[.!?])\s+/).reverse()) {
+    if (!asksSomething(sentence)) continue;
+    const start = sentence.search(ASKS_ABOUT_SELF);
+    const question = start >= 0 && !/^(?:what|which|who|where|how)\b/i.test(sentence) ? sentence.slice(start) : sentence;
+    const words = tokens(question);
+    if (words.length < 3 || /^(?:am i|was i|do i|did i|is my|are my) (?:a|an|the|from|in|on|have|wear|use)(?: a| an| the)?$/.test(words.join(' '))) continue;
+    return question;
+  }
+  return '';
+}
+
+/** Tool arguments contain a name, so a longer, different name containing this one is not a match. */
+function reportedCard(name: string, card: GameItem): boolean {
+  const key = (value: string) => tokens(value).filter((word, i) => i !== 0 || word !== 'the').join('');
+  const report = key(name);
+  return !!report && [card.name, ...(card.aliases ?? [])].some((candidate) => key(candidate) === report);
+}
+
+function askQueued(question: string) {
+  const words = tokens(question);
+  return {
+    ok: true,
+    result: `Your next question (keep what it asks, say it your way): "${question}" Ask it once, then wait for their answer.`,
+    mustSay: [...new Set([...words.filter((word) => word.length > 3), words.at(-1) ?? '', ...SELF_STARTS])].filter(Boolean),
+    sayIt: `Ask your question now: "${question}" Then stop and wait for their answer.`,
+  };
+}
 
 // Pacing at normal speed, in ms. The creator's pace setting scales all of it. As in the game where both
 // have a card, nothing fires on silence alone: someone working out what to ask next is the game.
@@ -160,6 +190,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
   let facts: { q: string; a: string }[] = [];
   let pendingQ = '';
   let pendingSaid = false;
+  let answerThatPickedIt: Answer | null = null;
   let heard: Answer | null = null;
   let earlyRuling: { name: string; answer: Answer; startedAt: number } | null = null;
   let questionAnswerAt = 0;
@@ -186,7 +217,6 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
     namesGuessed.push(name);
     return true;
   };
-  const questionSaid = (text: string) => questionIn(text) || (asksSomething(text) && tokens(text).length >= 3 ? text.trim() : '');
   const countMove = (isNew: boolean) => {
     if (!isNew) return false;
     asked += 1;
@@ -194,9 +224,24 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
     return true;
   };
 
-  function plan(question: string, said: boolean) {
+  // Speech completion, the creator's answer and a picker call can all arrive between two ticks.
+  // Claim a newly heard planned question before either input consumes it.
+  function hearPendingQuestion() {
+    if (!pendingQ || pendingSaid) return;
+    const line = set.recentLines().at(-1) ?? '';
+    if (line === lastLineSeen) return;
+    const spoken = questionSaid(line);
+    if (!sameQuestion(spoken, pendingQ)) return;
+    pendingSaid = true;
+    lastLineSeen = line;
+    last = { by: 'cohost', asked: true, text: line };
+    countMove(newQuestion(spoken));
+  }
+
+  function plan(question: string, said: boolean, pickedFrom: Answer | null = null) {
     pendingQ = question;
     pendingSaid = said;
+    answerThatPickedIt = pickedFrom;
     heard = null;
     ready = null;
     const mine = ++planNumber;
@@ -293,8 +338,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
       plan('', false);
       set.cue(
         `${turn === 2 ? 'Now a card is on YOUR head, and it is your turn to guess.' : 'A new card, on YOUR head: your turn to guess again. Nothing you learned about your last card applies to this one.'} They can see it and you cannot, and nobody will tell you what it is. They have no card this turn: they only answer. ` +
-          'You do not make up your own questions: call my_next_question now, before you say anything, and ask the question it gives you, and nothing else. After each answer of theirs, react to what it means for you in a few words, call my_next_question with what they answered, and ask the next one. The producer counts your questions: fewer is better. ' +
-          ANCHOR,
+          'For your first clue, call my_next_question now, before you say anything, and ask the question it gives you. After each answer, pass it to my_next_question and ask the next one. The producer counts your questions: fewer is better.',
         true,
         readMs + Math.random() * 300,
       );
@@ -406,11 +450,11 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
       '- You are also the producer\'s ears. When they guess a name ("Am I Hulk?"), call creator_guessed with it, right or wrong; the producer tells you which. When they give up ("I give up", "just tell me"), call creator_gave_up.',
       'WHEN THE CARD IS ON YOUR HEAD (your turn to guess):',
       '- YOU DO NOT MAKE UP YOUR OWN QUESTIONS. Every question starts with my_next_question: call it before you speak, telling it what they answered to your last one. It hands you the question to ask (or a name to guess). Say it your way, and stop: one question at a time, and wait for the answer.',
-      '- When they answer, that answer is news about your own card: react to what it means for you (pleased, thrown, suspicious) before the next question. Now and then accuse them of lying, when their answers do not add up.',
+      '- Go straight to the next question on a routine clue. If a clue kills your favorite guess or their joke gets you, let that actual moment come through.',
       '- A guess is said as a question ("Am I Thor?"), sounding sure, and then you STOP. THEY tell you if you are right, out loud, and that moment belongs to them. Never answer your own guess. If a name comes to you by yourself, say it as a question and call guess_my_card with it.',
       '- A prepared or queued guess has no ruling yet. It only becomes a guess after you actually say that name out loud, and only a clear yes-or-no answer that comes after it can rule on it.',
       '- Never repeat a question or a name already tried. A duplicate is not another tally mark; do not fill silence by saying it again.',
-      '- When they tell you a guess was wrong, never just say "Wrong." or "Okay.": say what that does to you (you were sure, they are lying, that changes everything), in a few words that are not the ones you used last time, and go on to your next question.',
+      '- Take their ruling on a missed guess and keep playing. A laugh or a brief admission can be the whole reaction.',
       '- When the producer tells you that you are out of questions, give up out loud and own the miss.',
       'ALWAYS:',
       '- Between cards you can talk as friends. Wait for the reader to deal before asking a game question. If you settle a disagreement, leave it there.',
@@ -488,6 +532,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
       }
       // A line the creator began before this card was dealt is about the last one.
       if (phase !== 'asking' || !card || startedAt < dealtAt - 500) return;
+      if (guesser === 'cohost') hearPendingQuestion();
       last = { by: 'creator', asked: asksSomething(text), text };
       prodded = 0;
       if (guesser === 'creator') {
@@ -534,13 +579,19 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
       const name = typeof args.name === 'string' ? args.name.trim().slice(0, 60) : '';
       if (!['my_next_question', 'guess_my_card', 'creator_guessed', 'creator_gave_up'].includes(move)) return { ok: false, reason: 'No such move.' };
       if ((move === 'guess_my_card' || move === 'creator_guessed') && !name) return { ok: false, reason: 'A guess needs a name.' };
-      if (phase !== 'asking' || !card) {
-        // The producer may already have heard the creator get it, a moment before this report came in.
-        if (unconfirmed && (move === 'creator_guessed' || move === 'creator_gave_up')) {
+      const settledCreator = lastResult?.cards.creator;
+      if (settledCreator && (phase !== 'asking' || guesser === 'cohost') && (move === 'creator_guessed' || move === 'creator_gave_up')) {
+        const matches = move === 'creator_guessed' ? lastResult?.winner === 'creator' && reportedCard(name, settledCreator) : lastResult?.winner === null;
+        if (!matches) return { ok: false, reason: 'That report does not match the recorded outcome of their card. The score stands.' };
+        if (unconfirmed) {
           const result = unconfirmed.told;
           unconfirmed = null;
           return { ok: true, result: `The producer heard it too. ${result}` };
         }
+        const nextTurn = phase === 'asking' ? ' It is YOUR turn to guess.' : '';
+        return { ok: true, result: `Their result is already recorded. Leave it there.${nextTurn}`, quiet: true };
+      }
+      if (phase !== 'asking' || !card) {
         return { ok: false, reason: phase === 'finished' ? 'The game is over. There is no next move.' : 'No card is in play. The reader will announce the deal. Leave the game question unspoken.' };
       }
       const dealt = card;
@@ -549,17 +600,25 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
           return { ok: true, result: `It is THEIR turn to guess, not yours: you have no card. Answer what they asked, truthfully, for the card on their head (${dealt.name}${dealt.blurb ? `: ${dealt.blurb}` : ''}), in a word or two, without saying the name.` };
         }
         if (move === 'creator_gave_up') return { ok: true, result: settle(false) };
-        if (namesCard(name, dealt)) return { ok: true, result: `They are right. ${creatorGotIt(true)}` };
+        // The cohost can hear a name before the creator's transcript reaches us. Both paths use
+        // the same guess ledger, so a report-first solve still costs its one question.
+        const reported = deck.items.find((item) => reportedCard(name, item));
+        if (reported) countMove(newGuess(reported.name));
+        if (reported?.id === dealt.id) return { ok: true, result: `They are right. ${creatorGotIt(true)}` };
         return { ok: true, result: 'The answer is no. A plain answer is enough. They keep the floor.' };
       }
       // The card is on the cohost's head.
       if (move === 'creator_guessed' || move === 'creator_gave_up') return { ok: true, result: 'It is YOUR turn to guess: they have no card this turn, so they have nothing to guess or give up on. Carry on with your own questions.' };
-      if (move === 'guess_my_card') {
-        const named = itemNamed(name);
+      if (move === 'guess_my_card' || guess) {
+        // The picker can be retried before or just after the named guess reaches the room.
+        const named = itemNamed(move === 'my_next_question' && guess ? guess.name : name);
         if (!named) return { ok: true, result: `${name} is not one of the cards in this game, so it cannot be yours. Do not guess it. Call my_next_question instead.` };
         if (guess) {
           if (!sameName(guess.name, named.name)) return { ok: true, result: `Your earlier guess, ${guess.name}, is still pending. Do not replace it or reveal any ruling yourself. ${guess.voicedAt ? 'Wait for their answer.' : `Say "Am I ${guess.name}?" first, then wait for their answer.`}` };
-          if (guess.voicedAt) return { ok: true, result: 'That guess is already in and has been said. Do not repeat or answer it yourself; wait for their answer.' };
+          const latest = set.recentLines().at(-1) ?? '';
+          if (guess.voicedAt || (latest !== lastLineSeen && GUESSES_SELF.test(latest) && namesCard(latest, named))) {
+            return { ok: true, result: 'That guess is already in and has been said. Wait silently for their answer.', quiet: true };
+          }
           return {
             ok: true,
             result: `That guess is already queued but has not been heard yet. Say "Am I ${guess.name}?" now, then stop and wait. There is no ruling until you have actually said it.`,
@@ -579,13 +638,20 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
         };
       }
       // my_next_question
-      if (guess) return { ok: true, result: 'Your guess is still waiting for their answer. Say nothing more until they give it.' };
       if (last.by === 'creator' && argues(last.text)) {
         const told = `They are challenging or correcting what you said: "${last.text.slice(-140)}" Pause the game move. If their correction is real, acknowledge it plainly; if you genuinely disagree, explain the factual reason once. Do not argue by default, and ask no new question until this is settled.`;
         return { ok: true, result: told, sayIt: told };
       }
       const hadQuestion = !!pendingQ;
-      const answer = (typeof args.their_answer === 'string' ? readAnswer(args.their_answer) : null) ?? heard;
+      const reportedAnswer = typeof args.their_answer === 'string' ? readAnswer(args.their_answer) : null;
+      const answer = heard ?? reportedAnswer;
+      hearPendingQuestion();
+      if (pendingQ && !pendingSaid) return askQueued(pendingQ);
+      // An identical tool call can arrive twice, including after the line was spoken. Wait for a
+      // new human turn. A changed voice report still works when local transcription is delayed.
+      if (pendingSaid && !heard && last.by !== 'creator' && (!reportedAnswer || reportedAnswer === answerThatPickedIt)) {
+        return { ok: true, result: 'They have heard the question. Wait silently for their answer.', quiet: true };
+      }
       closeQuestion(answer);
       if (asked >= COHOST_GIVES_UP_AT || wrong.length >= COHOST_WRONG_AT_MOST) return { ok: true, result: settle(false) };
       const next = nextMove(hadQuestion ? answer : 'no');
@@ -602,14 +668,8 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
         };
       }
       sinceGuess += 1;
-      plan(next.ask, false);
-      const words = tokens(next.ask);
-      return {
-        ok: true,
-        result: `Your next question (keep what it asks, say it your way): "${next.ask}" React to their last answer first if it earned it, ask this, and stop: wait for the answer.`,
-        mustSay: [...new Set([...words.filter((word) => word.length > 3), words.at(-1) ?? '', ...SELF_STARTS])].filter(Boolean),
-        sayIt: `Ask your question now: "${next.ask}" Then stop and wait for their answer.`,
-      };
+      plan(next.ask, false, answer);
+      return askQueued(next.ask);
     },
 
     onAction(action: GameAction) {
@@ -677,7 +737,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
             set.cue(
               argues(last.text)
                 ? `They challenged or corrected you: "${last.text.slice(0, 140)}" Check the actual card and your checked answers. If they are right, acknowledge the correction plainly; only if they are wrong, explain the factual reason once. ${ANCHOR}`
-                : `They said: "${last.text.slice(0, 140)}" and you have not answered. Answer it now, truthfully, for the card on their head (${card.name}), in a word or two, without saying the name. ${ANCHOR}`,
+                : `They said: "${last.text.slice(0, 140)}" and you have not answered. Answer it now, truthfully, for the card on their head (${card.name}), in a word or two, without saying the name.`,
               true,
             );
           }
@@ -699,9 +759,10 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
 
       // The card is on the cohost's head.
       if (fresh) {
-        const stands = last.by === 'cohost' && last.asked && !asksSomething(line);
+        const question = questionSaid(line);
+        const stands = last.by === 'cohost' && last.asked && !question;
         if (!stands) {
-          last = { by: 'cohost', asked: asksSomething(line), text: line };
+          last = { by: 'cohost', asked: !!question, text: line };
           prodded = 0;
         }
         // A picker/tool call only queues a guess. It is not a guess in the room, cannot be ruled on and
@@ -733,7 +794,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
             }
           }
         }
-        const own = spokeGuess || stands ? '' : questionSaid(line);
+        const own = spokeGuess || stands ? '' : question;
         if (own) {
           const firstTime = newQuestion(own);
           if (pendingQ && sameQuestion(own, pendingQ)) pendingSaid = true;
@@ -752,7 +813,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
           set.cue(`The spoken guess is waiting for the creator's yes-or-no ruling. Leave them room. Do not answer it yourself and do not reveal whether it is right.`);
         } else if (!guess.voicedAt && now - guess.at >= QUEUED_GUESS_REMINDER_AFTER * pace) {
           guess.at = now;
-          set.cue(`Your guess at ${guess.name} is only queued; nobody has heard it and there is no ruling yet. Say "Am I ${guess.name}?" out loud, then stop and wait. ${ANCHOR}`, true);
+          set.cue(`Your guess at ${guess.name} is only queued; nobody has heard it and there is no ruling yet. Say "Am I ${guess.name}?" out loud, then stop and wait.`, true);
         }
         return;
       }
@@ -764,7 +825,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
           set.cue(
             argues(last.text)
               ? `They challenged or corrected you: "${last.text.slice(0, 140)}" Pause the next move. Accept a real correction plainly; only if you genuinely disagree, explain the factual reason once. ${ANCHOR}`
-              : `They said: "${last.text.slice(0, 140)}". React to it in a few words, then call my_next_question and ask your next question. ${ANCHOR}`,
+              : `They said: "${last.text.slice(0, 140)}". Call my_next_question with their answer and ask your next question.`,
             true,
           );
         }
@@ -777,7 +838,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
         }
       } else if (prodded === 0 && quiet >= NOBODY_ASKING_AFTER * pace) {
         prodded = 1;
-        set.cue(`Nobody is asking anything. Call my_next_question and ask your next question about your own card: one question. ${ANCHOR}`, true);
+        set.cue('Nobody is asking anything. Call my_next_question and ask your next question about your own card: one question.', true);
       }
     },
 

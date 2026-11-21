@@ -222,6 +222,9 @@ test('a move whose line has started stands, and a give-up said out loud without 
   assert.deepEqual(state().highBid, { by: 'cohost', amount: 2 });
   // The creator goes over it. The cohost says "take it" and makes no move: the words are the move.
   game.onAction({ kind: 'bid', amount: 3 });
+  game.onCohostSaid!('Take it for five.');
+  assert.equal(state().phase, 'bidding');
+  assert.deepEqual(state().highBid, { by: 'creator', amount: 3 });
   game.onCohostSaid!('Fine. Take it for three.');
   assert.equal(state().phase, 'sold');
   assert.equal(state().players.creator.lineup.length, 1);
@@ -231,6 +234,11 @@ test('a move whose line has started stands, and a give-up said out loud without 
   other.game.onAction({ kind: 'bid', amount: 3 });
   other.game.onCohostSaid!("I'm not going to let you take it.");
   assert.equal((other.game.state() as AuctionState).phase, 'bidding');
+  // Mentioning a budget is not a higher bid, even if the cohost echoes that number in a handover.
+  other.game.onCohostMove('place_bid', { amount: 4 });
+  other.game.onCreatorSaid('I still have six dollars left.', Date.now());
+  other.game.onCohostSaid!('Take it for six.');
+  assert.deepEqual((other.game.state() as AuctionState).highBid, { by: 'cohost', amount: 4 });
   // A bid of the creator's that only ties the cohost's is not a bid, and the cohost is told to say so.
   const tie = play(auction);
   tie.wait(3000);
@@ -389,6 +397,9 @@ test('with spoken bids the cohost bids by saying the number, and talk with a num
   assert.match(broke.refused ?? '', /more than the \$20 left/);
   assert.deepEqual(state().highBid, { by: 'creator', amount: 6 });
   // Giving it up is said, too.
+  assert.match((game.onCohostSentence!('Take it for seven.') as { refused: string }).refused, /standing bid is \$6/);
+  assert.deepEqual(state().highBid, { by: 'creator', amount: 6 });
+  assert.equal(state().players.creator.lineup.length, 0);
   assert.deepEqual(game.onCohostSentence!('Take it for six.'), { moved: 'take' });
   assert.equal(state().phase, 'sold');
   assert.equal(state().players.creator.lineup.length, 1);
