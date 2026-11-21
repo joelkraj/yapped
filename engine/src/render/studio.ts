@@ -225,7 +225,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     const over = game.find((event) => event.phase === 'finished');
     const overAt = over ? onOutput(over.t, edit.cuts) ?? nearOutput(over.t, edit.cuts) : null;
     if (overAt !== null && overAt < total) add(overAt, total, 'GameTitle', `{\\pos(${W / 2},${MYSTERY.revealY})\\fs92}Final Reveal`);
-  } else add(0, total, 'GameTitle', `{\\pos(${W / 2},${GAME.titleY})\\fs${title.length > 30 ? 50 : title.length > 22 ? 60 : 70}}${title}`);
+  } else add(0, total, 'GameTitle', `{\\pos(${W / 2},${game.some((event) => event.format === 'who-am-i') ? 1400 : GAME.titleY})\\fs${title.length > 30 ? 50 : title.length > 22 ? 60 : 70}}${title}`);
   for (const span of captionsOnOutputClock(money, edit.cuts)) {
     add(span.startSec, span.endSec, 'GameMoney', `{\\pos(${W / 2},${mystery ? MYSTERY.moneyY : GAME.moneyY})}${names.creator}: {\\c${GREEN}}$${span.value.creator}{\\c${WHITE}}      ${names.cohost}: {\\c${GREEN}}$${span.value.cohost}`);
   }
@@ -300,8 +300,11 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     graph.push(`[${input}:v]format=rgba,scale=300:300:force_original_aspect_ratio=increase,crop=300:300,pad=324:324:12:12:white,split=3${names3.map((name) => `[card${input}_${name}]`).join('')}`);
     cards.push({ input, player, spans: shown });
   }
+  // Who Am I has no board, so the pair sit lower in a close shot: the card has the wall above them to
+  // itself, and the title goes on the table instead of across a face.
+  const whoAmI = game.some((event) => event.format === 'who-am-i');
   for (const name of names3) {
-    const shot = SHOTS[name];
+    const shot = whoAmI && name !== 'two' ? { ...SHOTS[name], y: SHOTS[name].y - 80 } : SHOTS[name];
     const g = shot.grow;
     const at = (x: number, y: number) => `x=${Math.round((x - shot.x) * g)}:y=${Math.round((y - shot.y) * g)}`;
     // (A close shot's wall is a little soft, the way a lens leaves what is behind someone.)
