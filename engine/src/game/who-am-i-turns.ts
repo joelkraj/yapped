@@ -3,6 +3,20 @@ import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
 import { ANCHOR, PLAYER_LAYER, givingGround } from './player.js';
 import { numberInWords } from './spoken.js';
+import { thinkWell } from './think.js';
+
+/**
+ * What is true of a card, written before it is dealt by the careful model. The voice model answers the
+ * creator's questions the instant they are asked, from a name and half a line, and it answered wrong:
+ * that Black Panther has no powers, that Deadpool has none. One wrong answer sends the guesser the wrong
+ * way for the rest of the card, and they cannot know it. So the answers are checked ahead of time and
+ * put in front of it with the card.
+ */
+const SHEET_WRITER = `You are the fact-checker for a game of Who Am I. One player has a card on their head and asks yes-or-no questions to work out who or what is on it; the other answers. A wrong answer ruins the game, so the answers are written down ahead of time, by you.
+
+For the card you are given, write the true answer to what a guesser is most likely to ask, one per line, as "thing asked: yes | no | kind of, and the reason in a few words". Cover every one of these that applies: real or made up; a person, an animal, a machine or something else; male or female; a hero, a villain or neither; powers or special abilities (say exactly which, and whether they are natural, from a suit or gadget, magic or training: a healing factor, enhanced strength from a herb and a suit that takes a hit are all powers); what it looks like (hair, colours, costume, mask, size); where it comes from (the maker, the network, the series, the team, the country); when it is from; what it is best known for; who it is usually with. Then four more questions a guesser would ask about this kind of card.
+
+Only what is true and well known. Where people would honestly argue the answer, write "kind of" and give both sides in a few words. Sixteen lines at most, no heading, nothing else.`;
 import { ANSWERS, GUESSES_SELF, PICKER, SELF_STARTS, WANTS_CARDS, argues, asMove, asksSomething, namesCard, questionIn, readAnswer, sameQuestion, tokens, type Answer, type Move } from './who-am-i.js';
 
 // Pacing at normal speed, in ms. The creator's pace setting scales all of it. As in the game where both
@@ -94,6 +108,18 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
   let turn = 0;
   let guesser: Player = 'creator';
   let toldNoCardAt = 0;
+  // The checked answers for every card that could be dealt, written while the game opens (three at a time).
+  const sheets = new Map<string, string>();
+  if (!process.env.NODE_TEST_CONTEXT) {
+    const queue = [...deck.items];
+    const worker = async () => {
+      for (let item = queue.shift(); item; item = queue.shift()) {
+        const sheet = await thinkWell(SHEET_WRITER, `The cards are ${deck.noun}s.\nCard: ${item.name}${item.blurb ? `\nAbout it: ${item.blurb}` : ''}${item.facts?.length ? `\nLooked up, and true: ${item.facts.join('; ')}` : ''}`, 20_000).catch(() => null);
+        if (sheet?.trim()) sheets.set(item.id, sheet.trim().split(/\r?\n/).filter(Boolean).slice(0, 16).join(' | '));
+      }
+    };
+    void Promise.all([worker(), worker(), worker()]).catch(() => undefined);
+  }
   let card: GameItem | null = null;
   let asked = 0; // questions asked about the card now on, guesses and hints included
   const tally: Record<Player, Tally[]> = { creator: [], cohost: [] };
@@ -227,6 +253,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
     if (guesser === 'creator') {
       set.cue(
         `${turn === 1 ? 'The first card is on, and it is on THEIR head.' : 'A new card, on THEIR head this time: it is their turn to guess.'} It says: ${card.name}${card.blurb ? ` (${card.blurb})` : ''}. They cannot see it. Never say that name, any word in it, or anything that describes it. ` +
+          (sheets.get(card.id) ? `THE ANSWERS, CHECKED, for your eyes only: ${sheets.get(card.id)}. Answer from these and not from memory. For a question they do not cover, answer only if you are sure; if you are not, say so in a word ("I think so." "Kind of."), because one confident wrong answer ruins their whole card. ` : 'Answer only what you are sure of: if you are not sure, say so in a word, because one confident wrong answer ruins their whole card. ') +
           'You have no card this turn, so you ask nothing about yourself and you guess nothing: they ask yes-or-no questions about their card, one after another, and you answer each one, truthfully, in a word or two, with whatever you have to say about how good or how stupid the question was. The producer counts their questions. ' +
           'Tell them to start, in two or three words ("Go on, ask." "Clock is running."), and stop. ' +
           ANCHOR,
