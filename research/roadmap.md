@@ -166,7 +166,9 @@ What this changes in the plan:
 
 ## Friends first: the first offer (stated 2026-11-23)
 
-This replaces the 2026-11-20 plan for playing against a friend, and changes what the product leads with. The cohost is no longer the way in. It is an extra.
+This replaces the 2026-11-20 plan for playing against a friend, and changes what the product leads with. For customers the cohost is no longer the way in. It is an extra.
+
+**What comes before it (stated the same day):** the best possible viral videos with the creator's own AI cohost. Blowing up on social has been the main goal all along, and those videos are the marketing for everything below. So the work now is still Gremlin, the games and the edit, judged by views. Nothing in this section starts ahead of that. Most of that work carries over: the edit is the thing customers will pay for, and a better Short with Gremlin is a better Short for two friends.
 
 **The offer**
 
@@ -181,7 +183,7 @@ The user's path: make a room, invite a friend, play, have fun, get an edited vid
 
 **What this changes**
 
-- **It overrides two earlier rules.** "No customer-only work until one of the creator's own channels is growing" and "prove Shorts on the creator's own channels first" no longer set the order. Gremlin and the creator's channels carry on as content and as the proof of the paid cohost.
+- **The earlier order stands.** "Prove Shorts on the creator's own channels first" and "no customer-only work until one of the creator's own channels is growing" still hold. What changes is what gets built once they are met: this, instead of a cohost-first product.
 - **A free game must cost almost nothing to run.** So nothing paid may sit in the free path: no live voice model, no transcription, no model judging a move. Moves are taps on the board, the rules are the plain code they already are, and the reader's lines are recorded once per deck and reused. What is left is carrying sound and picture between two phones.
 - **The game has to work with no AI in the room.** Today the cohost is a player in every game and the producer leans on speech. Seats (below) and tapped moves come first.
 - **Nothing is uploaded or cut until someone wants the video.** Each phone records its own camera and microphone. The edit, which is where the paid calls are, runs on a purchase, or on a short free preview if that is what sells it.
@@ -196,7 +198,7 @@ The user's path: make a room, invite a friend, play, have fun, get an edited vid
 - **The edit:** both players in the virtual studio with the board. Each player gets their own cut, because the same video on two channels is marked as reused content.
 - **The AI producer** (paid) reads, referees, hears moves said out loud and heckles. **An AI cohost** (paid) takes a seat.
 
-**Order**
+**Order** (after the creator's own videos are working)
 
 1. Seats and tapped moves in one game, playable by two people with no AI. Secret Duel is the smallest.
 2. A hosted room with a guest link, and sound and picture between two phones.
