@@ -164,38 +164,58 @@ What this changes in the plan:
 - **Short sessions keep the Shorts tier cheap**: a session's cost follows its length (live voice and transcription by the minute), so a cap on session length is also a cap on cost.
 - **Order:** prove Shorts on the creator's own channels first, then host the engine for the Shorts tier. Live and a native app are off the list for now, so the web app is enough.
 
-## Playing against a friend (stated 2026-11-20)
+## Friends first: the first offer (stated 2026-11-23)
 
-A major feature, and the product's way of spreading. A host starts a game and sends a link. The friend opens it on their phone, with nothing to install and no account, and plays. Afterwards both of them see the finished Shorts on their phones. One paying host brings in several friends, and each friend has had fun and holds edited Shorts of themselves before being asked for anything.
+This replaces the 2026-11-20 plan for playing against a friend, and changes what the product leads with. The cohost is no longer the way in. It is an extra.
 
-It also suits the formats: the Shorts being copied are mostly two people playing each other.
+**The offer**
+
+- **Free:** make a room on your phone, invite a friend with a link, play a challenge. The guest needs no account. Playing costs nothing, for anyone.
+- **Paid:** the edited video of the game, well cut, with the players in a virtual 3D studio. This is where the money is.
+- **Paid extras:** an AI producer, and AI cohosts (Gremlin or another) as a recording partner.
+- **Later, the same rooms as a general cohost app:** invite friends to go live, chatting desktop-style or doing challenges, with the same paid extras.
+
+The user's path: make a room, invite a friend, play, have fun, get an edited video.
+
+**Where it runs.** A web app that installs to the home screen for now. iOS and Android releases as soon as possible.
+
+**What this changes**
+
+- **It overrides two earlier rules.** "No customer-only work until one of the creator's own channels is growing" and "prove Shorts on the creator's own channels first" no longer set the order. Gremlin and the creator's channels carry on as content and as the proof of the paid cohost.
+- **A free game must cost almost nothing to run.** So nothing paid may sit in the free path: no live voice model, no transcription, no model judging a move. Moves are taps on the board, the rules are the plain code they already are, and the reader's lines are recorded once per deck and reused. What is left is carrying sound and picture between two phones.
+- **The game has to work with no AI in the room.** Today the cohost is a player in every game and the producer leans on speech. Seats (below) and tapped moves come first.
+- **Nothing is uploaded or cut until someone wants the video.** Each phone records its own camera and microphone. The edit, which is where the paid calls are, runs on a purchase, or on a short free preview if that is what sells it.
+- **Live for customers comes back**, having been put off on 2026-11-17 for cost. Friends talking live needs no AI, so it is cheap; the AI in it is the paid part.
 
 **How it works**
 
-- **A room with a link.** Each player is on their own phone, which is that player's microphone, camera and private screen. That settles who said what, keeps secrets secret (a Who Am I card, a secret number), and gives the edit a clean camera and voice track per player.
-- **Seats.** A game is played by seats, each filled by a person or by the cohost, instead of by "the creator" and "the cohost". Every game is written for exactly those two today (`engine/src/game/game.ts`). The rules and arithmetic are already plain code, so each game's interface changes and its logic does not.
-- **The cohost takes the producer's chair** when two people play: it reads the items, referees and heckles both. The games already treat the producer as a third voice in the room. The cohost as a third player, or on a team, comes later.
-- **Live sound between the players** needs WebRTC. `PLAN.md` names LiveKit for "cloud and guests".
-- **A hosted engine.** A friend cannot reach an engine that only answers on the host's own machine. This is the hosting the phone-only product needs anyway.
-- **The edit** is the two cameras split-screen with the board. Each player gets their own cut, favouring their own camera and their own best moments, because the same video posted on two channels gets marked as reused content.
-- **Who pays.** The host. A guest plays free. A guest signs up to post their Shorts or to host a game of their own.
+- **A room with a link.** Each player is on their own phone: their microphone, camera and private screen. That settles who did what, keeps secrets secret, and gives the edit a clean track per player.
+- **Seats.** A game is played by seats, each filled by a person or a cohost, instead of by "the creator" and "the cohost" (`engine/src/game/game.ts`). The rules do not change.
+- **Live sound and picture between players** over WebRTC (`PLAN.md` names LiveKit).
+- **A hosted engine**, with every paid call counted per room and per customer.
+- **The edit:** both players in the virtual studio with the board. Each player gets their own cut, because the same video on two channels is marked as reused content.
+- **The AI producer** (paid) reads, referees, hears moves said out loud and heckles. **An AI cohost** (paid) takes a seat.
 
 **Order**
 
-1. Seats in one game. Secret Duel is the smallest (about 700 lines).
-2. A guest link for the creator and one friend, with the engine reachable through a tunnel or a small server. No accounts.
-3. The split-screen edit, and the guest's Shorts on the guest's phone.
-4. The rest of the games moved to seats.
-5. For customers: accounts, the invitation and sign-up path, and the host's billing.
-
-Steps 1 to 4 are not customer-only work: they make content for the creator's own channels, so they do not wait on the rule above that customer work starts once a channel is growing. Step 5 does wait on it, and on the hosted engine.
+1. Seats and tapped moves in one game, playable by two people with no AI. Secret Duel is the smallest.
+2. A hosted room with a guest link, and sound and picture between two phones.
+3. The edit of a two-person game, and the video on both phones.
+4. The virtual studio look.
+5. Accounts for hosts, and paying for a video.
+6. The store releases.
+7. The paid producer and cohosts in a room.
+8. Going live from a room.
 
 **Not known yet**
 
-- **Two players in one room.** The same two phones, each line going to the phone that heard it loudest, and the cohost's voice coming from one phone only. Untested, and the riskiest part. One shared phone would mean telling voices apart, which is avoided.
-- **Whether the conversation still feels real** with two people and the cohost refereeing. Replay-test has only one person's recordings to check against.
-- **Cost per game** with a second microphone to transcribe and a second camera to cut.
-- **What a guest may do with their Shorts before signing up**: watch only, or download too. This sets how hard the sign-up pull is.
+- **What one edited video costs to make** (transcription, the picker, the render). The price has to clear it. Model spend per edit is counted now; transcription and rendering are not.
+- **The virtual 3D studio.** How two phone cameras become two people sitting in a set: cut out of their backgrounds and placed in a rendered room, or something simpler. The biggest question about the look.
+- **How a video is sold:** one at a time, in packs, or by subscription; and whether a free preview or a watermarked copy comes first.
+- **The stores' cut.** A video bought inside an iOS or Android app goes through the store's own payment, which takes 15 to 30 percent.
+- **How the store apps are built:** the web app in a wrapper, or native. A wrapper is the fast way in; going live or sharing a screen from a phone needs native parts.
+- **Two players in one room.** Two phones, the cohost's voice from one only. Untested.
+- **Whether a game is still fun with tapped moves and no producer's voice**, and so how much of the reader stays free.
 
 ## Long sessions (2026-11-17)
 
