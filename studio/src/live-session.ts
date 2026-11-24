@@ -1,4 +1,5 @@
 import { holdStep, holdsReply, type Held } from './hold';
+import { voiceChunkStart } from './voice-clock';
 import type { GameAction, LiveCommand, LiveEvent } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { engineSocketUrl } from './engine';
@@ -83,6 +84,11 @@ export async function startLive(
   const player = new AudioContext({ sampleRate: LIVE_SAMPLE_RATE });
   const playing = new Set<AudioBufferSourceNode>();
   let nextStart = 0;
+  let chunkGaps = { count: 0, totalGapMs: 0, maxGapMs: 0 };
+  const reportGaps = () => {
+    if (chunkGaps.count) send({ type: 'playback-gaps', reply: currentReply, ...chunkGaps });
+    chunkGaps = { count: 0, totalGapMs: 0, maxGapMs: 0 };
+  };
   let replyStart: number | null = null; // when the current reply began playing, on the player's clock
   let currentReply = 0; // the engine's number for the reply now arriving
   let onSaved: ((saved: SavedRecording | null) => void) | null = null;
@@ -164,9 +170,13 @@ export async function startLive(
     const node = player.createBufferSource();
     node.buffer = buffer;
     node.connect(voice);
-    // A tenth of a second in hand: the voice arrives as it is spoken, and a piece that is a little late
-    // must not leave a hole in the sound.
-    nextStart = Math.max(nextStart, player.currentTime + 0.1);
+    const { start, gapMs } = voiceChunkStart(player.currentTime, nextStart, replyStart === null);
+    nextStart = start;
+    if (gapMs) {
+      chunkGaps.count++;
+      chunkGaps.totalGapMs += gapMs;
+      chunkGaps.maxGapMs = Math.max(chunkGaps.maxGapMs, gapMs);
+    }
     if (replyStart === null) {
       replyStart = nextStart;
       // Tell the engine the moment this reply is heard, so a recording can place it exactly.
@@ -290,13 +300,16 @@ export async function startLive(
       muted = false;
       replyOpen = true;
       replyStart = null;
+      reportGaps();
       currentReply = event.reply;
       replySound = [];
       held = null;
       heldBefore = false;
       again = false;
-    } else if (event.type === 'cohost-done') replyOpen = false;
-    else if (event.type === 'reader') playReader(event.audio);
+    } else if (event.type === 'cohost-done') {
+      replyOpen = false;
+      reportGaps();
+    } else if (event.type === 'reader') playReader(event.audio);
     else if (event.type === 'murmur') playReader(event.audio, 0.5);
     else if (event.type === 'sound') playGameSound(event.name);
     else if (event.type === 'saved') onSaved?.(event);

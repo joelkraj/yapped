@@ -71,16 +71,25 @@ const clip = (span: Span, to: Span): Span | null => {
 };
 
 /** Join the spoken stretches that must survive inside the editor's chosen beats. */
-export function cutsFromSpeech(beats: Cut[], spoken: Cut[]): Cut[] {
+/**
+ * `loose` is for a whole conversation kept as it was had: a pause of up to a second stays a pause (it is
+ * someone thinking, or taking a hit), every line keeps the breath before and after it, and only dead
+ * air goes. The tight setting is for a Short cut from picked lines, where every gap is a jump.
+ */
+export function cutsFromSpeech(beats: Cut[], spoken: Cut[], loose: boolean | number = false): Cut[] {
+  const lead = loose ? 0.22 : LEAD;
+  const tail = loose ? 0.38 : TAIL;
+  // (A number is the longest pause to leave in, for a conversation that has to be brought under a limit.)
+  const longestGap = typeof loose === 'number' ? loose : loose ? 1.1 : LONGEST_GAP;
   const cuts: Cut[] = [];
   for (const beat of beats) {
     const said = spoken
-      .map((span) => clip({ startSec: span.startSec - LEAD, endSec: span.endSec + TAIL }, beat))
+      .map((span) => clip({ startSec: span.startSec - lead, endSec: span.endSec + tail }, beat))
       .filter((span): span is Span => !!span)
       .sort((a, b) => a.startSec - b.startSec);
     let open: Cut | null = null;
     for (const span of said) {
-      if (open && span.startSec - open.endSec <= LONGEST_GAP) open.endSec = Math.max(open.endSec, span.endSec);
+      if (open && span.startSec - open.endSec <= longestGap) open.endSec = Math.max(open.endSec, span.endSec);
       else {
         open = { ...span };
         cuts.push(open);
@@ -189,7 +198,30 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
 
   // Cuts: everything said inside each beat, with the silences taken out. Producer lines share the
   // cohost WAV, but they remain editorial speech even though they never own an on-camera shot.
-  const cuts = cutsFromSpeech(opts.beats, [...spoke.creator, ...spoke.cohost, ...readerSpans]);
+  // A beat ends where the written words say a line ends, and for a bid they are wrong: "uh, two dollars"
+  // is written "$2" and timed to its first third of a second, so the Short kept "uh" and cut the bid.
+  // A beat that stops while its speaker is still in the middle of a breath of speech runs on to the end
+  // of it, up to a second and a half, and never into the next beat.
+  const sorted = [...opts.beats].sort((a, b) => a.startSec - b.startSec);
+  // (And the other way round: the written "$2" was timed to the last sixth of a second of the breath it
+  // was said in, so a beat that opens in the middle of someone's speech starts where they started.)
+  const everyone = [...spoke.creator, ...spoke.cohost];
+  const beats = sorted.map((beat, i) => {
+    let { startSec, endSec } = beat;
+    const before = everyone.find((span) => span.startSec < startSec - 0.08 && span.endSec > startSec + 0.05);
+    if (before) startSec = Math.max(before.startSec - 0.05, startSec - 1.5, sorted[i - 1]?.endSec ?? 0);
+    const going = everyone.find((span) => span.startSec < endSec - 0.05 && span.endSec > endSec + 0.08);
+    if (going) endSec = Math.max(endSec, Math.min(going.endSec + 0.05, endSec + 1.5, sorted[i + 1]?.startSec ?? Infinity));
+    return { ...beat, startSec: Math.min(startSec, beat.startSec), endSec };
+  });
+  // (One beat that runs for a minute or more is a whole conversation, not picked lines: see cutsFromSpeech.)
+  const whole = beats.some((beat) => beat.endSec - beat.startSec > 30);
+  let cuts = cutsFromSpeech(beats, [...spoke.creator, ...spoke.cohost, ...readerSpans], whole);
+  // A Short stops at three minutes: a whole conversation over that gives up its longer pauses first.
+  for (const gap of [0.9, 0.7, 0.5, 0.35]) {
+    if (!whole || cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0) <= 176) break;
+    cuts = cutsFromSpeech(beats, [...spoke.creator, ...spoke.cohost, ...readerSpans], gap);
+  }
   if (!cuts.length) throw new Error('nobody says anything in those beats');
   // The hold must not run into whatever was said next.
   const lastCut = cuts.at(-1)!;

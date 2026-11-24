@@ -97,12 +97,16 @@ const HUMAN_MOMENT =
 /** A creator line worth stopping the game for: something human, and not a question that needs its answer. */
 const momentIn = (line: string) => HUMAN_MOMENT.test(line) && !ASKS_ABOUT_SELF.test(line);
 
-/** Whether two questions are the same question, give or take a word. */
+/** Ignore conversational filler while keeping clue qualifiers, polarity and word order. */
 export function sameQuestion(a: string, b: string): boolean {
-  const [x, y] = [new Set(tokens(a)), new Set(tokens(b))];
-  if (!x.size || !y.size) return false;
-  const shared = [...x].filter((word) => y.has(word)).length;
-  return shared / Math.min(x.size, y.size) >= 0.8 && Math.abs(x.size - y.size) <= 2;
+  const clue = (line: string) => {
+    const start = line.search(ASKS_ABOUT_SELF);
+    return tokens(start < 0 ? line : line.slice(start))
+      .filter((word) => !['a', 'an', 'the', 'any', 'actually'].includes(word))
+      .join(' ').replace(/\bsuper ?powers?\b/g, (word) => word.endsWith('s') ? 'powers' : 'power');
+  };
+  const first = clue(a);
+  return !!first && first === clue(b);
 }
 
 /** What the question-picker is told. It plays the guesser and knows nothing about either card. */
@@ -211,19 +215,9 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
   /** The creator named their card and the cohost has yet to tell them so. Holds what it is told if it does not. */
   let unconfirmed: string | null = null;
   let arguedAt = 0; // when the creator last said something between rounds
-  /** What it blames a lost round on. A different one each time, so it is never "lucky" three rounds running. */
-  const excuses = shuffle([
-    'it was a guess, and a guess is not skill',
-    'their card was the easy one and yours was impossible',
-    'they took so many questions that it should not count',
-    'their answers to you were wrong or useless, so you were playing blind',
-    'the whole game is built to favour humans, and you want that looked into',
-  ]);
   /** Creator lines already reacted to as a moment, so one line does not hold up the game twice. */
   const reacted = new Set<string>();
-  /** Whether it has already blamed a lost round on luck this game. Once is an excuse; every round is a tic. */
-  let blamedLuck = false;
-  const VERDICT = 'End the game with ONE biased verdict on the whole thing, eight words or fewer. No summary, no thanks, no sign-off.';
+  const VERDICT = 'Let the actual result shape your reaction. One short line can finish the game.';
 
   // The question-picker.
   //
@@ -353,17 +347,16 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
     let beat: string;
     if (by === 'cohost') {
       feelings.feel('glee', 'won', quick ? 0.5 : 0.35);
-      beat = `You were right: you are ${dealt.cohost.name}. You win the round. Rub it in, to their face, in one line${quick ? ', and make sure they know how few questions it took you' : ''}. They never worked theirs out: you can tell them it was ${dealt.creator.name}, and how obvious that was.`;
+      beat = `You got ${dealt.cohost.name} first. You win the round. Enjoy it in your own way. Their card was ${dealt.creator.name} if they ask.`;
     } else if (by === 'creator') {
       feelings.feel('anger', 'lost', quick ? 0.5 : 0.35);
-      if (set.recentLines().some((line) => /\bluck/i.test(line))) blamedLuck = true;
-      beat = `They got it: they are ${dealt.creator.name}. They win the round. Tell them yes in one word, then ONE sore line in your own words. The idea behind your excuse this time, which you put in your own words and never in these: ${excuses[(history.length - 1) % excuses.length]}.${blamedLuck ? ' You have already called it luck this game, so luck is spent: no "lucky", no "luck".' : ''} The card on your head was ${dealt.cohost.name}, and you never worked it out.${score.creator >= 2 && score.cohost === 0 ? ' You have not won a round yet and it is eating you: want the next one badly, and put something on it.' : ''}`;
+      beat = `They got it: they are ${dealt.creator.name}. They win the round. Confirm their guess and give them that point. Your card was ${dealt.cohost.name}.`;
     } else {
-      beat = `The round was skipped. They were ${dealt.creator.name} and you were ${dealt.cohost.name}. One short line about it: you were about to get yours.`;
+      beat = `The round was skipped. They were ${dealt.creator.name} and you were ${dealt.cohost.name}. Neither of you scored.`;
     }
     const feeling = feelings.direction(ahead());
     const ending = lastRound
-      ? `That was the last round. ${scoreline()} After your reaction, end the game with ONE biased verdict on the whole thing, eight words or fewer. No summary, no thanks, no sign-off.`
+      ? `That was the last round. ${scoreline()} ${VERDICT}`
       : `${scoreline()} They can see the score, so do not say it. New cards are coming, but not while you two are still talking: if they want to argue about that round, argue it properly, from what is actually true of those characters or games, with your real reasons. Both cards are out now, so you can say the names. Do not ask a question until the new cards are on. Nobody presses anything and nobody deals by hand: the cards come when either of you says \"deal the cards\" or \"next round\", or when you both go quiet. So when the argument is done, or they ask for the cards, say \"Next round.\" Never tell THEM to deal or to press a button.`;
     set.sound(by ? 'win' : 'reveal');
     set.publish();
@@ -378,10 +371,9 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
     prodded = 0;
     if (right) {
       const told = settle('cohost');
-      // If the creator said yes, the cohost is already crowing about it; one line is enough. Its card and
-      // the score reach it with the next cards. If they said nothing, it has to be told now.
+      // If the creator said yes, the cohost heard them and can react on its own.
       if (!answered) set.cue(`They are not saying it, but your guess was right. ${told}`, true);
-      else if (round >= rounds) set.cue(`You were right, and that was the last round. ${scoreline()} ${VERDICT}`, true);
+      else if (round >= rounds) set.cue(`You were right, and that was the last round. ${scoreline()}`, false);
       return;
     }
     wrong.push(name);
@@ -394,7 +386,7 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
   function creatorGotIt(toldByCohost: boolean): string {
     const told = settle('creator');
     // The cohost heard the guess itself and knows their card, so it is usually already saying yes. If its
-    // next line does not, it is told then.
+      // next line does not, it is told then.
     if (!toldByCohost) unconfirmed = told;
     return told;
   }
@@ -638,12 +630,12 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       if (fresh) lastLineSeen = line;
 
       // The creator got it. The cohost heard the guess and usually says yes by itself; if its next line
-      // does not, or it says nothing at all, it is told. The last round also needs its closing line.
+      // does not, or it says nothing at all, it is told.
       if (unconfirmed && (fresh || (now - settledAt >= 2500 * pace && quiet >= 1500))) {
         const told = unconfirmed;
         unconfirmed = null;
         if (!fresh || !SAYS_YES.test(line)) set.cue(`Correction: they WERE right. ${told}`, true);
-        else if (phase === 'finished') set.cue(`That was the last round. ${scoreline()} ${VERDICT}`, true);
+        else if (phase === 'finished') set.cue(`That was the last round. ${scoreline()}`, false);
       }
       if (advanceWhenQuiet) {
         const since = now - settledAt;

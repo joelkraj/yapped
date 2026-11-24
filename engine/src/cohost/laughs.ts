@@ -50,25 +50,39 @@ export function shortened(pcm: Buffer, longestMs = LONGEST_LAUGH_MS): Buffer {
  * is it meant to be funny, or neither. (The shot is what cohost/dig.ts is about.)
  */
 export const HEARD_JUDGE = `Two friends are playing a party game on a call and teasing each other. One of them has just said the line you are given to the other. Answer with ONE word:
-SHOT if it is an insult aimed at the LISTENER personally (their skill at the game, their brains, what they are, telling them to be quiet or go away). A question is never a shot. A remark about a thing in the game, a pick, a price or a rank is not a shot, and neither is a disagreement ("you are out of your mind", "that is way too high").
-FUNNY if the speaker is being funny on purpose: an absurd picture, an exaggeration, a daft comparison, a joke about a thing or a person in the game ("he would lose a fight to a pigeon with a grudge", "that fog machine has seen more drama than my ex").
+SHOT only for a clear personal insult aimed at the listener. Criticism of a pick, the speaker owning a mistake, or pointing out a repeat or scoring error is not a shot.
+PUNCHLINE for a finished funny observation, playful exaggeration, absurd image, or joke. If two friends could simply laugh together at what was said, this is PUNCHLINE. The possibility of adding another joke does not make it a setup.
+FUNNY for a distinctly funny setup that invites the listener to play along. Use NO for a straightforward vote, game question, correction, or challenge.
+NEWS if the speaker is telling the listener, as a fact, about something that has happened in the real world lately (a casting, a release, a trade, an announcement, a result), or insisting that it is true, or asking whether the listener has heard about it. Not an opinion, and not something about the game being played.
 NO for anything else: a bid, a rank, a plain opinion, an argument, a question, ordinary talk.`;
 
-export const verdictOf = (reply: string | null | undefined): 'shot' | 'funny' | 'no' => (/^\W*shot/i.test(reply ?? '') ? 'shot' : /^\W*funny/i.test(reply ?? '') ? 'funny' : 'no');
+export function verdictOf(reply: string | null | undefined, said?: string): 'shot' | 'punchline' | 'funny' | 'news' | 'no' {
+  if (/^\W*shot/i.test(reply ?? '')) {
+    // The classifier only gets one line, sometimes just its tail. Don't treat self-criticism
+    // or ordinary gameplay corrections as a personal attack. Explicit digs bypass this fallback.
+    if (said !== undefined && (!/\b(you|your|youre|gremlin)\b/i.test(said) ||
+      /\b(overpaid|my (?:bad|mistake)|already asked|asked (?:me )?that (?:already|before)|(?:fix|check) your memory)\b/i.test(said))) return 'no';
+    return 'shot';
+  }
+  if (/^\W*punchline\b/i.test(reply ?? '')) return 'punchline';
+  return /^\W*funny/i.test(reply ?? '') ? 'funny' : /^\W*news/i.test(reply ?? '') ? 'news' : 'no';
+}
 
 /** Chooses the laughs: never the one before, and not too often. */
 export function createLaughs(takes: Buffer[]) {
-  let last = -1;
+  let last: Buffer | null = null;
   let lastAt = -Infinity;
   return {
     have: takes.length > 0,
-    /** A laugh for something funny said now, or null if it laughed a moment ago or has none. */
-    next(now: number, dice = Math.random()): Buffer | null {
+    /** An eligible take. Speech can continue before it plays, so choosing one never spends the cooldown. */
+    choose(now: number, dice = Math.random()): Buffer | null {
       if (!takes.length || now - lastAt < LAUGH_EVERY_MS) return null;
-      const others = takes.map((_, i) => i).filter((i) => i !== last || takes.length === 1);
-      last = others[Math.min(others.length - 1, Math.floor(dice * others.length))]!;
+      const others = takes.length === 1 ? takes : takes.filter((take) => take !== last);
+      return others[Math.min(others.length - 1, Math.floor(dice * others.length))]!;
+    },
+    played(take: Buffer, now: number) {
+      last = take;
       lastAt = now;
-      return takes[last]!;
     },
   };
 }

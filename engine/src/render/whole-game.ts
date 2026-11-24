@@ -178,6 +178,42 @@ export function planWholeGame(units: Unit[], events: SessionEvent[], colour: Rec
   return plan;
 }
 
+/** A Short can run to three minutes. This is as long as the whole game is let run, with a little in hand. */
+const FULL_LIMIT_SEC = 172;
+
+/**
+ * The whole game with its talk left in.
+ *
+ * The tight cut above was made to the other channel's pace, about ten seconds an item, and on a game
+ * where the two of them argue it kept the skeleton and threw the argument away: the creator's own
+ * one-word bids went as filler, a long line was a "speech", and a reply was kept without the line it
+ * answered. What is worth watching here is the back and forth. So everything said is kept, in order,
+ * and only what nobody would miss goes: a grunt, a line that only asks for the next item, and silence
+ * (which the edit takes out anyway). If that is over a Short's limit, the longest lines that are not
+ * moves go first, a line together with whatever answered it.
+ */
+export function planFullGame(units: Unit[], events: SessionEvent[], limitSec = FULL_LIMIT_SEC): WholeGamePlan | null {
+  const game = gameItems(events);
+  if (!game || game.items.length < 3) return null;
+  const worth = (unit: Unit) => unit.speaker === 'producer' || isMove(unit) || (!FILLER.test(unit.text.trim()) && !NOT_A_LINE.test(unit.text.trim()));
+  let kept = units.map((unit, i) => ({ unit, i })).filter(({ unit }) => worth(unit)).map(({ i }) => i);
+  const total = () => kept.reduce((sum, i) => sum + seconds(units[i]!), 0);
+  // Over the limit: the longest things said that are not moves or the reader go, longest first, each with the line that answered it.
+  const droppable = () => kept.filter((i) => units[i]!.speaker !== 'producer' && !isMove(units[i]!)).sort((a, b) => seconds(units[b]!) - seconds(units[a]!));
+  for (let guard = 0; total() > limitSec && guard < 200; guard++) {
+    const longest = droppable()[0];
+    if (longest === undefined) break;
+    const answer = kept.find((i) => i > longest && units[i]!.speaker !== units[longest]!.speaker && units[i]!.speaker !== 'producer' && !isMove(units[i]!) && units[i]!.startSec - units[longest]!.endSec < 2.5);
+    kept = kept.filter((i) => i !== longest && i !== answer);
+  }
+  if (kept.length < 6) return null;
+  const items = game.items.map((item) => {
+    const mine = kept.filter((i) => units[i]!.startSec >= item.startSec - 1.5 && units[i]!.startSec < item.endSec - 0.5);
+    return { name: item.name, kept: mine, sec: mine.reduce((sum, i) => sum + seconds(units[i]!), 0) };
+  });
+  return { kept, items, ending: game.finishedSec === null ? [] : kept.filter((i) => units[i]!.startSec >= game.finishedSec! - 1), sec: total() };
+}
+
 const ASK = `You are cutting a whole party game between a creator and their AI cohost down to one fast Short of about eighty seconds: every item, about ten seconds each. The bids, passes and ranks are kept by rule already. Your job is the one or two OTHER lines per item that make it worth watching.
 
 The best are, in this order: how a player feels the moment an item goes ("Damn it." "I wanted that." "Let's go."); a grudging word for the other one's good move; a short, funny reason for wanting the thing or a quick line about the thing itself; a short jab that lands. Short beats long: four to eight words. Never a speech, never a line that needs an earlier line to make sense, never a line that only repeats a bid.
@@ -220,14 +256,60 @@ async function chooseColour(units: Unit[], events: SessionEvent[], names: { crea
   }
 }
 
+/**
+ * Who Am I played a turn at a time: each card is a Short of its own, whole. The creator guessing theirs,
+ * then the cohost guessing its own: from the card going on someone's head to how it ended and the first
+ * thing said about that.
+ */
+export async function turnMoments(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }): Promise<Moment[]> {
+  const { units, events } = await sessionUnits(projectDir, timeline);
+  type Who = SessionEvent & { guesser?: 'creator' | 'cohost' | null; round?: number };
+  const game = (events as Who[]).filter((event) => event.type === 'game' && event.format === 'who-am-i' && event.guesser);
+  const out: Moment[] = [];
+  let open: { guesser: 'creator' | 'cohost'; card: string; from: number } | null = null;
+  const close = (until: number) => {
+    if (!open) return;
+    const startSec = Math.max(0, open.from - 2);
+    const endSec = Math.min(timeline.durationSec, until);
+    const inside = units.map((unit, i) => ({ unit, i })).filter(({ unit }) => unit.startSec >= startSec && unit.startSec < endSec).map(({ i }) => i);
+    if (inside.length >= 4 && endSec - startSec >= 12) {
+      const who = open.guesser === 'creator' ? names.creator : names.cohost;
+      let id = `who-${out.length + 1}-${open.guesser}`;
+      while (fs.existsSync(path.join(projectDir, 'edits', `${id}.json`))) id = `${id}-again`;
+      out.push({ id, title: `Can ${who} guess ${open.card}?`.slice(0, 80), stake: open.guesser === 'creator' ? 'Human guessing' : 'AI guessing', why: `${who}'s card, whole: ${Math.round(endSec - startSec)} seconds.`, whole: true, units: inside, beats: [{ startSec, endSec }] });
+    }
+    open = null;
+  };
+  for (const [i, event] of game.entries()) {
+    const held = (event.cards as Record<string, unknown> | null | undefined)?.[event.guesser!];
+    const card = typeof held === 'string' ? held : ((held as { name?: string } | null | undefined)?.name ?? '');
+    if (event.phase === 'asking' && card && (!open || open.card !== card || open.guesser !== event.guesser)) {
+      close(event.t - 0.5);
+      open = { guesser: event.guesser!, card, from: event.t };
+    } else if (open && (event.phase === 'solved' || event.phase === 'finished')) {
+      // How it ended, and a few seconds of what they say about it, but never into the next card.
+      const next = game.slice(i + 1).find((later) => later.phase === 'asking');
+      close(Math.min(event.t + 9, next ? next.t - 0.5 : Infinity));
+    }
+  }
+  close(timeline.durationSec);
+  return out;
+}
+
 /** The whole game as one Short, or null when the session is not a game that goes item by item (or stopped too early to be one). */
 export async function wholeGameMoment(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }): Promise<Moment | null> {
   const { units, events } = await sessionUnits(projectDir, timeline);
   if (!gameItems(events)) return null;
   const chosen = await chooseColour(units, events, names);
-  let plan = planWholeGame(units, events, chosen?.colour);
-  // Never past what a Short of this kind runs to: ask for less until it fits.
-  for (let target = TARGET_SEC - 10; plan && plan.sec > LONGEST_SEC && target >= 45; target -= 10) plan = planWholeGame(units, events, chosen?.colour, target);
+  // The game with its talk left in, as long as it needs (YAPPED_WHOLE=tight asks for the fast cut instead).
+  let plan = process.env.YAPPED_WHOLE === 'tight' ? null : planFullGame(units, events);
+  // (About a quarter of a game is dead air, so one of up to four minutes fits a Short's three once it is out.)
+  const everything = !!plan && process.env.YAPPED_WHOLE !== 'lines' && timeline.durationSec <= 235;
+  if (!plan) {
+    plan = planWholeGame(units, events, chosen?.colour);
+    // Never past what a Short of this kind runs to: ask for less until it fits.
+    for (let target = TARGET_SEC - 10; plan && plan.sec > LONGEST_SEC && target >= 45; target -= 10) plan = planWholeGame(units, events, chosen?.colour, target);
+  }
   if (!plan || plan.kept.length < 6) return null;
   const deckTitle = (events as GameEvent[]).find((event) => event.type === 'game' && event.title)?.title ?? 'The whole game';
   let id = 'whole-game';
@@ -239,6 +321,11 @@ export async function wholeGameMoment(projectDir: string, timeline: Timeline, na
     why: `The whole game in ${Math.round(plan.sec)} seconds: ${plan.items.length} items, about ${Math.round((plan.sec - plan.ending.reduce((sum, i) => sum + seconds(units[i]!), 0)) / plan.items.length)} seconds each.`,
     whole: true,
     units: plan.kept,
-    beats: beatsFor(units, plan.kept, timeline),
+    // A game short enough to post whole is one stretch from its first word to its last: nothing said is
+    // left out, and only the dead air between lines goes (see cutsFromSpeech). A longer one is cut by line.
+    beats:
+      everything && units.length
+        ? [{ startSec: Math.max(0, units[0]!.startSec - 0.4), endSec: Math.min(timeline.durationSec, units.at(-1)!.endSec + 0.8) }]
+        : beatsFor(units, plan.kept, timeline),
   };
 }

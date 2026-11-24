@@ -68,7 +68,7 @@ const SAYS_YES = /^(yes|yeah|yep|yup|correct)[.,!?]*$/i;
 const SAYS_NO = /^(no|nope|nah|wrong)[.,!?]*$/i;
 
 /** Where a moment of the session lands in the finished video, or null if it was cut out. */
-function onOutput(atSec: number, cuts: Cut[]): number | null {
+export function onOutput(atSec: number, cuts: Cut[]): number | null {
   let out = 0;
   for (const cut of cuts) {
     if (atSec >= cut.startSec && atSec < cut.endSec) return out + (atSec - cut.startSec);
@@ -78,7 +78,7 @@ function onOutput(atSec: number, cuts: Cut[]): number | null {
 }
 
 /** "between(t,a,b)+between(t,c,d)": true during any of these stretches of the finished video. */
-function during(spans: { startSec: number; endSec: number }[]): string {
+export function during(spans: { startSec: number; endSec: number }[]): string {
   return spans.length ? spans.map((span) => `between(t,${span.startSec.toFixed(3)},${span.endSec.toFixed(3)})`).join('+') : '0';
 }
 
@@ -284,7 +284,7 @@ const SOUNDS: Record<SoundCue['name'], string[]> = {
   sale: ['-f', 'lavfi', '-i', "aevalsrc='0.35*sin(2*PI*t*(1047*lt(t,0.11)+1568*between(t,0.11,0.23)+2093*gte(t,0.23)))*exp(-5*max(t-0.2,0))':d=0.55:s=48000"],
 };
 
-async function soundFiles(dir: string): Promise<Record<SoundCue['name'], string>> {
+export async function soundFiles(dir: string): Promise<Record<SoundCue['name'], string>> {
   await fsp.mkdir(dir, { recursive: true });
   const out = {} as Record<SoundCue['name'], string>;
   for (const name of Object.keys(SOUNDS) as SoundCue['name'][]) {

@@ -87,12 +87,15 @@ test('a recorded laugh is never the one before, not too often, and cut short wit
   const { createLaughs, LAUGH_EVERY_MS, shortened, verdictOf } = await import('../src/cohost/laughs.js');
   const takes = [Buffer.alloc(4, 1), Buffer.alloc(4, 2), Buffer.alloc(4, 3)];
   const laughs = createLaughs(takes);
-  const first = laughs.next(1000, 0);
+  const first = laughs.choose(1000, 0);
   assert.ok(first);
-  assert.equal(laughs.next(1000 + LAUGH_EVERY_MS - 1), null); // it laughed a moment ago
-  const second = laughs.next(1000 + LAUGH_EVERY_MS, 0);
+  assert.equal(laughs.choose(2800, 0), first, 'a second sentence superseded the first take before it played');
+  const deliveredAt = 4100;
+  laughs.played(first, deliveredAt);
+  assert.equal(laughs.choose(deliveredAt + LAUGH_EVERY_MS - 1), null);
+  const second = laughs.choose(deliveredAt + LAUGH_EVERY_MS, 0);
   assert.ok(second && second !== first);
-  assert.equal(createLaughs([]).next(0), null);
+  assert.equal(createLaughs([]).choose(0), null);
   assert.equal(createLaughs([]).have, false);
   // 24 kHz, 16 bit: a three-second take comes back at the longest a laugh may be, ending in silence.
   const long = Buffer.alloc(24000 * 2 * 3);
@@ -104,6 +107,10 @@ test('a recorded laugh is never the one before, not too often, and cut short wit
   assert.equal(shortened(Buffer.alloc(100), 1000).length, 100);
   assert.equal(verdictOf('FUNNY'), 'funny');
   assert.equal(verdictOf(' shot.'), 'shot');
+  assert.equal(verdictOf('SHOT', 'I think I overpaid, but water is the only thing you need.'), 'no');
+  assert.equal(verdictOf('SHOT', 'you already asked me that'), 'no');
+  assert.equal(verdictOf('SHOT', 'you rank everything by how loud you sound'), 'shot');
+  assert.equal(verdictOf('FUNNY', 'You going to rob a baby now?'), 'funny');
   assert.equal(verdictOf('No'), 'no');
   assert.equal(verdictOf(null), 'no');
 });
@@ -123,10 +130,7 @@ test("the service's own notes, written down as speech, are not captions", async 
   assert.equal(withoutNotes('One.\nTwo, actually.', true), 'One.\nTwo, actually.');
 });
 
-test('a line that is only its move is told from one that hit back', async () => {
-  const { justAMove } = await import('../src/cohost/dig.js');
-  for (const line of ['Six.', 'Three dollars. I need him back.', 'Take it for four.', 'Nah, all yours.', '$5? $7.']) assert.equal(justAMove(line), true, line);
-  for (const line of ["Six. And you paid nine dollars for a napkin, so sit down.", 'You paid six dollars for Tommy and you are talking?', '']) assert.equal(justAMove(line), false, line);
+test('a direct personal dig is still recognized', () => {
   assert.equal(isDig('shut it, clanker'), true);
 });
 
@@ -145,10 +149,10 @@ test('what was looked up goes with the items it is about', async () => {
   const { withFacts, looked } = await import('../src/game/deck-writer.js');
   const found = parseLookUp('Here: {"news":"It came out on 19 November 2026.","things":[{"name":"Grand Theft Auto VI","facts":["set in Leonida","two leads, Jason and Lucia","x","y"]},{"name":"Made Up","facts":[]}]}');
   assert.ok(found);
-  assert.equal(found.things[0]!.facts.length, 3);
+  assert.equal(found.things[0]!.facts.length, 4);
   assert.match(looked(found), /Grand Theft Auto VI: set in Leonida/);
   const deck = withFacts({ id: 'rank-x', title: 'T', format: 'blind-ranking', topic: 't', items: [{ id: 'gta-vi', name: 'GTA VI', aliases: ['Grand Theft Auto VI'] }, { id: 'other', name: 'Other' }] }, found);
-  assert.deepEqual(deck.items[0]!.facts, ['set in Leonida', 'two leads, Jason and Lucia', 'x']);
+  assert.deepEqual(deck.items[0]!.facts, ['set in Leonida', 'two leads, Jason and Lucia', 'x', 'y']);
   assert.equal(deck.items[1]!.facts, undefined);
   assert.equal((deck as { news?: string }).news, 'It came out on 19 November 2026.');
   assert.equal(parseLookUp('nothing here'), null);

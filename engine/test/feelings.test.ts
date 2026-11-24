@@ -34,11 +34,14 @@ test('losing, the same anger is bitten back instead of shouted', () => {
   assert.match(f.direction(false).text, /behind your teeth/);
 });
 
-test('glee blows as gloating and fades faster than anger', () => {
+test('glee peaks without a scripted celebration and fades faster than anger', () => {
   const glee = createFeelings();
   glee.feel('glee', 'won', 0.45);
   glee.feel('glee', 'they-stuck', 0.45);
-  assert.match(glee.direction(true).text, /unbearable/);
+  const peak = glee.direction(true);
+  assert.ok(peak.blowing);
+  assert.match(peak.text, /thrilled/);
+  assert.doesNotMatch(peak.text, /laugh in their face|keep going/i);
 
   const a = createFeelings();
   const g = createFeelings();

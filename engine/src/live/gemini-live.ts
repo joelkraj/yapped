@@ -2,7 +2,7 @@ import WebSocket from 'ws';
 import type { LiveEvent, Persona } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { buildSystemPrompt } from '../cohost/persona.js';
-import { numberInWords } from '../game/spoken.js';
+import { numberInWords, wrongHandoverPrice } from '../game/spoken.js';
 import { env } from '../env.js';
 import { UserError } from '../http-util.js';
 import type { LiveCohost, LiveCohostHandlers, LiveCohostOptions } from './grok-voice.js';
@@ -88,6 +88,15 @@ export function sameWords(one: string, other: string): boolean {
   return mine.length > 0 && mine.filter((word) => theirs.has(word)).length / mine.length >= 0.6;
 }
 
+/** Whether open-mic silence leaves an actual question waiting, rather than an ordinary remark. */
+export function expectsSpokenAnswer(text: string): boolean {
+  const line = text.trim();
+  if (!line) return false;
+  const last = line.split(/(?<=[.!?])\s+/).at(-1) ?? line;
+  if (/\?\s*$/.test(last)) return true;
+  return /^(?:who|what|when|where|why|how|which|whose|do|does|did|is|are|am|can|could|would|will|have|has|had|should|was|were)\b/i.test(last);
+}
+
 /**
  * The cohost on Google's Gemini Live. It speaks a different protocol from
  * the other two (one `setup` message, then `realtimeInput` going up and
@@ -100,7 +109,7 @@ export function sameWords(one: string, other: string): boolean {
  * trigger a reply are held back and delivered with the next thing that does,
  * because a text message to this service always asks for an answer.
  */
-export function openGeminiCohost(persona: Persona, showSetup: string, handlers: LiveCohostHandlers, options: LiveCohostOptions = {}): LiveCohost {
+export function openGeminiCohost(persona: Persona, showSetup: string, handlers: LiveCohostHandlers, options: LiveCohostOptions = {}, connectSocket = (url: string) => new WebSocket(url)): LiveCohost {
   const key = geminiKey();
   if (!key) throw new UserError('Gemini Live needs a GEMINI_API_KEY (or GOOGLE_API_KEY). Add it to the .env file and restart the engine.');
   const voice = options.voice ?? 'Fenrir';
@@ -117,6 +126,13 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   let replyBytes = 0;
   let replyStartedAt = 0;
   let replyText = '';
+  // Head audio and captions must travel together. A written pass can settle the auction even before
+  // the voice reaches the price, so neither is delivered until that price has been checked.
+  type Handover = NonNullable<ReturnType<NonNullable<LiveCohostOptions['handoverPrice']>>>;
+  let auctionLine: { bid: Handover; text: string; parts: { inlineData?: { data?: string } }[] } | 'discard' | false | null = null;
+  let lastPriceRetry = '';
+  let laughingInstead = false; // only the recorded laugh goes to the studio for this turn
+  let laughContextDue = false;
   let heldText = ''; // transcript that may still be the start of a placeholder
   let written = { raw: '', out: '' }; // this turn's account of its words, and how much of it has been passed on
   let holding = 0;
@@ -226,10 +242,27 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   let wordlessAt = 0;
   const wordless = () => {
     handlers.onTrace?.('a reply had a voice and no words (their own line said back, or a stray sound): not played');
-    // Once: if the next one is wordless too, asking a third time will not help.
-    if (Date.now() - wordlessAt < 10_000) return;
-    wordlessAt = Date.now();
+    const now = Date.now();
     const said = options.creatorSaidSince?.(Date.now() - 10_000).trim() ?? '';
+    const answerOwed = expectsSpokenAnswer(said) || !!toolCall?.waited || !!owed;
+    // A funny remark may already have selected one of the persona's recorded laughs. The raw Gemini
+    // sound remains suppressed; the socket may substitute a complete start/audio/done reply of its own.
+    const reply = replyNumber + 1;
+    const since = Math.max(creatorStoppedAt, askedAt);
+    if (handlers.onSuppressedWordless?.({ reply, latencyMs: since ? now - since : 0, answerOwed })) {
+      replyNumber = reply;
+      handlers.onTrace?.('the suppressed wordless turn was answered with a selected recorded laugh');
+      return;
+    }
+    // Once: if the next one is wordless too, asking a third time will not help.
+    if (now - wordlessAt < 10_000) return;
+    wordlessAt = now;
+    // A laugh, breath or empty turn after a plain remark is not the creator being ignored. Game moves
+    // keep their own chase-up path below; this open-mic recovery is only for a question awaiting words.
+    if (!answerOwed) {
+      handlers.onTrace?.(`the unheard line was not a question; not asking for a second reply${said ? ` ("${said.slice(0, 80)}")` : ''}`);
+      return;
+    }
     ask(
       said
         ? `PRODUCER: They just said to you: "${said.slice(0, 200)}". You gave them nothing back, and they are waiting. Answer it now, to their face, in one short sentence.`
@@ -305,6 +338,11 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   let connectedAt = Date.now();
   const send = (message: Record<string, unknown>) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+  };
+  const rememberLaugh = () => {
+    if (!laughContextDue || ws.readyState !== WebSocket.OPEN) return;
+    laughContextDue = false;
+    send({ clientContent: { turns: [{ role: 'user', parts: [{ text: 'PRODUCER: The only thing they heard from you in that reply was a laugh at their joke. None of the words you composed were spoken.' }] }], turnComplete: false } });
   };
   /**
    * The creator's microphone, held back from the service between a move and the line that goes with it.
@@ -396,7 +434,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   };
 
   /** The cohost's voice, to be heard: starts a reply if one is not under way. */
-  const hear = (pcm: Buffer) => {
+  const hear = (pcm: Buffer, recordedLaugh = false) => {
     if (!speaking) {
       if (micHoldUntil) releaseMic(); // the line has started: what the creator said meanwhile can be heard now
       cutAt = null;
@@ -426,7 +464,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
     replyBytes += pcm.length;
     replyLoud += loudMs([pcm]);
     playbackEndsAt = options.instantPlayback ? Date.now() : replyStartedAt + replyBytes / BYTES_PER_MS;
-    handlers.onAudio(pcm);
+    handlers.onAudio(pcm, recordedLaugh);
   };
 
   /**
@@ -434,7 +472,9 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
    * one simply drops, so this is called again when that happens and the conversation carries on.
    */
   function connect() {
-    ws = new WebSocket(`${URL}?key=${encodeURIComponent(key!)}`);
+    ws = connectSocket(`${URL}?key=${encodeURIComponent(key!)}`);
+    let heldForJoke: Record<string, any>[] | null = null;
+    let releasingJoke = false;
     ws.on('open', () => {
       const tools = options.tools?.length
         ? [{ functionDeclarations: options.tools.map((tool) => ({ name: tool.name, description: tool.description, ...(Object.keys((tool.parameters as { properties?: object }).properties ?? {}).length ? { parameters: tool.parameters } : {}) })) }]
@@ -471,6 +511,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
     });
     ws.on('error', (err) => fail(`Could not reach Gemini Live: ${err.message}`));
     ws.on('close', (code, reason) => {
+      heldForJoke = null;
       if (closed || code === 1000) return;
       const why = reason.length ? reason.toString().slice(0, 200) : `code ${code}`;
       // Google closes every connection after about ten minutes, so a long session reconnects many
@@ -493,6 +534,8 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       }
       responding = false;
       lastDoneAt = Date.now();
+      auctionLine = null;
+      laughingInstead = false;
       muted = null;
       suspect = null;
       toolCall = null;
@@ -533,6 +576,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         // Mark it ready first: the game cues its opening line the moment it hears "ready".
         const first = !ready;
         ready = true;
+        rememberLaugh();
         if (first) handlers.onEvent({ type: 'ready', voice });
         return;
       }
@@ -576,7 +620,11 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           // The service answers every result with one more reply, whatever "SILENT" is meant to do
           // (it only applies to moves that do not block, and those make it say the line twice).
           const response = { result, scheduling: 'SILENT' };
-          recentMoves.set(key, { at: Date.now(), response });
+          // In single-card Who Am I, hearing the question or confirming the card changes
+          // the correct response to the very same arguments. Let the game read its ledger.
+          const readCurrentCard = options.game === 'who-am-i-turns' &&
+            ['my_next_question', 'guess_my_card', 'creator_guessed', 'creator_gave_up'].includes(call.name);
+          if (!readCurrentCard) recentMoves.set(key, { at: Date.now(), response });
           return { id: call.id, name: call.name, response };
         });
         handlers.onTrace?.(`toolCall ${responses.map((r) => r.name).join(', ')}${speaking ? ' (after speaking)' : ''}${sinceEarlyEnd()}`);
@@ -613,7 +661,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         // The move came before the words: until the words start, the service does not hear the creator.
         if (!speaking && env('YAPPED_HOLD_MIC') !== 'off') micHoldUntil = Date.now() + MIC_HOLD_MS;
       }
-      const content = msg.serverContent;
+      let content = msg.serverContent;
       if (!content) return;
 
       if (typeof content.inputTranscription?.text === 'string' && content.inputTranscription.text) {
@@ -638,12 +686,82 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         }
       }
       if (content.interrupted) {
+        heldForJoke = null;
+        if (auctionLine) auctionLine = 'discard';
         handlers.onTrace?.('interrupted');
         playbackEndsAt = Date.now();
         // A cue that lands while the service is busy with a reply of its own cuts that reply off, and
         // is then sometimes never answered itself.
         if (lastAsk && !speaking && Date.now() - lastAsk.at < 2500) lastAsk.eaten = true;
       }
+      if (auctionLine === 'discard') {
+        // The rest of an interrupted or abandoned generation is still that generation. Never play a
+        // price suffix by itself or attach it to the next item.
+        if (!content.turnComplete) return;
+        auctionLine = null;
+        content = { turnComplete: true };
+      }
+      // The studio already holds the first sound for a pending humor verdict. Keep the original
+      // output here for that same interval so the adapter can still play just the laugh.
+      const canLaugh = () => !wordsAt && !speaking && !suspect && !muted && !lastAsk && !waiting.length &&
+        !toolCall && !owed && !movedThisTurn && !overTalkNext && !options.holdsFloor?.() && !content.interrupted &&
+        (expected || Date.now() >= unaskedUntil) && !expectsSpokenAnswer(creatorText);
+      const hasOutput = content.modelTurn?.parts?.length || content.outputTranscription?.text || content.turnComplete;
+      if (!releasingJoke && hasOutput && !content.interrupted) {
+        const pending = !heldForJoke && canLaugh() ? handlers.waitForPunchline?.() : null;
+        if (pending || heldForJoke) {
+          const batch = heldForJoke ??= [];
+          // Input and control messages above have already been processed; replay only the output.
+          const { inputTranscription, ...output } = content;
+          batch.push(output);
+          if (pending) void pending.then(() => {
+            if (closed || heldForJoke !== batch) return;
+            heldForJoke = null;
+            releasingJoke = true;
+            try { for (const part of batch) receive({ serverContent: part }); }
+            finally { releasingJoke = false; }
+          });
+          return;
+        }
+      }
+      const parts = content.modelTurn?.parts ?? [];
+      const delta = content.outputTranscription?.text ?? '';
+      if (auctionLine === null && (parts.length || delta)) {
+        const bid = options.handoverPrice?.();
+        auctionLine = bid ? { bid, text: '', parts: [] } : false;
+      }
+      if (auctionLine) {
+        const held = auctionLine;
+        held.parts.push(...parts);
+        held.text += delta;
+        responding = true;
+        // Gemini sends the last output transcription before generationComplete, often well before
+        // turnComplete. A full first sentence alone is not sufficient ("Six. Actually, take it for six.").
+        if (!content.generationComplete && !content.turnComplete) return;
+        const line = withoutNotes(held.text, true).replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, '').trim();
+        const hasAudio = held.parts.some((part) => part.inlineData?.data);
+        const now = options.handoverPrice?.();
+        const stale = now?.item !== held.bid.item || now.price !== held.bid.price || now.sold !== held.bid.sold;
+        const wrong = wrongHandoverPrice(line, held.bid.price);
+        if (stale || wrong || (line && !hasAudio)) {
+          // Discard even the opening PCM. The board has not received a sentence, and the creator has
+          // not heard a line to correct. Ask once for the original decision on the same item and bid.
+          if (!content.turnComplete) return;
+          const key = `${held.bid.item}:${held.bid.price}`;
+          const note = 'Your last draft reply was withheld before playback. Nobody heard it.';
+          if (!stale && wrong && lastPriceRetry !== key && !waiting.length) {
+            lastPriceRetry = key;
+            waiting.push(`PRODUCER: ${note} Their price is $${held.bid.price}. Hand this item to them in your own words, without a number.`);
+          } else heldNotes.push(`PRODUCER: ${note}`);
+          if (held.bid.sold && toolCall?.quiet) { toolCall = null; lineDueBy = 0; }
+          handlers.onTrace?.(stale ? 'withheld a draft reply after the standing bid changed' : wrong ? `withheld a handover with the wrong sale price (board $${held.bid.price}): "${line.slice(0, 90)}"` : 'withheld a draft transcript that had no voice');
+          content = { turnComplete: true };
+        } else {
+          content = { ...content, modelTurn: { parts: held.parts }, outputTranscription: { text: held.text } };
+        }
+        auctionLine = false;
+      }
+      if (content.turnComplete) auctionLine = null;
       for (const part of content.modelTurn?.parts ?? []) {
         const audio = part.inlineData?.data;
         if (typeof audio !== 'string') continue;
@@ -655,7 +773,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           unaskedUntil = 0;
           responding = true;
         }
-        if (muted) continue;
+        if (muted || laughingInstead) continue;
         // A reply that starts by itself straight after a move, with the last line still fresh, may be that line again.
         if (!speaking && !suspect && !expected && !toolCall?.waited && Date.now() - moveAnsweredAt < 8000 && lastLine.text && Date.now() - lastLine.at < 12_000) {
           suspect = { audio: [], text: '' };
@@ -666,7 +784,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         else {
           lead.push(pcm);
           // (Sound alone does not start a reply: see playsWordless.)
-          if (loudMs(lead) >= 60 && (wordsAt || playsWordless)) startLead();
+          if ((wordsAt || playsWordless) && loudMs(lead) >= 60) startLead();
         }
       }
       // Placeholders such as "<no speech detected>", "{pause}" or "..." are the service describing silence, not words.
@@ -691,6 +809,14 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       }
       if (content.turnComplete) written = { raw: '', out: '' };
       const words = spoken && !/^[.\u2026\s]*$/.test(spoken) ? spoken : '';
+      if (words && canLaugh()) {
+        const laugh = handlers.takePunchlineLaugh?.();
+        if (laugh) {
+          lead = []; // no part of the generated reply has gone out yet
+          laughingInstead = laughContextDue = true;
+          hear(laugh, true);
+        }
+      }
       if (words && !wordsAt) wordsAt = Date.now();
       if (words && lead.length) startLead(); // words for it: it is a reply
       if (muted) muted.text += words;
@@ -716,7 +842,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
             suspect = null;
           }
         }
-      } else if (words) {
+      } else if (words && !laughingInstead) {
         replyText += words;
         handlers.onEvent({ type: 'cohost-text', delta: words });
       }
@@ -747,6 +873,8 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           muted = null;
         }
         responding = false;
+        laughingInstead = false;
+        rememberLaugh();
         strikes = 0;
         lastDoneAt = Date.now();
         if (spoke) swallowed = 0;
@@ -1027,6 +1155,10 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       const talkedOver = speaking && studioCutAt > 0 && now - studioCutAt > 500 && now - lastAudioAt > 400 && !options.creatorTalking?.();
       const neverEnded = talkedOver || (speaking && now - lastAudioAt > 2500 && now > playbackEndsAt + 1000);
       if (neverCame || neverEnded) {
+        // The end packet can arrive after a complete local laugh or spoken guess. Closing
+        // that reply is enough; another voice prompt would take the human's turn away.
+        const yieldedFloor = neverEnded && !talkedOver &&
+          (laughingInstead || (options.game === 'who-am-i-turns' && expectsSpokenAnswer(replyText)));
         handlers.onTrace?.(neverCame ? 'gave up waiting for a reply' : talkedOver ? 'they talked over the reply; ending it and answering them' : 'the reply never finished; moving on');
         // What of it was heard, worked out before the line is forgotten.
         let cutNote = '';
@@ -1041,6 +1173,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           cutAt = null;
         }
         const wasTalkedOver = talkedOver;
+        if (auctionLine) auctionLine = 'discard';
         studioCutAt = 0;
         if (speaking) {
           speaking = false;
@@ -1050,12 +1183,14 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         toolCall = null;
         suspect = null;
         muted = null;
+        laughingInstead = false;
+        rememberLaugh();
         movedThisTurn = false;
         lineDueBy = 0;
         replyText = '';
         lastDoneAt = now;
         // Being talked over is not the service failing.
-        if (!wasTalkedOver) strikes += 1;
+        if (!wasTalkedOver && !yieldedFloor) strikes += 1;
         if (strikes >= 2) {
           // Twice in a row means the connection is dead in all but name. Drop it; it is reopened and resumed.
           strikes = 0;
@@ -1065,7 +1200,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         else if (cutNote) ask(cutNote);
         // Nothing is queued to shake it loose, and a reply that hangs leaves the service answering
         // nobody until something is typed at it. So something is.
-        else ask('PRODUCER: You went quiet. If they said something you have not answered, answer it now, to their face, in one short sentence. If not, pick up where the two of you left off, in a few words.');
+        else if (!yieldedFloor) ask('PRODUCER: You went quiet. If they said something you have not answered, answer it now, to their face, in one short sentence. If not, pick up where the two of you left off, in a few words.');
       }
       // The creator is only known to be talking while their words keep arriving.
       if (creatorSpeaking && Date.now() - lastHeardAt > 2500) creatorStopped();

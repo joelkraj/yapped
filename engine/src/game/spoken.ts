@@ -155,7 +155,7 @@ export function readSpokenMove(said: string): SpokenMove {
   // A closing sentence that is nothing but an amount is the plainest bid there is, whatever came before it:
   // "Uh, one dollar. Two dollars." is a bid of two.
   const sentences = text.split(/(?<=[.?!])\s+/).filter(Boolean);
-  if (sentences.some((sentence) => HAND_OVER.test(sentence.trim()) && !sentence.trim().endsWith('?'))) return { kind: 'let-go' };
+  if (sentences.some((sentence) => (HAND_OVER.test(sentence.trim()) && !sentence.trim().endsWith('?')) || handoverPrices(sentence).length)) return { kind: 'let-go' };
   const closing = sentences.at(-1) ?? '';
   const bare = new RegExp(`^(?:okay|ok|fine|all right|alright|no|nah|yeah|yes|um|uh|uhh|and|then|make it|\\s)*\\$?(${NUMBER})(?:\\s+(?:dollars?|bucks?))?[.!]*$`).exec(closing);
   if (bare && sentences.length > 1) {
@@ -203,6 +203,24 @@ export function numbersIn(said: string): number[] {
   return out;
 }
 
+// The amount in a handover belongs to the other bidder. "I'll take it for six" is a raise,
+// and "take it, I still have six dollars" quotes a budget, not the selling price.
+const HANDOVER_QUOTE = new RegExp(
+  // A bare imperative takes a pronoun. After "you can have", people also say the item name.
+  String.raw`(?:^|[,;:—]\s*)(?:(?:fine|okay|ok|alright|all right|nah|no|nope|ugh|whatever|well|then|so|yeah|just|bro|man|dude|i guess)[, ]+)*(?:(?:go ahead and )?(?:take|have|keep) (?:it|him|her|that|this|them)(?: then)?|you (?:can |could |can just |go ahead and )?(?:take|have|keep) [\w'-]+(?: [\w'-]+){0,5}?|(?:(?:it|he|she|that)(?:'s| is) (?:all )?|all )?yours)\s+(?:for|at)\s+(?:just |only )?\$?(${NUMBER})\b(?!\s+(?:years?|days?|minutes?|seconds?|if|unless|or leave it)\b)`,
+  'g',
+);
+
+function handoverPrices(sentence: string): number[] {
+  const text = sentence.toLowerCase().replace(/’/g, "'").trim();
+  if (text.endsWith('?') || NOT_GIVING.test(text) || /\b(?:if|unless) you\b/.test(text)) return [];
+  return Array.from(text.matchAll(HANDOVER_QUOTE), (match) => toNumber(match[1]!)!);
+}
+
+export function wrongHandoverPrice(line: string, standing: number): boolean {
+  return line.split(/(?<=[.!?])\s*/).some((sentence) => handoverPrices(sentence).some((price) => price !== standing));
+}
+
 /**
  * One amount of any size, the way people say ages, salaries and prices: "42", "$42k", "forty-two thousand",
  * "150,000", "1.5 million", "a hundred and fifty grand". Null when the text is not exactly one amount.
@@ -239,6 +257,7 @@ const COHOST_BIDS = [
  */
 export function readCohostBid(sentence: string): number | null {
   const text = sentence.toLowerCase().trim();
+  if (handoverPrices(text).length) return null;
   // The number first and something riding on it after a comma is a bid whatever the rest says: "Nine,
   // I'm not dying of smallpox." was heard as nine, and the "not" kept it off the board.
   const led = text.endsWith('?') ? null : new RegExp(`^(?:(?:okay|ok|fine|no|nah|yeah|then|so|ooh|oh|ugh)[, ]+)*\\$?(${NUMBER})(?: dollars?| bucks?)?\\s*[,;:\\u2014]\\s*\\S`).exec(text);
@@ -263,6 +282,7 @@ export function readCohostBid(sentence: string): number | null {
 export function cohostGivesUp(sentence: string): boolean {
   const text = sentence.toLowerCase().trim();
   if (!text || text.endsWith('?') || NOT_GIVING.test(text)) return false;
+  if (handoverPrices(text).length) return true;
   // With something riding on it after a comma or an "and": "Take it, have fun." "Take it and choke."
   // (It went unread, and the item sat on the creator's bid for twenty seconds.) Not "Take it or leave it".
   if (new RegExp(`^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just)[, ]+)*(?:you can |go ahead and )?(?:take|have|keep) (?:it|him|her|them)(?: then)?(?: for \\$?(?:${NUMBER}))?(?: (?:dollars?|bucks?))?\\s*(?:[,;:\\u2014-]\\s*(?!or\\b|if\\b|unless\\b|but\\b|i dare\\b)\\S|\\s+and\\b)`).test(text)) return true;

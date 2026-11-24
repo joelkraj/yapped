@@ -398,6 +398,7 @@ export type LiveEvent =
 
 /** Live session: what the studio tells the engine. Mic audio travels separately as binary PCM in the same format. */
 export type LiveCommand =
+  | { type: 'playback-gaps'; reply: number; count: number; totalGapMs: number; maxGapMs: number }
   | { type: 'text'; text: string }
   /** The creator cut the cohost off after hearing this much of its reply. */
   | { type: 'interrupted'; playedMs: number; reply?: number }

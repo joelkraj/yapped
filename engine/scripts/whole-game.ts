@@ -14,7 +14,7 @@ import { projectsDir, repoRoot } from '../src/config.js';
 import { buildEdit } from '../src/render/autoedit.js';
 import { beatsFor, sessionUnits } from '../src/render/moments.js';
 import { renderSpeakerShort } from '../src/render/speaker.js';
-import { planWholeGame, wholeGameMoment } from '../src/render/whole-game.js';
+import { planWholeGame, turnMoments, wholeGameMoment } from '../src/render/whole-game.js';
 
 const [sessionId, ...flags] = process.argv.slice(2);
 if (!sessionId) throw new Error('Which session? npx tsx scripts/whole-game.ts <sessionId>');
@@ -27,6 +27,21 @@ const names = { creator: info.creator ?? channel.creator, cohost: persona[0]!.to
 const { units, events } = await sessionUnits(projectDir, timeline);
 const who = (i: number) => (units[i]!.speaker === 'cohost' ? names.cohost : units[i]!.speaker === 'producer' ? 'Reader' : names.creator).toUpperCase();
 
+// Who Am I, a turn at a time: one Short for each card, not one for the game.
+const turns = await turnMoments(projectDir, timeline, names);
+if (turns.length) {
+  const deck = (events as { type: string; title?: string }[]).find((event) => event.type === 'game' && event.title)?.title;
+  const avatarDir = path.join(repoRoot, 'personas', `${persona}-avatar`);
+  for (const each of turns) {
+    console.log(`${each.title}  [${each.stake}]  ${each.why}`);
+    if (!flags.includes('--make')) continue;
+    const edit = await buildEdit({ projectDir, timeline, id: each.id, title: each.title, beats: each.beats, hook: deck ? { text: deck, sub: each.stake || undefined } : undefined, names, avatarDir });
+    await fsp.mkdir(path.join(projectDir, 'edits'), { recursive: true });
+    await fsp.writeFile(path.join(projectDir, 'edits', `${each.id}.json`), JSON.stringify(edit, null, 2));
+    console.log(`   made ${each.id}: render it in the studio with studio-edit`);
+  }
+  process.exit(0);
+}
 const moment = flags.includes('--plain')
   ? (() => {
       const plan = planWholeGame(units, events);

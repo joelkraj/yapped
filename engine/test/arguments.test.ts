@@ -71,6 +71,10 @@ test('the cohost is handed the side it is on, as notes and never as numbered lin
   assert.match(theirs, /True things against A vending machine.*stocked once.*\| takes up a wall and needs the right coins \| still needs real food/);
   assert.match(theirs, /What is true on their side: holds snacks/);
   assert.match(theirs, /where the exact change comes from/);
+  const room = argueFrom(m, 'A vending machine', 'for', false, { letPointLand: true });
+  assert.match(room, /admit that exact point plainly.*whole reply.*no comeback is required/);
+  assert.doesNotMatch(room, /come straight back|handing over one point/);
+  assert.match(mine, /come straight back/, 'other formats keep the competitive concession by default');
   assert.equal(argueFrom(null, 'A vending machine', 'for'), '');
   // With a message that asks for one line, just the notes: no orders about conceding or asking.
   const brief = argueFrom(m, 'A vending machine', 'for', true);

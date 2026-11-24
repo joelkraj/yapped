@@ -137,6 +137,8 @@ test('the cohost reports the creator\'s guess, right or wrong, and the producer 
   assert.equal(state().phase, 'asking');
   const yes = move('creator_guessed', { name: secret().creator });
   assert.match(yes.result!, /They are right/);
+  assert.match(yes.result!, /give them that point/i);
+  assert.doesNotMatch(yes.result!, /sore line|your excuse|rub it in/i);
   assert.equal(state().score.creator, 1);
   // A second report of the same guess, after the producer has already counted it, changes nothing.
   move('creator_guessed', { name: secret().creator });

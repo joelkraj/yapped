@@ -222,6 +222,9 @@ test('a move whose line has started stands, and a give-up said out loud without 
   assert.deepEqual(state().highBid, { by: 'cohost', amount: 2 });
   // The creator goes over it. The cohost says "take it" and makes no move: the words are the move.
   game.onAction({ kind: 'bid', amount: 3 });
+  game.onCohostSaid!('Take it for five.');
+  assert.equal(state().phase, 'bidding');
+  assert.deepEqual(state().highBid, { by: 'creator', amount: 3 });
   game.onCohostSaid!('Fine. Take it for three.');
   assert.equal(state().phase, 'sold');
   assert.equal(state().players.creator.lineup.length, 1);
@@ -231,6 +234,11 @@ test('a move whose line has started stands, and a give-up said out loud without 
   other.game.onAction({ kind: 'bid', amount: 3 });
   other.game.onCohostSaid!("I'm not going to let you take it.");
   assert.equal((other.game.state() as AuctionState).phase, 'bidding');
+  // Mentioning a budget is not a higher bid, even if the cohost echoes that number in a handover.
+  other.game.onCohostMove('place_bid', { amount: 4 });
+  other.game.onCreatorSaid('I still have six dollars left.', Date.now());
+  other.game.onCohostSaid!('Take it for six.');
+  assert.deepEqual((other.game.state() as AuctionState).highBid, { by: 'cohost', amount: 4 });
   // A bid of the creator's that only ties the cohost's is not a bid, and the cohost is told to say so.
   const tie = play(auction);
   tie.wait(3000);
@@ -288,8 +296,10 @@ test('how to take an argument is for the answer about to be given, not for the n
   game.tick();
   game.onCreatorSaid("No, there's no way you can beat me. You're just an AI.", Date.now());
   assert.equal(asides.length, 1);
-  assert.match(asides[0]!, /They are arguing with you/);
-  assert.ok(!cues.some((cue) => /arguing with you/.test(cue)));
+  assert.match(asides[0]!, /They just came back at your point/);
+  assert.match(asides[0]!, /a joke, a real argument, or both/);
+  assert.match(asides[0]!, /no counter, subject change or last word is required/);
+  assert.ok(!cues.some((cue) => /came back at your point/.test(cue)));
 });
 
 test('what winds an argument down, and what is just part of it', () => {
@@ -387,6 +397,9 @@ test('with spoken bids the cohost bids by saying the number, and talk with a num
   assert.match(broke.refused ?? '', /more than the \$20 left/);
   assert.deepEqual(state().highBid, { by: 'creator', amount: 6 });
   // Giving it up is said, too.
+  assert.match((game.onCohostSentence!('Take it for seven.') as { refused: string }).refused, /standing bid is \$6/);
+  assert.deepEqual(state().highBid, { by: 'creator', amount: 6 });
+  assert.equal(state().players.creator.lineup.length, 0);
   assert.deepEqual(game.onCohostSentence!('Take it for six.'), { moved: 'take' });
   assert.equal(state().phase, 'sold');
   assert.equal(state().players.creator.lineup.length, 1);
@@ -423,7 +436,7 @@ test('the shape of a line is dealt, so a game has fragments, a sound now and the
   // Not every line the same any more: under half are the tidy whole sentence.
   assert.ok(count(/a short whole sentence, no noise/) <= 20);
   // What never changes rides on every one of them.
-  assert.ok(dealt.every((line) => /^Talk like a friend on a call, in plain words\./.test(line) && /[Nn]ever apologise/.test(line)));
+  assert.ok(dealt.every((line) => /^Talk like a friend on a call, in plain words\./.test(line) && !/never apologise|never just go along/i.test(line)));
   // What each line is about is dealt as well: mostly the thing, itself and the game; a jab two times
   // in ten; and one in ten it is with them, on a line that does not end by telling it never to go along.
   const about = (pattern: RegExp) => dealt.filter((line) => pattern.test(line)).length;
@@ -432,7 +445,7 @@ test('the shape of a line is dealt, so a game has fragments, a sound now and the
   within(about(/: the game\./), 6, 10, 'about the game');
   within(about(/: them\. One jab/), 6, 10, 'a jab');
   within(about(/for once you are with them/), 3, 5, 'with them');
-  assert.ok(dealt.filter((line) => /for once you are with them/.test(line)).every((line) => !/never just go along/.test(line) && /straight back to beating them\.$/.test(line)));
+  assert.ok(dealt.filter((line) => /for once you are with them/.test(line)).every((line) => /No jab/.test(line)));
   assert.ok(dealt.every((line) => /A number or a rank you have to say is said first/.test(line)));
 });
 
@@ -446,7 +459,7 @@ test('now and then it can lose an argument or dig in: never the first of a game,
   assert.match(plan.next(), /This is one you can lose\..*do NOT tack a comeback on/);
   assert.match(plan.next(), /This is one you can lose/);
   assert.equal(plan.next(), ''); // it has lost two: no more
-  assert.match(plan.next(), /not giving an inch.*Being stubborn is the point/);
+  assert.match(plan.next(), /personal favourites/);
   assert.equal(plan.next(), ''); // and dug in once
   assert.equal(plan.next(), '');
 });

@@ -85,7 +85,7 @@ export function createFeelings(): Feelings {
         blow = null;
         level[of] = AFTER_BLOW;
         aftertaste = { of, beats: LINGER_BEATS };
-        if (of === 'glee') return { blowing: true, text: 'You are unbearable right now. Laugh in their face, loud, and keep going.' };
+        if (of === 'glee') return { blowing: true, text: 'You are thrilled at how that worked out. They can hear it in your voice.' };
         return ahead
           ? { blowing: true, text: 'You just snapped. Loud, fast, swearing, straight at them. Let it run.' }
           : { blowing: true, text: 'You are furious and you are losing, so it stays behind your teeth: speak low, in two or three words at a time, and do not explain why.' };

@@ -70,7 +70,17 @@ export interface LiveCohost {
 export interface LiveCohostHandlers {
   onEvent(event: LiveEvent): void;
   /** Cohost speech, same format as the mic audio. */
-  onAudio(pcm: Buffer): void;
+  onAudio(pcm: Buffer, recordedLaugh?: boolean): void;
+  /** A fresh social punchline can be answered with just this laugh, before any generated words or sound go out. */
+  takePunchlineLaugh?(): Buffer | null;
+  /** The pending joke verdict, bounded by the studio's existing first-audio deadline. */
+  waitForPunchline?(): Promise<void> | null;
+  /**
+   * Gemini received a voiced turn with no transcript and suppressed its audio. The handler may replace
+   * that social turn with a fully framed local reply (for example, a selected recorded laugh). It must
+   * return false when a spoken answer or game move is still owed.
+   */
+  onSuppressedWordless?(turn: { reply: number; latencyMs: number; answerOwed: boolean }): boolean;
   /** For the session log: what the voice service sent, and anything odd about the conversation's state. */
   onTrace?(what: string): void;
   /** What the voice service says it has counted so far (tokens in and out), each time it says. */
@@ -116,6 +126,8 @@ export interface LiveCohostOptions {
   creatorSaidSince?(at: number): string;
   /** Whether the reply about to start is expected to be a move said out loud: it then holds the floor for a moment, like a cut-in. */
   holdsFloor?(): boolean;
+  /** The creator's standing bid, or the sale just settled by a silent handover tool. */
+  handoverPrice?(): { item: number; price: number; sold: boolean } | null;
 }
 
 const BYTES_PER_MS = (LIVE_SAMPLE_RATE * 2) / 1000;

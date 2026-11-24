@@ -200,20 +200,29 @@ const onlyFor = (name: string) => ` These notes are only for an argument about $
  * the last rank, its own "take it"): the notes, in case they come back at it, without the orders about
  * conceding and asking that only make sense once there is an argument.
  */
-export function argueFrom(m: Material | null, name: string, side: Side, brief = false): string {
+export interface ArgueFromOptions {
+  /** In this format a point may be conceded cleanly, without the usual competitive counter. */
+  letPointLand?: boolean;
+}
+
+export function argueFrom(m: Material | null, name: string, side: Side, brief = false, options: ArgueFromOptions = {}): string {
   if (!m) return '';
   const notes = side === 'for' ? m.for : [m.flaw, ...m.against].filter((text): text is string => !!text);
   if (!notes.length) return '';
   if (brief) return ` If they argue about ${name}, true things ${side === 'for' ? 'in its favour' : 'against it'}, for your eyes only and in your own words: ${notes.join(' | ')}.${onlyFor(name)}`;
   const ask = side === 'for' ? m.askHater : m.askFan;
+  const concede = (when: string) =>
+    options.letPointLand
+      ? ` ${when}, admit that exact point plainly. It may be your whole reply; no comeback is required.`
+      : ` ${when}, admit it in a word and come straight back with one of these: handing over one point is not going along.`;
   return (
     ` True things ${side === 'for' ? 'about' : 'against'} ${name}, for your eyes only, to argue from in your own words: ${notes.join(' | ')}.` +
     (side === 'for'
       ? m.flaw
-        ? ` The real catch with ${name}: ${m.flaw}. When they bring that up, admit it in a word and come straight back with one of these: handing over one point is not going along.`
+        ? ` The real catch with ${name}: ${m.flaw}.` + concede('When they bring that up')
         : ''
       : m.for[0]
-        ? ` What is true on their side: ${m.for[0]}. When they say so, admit it in a word and come straight back with one of these: handing over one point is not going along.`
+        ? ` What is true on their side: ${m.for[0]}.` + concede('When they say so')
         : '') +
     (ask ? ` One thing to press them on when they push back, as a question of your own: ${ask}.` : '') +
     onlyFor(name)
