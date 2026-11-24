@@ -434,7 +434,11 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   graph.push(mixed.length > 1 ? `${mixed.join('')}amix=inputs=${mixed.length}:duration=first:normalize=0[aout]` : '[ca]anull[aout]');
 
   const outFile = path.join(outDir, 'studio.mp4');
+  // Rendered under another name and renamed when whole: a render cut off by a restart left an empty
+  // studio.mp4 behind (2026-11-24), which is a Short to anything that only looks at the name.
+  const partFile = path.join(outDir, 'studio.part.mp4');
   await fsp.writeFile(path.join(outDir, 'studio.graph.txt'), graph.join(';\n'));
-  await ffmpeg([...inputs, '-filter_complex', graph.join(';'), '-map', '[v]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-c:a', 'aac', '-b:a', '192k', '-t', total.toFixed(3), '-movflags', '+faststart', outFile], { cwd: outDir });
+  await ffmpeg([...inputs, '-filter_complex', graph.join(';'), '-map', '[v]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-c:a', 'aac', '-b:a', '192k', '-t', total.toFixed(3), '-movflags', '+faststart', partFile], { cwd: outDir });
+  await fsp.rename(partFile, outFile);
   return outFile;
 }
