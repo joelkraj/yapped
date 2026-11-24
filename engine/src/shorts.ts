@@ -105,7 +105,7 @@ export function copiesAmong(shorts: { id: string; cuts: Span[]; rank?: number; m
 export async function renderOf(sessionDir: string, editId: string) {
   const renders = (
     await Promise.all(
-      ['speaker', 'vertical'].map(async (layout) => {
+      ['studio', 'speaker', 'vertical'].map(async (layout) => {
         const file = path.join(sessionDir, 'edits', editId, `${layout}.mp4`);
         const s = await stat(file);
         return s ? { layout, file, s } : null;

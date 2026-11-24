@@ -9,6 +9,7 @@ import { picturePath } from '../game/pictures.js';
 import { sessionItems, type SessionEvent } from './autoedit.js';
 import { writeAvatarFrames } from './avatar.js';
 import { assTime, audioSegment, captionsOnOutputClock, type RenderOptions } from './render.js';
+import { matteCoverage, matteIsClean, NoCleanCutout } from './layout.js';
 import { buildAss, during, onOutput, soundFiles } from './speaker.js';
 
 /**
@@ -175,6 +176,10 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     await run('python', [path.join(repoRoot, 'engine', 'scripts', 'cutout.py'), camCut, matte]);
     await fsp.writeFile(keyFile, key);
   }
+  // A creator who comes and goes at the desk is worse than no desk: say so before the long render, and
+  // let whoever asked fall back to the layout that needs no cut-out.
+  const cutout = matteIsClean(await matteCoverage(matte));
+  if (!cutout.clean && process.env.YAPPED_CUTOUT !== 'any') throw new NoCleanCutout(cutout.why);
 
   // 2. The cohost's puppet, its mouth moved by its own voice, and shut while the reader reads on the same track.
   const reading = events.filter((event) => event.type === 'reader').map((event) => ({ startSec: event.t - 0.1, endSec: event.t + ((event as { ms?: number }).ms ?? 1500) / 1000 + 0.25 }));

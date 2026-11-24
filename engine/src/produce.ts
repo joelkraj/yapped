@@ -12,8 +12,8 @@ import { UserError } from './http-util.js';
 import { spending, type Tally } from './llm/llm.js';
 import { buildEdit } from './render/autoedit.js';
 import { pickMoments, type Moment } from './render/moments.js';
-import { renderSpeakerShort } from './render/speaker.js';
-import { wholeGameMoment } from './render/whole-game.js';
+import { renderShort, type Layout } from './render/layout.js';
+import { turnMoments, wholeGameMoment } from './render/whole-game.js';
 import { SESSION } from './shorts.js';
 
 /**
@@ -33,6 +33,9 @@ export interface ProducedShort {
   score: number;
   why: string;
   rendered: boolean;
+  /** The layout it was rendered in, and why it is not the studio when it is not. */
+  layout?: Layout;
+  fellBack?: string;
   /** The reviewer did not think it was good enough to post. It is still made, for the creator to judge. */
   belowBar?: boolean;
   /** The whole game as one Short: the kind the channel to beat posts. Listed after the moments, and never posted by autopilot. */
@@ -134,6 +137,9 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       return null;
     });
     if (whole) ranked.push({ moment: whole, score: 0 });
+    // Who Am I a turn at a time has no whole game to post: each card is a Short of its own, whole.
+    const turns = whole ? [] : await turnMoments(projectDir, timeline, names).catch(() => []);
+    for (const turn of turns) ranked.push({ moment: turn, score: 0 });
     production.shorts = ranked.map(({ moment, score }, i) => ({ id: moment.id, title: moment.title, rank: i + 1, score, why: moment.review?.note || moment.why, rendered: false, ...(moment.belowBar ? { belowBar: true } : {}), ...(moment.whole ? { whole: true } : {}), ...(moment.memories?.length ? { memories: moment.memories } : {}) }));
 
     await fsp.mkdir(path.join(projectDir, 'edits'), { recursive: true });
@@ -142,8 +148,8 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       const edit = await buildEdit({ projectDir, timeline, id: moment.id, title: moment.title, beats: moment.beats, hook: deckTitle ? { text: deckTitle, sub: moment.stake || undefined } : undefined, names, avatarDir });
       await fsp.writeFile(path.join(projectDir, 'edits', `${moment.id}.json`), JSON.stringify(edit, null, 2));
       if (options.render === false) continue;
-      await renderSpeakerShort({ projectDir, timeline, edit, shape: 'vertical', avatarDir, soundDir: path.join(projectsDir, '_sounds') });
-      production.shorts[i]!.rendered = true;
+      const made = await renderShort({ projectDir, timeline, edit, persona, soundDir: path.join(projectsDir, '_sounds'), say: log });
+      Object.assign(production.shorts[i]!, { rendered: true, layout: made.layout, ...(made.fellBack ? { fellBack: made.fellBack } : {}) });
     }
     if (options.render !== false) {
       await at('Making the full episode');

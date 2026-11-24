@@ -102,7 +102,7 @@ Full account, with measurements: `research/editing.md`. Read the last five secti
 2. `pnpm --filter @yapped/engine exec tsx scripts/whole-game.ts <sessionId> --make` cuts it. A draft that fits in a Short is kept whole: every word, pauses up to about a second, only dead air removed, held under three minutes. Who Am I gives one Short per round.
 3. `pnpm --filter @yapped/engine exec tsx scripts/studio-edit.ts <project folder | latest> <edit id | all>` renders it in the studio layout, to `edits/<id>/studio.mp4`.
 
-The older "speaker" layout (`render/speaker.ts`) is still what the engine's automatic production uses. **The studio layout is not yet the default and is not wired into automatic production.** That is the largest piece of plumbing left.
+**The studio layout is the default since 24 Nov** (`engine/src/render/layout.ts`, `renderShort`): automatic production and `whole-game.ts --make` both render in the studio, and a Who Am I session's cards are cut as Shorts by automatic production too. It falls back to the older "speaker" layout (`render/speaker.ts`), and records why in `produce.json`, when the cohost has no puppet or room, when the game is not a draft or Who Am I, when no game was played, or when the creator cannot be cut out cleanly (the matte is checked before the long render; `YAPPED_CUTOUT=any` skips the check). `YAPPED_LAYOUT=speaker` asks for the old layout. **Not yet seen on a real session end to end**: only the choice, the matte check (against eight real mattes) and the tests have been run.
 
 ### The studio layout (`engine/src/render/studio.ts`)
 - One painted room (`personas/gremlin-studio/plate.png`), modelled on the reference channels' sets: bright, plain wall, shelves, a wooden desk. The desk's top runs to the bottom of the frame.
@@ -141,7 +141,7 @@ In a build-off each player's build is a picture that changes with every item won
 
 1. **Have the creator replay each of the three games on the current build.** A dozen fixes from 20 and 21 Nov have never been heard live.
 2. **Render the three Who Am I rounds already cut** (in `projects/2026-11-21-01-01-34-3a4045` and `projects/2026-11-21-01-07-14-0130bf`) and get the creator's verdict on the layout.
-3. **Make the studio layout the default** and wire it into automatic production, with the speaker layout as the fallback when there is no clean cut-out.
+3. ~~Make the studio layout the default~~ Done 24 Nov, on the branch `claude/recursing-almeida-3c12db`. Left: run one real session through automatic production and look at it.
 4. **Mystery draft edit:** fill the lower half of the frame; test on a recording made with the lights on and NVIDIA Broadcast.
 5. **Puppet:** more moods and a blink, so its face changes with the game. Then finer mouth positions.
 6. **Build-off edit:** the item sliding into the build; a final side-by-side of the two finished builds; a picture for every item (a price with no picture floats at the moment).

@@ -13,7 +13,7 @@ import { getChannel, sessionInfo } from '../src/channels.js';
 import { projectsDir, repoRoot } from '../src/config.js';
 import { buildEdit } from '../src/render/autoedit.js';
 import { beatsFor, sessionUnits } from '../src/render/moments.js';
-import { renderSpeakerShort } from '../src/render/speaker.js';
+import { renderShort } from '../src/render/layout.js';
 import { planWholeGame, turnMoments, wholeGameMoment } from '../src/render/whole-game.js';
 
 const [sessionId, ...flags] = process.argv.slice(2);
@@ -38,7 +38,8 @@ if (turns.length) {
     const edit = await buildEdit({ projectDir, timeline, id: each.id, title: each.title, beats: each.beats, hook: deck ? { text: deck, sub: each.stake || undefined } : undefined, names, avatarDir });
     await fsp.mkdir(path.join(projectDir, 'edits'), { recursive: true });
     await fsp.writeFile(path.join(projectDir, 'edits', `${each.id}.json`), JSON.stringify(edit, null, 2));
-    console.log(`   made ${each.id}: render it in the studio with studio-edit`);
+    const made = await renderShort({ projectDir, timeline, edit, persona, soundDir: path.join(projectsDir, '_sounds'), say: (line) => console.log(`   ${line}`) });
+    console.log(`   rendered ${made.file}`);
   }
   process.exit(0);
 }
@@ -66,6 +67,7 @@ if (flags.includes('--make')) {
   const edit = await buildEdit({ projectDir, timeline, id: moment.id, title: moment.title, beats: moment.beats, hook: deck ? { text: deck, sub: moment.stake || undefined } : undefined, names, avatarDir });
   await fsp.mkdir(path.join(projectDir, 'edits'), { recursive: true });
   await fsp.writeFile(path.join(projectDir, 'edits', `${moment.id}.json`), JSON.stringify(edit, null, 2));
-  const out = await renderSpeakerShort({ projectDir, timeline, edit, shape: 'vertical', avatarDir, soundDir: path.join(projectsDir, '_sounds') });
-  console.log(`\nRendered: ${typeof out === 'string' ? out : path.join(projectDir, 'edits', moment.id)}`);
+  const made = await renderShort({ projectDir, timeline, edit, persona, soundDir: path.join(projectsDir, '_sounds'), say: (line) => console.log(line) });
+  console.log(`
+Rendered: ${made.file}`);
 }
