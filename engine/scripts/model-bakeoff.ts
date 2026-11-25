@@ -7,7 +7,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import Anthropic from '@anthropic-ai/sdk';
+import { claudeClient } from '../src/llm/claude.js';
 import { buildSystemPrompt, getPersona } from '../src/cohost/persona.js';
 import { SPOKEN_BY_A_VOICE, withoutTags } from '../src/live/chain-voice.js';
 
@@ -60,7 +60,7 @@ const sse = async (res: Response, pick: (json: any) => string | undefined, began
   return { text: text.trim(), firstMs: Math.round(first) };
 };
 
-const anthropic = new Anthropic({ maxRetries: 2, timeout: 120_000 });
+const anthropic = claudeClient({ maxRetries: 2, timeout: 120_000 });
 const claude = (model: string, thinking: Record<string, unknown> | null): Ask => async (system, turns) => {
   const began = performance.now();
   let firstMs = 0;

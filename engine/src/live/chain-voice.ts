@@ -1,9 +1,8 @@
-import Anthropic from '@anthropic-ai/sdk';
 import { LIVE_SAMPLE_RATE, type Persona } from '@yapped/shared';
 import { buildSystemPrompt, rehearsal } from '../cohost/persona.js';
 import { env } from '../env.js';
 import { UserError } from '../http-util.js';
-import { claudeCost } from '../llm/claude.js';
+import { claudeClient, claudeCost } from '../llm/claude.js';
 import type { LiveCohost, LiveCohostHandlers, LiveCohostOptions } from './grok-voice.js';
 
 /**
@@ -81,7 +80,7 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
   if (!ttsKey) throw new UserError('This voice needs an ELEVENLABS_API_KEY. Add it to the .env file and restart the engine.');
   const model = WRITERS[writer];
   const voice = options.voice ?? env('ELEVENLABS_VOICE') ?? (persona as { chainVoice?: string }).chainVoice ?? DEFAULT_VOICE;
-  const client = new Anthropic({ maxRetries: 1, timeout: 30_000 });
+  const client = claudeClient({ maxRetries: 1, timeout: 30_000 });
   const system = `${buildSystemPrompt(persona, showSetup, 'voice', options.game)}\n\n${SPOKEN_BY_A_VOICE}`;
   const tools = (options.tools ?? []).map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.parameters }));
 

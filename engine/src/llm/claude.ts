@@ -65,12 +65,28 @@ export function claudeCost(model: string, usage: ClaudeUsage): number | null {
   return (inputTokens * input + usage.output_tokens * output) / 1_000_000;
 }
 
+/**
+ * A client that talks to Anthropic itself, with this project's own key.
+ *
+ * Left to find its own way, the SDK goes wherever the computer's environment points it. The creator's
+ * has ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN set for another tool's gateway, so every call from
+ * the engine went there with this project's key and came back "401 token expired or incorrect": the
+ * cohost was silent for a whole game (2026-11-24), and before that every direct call had been quietly
+ * handed to the router. With a key in .env, the address and the key are said outright;
+ * YAPPED_ANTHROPIC_BASE_URL is for sending it somewhere else on purpose.
+ */
+export function claudeClient(options: { maxRetries?: number; timeout?: number } = {}): Anthropic {
+  const key = env('ANTHROPIC_API_KEY');
+  if (!key) return new Anthropic(options); // a sign-in on this computer: the SDK knows where that lives
+  return new Anthropic({ ...options, apiKey: key, authToken: null, baseURL: env('YAPPED_ANTHROPIC_BASE_URL') ?? 'https://api.anthropic.com' });
+}
+
 let client: Anthropic | undefined;
 
 /** One reply from Claude, streamed. Throws the SDK's own errors, so the caller can tell them apart. */
 export async function askClaude(model: string, messages: ChatMessage[], onDelta?: (text: string) => void): Promise<LlmResult> {
   // No arguments: the SDK finds the key, the token or the saved sign-in by itself.
-  client ??= new Anthropic({ maxRetries: 1, timeout: 120_000 });
+  client ??= claudeClient({ maxRetries: 1, timeout: 120_000 });
   const began = performance.now();
   const system = messages
     .filter((m) => m.role === 'system')
