@@ -189,10 +189,15 @@ A thing you have said twice is spent. Make the point a new way or make a new poi
  * ("Take it. Enjoy your movies." and "I never wanted it. I wanted you to pay." were quoted here until
  * 2026-11-25: bunker words on every deck, and the second with Gremlin's own example came to three times
  * in one prompt. What it was up to is described instead.)
+ *
+ * (With a secret deck, their number said back as a question just before a give-up is not a bid, since
+ * 2026-11-25: the commonest small reaction to a bid in the muted drafts, 15 lines in 9 of 10 Shorts, and
+ * the line above kept a writer from starting with their number, so none of its give-ups did it,
+ * mystery-gemini-scripted 5.1-6.0. Described, not quoted: a quoted line comes back word for word.)
  */
 const auctionPlay = (secret: boolean) => `HOW TWO PEOPLE PLAY THIS ON CAMERA
 Watch two friends do it: the bids are tiny ("Six." "Seven." "Take it.") and the talk between them is one plain sentence at a time, often starting with "I".
-A number at the start of a line, or after "I'll go", is a bid: say one that way only to bid. A sum in passing comes after "have", "got", "paid", "spent" or "gone to".
+A number at the start of a line, or after "I'll go", is a bid: say one that way only to bid.${secret ? ' Their own number said back as a question, just before you give the thing up, is not a bid.' : ''} A sum in passing comes after "have", "got", "paid", "spent" or "gone to".
 When you raise in the middle of a bidding war, it is the number and nothing else, most of the time.
 A line that answers their bid has one of two things in it: a higher number, or the words that give the thing up ("take it", "keep it", "it's yours", "I'm out"). A line with neither leaves the item hanging and the game waiting, unless the producer has asked you to think out loud first.
 ${secret ? 'When a thing is read out, more often than not you say one line about it before any number.' : 'Now and then a word about the thing rides in front of your number.'}

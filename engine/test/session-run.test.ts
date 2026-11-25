@@ -15,7 +15,7 @@ import { LIVE_SAMPLE_RATE } from '@yapped/shared';
  */
 process.env.YAPPED_PROJECTS = fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-session-run-'));
 delete process.env.YAPPED_INITIATIVE;
-const { handleLiveSocket, LIFE_CUE, LIFE_PAUSE_MS } = await import('../src/live/socket.js');
+const { handleLiveSocket, LIFE_CUE, LIFE_PAUSE_MS, ASKED_CUE, NOT_ENGLISH, PLAIN_AFTER_ONE, PLAIN_FROM_HERE } = await import('../src/live/socket.js');
 const { caughtCue } = await import('../src/cohost/dig.js');
 const { quieter } = await import('../src/live/socket.js');
 const { sameLine } = await import('../src/live/chain-voice.js');
@@ -795,5 +795,114 @@ test('its slang is counted by the stretch: a game, and with none as long as one 
     assert.equal(keptInGame().length, 1);
   } finally {
     game.close();
+  }
+});
+
+test('a question about the cohost itself holds no game and keeps nothing for the next cue (rank 11 of 2026-11-25)', async (t) => {
+  // Test game auction-gemini-scripted t=102.2: judged their own life, the game was held, and the word
+  // about their day rode in with the next item: "Which villains showed up in those cartoons? Three dollars."
+  const script: Script = { board: { format: 'blind-auction', phase: 'sold' } };
+  const asks = new Set(['Alright, Gremlin, forget the bunker. What were you even doing last night?', 'Do you even like dogs, Gremlin?']);
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, script, { verdict: (said) => (asks.has(said) ? 'ASKED' : null) });
+  const toldAsked = () => run.calls.filter((call) => call[0] === 'note' && call[1] === ASKED_CUE);
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    run.studio.type('Alright, Gremlin, forget the bunker. What were you even doing last night?');
+    await run.pass(100);
+    assert.deepEqual(script.paused, [], 'the game is not held');
+    assert.deepEqual(run.named('life'), []);
+    assert.deepEqual(run.named('about-it'), [ASKED_CUE]);
+    assert.ok(run.traces().some((what) => what.startsWith('they asked about the cohost itself ("Alright, Gremlin')));
+    // Nothing came back by itself: it is asked for, for that answer only.
+    await run.pass(1300);
+    assert.deepEqual(toldAsked().at(-1), ['note', ASKED_CUE, true, 0, true, true]);
+    // Its answer had begun before the verdict, as on Gemini it mostly has: nothing is held to ride in with the game's next cue.
+    await run.pass(6000);
+    const before = toldAsked().length;
+    run.studio.type('Do you even like dogs, Gremlin?');
+    run.handlers().onEvent({ type: 'cohost-start', reply: 1, latencyMs: 0 });
+    await run.pass(3000);
+    assert.ok(run.traces().some((what) => what.startsWith('they asked about the cohost itself ("Do you even like dogs')));
+    assert.equal(toldAsked().length, before);
+    assert.deepEqual(script.paused, []);
+  } finally {
+    run.close();
+  }
+});
+
+test('on a chain, a late word that they asked about it asks for the line again, and the game is not held (2026-11-25)', async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding' } };
+  const question = 'What were you even doing last night, Gremlin?';
+  const run = await session(t, { deck: 'draft-bunker', model: 'chain-sonnet' }, script, { chain: true, verdict: (said) => (said === question ? 'ASKED' : null) });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    run.studio.type(question);
+    await run.pass(100);
+    assert.deepEqual(script.paused, []);
+    assert.deepEqual(run.asked(), [ASKED_CUE]);
+  } finally {
+    run.close();
+  }
+});
+
+test('a line in another language is logged, and the cohost is told quietly once, not asked to say it again (rank 29 of 2026-11-25)', async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding' } };
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, script);
+  let reply = 0;
+  const line = (text: string) => {
+    run.handlers().onEvent({ type: 'cohost-start', reply: ++reply, latencyMs: 0 });
+    run.handlers().onEvent({ type: 'cohost-text', delta: text });
+    run.handlers().onEvent({ type: 'cohost-done' });
+  };
+  const foreign = () => run.logs.filter((entry) => entry.type === 'trace' && entry.foreign === true);
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    // Test game auction-gemini-replay t=42.2, after "Okay if you say so.".
+    line('Necesito ese perro en mi búnker.');
+    assert.deepEqual(run.named('english'), [NOT_ENGLISH]);
+    assert.equal(run.asked().length, 0, 'nothing is asked of it: the line cannot be unsaid');
+    assert.equal(foreign().length, 1);
+    assert.match(String(foreign()[0]!.what), /Necesito ese perro en mi búnker\./);
+    // A second in a row is logged, and it is not told again.
+    line('Quiero esta cosa para mi casa.');
+    assert.equal(foreign().length, 2);
+    assert.equal(run.named('english').length, 1);
+    // An English line between, and the next one is told again.
+    line('Five.');
+    line('Necesito ese perro en mi búnker.');
+    assert.equal(run.named('english').length, 2);
+  } finally {
+    run.close();
+  }
+});
+
+test('a big word is told after one line on a voice that hears the room, and after two in six on a chain (rank 12 of 2026-11-25)', async (t) => {
+  const lines = (run: { handlers: () => LiveCohostHandlers }, ...texts: string[]) => {
+    let reply = 0;
+    for (const text of texts) {
+      run.handlers().onEvent({ type: 'cohost-start', reply: ++reply, latencyMs: 0 });
+      run.handlers().onEvent({ type: 'cohost-text', delta: text });
+      run.handlers().onEvent({ type: 'cohost-done' });
+    }
+  };
+  const gemini = await session(t, { deck: 'draft-bunker', model: 'gemini' }, { board: { format: 'blind-auction', phase: 'bidding' } });
+  try {
+    gemini.handlers().onEvent({ type: 'ready', voice: 'test' });
+    // auction-gemini-scripted t=17.9.
+    lines(gemini, 'Three.', 'His skills are totally unproven.');
+    assert.deepEqual(gemini.named('plain'), [PLAIN_AFTER_ONE]);
+  } finally {
+    gemini.close();
+  }
+  t.mock.timers.reset();
+  const chain = await session(t, { deck: 'draft-bunker', model: 'chain-sonnet' }, { board: { format: 'blind-auction', phase: 'bidding' } }, { chain: true });
+  try {
+    chain.handlers().onEvent({ type: 'ready', voice: 'test' });
+    lines(chain, 'Three.', 'His skills are totally unproven.');
+    assert.deepEqual(chain.named('plain'), []);
+    lines(chain, 'Food is definitely a bunker necessity.');
+    assert.deepEqual(chain.named('plain'), [PLAIN_FROM_HERE]);
+  } finally {
+    chain.close();
   }
 });

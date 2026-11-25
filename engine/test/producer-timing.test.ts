@@ -248,11 +248,12 @@ test('a move whose line has started stands, and a give-up said out loud without 
   other.game.onCreatorSaid('I still have six dollars left.', Date.now());
   other.game.onCohostSaid!('Take it for six.');
   assert.deepEqual((other.game.state() as AuctionState).highBid, { by: 'cohost', amount: 4 });
-  // A bid of the creator's that only ties the cohost's is not a bid, and the cohost is told to say so.
+  // A bid of the creator's that only ties the cohost's is not a bid, and the cohost is told to say where
+  // it already is, in words of its own (not a referee's "Two doesn't beat two.": 2026-11-25).
   const tie = play(auction);
   tie.wait(3000);
   tie.game.onCohostMove('place_bid', { amount: 2 });
-  assert.match((tie.game.onCohostMove('creator_bid', { amount: 2 }) as { result?: string }).result ?? '', /does not count: the high bid is \$2, and it is yours\. Tell them a bid has to beat two/);
+  assert.equal((tie.game.onCohostMove('creator_bid', { amount: 2 }) as { result?: string }).result, 'They said $2 and you already hold $2: most likely they said it over you. Remind them you are already at two, in four words or fewer of your own. Do not bid again.');
 });
 
 test('the cohost does not bid against itself, and a pass has to be what the creator said', () => {
@@ -262,7 +263,7 @@ test('the cohost does not bid against itself, and a pass has to be what the crea
   const state = () => game.state() as AuctionState;
   game.onCohostMove('place_bid', { amount: 2 });
   const low = game.onCohostMove('creator_bid', { amount: 1 }) as { ok: boolean; result?: string };
-  assert.match(low.result ?? '', /One doesn't beat two/);
+  assert.match(low.result ?? '', /^They said \$1 and you already hold \$2: most likely they said it over you\. Remind them you are already at two/);
   const raise = game.onCohostMove('place_bid', { amount: 3 }) as { ok: boolean; reason?: string };
   assert.equal(raise.ok, false);
   assert.match(raise.reason ?? '', /already hold the high bid/);
@@ -303,10 +304,14 @@ test('how to take an argument is for the answer about to be given, not for the n
   game.start();
   ahead += 3000;
   game.tick();
+  // (A line aimed at the cohost itself, "You're just an AI.", is no pushback on a thing since 2026-11-25:
+  // it is the session's to answer, teased back or laughed off. See blind-auction.test.ts.)
   game.onCreatorSaid("No, there's no way you can beat me. You're just an AI.", Date.now());
+  assert.equal(asides.length, 0);
+  game.onCreatorSaid("No, there's no way that thing is any good.", Date.now() + 10_000);
   assert.equal(asides.length, 1);
   // (One plain line or the point given up: it used to be handed five sentences on how to argue.)
-  assert.equal(asides[0], 'They pushed back: "No, there\'s no way you can beat me. You\'re just an AI.". One plain line back, five words or so. Or, if they are right, say so in six words or fewer with no "but" in the line.');
+  assert.equal(asides[0], 'They pushed back: "No, there\'s no way that thing is any good.". One plain line back, five words or so. Or, if they are right, say so in six words or fewer with no "but" in the line.');
   assert.ok(!cues.some((cue) => /pushed back/.test(cue)));
 });
 

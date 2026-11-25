@@ -342,7 +342,9 @@ const WITH_THEM =
 const LINE_AIMS: [number, string][] = [
   [3, 'What it is about, unless this message asks for something else in particular: the game. What you are saving for, what you still need, what is left, what you are up to.'],
   [2, 'What it is about, unless this message asks for something else in particular: the thing itself. What it is like, what you would do with it, why it is or is not worth having. Not a word about them.'],
-  [2, 'What it is about, unless this message asks for something else in particular: you. How the last few seconds went for you, said plainly, the way a person does when something has just gone their way or has not ("Damn it." "Let\'s go." "That one hurt."), in words of your own and about what has actually just happened in THIS game. Not a word about them.'],
+  // ("said plainly" until 2026-11-25: the persona's word for a game it has lost is not put in a cue, where
+  // it came out as its own, "Yeah, I plainly lost this round.", mystery-gemini-replay 199.1.)
+  [2, 'What it is about, unless this message asks for something else in particular: you. How the last few seconds went for you, the way a person says it when something has just gone their way or has not ("Damn it." "Let\'s go." "That one hurt."), in words of your own and about what has actually just happened in THIS game. Not a word about them.'],
   [2, 'What it is about, unless this message asks for something else in particular: them. One jab at what they have just done, and only that.'],
   [1, WITH_THEM],
 ];

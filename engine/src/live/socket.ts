@@ -62,9 +62,14 @@ import type { LiveCohost } from './grok-voice.js';
  */
 export const DEFAULT_SETUP =
   'No game is running. You are half of this conversation, not its audience: answer what they bring up and ask about it, and when it goes quiet bring something up yourself (something you watched, something they told you before, a question about their day).';
-/** The small words of the languages the voice service drifts into. (None that is also an English word.) */
+/**
+ * The small words of the languages the voice service drifts into. (None that is also an English word.)
+ * The second line since 2026-11-25: "Necesito ese perro en mi búnker." (test game auction-gemini-replay
+ * t=42.2) had one word of the first, and went by as English.
+ */
 const OTHER_TONGUES = new Set(
-  'ich du das ist nicht und kannst kann der ein eine mit mir dir wir sie auf zu ja nein mithalten aber auch sehr gut dein mein wie wo warum danke bitte haben habe hast bin bist sind mehr viel nur noch schon jetzt el los las que es en una por para con tu yo muy pero esto eso como porque gracias tienes tengo puedes puedo nada todo le les des est et je vous nous pas ne qui pour avec mais bien oui merci mon peux suis'.split(' '),
+  ('ich du das ist nicht und kannst kann der ein eine mit mir dir wir sie auf zu ja nein mithalten aber auch sehr gut dein mein wie wo warum danke bitte haben habe hast bin bist sind mehr viel nur noch schon jetzt el los las que es en una por para con tu yo muy pero esto eso como porque gracias tienes tengo puedes puedo nada todo le les des est et je vous nous pas ne qui pour avec mais bien oui merci mon peux suis ' +
+    'ese esa esos esas este esta estos estas mi mis necesito quiero tiene aquí ahora también').split(' '),
 );
 const ENGLISH_SMALL = new Set(
   "the you your i is it that to and a of for on in my me not don't can't with this have are was be at but just so what no do get got like all we they he she will would can need want go one two three four five six seven eight nine ten take it's i'll you're that's".split(' '),
@@ -129,6 +134,11 @@ export function looksForeign(line: string): boolean {
   const english = tokens.filter((word) => ENGLISH_SMALL.has(word)).length;
   return foreign >= 2 && foreign > english;
 }
+/**
+ * What the cohost is told, quietly, after a line in another language (see looksForeign): it names no
+ * language but the one it is to speak, since a word named to it is a word it says (2026-11-25).
+ */
+export const NOT_ENGLISH = 'Your last line came out in another language. Every line in English, and nothing said about it.';
 /** How often the game is asked whether anything is due. (250 ms until 2026-11-25: every wait in a game ended up to a quarter of a second late for nothing.) */
 const TICK_MS = 100;
 /** How long after their last sound the producer's ears may still be on a line of theirs (see Set.earsBusy, where the number comes from). */
@@ -242,19 +252,35 @@ export const COUNT_SAID = 'You said a count. The board has it: never again in th
  */
 const BIG_WORD =
   /\b(?:absolute(?:ly)?|completely|totally|entirely|utter(?:ly)?|definitely|obviously|clearly|literally|genuinely|perfectly|massive(?:ly)?|pure(?:ly)?|ultimate(?:ly)?|incredibl[ey]|insane(?:ly)?|ridiculous(?:ly)?|easily|not even close|no contest|no[- ]brainer)\b/i;
-export const hasBigWord = (line: string) => BIG_WORD.test(line);
+/**
+ * Two more, from the test games of 2026-11-25 on Gemini Live: "a total steal" (auction-gemini-replay
+ * t=94.1), but never "a total of" money, and "objectively" (t=299.5).
+ */
+const MORE_BIG_WORDS = /\b(?:objectively|a total (?!of\b)(?=[a-z]))/i;
+export const hasBigWord = (line: string) => BIG_WORD.test(line) || MORE_BIG_WORDS.test(line);
 export const PLAIN_FROM_HERE = 'Two of your last few lines leaned on a big word for how sure or how huge something is. Friends say it smaller. Plain from here.';
-/** Says when the cohost is to be told so: this line leaned on such a word, so did another of its last six, and it has not been told in its last eight. */
+/** The same note, for a voice that is told after one such line (see createPlainWords). */
+export const PLAIN_AFTER_ONE = 'Your last line leaned on a big word for how sure or how huge something is. Friends say it smaller. Plain from here.';
+/**
+ * Says when the cohost is to be told so: this line leaned on such a word, so did another of its last
+ * six (`need` lines of them in all), and it has not been told in its last eight.
+ *
+ * On a voice that hears the room `need` is one since 2026-11-25 (rank 12 of that day's judging): in the
+ * four test games on Gemini Live 7 to 14 lines in a hundred leaned on such a word, where the
+ * references have about 2 and the chain's writers 0 to 4 (scorecards of that day), and its opinions
+ * came with no hedge at all (auction-gemini-scripted t=17.9, auction-gemini-replay t=126.7). Two in six
+ * let most of them by. (Still once in eight lines at most.)
+ */
 export function createPlainWords() {
   const recent: boolean[] = [];
   let since = 8; // lines finished since it was last told
   return {
-    said(line: string): boolean {
+    said(line: string, need = 2): boolean {
       const big = hasBigWord(line);
       recent.push(big);
       if (recent.length > 6) recent.shift();
       since += 1;
-      if (!big || since < 8 || recent.filter(Boolean).length < 2) return false;
+      if (!big || since < 8 || recent.filter(Boolean).length < need) return false;
       since = 0;
       return true;
     },
@@ -436,8 +462,22 @@ export function stateInAClause(board: GameState | undefined): string {
  * a question back ("No, that's my son in the background." "Ah, gotcha. Let's get back to it then.",
  * 2026-11-24T21-09-53 t=181.5). The game is held meanwhile (Game.pause): its own next cue was what
  * pulled the talk back.
+ *
+ * (Until 2026-11-25 its second way in was what it "would say from the couch": a couch is a body, which
+ * the creator decided it does not have. It takes a view from watching people, as its persona does, and
+ * not agreement alone: in test game who-gemini-replay, t=102 to 117, its three answers to his fries were
+ * agreement and nothing more, and one gave it a nose. That game's cue never reached it, as each answer
+ * had begun before the verdict came: those lines are what it does unprompted.)
  */
-export const LIFE_CUE = 'They have just let you into their day. Stay with it for two or three lines: ask them one small thing about it, or say what you would say from the couch. The game waits.';
+export const LIFE_CUE = 'They have just let you into their day. Stay with it for two or three lines: ask them one small thing about it, or say what you think of it from watching people. Not agreement for its own sake. The game waits.';
+/**
+ * What it is told when they ask about the cohost itself (ASKED in HEARD_JUDGE, 2026-11-25). Asked
+ * "What were you even doing last night?" in test game auction-gemini-scripted (t=102.2), it was judged
+ * their own life and given LIFE_CUE, and asked him about the cartoons it had just said it watched, with
+ * its opening bid. In the reference Shorts the one asked answers and the talk goes on from there. The
+ * game is not held for it: one line answers it.
+ */
+export const ASKED_CUE = 'They asked about you. Answer in one plain line from your own small life, a different small thing from last time; then, if it fits, ask them the same back. Never a question about your own answer.';
 /** How long the game is held for it at the most. The game itself lets go sooner, at four seconds of quiet. */
 export const LIFE_PAUSE_MS = 25_000;
 /** A slip pointed at twice inside this long is one catch: their sentence comes from the producer's ears and again as the service wrote it down. */
@@ -860,12 +900,19 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         log({ type: 'trace', what: `said nothing in answer to "${unanswered.text.slice(0, 80)}"; asking again` });
         cohost?.note(`They just said to you: "${unanswered.text.slice(0, 200)}". You gave them nothing back, and they are waiting. Answer it now, to their face, in one short sentence.`, true);
       }
-      // "Nine." was heard as "Nein.", and the answer came in German. Whatever was said is said; it is
-      // asked for again in English, so the creator is not left with a line they cannot read.
-      if (looksForeign(cohostSaid) && !foreignAsked) {
-        foreignAsked = true;
-        log({ type: 'trace', what: `that line was not in English ("${cohostSaid.trim().slice(0, 60)}"); asking for it again` });
-        cohost?.note('You said that in another language. They only speak English, and so do you. Say it again in English, once, as if nothing happened.', true);
+      // "Nine." was heard as "Nein.", and the answer came in German. Whatever was said is said. Until
+      // 2026-11-25 it was then asked to say it again in English; since then (rank 29 of that day's
+      // judging, test game auction-gemini-replay t=42.2, a line in Spanish after "Okay if you say so.")
+      // the line is logged and it is told quietly, with whatever comes next, so that there is no second
+      // one: a line said twice, once translated, is the tell itself, and a line asked for on top of a
+      // game can make it repeat a move. (The note names no language but the one it is to speak.)
+      if (looksForeign(cohostSaid)) {
+        log({ type: 'trace', foreign: true, what: `that line was not in English ("${cohostSaid.trim().slice(0, 80)}")${foreignAsked ? '' : ': told quietly, for its next lines'}` });
+        if (!foreignAsked) {
+          foreignAsked = true;
+          if (chainVoice) cohost?.note(NOT_ENGLISH, false, 0, true);
+          else quietly(NOT_ENGLISH, 'english');
+        }
       } else if (cohostSaid.trim()) foreignAsked = false;
       // A friend says your name now and then. Every other line is a tic.
       if (creatorUsed && new RegExp(`\\b${creatorUsed}\\b`, 'i').test(cohostSaid) && (nameUses += 1) >= 2) {
@@ -900,10 +947,11 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
             quietly(spent, 'slang');
           }
         }
-        // And words that only make a thing bigger or surer (see hasBigWord).
-        if (plainWords.said(cohostSaid)) {
-          log({ type: 'trace', what: 'two of its last six lines leaned on a big word: told to say it plain' });
-          quietly(PLAIN_FROM_HERE, 'plain');
+        // And words that only make a thing bigger or surer (see hasBigWord). A voice that hears the room
+        // is told after one such line, the chain after two (see createPlainWords).
+        if (plainWords.said(cohostSaid, chainVoice ? 2 : 1)) {
+          log({ type: 'trace', what: `${chainVoice ? 'two of its last six lines' : 'its line'} leaned on a big word: told to say it plain` });
+          quietly(chainVoice ? PLAIN_FROM_HERE : PLAIN_AFTER_ONE, 'plain');
         }
         // And three words in a row it has said in two or more earlier sessions on this deck (see
         // cohost/worn.ts). The run is in the log, and not in what it is told.
@@ -1127,6 +1175,19 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     lifeCuedAt = Date.now();
     ear.tell(LIFE_CUE, 'life', since, true, true);
   };
+  /**
+   * They have asked about the cohost itself (ASKED in HEARD_JUDGE, 2026-11-25). Nothing is held and
+   * nothing is kept about them: it is not their life. The word in its ear is for its answer to this
+   * line only (`stays` false). In test game auction-gemini-scripted (t=102.2 to 111.1) the verdict came
+   * after its answer had begun, and the word about their day that was kept then rode in with the next
+   * item's cue: it asked about its own cartoons in the same breath as its opening bid.
+   */
+  const askedAbout = (said: string, since: number, heardAt: number) => {
+    if (ended) return;
+    if (creatorMovedAt >= heardAt - 1500) return void log({ type: 'trace', verdict: 'asked', what: `judged a question about the cohost ("${said.slice(0, 60)}"), but the game took a move from it: nothing is said about it` });
+    log({ type: 'trace', verdict: 'asked', what: `they asked about the cohost itself ("${said.slice(0, 60)}"): it answers from its own life, and the game is not held` });
+    ear.tell(ASKED_CUE, 'about-it', since, true, false);
+  };
   const tookAShot = (said: string, whole = false) => {
     if (whole) latestHumanWords = said;
     // What they point at that the cohost got wrong is not a shot at it. Said in so many words, it is
@@ -1165,6 +1226,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
           // Caught out, or let into their day: neither is a shot (see caught and life above).
           if (verdict === 'caught') return caught(said, null, since, true);
           if (verdict === 'life') return life(said, since, line.at);
+          // (Nor a question about the cohost itself, which is not their life either: see askedAbout.)
+          if (verdict === 'asked') return askedAbout(said, since, line.at);
           // (A boast is not a shot: "I guarantee I win the next one" was judged one, and got hurt feelings
           // back. It is held, to be given back when it fails: see boastHeard.)
           if (verdict === 'boast') return boastHeard(said, true);
@@ -1424,7 +1487,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
    * speech again when it ends; a move already made is not made twice.)
    */
   let hearing = { text: '', done: 0 };
-  let foreignAsked = false; // the last line was asked for again in English: once is enough
+  let foreignAsked = false; // the last line was in another language and it has been told so: once is enough until an English one
   const wordsOf = (line: string) => (line.toLowerCase().match(/[a-z0-9']+/g) ?? []).map((word) => (/^\d+$/.test(word) ? numberInWords(Number(word)) : word));
   /** Whether a scrap heard on the microphone is the cohost's own voice coming back in (see heardLocally). */
   const isEcho = (said: string, began: number) => {

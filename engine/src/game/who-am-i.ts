@@ -240,6 +240,29 @@ export function shuffle<T>(items: T[], dice: () => number = Math.random): T[] {
 }
 
 /**
+ * Whether the cohost has said a line since the game last looked: its list of lines has changed. By the
+ * words alone (until 2026-11-25) a second "No." straight after a first was not a new line, so their
+ * question stood unanswered, and four seconds later a chain voice was asked for the answer again: "No."
+ * twice, 5 s apart, to one question (who-sonnet-replay 42.3). (Not by when it last finished a reply, as
+ * the judges had it: a reply with no words in it, a laugh alone, moves that time and adds no line, and
+ * the line before it would have been taken again as the answer to their next question.)
+ */
+export function watchLines(lines: () => string[]) {
+  let seen: string[] = [];
+  return {
+    /** Its last line, and whether that is a line said since `seen()`. */
+    look(): { line: string; fresh: boolean } {
+      const now = lines();
+      return { line: now.at(-1) ?? '', fresh: now.length !== seen.length || now.some((one, i) => one !== seen[i]) };
+    },
+    /** Every line so far has been looked at. */
+    seen() {
+      seen = [...lines()];
+    },
+  };
+}
+
+/**
  * The creator's answer to its question, for a voice with no way to report what it heard (a chain voice
  * has no moves to call: the engine's ears are the only judge). Read from the first words, as always;
  * failing that, past a word of thinking ("Uh, yeah."), from the first clause that is an answer ("Let
@@ -369,17 +392,25 @@ export const COHOST_ASKS_AGAIN_AFTER = 3;
  * impatience at how long they are taking, which comes out as "Come on, it's...", the hurry the creator
  * ruled out. That it never tells them to hurry is in the rules, once: a word named in a cue is a word
  * it says.)
+ *
+ * Each is one thing, blurted in a few words, and the third the one that all but gives it away, loud:
+ * one of the moments a game earns. In the reference Shorts a hint is three to six words ("Think of
+ * royalty.", "You can be owned as a pet."), shouted at the end. Until 2026-11-25 these asked for "what
+ * kind of thing it is, or who it is usually seen with" and then "everything but the name", and 6 hints
+ * of 6 in the two replayed games came back in those words or as a list ("You're usually seen with a guy named Eddie.", "Okay,
+ * everything. You're a king, you protect a hidden country full of vibranium, your sister's Shuri, and
+ * yes, you're an Avenger."). The handed one says it is a hint: one came with nothing to tell him so.
  */
 export const HANDED_HINTS = [
-  'They are stuck on this card and have not asked for help. Give them one real hint now, in one short line of your own: what kind of thing it is, or who it is usually seen with. No word from the name. You sound fond, a friend helping them over the line.',
-  'Still stuck. A bigger hint, one short line: the one thing it is best known for, without the name or any word in it.',
-  'Give them everything but the name, in one line.',
+  'They are stuck on this card and have not asked for help. Hand them one hint now, blurted: one thing only, five words or fewer, in plain words of your own, started so that they can tell it is a hint. No word from the name. You sound fond, a friend helping them over the line.',
+  'Still stuck. A bigger hint, blurted: one thing only, five words or fewer. No word from the name.',
+  'Still stuck. The biggest hint, said loud for fun, in a few words: the one thing everybody knows it for. No word from the name.',
 ];
-/** And when they ask for one themselves. */
+/** And when they ask for one themselves: the same three. */
 export const ASKED_HINTS = [
-  'They asked for a hint. Give it at once, one true thing about what kind of thing it is; it costs them nothing.',
-  'They asked for another hint. A bigger one, at once: the one thing it is best known for, without the name or any word in it.',
-  'They asked for another hint. Give them everything but the name, in one line.',
+  'They asked for a hint. Give it at once, blurted: one thing only, five words or fewer, in plain words of your own; it costs them nothing. No word from the name.',
+  'They asked for another hint. A bigger one, at once, blurted: one thing only, five words or fewer. No word from the name.',
+  'They asked for another hint. The biggest one, said loud for fun, in a few words: the one thing everybody knows it for. No word from the name.',
 ];
 /**
  * Now and then the hint they asked for is a joke first (one request in seven in the reference Shorts).
@@ -421,8 +452,13 @@ export const guessable = (line: string) => line.split(/(?<=[.!?])\s+/).filter((s
  * Put with the guess itself, for the moment after it: once the creator has said yes the cohost answers
  * them by itself, and on a live voice nothing can be put in front of it between their word and its own.
  * ("I cooked. Twelve questions. The AI dominates." was its line after a right guess on 21 Nov.)
+ *
+ * Getting its own card is one of the moments a game earns a loud word, and how it got there is for when
+ * they ask. Until 2026-11-25 it was one line about how it got there: "Yes! How did you get that?" got
+ * "The shield hint, that's all it was." with no cheer first, after two hints and twelve moves
+ * (who-sonnet-scripted 128.2), where the hosts whoop ("Ah! Let's go!").
  */
-export const IF_RIGHT = ' If they say you are right: one line about how you got there, or about what you turn out to be. No number.';
+export const IF_RIGHT = ' If they say you are right: one or two loud words, and stop; how you got there only if they ask. No number.';
 /**
  * What it is told when the creator throws something back at it on its own card: a guess that an answer
  * of theirs had ruled out, or a question it should not have needed. In the reference Shorts the one who
@@ -440,19 +476,65 @@ export const thrownBackTold = (text: string) =>
  * found inside "author".
  */
 export function namesCard(text: string, item: GameItem): boolean {
-  const said = tokens(text);
+  return !!nameAt(tokens(text), item);
+}
+
+/** Where a name of this card stands in a line's words (as tokens() gives them), from word `start` on: its first and last word, or null. */
+function nameAt(said: string[], item: GameItem, start = 0): [number, number] | null {
   for (const name of [item.name, ...(item.aliases ?? [])]) {
     const want = tokens(name).filter((word, i) => !(i === 0 && word === 'the')).join('');
     if (!want) continue;
-    for (let from = 0; from < said.length; from++) {
+    for (let from = start; from < said.length; from++) {
       let joined = '';
       for (let to = from; to < said.length && joined.length < want.length; to++) {
         joined += said[to];
-        if (joined === want) return true;
+        if (joined === want) return [from, to];
       }
     }
   }
-  return false;
+  return null;
+}
+
+/**
+ * What leads straight into a name that is a guess at the speaker's own card, in the words tokens()
+ * gives ("im" for "I'm"): GUESSES_SELF, and after it nothing but a word that changes nothing ("Am I,
+ * uh, the Hulk?", "I'm gonna say Thor."). "Am I stronger than Thor?" and "Am I in a movie with Thor?"
+ * lead into the name with something else, and are questions. ("Gonna guess", "let me guess", "could I
+ * be" and the like since 2026-11-25: the review of that day's change found "I'm gonna guess Spider-Man."
+ * and "Could I be Spider-Man?" taken as no guess at all, so a right one never settled his card on a
+ * chain voice. A bare "I guess" is left out: "I guess Thor is stronger" is talk.)
+ */
+const LEADS_TO_A_GUESS =
+  /(?:^|\s)(?:am i|im|i am|is it|its|im guessing|my guess(?: is)?|i must be|i(?:ve| have)? got(?:ta| to) be|i have to be|gotta be|(?:gonna|going to) guess|let me guess|could i be|would i be|could it be)(?: (?:uh+|um+|er|h+m+|the|a|an|maybe|just|actually|really|probably|definitely|totally|so|then|thinking|gonna say|going to say|gonna go with|going to go with|going with))*$|^(?:and|am) my(?: (?:uh+|um+|the|a|an))*$/;
+/** Words that can stand round a name said on its own as a guess ("Uh, Thor?", "Star-Lord, right?", and since 2026-11-25 "Thor, final answer."). */
+const AROUND_A_NAME = /^(?:uh+|um+|er|h+m+|m+|oh+|ah+|okay|ok|so|wait|then|maybe|the|a|an|right|or|what|final|answer)$/;
+
+/**
+ * The cards a line of the creator's guesses at for their own head, a sentence at a time: a sentence
+ * that names a card after "Am I", "I'm", "is it" and the like, or that is the name and nothing else
+ * ("Spider-Man?"). A name anywhere else is talk or a question about something else. Any name in the
+ * line was taken as a wrong guess until 2026-11-25: on a chain voice he got a flat "No." to "He has
+ * powers, why would you guess Deadpool?" and to two more lines of an argument (who-sonnet-replay
+ * 180.2, 235.6, 281.9), the names went on his count and set off hints he had not asked for, and "Do I
+ * fight Spider-Man?" on a Venom card would have been forced to no. In the reference Shorts a line that
+ * names someone is answered as the question or the talk it is ("Have I been in a movie with Ana?" ->
+ * "Yes.").
+ */
+export function guessedIn(text: string, items: GameItem[]): GameItem[] {
+  const out: GameItem[] = [];
+  for (const sentence of text.split(/(?<=[.!?…])\s+/)) {
+    // ("Am I, like, Thor?" is a guess; "Am I like Thor?" asks whether it is like him.)
+    const said = tokens(sentence.replace(/,?\s*\blike\s*,/gi, ','));
+    for (const item of items) {
+      // (Every time it is named: "Thor has a hammer, am I Thor?" guesses at the second.)
+      for (let at = nameAt(said, item); at && !out.includes(item); at = nameAt(said, item, at[0] + 1)) {
+        const before = said.slice(0, at[0]);
+        const alone = [...before, ...said.slice(at[1] + 1)].every((word) => AROUND_A_NAME.test(word));
+        if (alone || LEADS_TO_A_GUESS.test(before.join(' '))) out.push(item);
+      }
+    }
+  }
+  return out;
 }
 
 /** How the game with both cards on at once is played, and for its tests the dice. */
@@ -534,7 +616,9 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
   let pausedUntil = 0;
   /** What it remembers from an earlier game, handed over once, with the first round that is settled. */
   let memoryOwed = remembered[0] ?? '';
-  let lastLineSeen = ''; // the cohost's last line the producer has looked at
+  // The cohost's lines the producer has looked at. (Its words were compared until 2026-11-25, and a
+  // second line in the same words was not seen: see watchLines.)
+  const itsLines = watchLines(() => set.recentLines());
   const counted = new Set<number>(); // the creator's lines already counted as a question
   const stung = new Set<number>(); // the creator's lines already felt as an insult
   const feelings = createFeelings();
@@ -663,10 +747,15 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
 
   const itemNamed = (name: string) => deck.items.find((item) => namesCard(name, item));
   const sameName = (a: string, b: string) => (itemNamed(a)?.id ?? tokens(a).join('')) === (itemNamed(b)?.id ?? tokens(b).join(''));
-  /** A name they put as a guess at their own card. (Never the cohost's own card, which they can see: a line naming that is talk.) */
+  /**
+   * A name they put as a guess at their own card. (Never the cohost's own card, which they can see: a
+   * line naming that is talk.) Only a sentence that is a guess (see guessedIn, 2026-11-25): "Do I fight
+   * Spider-Man?" asked about a name, and was taken as a guess at it. A name said on its own here can be
+   * them echoing the cohost's guess, so a line still has to ask about their card or guess at it.
+   */
   const theirGuess = (text: string) => {
     const dealt = cards;
-    return dealt && (ASKS_ABOUT_SELF.test(text) || GUESSES_SELF.test(text)) ? deck.items.find((item) => item.id !== dealt.cohost.id && namesCard(text, item)) : undefined;
+    return dealt && (ASKS_ABOUT_SELF.test(text) || GUESSES_SELF.test(text)) ? guessedIn(text, deck.items.filter((item) => item.id !== dealt.cohost.id)).at(-1) : undefined;
   };
 
   // The deck's table of answers, asked for as the game is made and kept for the engine's run (see who-table.ts).
@@ -1011,9 +1100,14 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
     });
   }
 
-  /** What it is told when a guess of its own has just been ruled wrong: one line, and never a fact argued. */
+  /**
+   * What it is told when a guess of its own has just been ruled wrong: one line, and never a fact argued.
+   * (What it was sure it was, as the hosts say a miss, "Daaamn, I thought I was Chris Brown."; a groan
+   * was the choice until 2026-11-25, and came out as "Ah, crud." in the game played a turn at a time,
+   * who-gemini-scripted 61.7.)
+   */
   const missTold = (miss: { name: string; corrected: boolean }) =>
-    `${miss.corrected ? `The board corrected their yes: ${miss.name} was a wrong guess.` : `${miss.name} was wrong.`} A groan, a laugh at yourself, or blame on their answers.`;
+    `${miss.corrected ? `The board corrected their yes: ${miss.name} was a wrong guess.` : `${miss.name} was wrong.`} That you were sure you were ${miss.name}, or blame on their answers.`;
 
   /** A line of theirs thrown back at it after its own miss: kept as a clue, and told once (see thrownBackTold). Returns what it is told. */
   function takeThrownBack(text: string): string {
@@ -1056,7 +1150,8 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       }
       case 'ask': {
         if (!lead && !move.notName) return { line: move.question };
-        const first = move.notName ? `Their last answer means you are not ${move.notName}: say that in three or four words of your own. ` : '';
+        // (About itself, in the first person: put to it as "you are not", it said "You're not Groot." on its own card, 2026-11-25.)
+        const first = move.notName ? `Their last answer means you yourself are not ${move.notName}: say that first, about yourself, in the first person and in three or four words of your own. ` : '';
         return { note: `${before(parts + (move.notName ? 1 : 0))}${first}Then ask this, word for word: "${move.question}" Then stop and wait for their answer.` };
       }
     }
@@ -1083,7 +1178,7 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
     // Nothing is read out. The cohost says the name of the game as the first cards go on, and after that
     // the cards just go on: in the reference Shorts not one turn in 860 is about a card going on.
     dealtAt = Date.now();
-    lastLineSeen = set.recentLines().at(-1) ?? '';
+    itsLines.seen();
     // They take it in turns to go first, starting with the creator.
     const cohostFirst = round % 2 === 0;
     openQuestion = '';
@@ -1183,19 +1278,20 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
     let beat: string;
     if (by === 'cohost') {
       feelings.feel('glee', 'won', quick ? 0.5 : 0.35, `you worked out you were ${dealt.cohost.name}`);
-      const clues = facts.slice(-4).map((fact) => `${fact.q} ${fact.a}`).join('; ');
-      beat = `You were right: you are ${dealt.cohost.name}, and the round is yours. One line: ${clues ? `how you got there from two of these, in your own words: ${clues}. Or one line about what you turn out to be.` : 'what you make of what you turn out to be.'} Their card was ${dealt.creator.name}, if they ask. No number.`;
+      // (Loud first, and how it got there only if they ask: see IF_RIGHT, 2026-11-25.)
+      beat = `You were right: you are ${dealt.cohost.name}, and the round is yours. One or two loud words first, the moment they say yes: getting your own card is one of the moments a game earns. How you got there only if they ask. Their card was ${dealt.creator.name}, if they ask. No number.`;
     } else if (by === 'creator') {
       feelings.feel('anger', 'lost', quick ? 0.5 : 0.35, `they worked out ${dealt.creator.name} first`);
-      const cracked = theirQuestions.at(-1);
       // (The yes first, and loud: 24 of 29 confirmations in the reference Shorts open on yes, yeah or yep.
       // Then the line goes by how the round went for them, the study's own split and untried; the long
-      // one is the loser finding out their own card, which is told to the loser in those Shorts.)
+      // one is the loser finding out their own card, which is told to the loser in those Shorts. The middle
+      // one credited their last question until 2026-11-25, which no host does, and in the game played a
+      // turn at a time it credited one that cracked nothing: see settle in who-am-i-turns.ts.)
       const second =
         took <= 4
           ? 'you cannot believe how fast that was: ask how they got it, or accuse them, as a joke, of seeing the card.'
-          : took <= 8 && cracked
-            ? `plain credit for the question that cracked it (their last one was "${cracked}"), in your own words.`
+          : took <= 8
+            ? `ask how they got it${hintStep ? '' : ', or say they did not even need a hint'}, or one joke about what they turned out to be.`
             : 'what you make of your own card, now that you know it.';
       beat = `One loud word first, the instant they finish: yes or yeah. They got it: they are ${dealt.creator.name}, and the round is theirs. Your own card was ${dealt.cohost.name}. Then one short line: ${second} No number.`;
       afterYes = `They got it: they are ${dealt.creator.name}, the round is theirs, and your yes is out. Your own card was ${dealt.cohost.name}. Now one short line: ${second} No number.`;
@@ -1435,8 +1531,10 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
     return {
       ok: true,
       // (With their move to answer first, two things were each said to come first. 2026-11-25: the
-      // order is the order it is said in, their answer, what it ruled out, then the question.)
-      result: `Your question this turn (keep what it asks, say it your way, starting on the question itself): "${next.question}"${theirsFirst}${next.notName ? ` This once, ${theirsFirst ? 'between that and your question, say' : 'say first'} what their last answer ruled out, in three or four words of your own: you are not ${next.notName}.` : ''}`,
+      // order is the order it is said in, their answer, what it ruled out, then the question. And it is
+      // about itself, in the first person: put as "you are not", it came out as "You're not Groot." on its
+      // own card in the game played a turn at a time, 2026-11-25.)
+      result: `Your question this turn (keep what it asks, say it your way, starting on the question itself): "${next.question}"${theirsFirst}${next.notName ? ` This once, ${theirsFirst ? 'between that and your question, say' : 'say first'}, about yourself, in the first person and in three or four words of your own, that their last answer means you yourself are not ${next.notName}.` : ''}`,
       // If it has already asked something of its own in this breath, that stands: two questions in a turn is worse than one of its own.
       mustSay: [...new Set([...words.filter((word) => word.length > 3), words.at(-1) ?? '', ...SELF_STARTS])].filter(Boolean),
       // Kept as plain as a line in a script: a longer instruction here got read out loud, working and all.
@@ -1509,7 +1607,7 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       'GUESSING:',
       '- The name on their card is the one name you can never be. Never guess it.',
       '- A guess is said the way it is handed to you: as a question most times ("Am I Thor?"), now and then flat. Either way you sound sure, and then you STOP. THEY tell you if you are right, out loud, and that moment belongs to them. Never answer your own guess.',
-      '- A missed guess gets one line: a groan, a laugh at yourself, or blame on their answers. You never defend a guess with a fact.',
+      '- A missed guess gets one line: what you were sure you were, or blame on their answers. You never defend a guess with a fact.',
       `- When ${chain ? 'the producer' : 'my_next_question'} tells you to ask them for a hint, ask, sick of this card. What they tell you is a clue like any answer.`,
       ...(chain
         ? []
@@ -1587,7 +1685,8 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       creatorSaid = { text, at: startedAt };
       last = { by: 'creator', asked: asksSomething(text), text };
       prodded = 0;
-      if (namesCard(text, cards.creator)) {
+      // (Their card named as a guess, not in any sentence: "Is Thor stronger than me?" on a Thor card is a question. See guessedIn.)
+      if (guessedIn(text, [cards.creator]).length) {
         creatorGotIt(false);
         return;
       }
@@ -1718,9 +1817,8 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       const pace = set.pace();
 
       // The cohost's lines are the only record of what it asked, and of a guess it said without making the move.
-      const line = set.recentLines().at(-1) ?? '';
-      const fresh = line !== lastLineSeen;
-      if (fresh) lastLineSeen = line;
+      const { line, fresh } = itsLines.look();
+      if (fresh) itsLines.seen();
       const held = now < pausedUntil && quiet < PAUSE_ENDS_AT_QUIET;
 
       // The creator got it. The cohost heard the guess and usually says yes by itself; if its next line

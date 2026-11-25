@@ -704,7 +704,8 @@ test('the rules: the word at once, free hints, no count, its questions handed to
   assert.match(rules, /Six times in ten the word is the whole of your answer, and your question follows it\./);
   assert.match(rules, /When they ask for a hint, give one at once and for free, then your question\./);
   assert.match(rules, /They ask; you answer in the word; then you ask the question you are handed, starting on the question itself\./);
-  assert.match(rules, /A missed guess gets one line: a groan, a laugh at yourself, or blame on their answers\. You never defend a guess with a fact\./);
+  // (What it was sure it was: a groan offered first came out stock in the game played a turn at a time, "Ah, crud.", 2026-11-25.)
+  assert.match(rules, /A missed guess gets one line: what you were sure you were, or blame on their answers\. You never defend a guess with a fact\./);
   // What put a word in front of its questions is gone, and so are the quoted jabs and the dealt shapes.
   assert.doesNotMatch(rules, /react to it first|Never just acknowledge it|accuse them of lying|Bro, you asked that already|Only yes-or-no questions get an answer|hurry them into a wrong guess/);
   assert.doesNotMatch(cues.map((cue) => cue.text).join('\n'), /Talk like a friend on a call|This line:|What it is about/);
@@ -723,7 +724,8 @@ test('a hint is free: asked for, it is given at once before its own move; stuck,
   assert.equal(state().questions.creator, 0, 'a hint is not a question');
   assert.deepEqual((game.logEntry() as { hints: unknown }).hints, { creator: 1, cohost: 0 });
   const turn = move('my_next_question', { their_answer: 'none' });
-  assert.match(turn.result!, / First the hint they asked for\. They asked for a hint\. Give it at once, one true thing about what kind of thing it is; it costs them nothing\. Then your own move\./);
+  // (One thing, blurted: asked for "what kind of thing it is", hints came back as lists in the sheet's words, 2026-11-25.)
+  assert.match(turn.result!, / First the hint they asked for\. They asked for a hint\. Give it at once, blurted: one thing only, five words or fewer, in plain words of your own; it costs them nothing\. No word from the name\. Then your own move\./);
   // Stuck: eight questions in, at a pause after its own turn, one is handed over without being asked.
   for (let i = 0; i < 8; i++) {
     wait(10);
@@ -737,7 +739,7 @@ test('a hint is free: asked for, it is given at once before its own move; stuck,
   wait(300);
   assert.equal(cues.length, before + 1);
   assert.ok(cues.at(-1)!.respond);
-  assert.match(cues.at(-1)!.text, /^Still stuck\. A bigger hint, one short line/, 'the next step up from the one they asked for');
+  assert.match(cues.at(-1)!.text, /^Still stuck\. A bigger hint, blurted: one thing only/, 'the next step up from the one they asked for');
   assert.doesNotMatch(cues.at(-1)!.text, COUNTS);
   // Not again at the next pause: a bigger one only after three more questions or thirty seconds.
   wait(300);
@@ -865,8 +867,9 @@ test('the form of a move is dealt: now and then a round opens on a name, said fl
   creatorSays('No, you walk. Am I old?');
   const aloud = move('my_next_question', { their_answer: 'no' });
   // (Their question is answered first, so what it ruled out comes between that and its own: one "first".)
-  assert.match(aloud.result!, /"Am I green\?" First answer theirs.* This once, between that and your question, say what their last answer ruled out, in three or four words of your own: you are not Thor\./);
-  assert.equal(aloud.result!.match(/\bfirst\b/gi)?.length, 1);
+  // (About itself, in the first person: told "you are not Groot", it said "You're not Groot." on its own card, 2026-11-25.)
+  assert.match(aloud.result!, /"Am I green\?" First answer theirs.* This once, between that and your question, say, about yourself, in the first person and in three or four words of your own, that their last answer means you yourself are not Thor\./);
+  assert.equal(aloud.result!.match(/\bfirst\b(?! person)/gi)?.length, 1);
   // Saying what it is not is not a guess at it.
   lines.push("So I'm not Thor. Am I green?");
   wait(300);
@@ -925,7 +928,7 @@ test('a voice that is handed its words: the name of the game in fixed words, and
   wait(300);
   // A miss, their answer and its next question: three things of the writer's to say, so it is let run.
   assert.equal(hears('No. Do I fly?'), null);
-  assert.match(asides.at(-1)!, /^Loki was wrong\. A groan, a laugh at yourself, or blame on their answers\. Your answer to their question: the word, then the fact said back in three or four words\. Let it run\. Then ask this, word for word: "Am I a guy\?"/);
+  assert.match(asides.at(-1)!, /^Loki was wrong\. That you were sure you were Loki, or blame on their answers\. Your answer to their question: the word, then the fact said back in three or four words\. Let it run\. Then ask this, word for word: "Am I a guy\?"/);
   lines.push('Ugh. No, you walk. Am I a guy?');
   wait(300);
   // A wrong name of theirs is answered with the word, and its own move follows.
@@ -975,7 +978,7 @@ test('on a voice that is handed its words, a question of its own left unanswered
   const notes = asides.length;
   hears('No.');
   assert.equal(asides.length, notes + 1);
-  assert.equal(asides.at(-1), 'Loki was wrong. A groan, a laugh at yourself, or blame on their answers. One line.');
+  assert.equal(asides.at(-1), 'Loki was wrong. That you were sure you were Loki, or blame on their answers. One line.');
   lines.push('Ugh, I was so sure.');
   wait(300);
   hears('Am I a robot?');

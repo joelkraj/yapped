@@ -461,3 +461,42 @@ test('"I\'m good" in front of a give-up still gives the thing up; alone it does 
   assert.equal(cohostGivesUp("I'm good."), false);
   assert.equal(cohostGivesUp("I'm good at this."), false);
 });
+
+// (2026-11-25: an opener of the build-off now and then has a word on the thing first, then "I'll go" and
+// the number. Said as two sentences each is read on its own; said as one, a take with a "not" in it
+// would have kept the bid that closes it off the board.)
+test('a word on the thing and then the bid in so many words is the bid, whatever the word was', () => {
+  for (const [line, amount] of [
+    ["Eh, not my thing, I'll go two.", 2],
+    ["Don't really need it, I'll go one dollar.", 1],
+    ["Love a dog, I'll go three.", 3],
+    ['Big. ', null],
+    ["I'll go two.", 2],
+    ['Not bothered, so I\'ll go two bucks.', 2],
+  ] as const) {
+    assert.equal(readCohostBid(line), amount, line);
+    assert.equal(cohostGivesUp(line), false, line);
+  }
+  // Still talk: a question, a bid weighed out loud, a number that is not the bid in so many words.
+  for (const line of ["Not sure, I'll go two?", "I don't know if I'd go two.", "I can't beat that, I've got four.", "I'll go four, I don't know what it is."]) assert.equal(readCohostBid(line), null, line);
+});
+
+// (2026-11-25, rank 28 of the judged test games: in the mystery draft about one give-up in four now
+// throws their number back as a question first, "Seven? You got it.", as the muted drafts' hosts do. As
+// two sentences the number is a question and no bid; written down as one, with its question mark or a
+// comma, it was read as a bid of their own number, and the give-up after it was never taken.)
+test('with the category a secret, their number said back before a give-up is the give-up, not a bid; in a build-off nothing changes', () => {
+  for (const line of ['Seven? You got it.', 'Seven, you got it.', 'Seven? You can have it.', 'Okay, seven? Take it.', '7, you can have it, I have no idea what it is.']) {
+    assert.equal(readCohostBid(line, true), null, line);
+    assert.equal(cohostGivesUp(line, true), true, line);
+  }
+  assert.equal(readCohostBid('Seven?', true), null);
+  assert.equal(cohostGivesUp('Seven?', true), false);
+  // Still a bid: the number with a doubt riding on it, or a give-up it does not make.
+  assert.equal(readCohostBid('Seven, no idea what it is.', true), 7);
+  assert.equal(readCohostBid("Seven, I'm not letting you have it.", true), 7);
+  assert.equal(cohostGivesUp('Seven, take it or leave it.', true), false);
+  // In a build-off, as before.
+  assert.equal(readCohostBid('Seven, take it.'), 7);
+  assert.equal(cohostGivesUp('Seven? Take it.'), false);
+});

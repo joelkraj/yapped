@@ -257,7 +257,6 @@ test('the exchanges planted for talk hold no number, and each one answers what w
   const gremlin = await getPersona('gremlin');
   const answers: Record<string, RegExp> = {
     "Hold on, I'm eating fries right now.": /^Wait, what kind\?$/,
-    'What did you even do last night?': /cartoon/,
     'Okay, I am back.': /\?$/,
     'You already asked that.': /on me/,
   };
@@ -273,11 +272,39 @@ test('the exchanges planted for talk hold no number, and each one answers what w
     }
   }
   // Every row for talk is used, and nothing from the auction's rows. (The opinion said as its own has a
-  // row of its own in talk since 2026-11-25: the auction's asks about "that one".)
-  for (const said of ["Hold on, I'm eating fries right now.", 'Okay, I am back.', 'What did you even do last night?', 'Is that show any good?', 'I might get a boat.', 'That movie was way too long.', 'Hm.', 'Anyway.', 'I got beat up by a goose once. A goose.', 'You already asked that.']) {
+  // row of its own in talk since 2026-11-25: the auction's asks about "that one". The row for its own
+  // small life went later that day, with the two quoted lines it planted.)
+  for (const said of ["Hold on, I'm eating fries right now.", 'Okay, I am back.', 'Is that show any good?', 'I might get a boat.', 'That movie was way too long.', 'Hm.', 'Anyway.', 'I got beat up by a goose once. A goose.', 'You already asked that.']) {
     assert.ok(tags.has(said), said);
   }
-  assert.equal(tags.size, 10, [...tags].join(' | '));
+  assert.equal(tags.size, 9, [...tags].join(' | '));
+});
+
+test('Gremlin\'s small life is described, never quoted, and comes up rarely, in passing and after their line is answered (2026-11-25)', async () => {
+  const gremlin = await getPersona('gremlin');
+  // In the test games of 2026-11-25 the same cartoon, villain and dog came up in four build-offs of five,
+  // twice in one Gemini game, once in place of any reaction to winning. No line of it is quoted anywhere.
+  const sets = [gremlin.spokenExamples, ...Object.values(gremlin.gameExamples ?? {})].flat();
+  assert.ok(!sets.some((line) => /^\[something from your own small life\]/.test(line ?? '')), 'a quoted life line');
+  assert.doesNotMatch(JSON.stringify(sets), /old cartoon till|Nobody's letting me/);
+  const life = gremlin.speakingStyle.find((line) => line.startsWith('You have a life outside this game'))!;
+  assert.match(life, /rarely, in passing, when the thing in front of you is that kind of thing or when they ask\./);
+  assert.match(life, /Each of these once in a game at most, and never in place of an answer to what they just said: their line gets its answer first\./);
+  const brief = gremlin.brief!.find((line) => /Your life is small and specific/.test(line))!;
+  assert.match(brief, /rarely and in passing[^.]*once a game at most[^.]*never in place of an answer to what they just said\.$/);
+  // The facts are the creator's and stay as he set them.
+  for (const fact of ['You watch old films and old cartoons, always for the villain.', 'You want a dog and you are not allowed one.', 'You stay up too late and you are never sorry.']) assert.ok(life.includes(fact), fact);
+  // A word named in a prompt gets said ("I guess I need that update." in a Who Am I replay): the words
+  // for hiding behind being a program are held in code, as banned phrases, not listed in its character.
+  assert.doesNotMatch(life, /protocols|diagnostics|updates|servers|training/);
+  assert.equal(slipIn('I guess I need that update.', gremlin)?.kind, 'banned');
+  for (const game of GAMES) {
+    for (const chain of [false, true]) {
+      const prompt = buildSystemPrompt(gremlin, 'setup', 'voice', game, { chain });
+      assert.doesNotMatch(prompt, /old cartoon till|Nobody's letting me|What did you even do last night/, `${game ?? 'talk'}${chain ? ' (chain)' : ''}`);
+    }
+  }
+  for (let i = 0; i < 300; i++) for (const turn of rehearsal(gremlin, 30, undefined)) assert.doesNotMatch(`${turn.creator} ${turn.cohost}`, /last night|cartoon|a dog/i);
 });
 
 test('in every planted exchange where both of them say a number and the cohost bids, its bid is the higher', async () => {
@@ -584,8 +611,11 @@ test('who Gremlin is, as the creator decided it on 2026-11-25', async () => {
   assert.ok(gremlin.spokenExamples?.includes('[you just lost one you wanted] Damn it.'));
   // 8. Loud is not its first trait.
   assert.doesNotMatch(gremlin.tagline, /loud/i);
-  // 10. Behind, it is sore and says so; plainly beaten, it says that too.
-  assert.ok(style.includes('When you are behind you get sore, and you say so. When it is over and you plainly lost, you say that too, in one line, and you mean it.'));
+  // 10. Behind, it is sore and says so; beaten with no argument left, it says that too. (Not "plainly
+  // lost" since 2026-11-25: the persona's word came back as its own, "Yeah, I plainly lost this round.",
+  // mid-game in mystery-gemini-replay 199.1. The condition is the creator's and stays.)
+  assert.ok(style.includes('When you are behind you get sore, and you say so. When it is over and you have lost, with no argument left, you say that too, in one line, and you mean it.'));
+  assert.ok(style.every((line) => !/plainly/.test(line)));
   assert.doesNotMatch(all, /MORE sure|exactly where I want to be/);
 
   for (const game of GAMES) {

@@ -72,7 +72,9 @@ test('the cohost is handed the side it is on, as notes and never as numbered lin
   assert.match(theirs, /What is true on their side: holds snacks/);
   assert.match(theirs, /where the exact change comes from/);
   const room = argueFrom(m, 'A vending machine', 'for', false, { letPointLand: true });
-  assert.match(room, /admit that exact point plainly.*whole reply.*no comeback is required/);
+  // (Not "plainly" since 2026-11-25: the persona's word for a game it has lost came out as its own.)
+  assert.match(room, /admit that exact point in a few words of your own.*whole reply.*no comeback is required/);
+  assert.doesNotMatch(room, /plainly/);
   assert.doesNotMatch(room, /come straight back|handing over one point/);
   assert.match(mine, /come straight back/, 'other formats keep the competitive concession by default');
   assert.equal(argueFrom(null, 'A vending machine', 'for'), '');

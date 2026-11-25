@@ -309,8 +309,15 @@ export const weighsABid = (sentence: string): boolean => {
 };
 /** ...unless the weighing ends in the bid itself, after a comma: "If I have to, I'll go eight." */
 const THEN_BIDS = new RegExp(`,\\s*(?:then\\s+)?i'?ll (?:go|bid|do|say)\\s+\\$?${NUMBER}\\b`);
+/** A bid in so many words that closes the sentence after a comma, whatever came before it: "Eh, not my thing, I'll go two." (see readCohostBid) */
+const TAKE_THEN_BID = new RegExp(`[,;:\\u2014]\\s*(?:so |then |but |and )?i'?ll (?:go|bid)\\s+\\$?(${NUMBER})(?: dollars?| bucks?)?[.!]*$`);
 /** The cohost's opening bid of zero: the word alone, or with something riding on it after a comma ("Zero, I guess."), never "Zero chance." */
 const ZERO_OPENER = /^(?:(?:okay|ok|fine|yeah|well|so|then|ooh|oh|ugh)[, ]+)*\$?(?:zero|0)(?: dollars?| bucks?)?(?:\s*[,;:—-]\s*\S.*)?[.!]*$/;
+/**
+ * A number thrown back at the front of a sentence, with something after it: "Seven? ...", "Seven, ...".
+ * With the category a secret, a give-up after it makes the two of them a give-up (see readCohostBid).
+ */
+const ECHO_FIRST = new RegExp(`^(?:(?:okay|ok|fine|no|nah|yeah|then|so|ooh|oh|ugh|wow|whoa)[, ]+)*\\$?${NUMBER}(?: dollars?| bucks?)?\\s*[,;:?!\\u2014-]+\\s*(?=\\S)`);
 /** ...or said in so many words: "I'll start at zero." "I'll go zero." "I'll take it for nothing." */
 const ZERO_SAID = /\bi'?ll (?:(?:go|bid|do|say|start(?: it)?(?: off)?(?: at| with)?|open(?: it)?(?: at| with)?)\s+\$?(?:zero|0)\b|take (?:it|him|her|them|that|this) for (?:nothing|free|zero)\b)/;
 
@@ -330,6 +337,11 @@ export function readCohostBid(sentence: string, blind = false): number | null {
   const text = sentence.toLowerCase().trim();
   if (handoverPrices(text).length) return null;
   if (blind && text && !text.endsWith('?')) {
+    // Their number thrown back and the thing given up in one breath is no bid, written down with a comma
+    // or with its question mark: "Seven, you got it." "Seven? You can have it." (2026-11-25: the auction
+    // now deals that give-up about one time in four, as the muted drafts' hosts say it, see ECHO_SHARE in
+    // blind-auction.ts; read as a bid of their own number, the give-up after it was never taken.)
+    if (ECHO_FIRST.test(text) && cohostGivesUp(text.replace(ECHO_FIRST, ''), true)) return null;
     const rides = new RegExp(`^(?:(?:okay|ok|fine|no|nah|yeah|then|so|ooh|oh|ugh)[, ]+)*(?:i'?ll (?:go|bid|do|say)\\s+\\$?(${NUMBER})(?: dollars?| bucks?)?\\s*[,;:\\u2014]\\s*\\S|\\$?(${NUMBER})(?: dollars?| bucks?)?\\s+(?:and|but)\\s+i\\b)`).exec(text);
     const amount = rides ? toNumber(rides[1] ?? rides[2]!) : null;
     if (amount !== null && amount > 0) return amount;
@@ -340,6 +352,15 @@ export function readCohostBid(sentence: string, blind = false): number | null {
   const led = text.endsWith('?') ? null : new RegExp(`^(?:(?:okay|ok|fine|no|nah|yeah|then|so|ooh|oh|ugh)[, ]+)*\\$?(${NUMBER})(?: dollars?| bucks?)?\\s*[,;:\\u2014]\\s*\\S`).exec(text);
   if (led) {
     const amount = toNumber(led[1]!);
+    if (amount !== null && amount > 0) return amount;
+  }
+  // A word on the thing and then the bid in so many words, closing the sentence after a comma, is the
+  // bid whatever the word was: "Eh, not my thing, I'll go two." (2026-11-25: an opener of the build-off
+  // now and then carries a take on the thing first, see openingTake in blind-auction.ts. Said in one
+  // sentence, a take with a "not" in it would have kept the bid that closes it off the board.)
+  const closes = text.endsWith('?') ? null : TAKE_THEN_BID.exec(text);
+  if (closes) {
+    const amount = toNumber(closes[1]!);
     if (amount !== null && amount > 0) return amount;
   }
   if (!text || text.endsWith('?') || NEGATED.test(text) || /\b(?:doesn'?t|don'?t|won'?t|can'?t|isn'?t)\b/.test(text)) return null;
@@ -392,7 +413,9 @@ export function saysYouGotIt(said: string): boolean {
  * so only where the game asks for them, and never with more hanging straight off them ("You got it wrong.").
  */
 export function cohostGivesUp(sentence: string, gotIt = false): boolean {
-  const text = sentence.toLowerCase().trim();
+  // (There, their number thrown back first is part of the give-up, "Seven? You got it.", when the two are
+  // written down as one: see readCohostBid. 2026-11-25.)
+  const text = gotIt ? sentence.toLowerCase().trim().replace(ECHO_FIRST, '') : sentence.toLowerCase().trim();
   if (!text || text.endsWith('?')) return false;
   // (The doubt that rides on "You got it" is its own: "You got it, I wouldn't give a dollar for that."
   // gives the thing up, and was read as the opposite for its "wouldn't give". Only the words up to the

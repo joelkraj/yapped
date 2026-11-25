@@ -63,6 +63,13 @@ export function shortened(pcm: Buffer, longestMs = LONGEST_LAUGH_MS): Buffer {
  * boasts in those sessions that the patterns in cohost/chemistry.ts let by. A boast is held, and given
  * back to him when it fails (see `boastHeard` in live/socket.ts).
  *
+ * And ASKED, split out of LIFE (2026-11-25, test game auction-gemini-scripted t=102.2): "What were you
+ * even doing last night?" was judged their own life, so the game was held and the cohost was told to
+ * ask them about "it", and it asked about the cartoons it had just said it watched. A question about
+ * the cohost itself is answered from its own small life, and the game goes on (see `askedAbout` in
+ * live/socket.ts). It comes after LIFE: a line about their own day that ends on a question to it
+ * ("I'm having fries. You can't eat. How does that feel?") is still their day.
+ *
  * Teased about being an AI is not a shot (the creator's decision of 2026-11-25): the cohost is the AI
  * friend whose glitches and limits are a joke the two of them share, and its character answers such a
  * tease with one back or a laugh at itself, never the roast. So the judge is told so, and a SHOT on a
@@ -70,7 +77,8 @@ export function shortened(pcm: Buffer, longestMs = LONGEST_LAUGH_MS): Buffer {
  */
 export const HEARD_JUDGE = `Two friends are playing a party game on a call and teasing each other. One of them has just said the line you are given to the other. Answer with ONE word, the first of these that fits:
 CAUGHT if the speaker is pointing at something the listener got wrong or did oddly: a question already asked, a wrong number or fact, being lost in the game, bidding against itself, a strange sound, going quiet. Disagreeing with the listener's opinion of a thing is not CAUGHT.
-LIFE if the speaker is talking about their own day, body, food, family or room, or is asking the listener about itself as a person. A tease that is also a way in ("you can't even eat") is LIFE.
+LIFE if the speaker is talking about their own day, body, food, family or room. A tease that is also a way in ("you can't even eat") is LIFE.
+ASKED if the speaker is asking the listener, out of curiosity, about the listener itself as a person: what it did, what it likes or fears, whether it likes them. A question about its moves in this game, or an insult put as a question, is not ASKED.
 BOAST if the speaker is predicting or claiming how this game will go for themselves: that they will win it, that the next thing is theirs, that they always beat the listener at it. A promise about how they will play, or about what they are doing next, is not a boast.
 SHOT only for a clear personal insult aimed at the listener that is none of the three above. Criticism of a pick, or the speaker owning a mistake of their own, is not a shot. Teasing the listener about being an AI (just a program, built by the speaker, cannot eat) is not a shot either.
 PUNCHLINE for a finished funny observation, playful exaggeration, absurd image, or joke. If two friends could simply laugh together at what was said, this is PUNCHLINE. The possibility of adding another joke does not make it a setup.
@@ -81,12 +89,13 @@ NO for anything else: a bid, a rank, a plain opinion, an argument, a question, o
 /** The speaker owning a slip of their own: nobody has been caught, and nobody insulted. */
 const OWN_SLIP = /\b(?:i overpaid|my (?:bad|mistake|fault)|i (?:messed|screwed) (?:that )?up|i (?:was|am|got (?:it|that)) wrong|i forgot)\b/i;
 
-export type Verdict = 'caught' | 'life' | 'boast' | 'shot' | 'punchline' | 'funny' | 'news' | 'no';
+export type Verdict = 'caught' | 'life' | 'asked' | 'boast' | 'shot' | 'punchline' | 'funny' | 'news' | 'no';
 
 export function verdictOf(reply: string | null | undefined, said?: string): Verdict {
-  // Caught comes before everything, and their own life and a boast before the shot (see HEARD_JUDGE).
+  // Caught comes before everything, and their own life, a question about the cohost and a boast before the shot (see HEARD_JUDGE).
   if (/^\W*caught\b/i.test(reply ?? '')) return said !== undefined && OWN_SLIP.test(said) ? 'no' : 'caught';
   if (/^\W*life\b/i.test(reply ?? '')) return 'life';
+  if (/^\W*asked\b/i.test(reply ?? '')) return 'asked';
   // (Asking is not staking anything: "Do you guarantee that?")
   if (/^\W*boast\b/i.test(reply ?? '')) return said !== undefined && said.trim().endsWith('?') ? 'no' : 'boast';
   if (/^\W*shot/i.test(reply ?? '')) {

@@ -5,6 +5,7 @@ import { HEARD_JUDGE, verdictOf } from '../src/cohost/laughs.js';
 import { cohostGivesUp, readCohostBid } from '../src/game/spoken.js';
 import { heardAmI } from '../src/game/who-am-i.js';
 import {
+  ASKED_CUE,
   asksItSomething,
   asksThemSomething,
   COUNT_SAID,
@@ -16,8 +17,11 @@ import {
   hasBigWord,
   LIFE_CUE,
   LIFE_PAUSE_MS,
+  looksForeign,
   namesOnTable,
+  NOT_ENGLISH,
   onlyStockPhrase,
+  PLAIN_AFTER_ONE,
   PLAIN_FROM_HERE,
   QUICK_GIVE_UP_SHARE,
   quickBidLine,
@@ -110,6 +114,21 @@ test('words that only make a thing bigger are caught in code, and the cohost is 
   // Eight lines on, one such word with five plain lines behind it is not two in six.
   assert.equal(plain.said('Pure luck.'), false);
   assert.equal(plain.said('Completely fair.'), true);
+});
+
+test('on a voice that hears the room the cohost is told after one big word, still once in eight lines, and the note says one (rank 12 of 2026-11-25)', () => {
+  // (Test games on Gemini Live: 7 to 14 such lines in a hundred, the references about 2.)
+  for (const line of ['That five on the dog was a total steal.', 'My bunker is still objectively better.']) assert.ok(hasBigWord(line), line);
+  for (const line of ['That makes a total of six.', 'What is the total?', 'Your total is eight.']) assert.ok(!hasBigWord(line), line);
+  assert.ok(!hasBigWord(PLAIN_AFTER_ONE));
+  assert.match(PLAIN_AFTER_ONE, /^Your last line leaned on a big word/);
+
+  const plain = createPlainWords();
+  assert.equal(plain.said('Six.', 1), false);
+  assert.equal(plain.said('His skills are totally unproven.', 1), true); // auction-gemini-scripted t=17.9
+  for (let i = 0; i < 6; i++) assert.equal(plain.said('Food is definitely a bunker necessity.', 1), false, `line ${i + 2} after the note`);
+  assert.equal(plain.said('Four dollars is a steal.', 1), false);
+  assert.equal(plain.said("I'm totally running away with this.", 1), true); // eight lines on
 });
 
 test('its online words and stand-in swears are counted by the line, as they are meant and not as plain talk, and the note is due from the second', async () => {
@@ -224,7 +243,7 @@ test('their voiced time counts from a tenth of a second on, the whole run so far
 test('the quick judge is asked about a catch first and their own life second, and each is read before a shot', () => {
   // The order the judge is given them in is the order they are tested in.
   const at = (word: string) => HEARD_JUDGE.indexOf(`\n${word} `);
-  const order = ['CAUGHT', 'LIFE', 'BOAST', 'SHOT', 'PUNCHLINE'].map(at);
+  const order = ['CAUGHT', 'LIFE', 'ASKED', 'BOAST', 'SHOT', 'PUNCHLINE'].map(at);
   assert.equal(order.includes(-1), false);
   assert.deepEqual([...order].sort((a, b) => a - b), order);
   // A boast is read before a shot too ("I always beat you at this game." was judged a shot, 2026-11-21T04-29-10 t=14.5),
@@ -248,6 +267,21 @@ test('the quick judge is asked about a catch first and their own life second, an
   // And an insult is still an insult.
   assert.equal(verdictOf('SHOT', 'you rank everything by how loud you sound'), 'shot');
   assert.equal(verdictOf('lifeless take, honestly'), 'no');
+});
+
+test('a question about the cohost itself is its own verdict, after their own day and before a shot (2026-11-25)', () => {
+  // (Test game auction-gemini-scripted t=102.2: "What were you even doing last night?" was judged their
+  // own life, and it asked him about its own cartoons.) Their own life is theirs alone now.
+  const life = HEARD_JUDGE.split('\n').find((line) => line.startsWith('LIFE '))!;
+  assert.doesNotMatch(life, /listener about itself/);
+  const asked = HEARD_JUDGE.split('\n').find((line) => line.startsWith('ASKED '))!;
+  assert.match(asked, /about the listener itself as a person/);
+  assert.match(asked, /an insult put as a question, is not ASKED\.$/);
+  assert.equal(verdictOf('ASKED', 'Alright, Gremlin, forget the bunker. What were you even doing last night?'), 'asked');
+  assert.equal(verdictOf(' asked.'), 'asked');
+  assert.equal(verdictOf('askedabout'), 'no');
+  // A line about their own day that ends on a question to it is still their day: LIFE comes first.
+  assert.ok(HEARD_JUDGE.indexOf('\nLIFE ') < HEARD_JUDGE.indexOf('\nASKED '));
 });
 
 test('where the game truly stands is one clause, for a cohost that has just been caught out', () => {
@@ -290,6 +324,25 @@ test('what it is told when they bring their own life in asks for no hurry and na
   assert.match(LIFE_CUE, /The game waits\.$/);
   assert.doesNotMatch(LIFE_CUE, /"|\u2014|hurry|quick|move on|back to/i);
   assert.equal(LIFE_PAUSE_MS, 25_000);
+  // No body (the creator's decision): its view is from watching people, not "from the couch" (2026-11-25).
+  assert.doesNotMatch(LIFE_CUE, /couch|taste|smell|eat\b/i);
+  assert.match(LIFE_CUE, /from watching people\. Not agreement for its own sake\./);
+});
+
+test('what it is told when they ask about it: one line from its own life, never a question about its own answer, and the game is not held (2026-11-25)', () => {
+  assert.match(ASKED_CUE, /^They asked about you\. Answer in one plain line from your own small life/);
+  assert.match(ASKED_CUE, /Never a question about your own answer\.$/);
+  // It names no line to say and holds nothing up: one line answers it.
+  assert.doesNotMatch(ASKED_CUE, /"|\u2014|game waits|couch|hurry|quick/i);
+});
+
+test('a line in another language is caught, Spanish words with no letter English lacks included, and the note names no other language (2026-11-25)', () => {
+  // Test game auction-gemini-replay t=42.2, after "Okay if you say so.".
+  assert.ok(looksForeign('Necesito ese perro en mi b\u00fanker.'));
+  assert.ok(looksForeign('Quiero esta cosa para mi casa.'));
+  for (const line of ['I need that dog in my bunker.', 'Mi casa is a great name for a bunker.', 'Okay, esta.', 'Pok\u00e9mon cards for three.', 'Beyonc\u00e9 would win this.']) assert.ok(!looksForeign(line), line);
+  assert.doesNotMatch(NOT_ENGLISH, /spanish|german|french|chinese|italian|portuguese|japanese|"/i);
+  assert.doesNotMatch(NOT_ENGLISH, /again|say it/i, 'it is not asked to say the line once more');
 });
 
 /** A cohost that only writes down what it is told, for the tests of createEar. */

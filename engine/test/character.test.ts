@@ -52,51 +52,69 @@ test('the writer keeps the number and the feeling and never the wording, and quo
   // It has no body (the creator's decision, 2026-11-25): no reason it is shown as right has it eat.
   assert.match(WANTS_WRITER, /The player has no body, so a reason never has them eat, taste, drink, drive, ride or wear anything, or do anything else a body does: what they think of such a thing comes from watching\./);
   assert.doesNotMatch(WANTS_WRITER, /I would eat it/);
-  // Two things a game get a sentence from its own life, described and with no example of one quoted.
-  const life = WANTS_WRITER.split('\n').find((line) => line.startsWith('- TWO OF THE THINGS, AND ONLY TWO'))!;
+  // One thing a game gets a sentence from its own life (two until 2026-11-25), described and with no
+  // example of one quoted.
+  const life = WANTS_WRITER.split('\n').find((line) => line.startsWith('- ONE OF THE THINGS, AND ONLY ONE'))!;
   assert.match(life, /The sentence starts with "I"/);
   assert.match(life, /never reaches back to growing up, has nobody else in it, and is never about the player's body/);
   assert.deepEqual(life.match(/"[^"]+"/g), ['"I"']);
-  assert.match(WANTS_WRITER, /Name \| number \| reason\nand for the two things that get a sentence from the player's own life, in this form:\nName \| number \| reason \| sentence$/);
+  assert.match(WANTS_WRITER, /Name \| number \| reason\nand for the one thing that gets a sentence from the player's own life, in this form:\nName \| number \| reason \| sentence$/);
+  assert.doesNotMatch(WANTS_WRITER, /TWO OF THE THINGS|Two of the things/);
+  // It is about that very thing, and the life is not listed as things done: "stayed up too late for" was,
+  // and 8 of the 16 sentences written in the test games of 2026-11-25 stayed up late, on anything.
+  assert.match(life, /it says the thing's name or what kind of thing it is: it could not be said of anything else on the list\./);
+  assert.match(life, /pass over a thing that already has one from an earlier game when another will do\./);
+  assert.doesNotMatch(WANTS_WRITER, /stayed up|too late|what they have played|are not allowed/);
 });
 
-test('two things a game carry a sentence from its own life, and it claims no childhood, family, school or body', () => {
+test('one thing a game carries a sentence from its own life, about that thing, and it claims no childhood, family, school or body', () => {
   const names = ['Old cartoons', 'A dog', 'A salad', 'Wi-Fi'];
   const at = '2026-11-25T12:00:00Z';
   const read = (lines: string[]) => readWants(lines.join('\n'), names, at)!;
-  const plain = read(["Old cartoons | 10 | the villains are the best part | I've stayed up for every one of them.", 'A dog | 9 | I would never be bored again | I have wanted one for years and I am not allowed.', 'A salad | 1 | nobody is happy eating that', 'Wi-Fi | 6 | something to do down there']);
-  assert.deepEqual(plain['old cartoons'], { want: 10, why: 'the villains are the best part', lived: "I've stayed up for every one of them", at });
-  assert.equal(plain.dog!.lived, 'I have wanted one for years and I am not allowed');
-  assert.ok(!('lived' in plain.salad!) && !('lived' in plain['wi fi']!));
+  const plain = read(["Old cartoons | 10 | the villains are the best part | I've stayed up for every old cartoon.", 'A dog | 9 | I would never be bored again', 'A salad | 1 | nobody is happy eating that', 'Wi-Fi | 6 | something to do down there']);
+  assert.deepEqual(plain['old cartoons'], { want: 10, why: 'the villains are the best part', lived: "I've stayed up for every old cartoon", at });
+  assert.ok(!('lived' in plain.dog!) && !('lived' in plain.salad!) && !('lived' in plain['wi fi']!));
+  // Its kind can be named in place of its name: the writer's own reason says what kind of thing it is.
+  const dog = readWants(['A golden retriever | 9 | a dog would never let me be bored | I have wanted a dog for years and I am not allowed.', 'A salad | 1 | c'].join('\n'), ['A golden retriever', 'A salad'], at)!;
+  assert.equal(dog['golden retriever']!.lived, 'I have wanted a dog for years and I am not allowed');
 
-  // Asked for two, it may hang one on every thing: the two it feels most strongly about keep theirs.
-  const all = read(['Old cartoons | 10 | a | I watch them every night', 'A dog | 7 | b | I look at dogs all day', 'A salad | 1 | c | I skip every one I see', 'Wi-Fi | 5 | d | I leave it on all night']);
-  assert.deepEqual(names.filter((name) => all[thing(name)]!.lived), ['Old cartoons', 'A salad']);
+  // A sentence that is not about its thing is dropped, and the thing keeps its number and its reason.
+  // (The Sonnet build-off of 2026-11-25: its whole reaction to winning the ten-year food supply was the
+  // first of these. Half the sentences written in those games stayed up late, whatever the thing.)
+  const food = (sentence: string) => readWants([`A ten-year food supply | 8 | I would never last a week without it | ${sentence}`, 'A doctor | 5 | b'].join('\n'), ['A ten-year food supply', 'A doctor'], at)!['ten year food supply']!;
+  for (const elsewhere of ['I stay up way too late planning this stuff.', 'I have stayed up too late planning what I would stockpile for a long weekend.', "I've stayed up for every one of them.", 'I have wanted one for years and I am not allowed.']) {
+    assert.deepEqual(food(elsewhere), { want: 8, why: 'I would never last a week without it', at }, elsewhere);
+  }
+  assert.equal(food('I have watched a whole food supply run out on a show.').lived, 'I have watched a whole food supply run out on a show');
+
+  // Asked for one, it may hang one on every thing: the one it feels most strongly about keeps its.
+  const all = read(['Old cartoons | 9 | a | I watch old cartoons every night', 'A dog | 7 | b | I look at dogs all day', 'A salad | 1 | c | I skip every salad I see', 'Wi-Fi | 5 | d | I leave the wi-fi on all night']);
+  assert.deepEqual(names.filter((name) => all[thing(name)]!.lived), ['A salad']);
 
   // What it may not claim is dropped, and the thing keeps its number and its reason.
   const only = (sentence: string) => read([`Old cartoons | 10 | the villains are the best part | ${sentence}`, 'A dog | 9 | b', 'A salad | 1 | c', 'Wi-Fi | 6 | d'])['old cartoons']!;
   for (const claimed of [
-    'I watched them every morning as a kid.', // a childhood
-    'I grew up on these.',
-    'I watched them with my dad.', // a family
-    'I have a sister who hates them.',
-    'I drew them in class all through high school.', // a school
-    'I watched these after school.',
-    'I ate cereal in front of them every week.', // a body
-    'I laughed until my stomach hurt.',
-    'I watched every one of them with you.', // someone else in it
-    'I have seen them all forty times.', // a number said aloud is read as a bid
-    'I have seen all 12 of them.',
-    "I'm out on the new ones.", // and this is giving a thing up
-    'It is the only thing worth watching.', // not from itself
+    'I watched cartoons every morning as a kid.', // a childhood
+    'I grew up on these cartoons.',
+    'I watched cartoons with my dad.', // a family
+    'I have a sister who hates cartoons.',
+    'I drew cartoons in class all through high school.', // a school
+    'I watched cartoons after school.',
+    'I ate cereal in front of the cartoons every week.', // a body
+    'I laughed at a cartoon until my stomach hurt.',
+    'I watched every cartoon with you.', // someone else in it
+    'I have seen every cartoon forty times.', // a number said aloud is read as a bid
+    'I have seen all 12 cartoons.',
+    "I'm out on the new cartoons.", // and this is giving a thing up
+    'It is the only cartoon worth watching.', // not from itself
     'I do.', // not a sentence of anything
-    'I have watched every single one of them from the first to the last and then all over again because nothing else is on.', // a story
-    'I think they are great?',
+    'I have watched every single cartoon from the first to the last and then all over again because nothing else is on.', // a story
+    'I think cartoons are great?',
   ]) {
     assert.deepEqual(only(claimed), { want: 10, why: 'the villains are the best part', at }, claimed);
   }
-  // (The patterns err towards dropping. These are let through.)
-  for (const fine of ["I've stayed up for every one of them.", 'I still root for the villain every time.', 'I have wanted a dog for years and I am not allowed.', 'I only ever play the first one.', 'I have watched the old-school ones more than the new.']) {
+  // (The patterns err towards dropping. These are let through: the villain is in the reason.)
+  for (const fine of ["I've stayed up for every old cartoon.", 'I still root for the villain every time.', 'I have wanted a cartoon dog for years and I am not allowed.', 'I only ever watch the first cartoon.', 'I have watched the old-school cartoons more than the new.']) {
     assert.equal(only(fine).lived, fine.replace(/\.$/, ''), fine);
   }
   // A reason that claims a childhood, a family or (since 2026-11-25, the creator's decision) a body is
@@ -140,16 +158,23 @@ test('a want decided by the hate it no longer has is not held over, and a kept r
   assert.deepEqual(Object.keys((await loadStanding('gremlin-after')).wants).sort(), ['dog', 'kale']);
 });
 
-test('a sentence from its own life is put to it turned round, as something true of it and not as a line', async () => {
-  assert.equal(livedFor({ want: 10, why: 'x', lived: "I've stayed up for every one of them", at: 'x' }), 'True of you, to bring up once in words of your own that start with "I": you\'ve stayed up for every one of them.');
+test('a sentence from its own life is put to it turned round, as something true of it and not as a line, and as its reaction to getting the thing', async () => {
+  // (As its reaction since 2026-11-25: sent as the fact alone, it stood in for the reaction to the win.)
+  assert.equal(livedFor({ want: 10, why: 'x', lived: "I've stayed up for every old cartoon", at: 'x' }), 'True of you, to bring up once in words of your own that start with "I": you\'ve stayed up for every old cartoon. Say it as your reaction to getting this one.');
   assert.equal(asYou("I'm not allowed a dog and I was never given a reason, so I made my own list for myself."), "you're not allowed a dog and you were never given a reason, so you made your own list for yourself");
   assert.equal(asYou('I’d watch it again, and nobody could stop me. The remote is mine!'), "you'd watch it again, and nobody could stop you. The remote is yours");
   assert.equal(livedFor({ want: 5, why: 'x', at: 'x' }), '');
   assert.equal(livedFor(null), '');
   // It is kept on disk with the want, and comes back with it.
-  const kept = { want: 10, why: 'the villains are the best part', lived: 'I watch them every night', at: '2026-11-25T12:00:00.000Z' };
-  await saveStanding('gremlin-with-a-life', { wants: { 'old cartoons': kept }, mood: null });
-  assert.deepEqual((await loadStanding('gremlin-with-a-life')).wants['old cartoons'], kept);
+  const kept = { want: 10, why: 'the villains are the best part', lived: 'I watch old cartoons every night', at: '2026-11-25T12:00:00.000Z' };
+  // One kept before 2026-11-25's rule that is not about its thing goes, as one written now would, and
+  // the thing keeps its number and its reason: shown to the next game's writer as the same fact, it
+  // would come back every game.
+  const elsewhere = { want: 8, why: 'I would never last a week without it', lived: 'I have stayed up too late planning what I would stock for the end of the world', at: '2026-11-25T12:00:00.000Z' };
+  await saveStanding('gremlin-with-a-life', { wants: { 'old cartoons': kept, 'ten year food supply': elsewhere }, mood: null });
+  const back = (await loadStanding('gremlin-with-a-life')).wants;
+  assert.deepEqual(back['old cartoons'], kept);
+  assert.deepEqual(back['ten year food supply'], { want: 8, why: 'I would never last a week without it', at: '2026-11-25T12:00:00.000Z' });
 });
 
 test('a mood is carried into the next game, a grudge for longer than a good mood, and both wear off', async () => {

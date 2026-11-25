@@ -211,9 +211,11 @@ export function argueFrom(m: Material | null, name: string, side: Side, brief = 
   if (!notes.length) return '';
   if (brief) return ` If they argue about ${name}, true things ${side === 'for' ? 'in its favour' : 'against it'}, for your eyes only and in your own words: ${notes.join(' | ')}.${onlyFor(name)}`;
   const ask = side === 'for' ? m.askHater : m.askFan;
+  // ("admit that exact point plainly" until 2026-11-25: the persona's word for a game it has lost is
+  // not put in a cue, where it came out as its own, "Yeah, I plainly lost this round.", mystery-gemini-replay 199.1.)
   const concede = (when: string) =>
     options.letPointLand
-      ? ` ${when}, admit that exact point plainly. It may be your whole reply; no comeback is required.`
+      ? ` ${when}, admit that exact point in a few words of your own. It may be your whole reply; no comeback is required.`
       : ` ${when}, admit it in a word and come straight back with one of these: handing over one point is not going along.`;
   return (
     ` True things ${side === 'for' ? 'about' : 'against'} ${name}, for your eyes only, to argue from in your own words: ${notes.join(' | ')}.` +

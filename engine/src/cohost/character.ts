@@ -25,8 +25,8 @@ export interface Want {
   /** Why, in a few plain words: the reason it would give. */
   why: string;
   /**
-   * On two things a game at most: one plain sentence of its own life with that kind of thing, starting
-   * with "I" (see WANTS_WRITER and `livedFor`). Missing on every other thing.
+   * On one thing a game at most: one plain sentence of its own life with that very thing or its kind,
+   * starting with "I" (see WANTS_WRITER, `livedFor` and `ofTheThing`). Missing on every other thing.
    */
   lived?: string;
   at: string;
@@ -79,10 +79,17 @@ export async function loadStanding(persona: string): Promise<Standing> {
     // was a 1 "because he matches my relentless competitive drive". Those are not opinions to keep.)
     // (And a reason kept from before 2026-11-25 that has it eat or drink something itself goes, as one
     // written now would: the thing keeps its number. See claimsABody.)
+    // (So does a kept sentence from its own life that is not about its thing, as one written now would
+    // be: shown to the next game's writer as "same fact, new words", it came back every game. See
+    // ofTheThing.)
     const wants = Object.fromEntries(
       Object.entries(found.wants ?? {})
         .filter(([, want]) => want.at >= WANTS_SINCE && !(want.at < HATE_DROPPED_AT && FROM_THE_DROPPED_HATE.test(want.why ?? '')))
-        .map(([key, want]) => [key, claimsABody(want.why ?? '') ? { ...want, why: '' } : want]),
+        .map(([key, want]) => {
+          const { lived, ...rest } = want;
+          const kept = lived && !ofTheThing(lived, key, want.why) ? rest : want;
+          return [key, claimsABody(want.why ?? '') ? { ...kept, why: '' } : kept];
+        }),
     );
     return { wants, mood: found.mood ?? null };
   } catch {
@@ -150,17 +157,22 @@ export function asYou(sentence: string): string {
 
 /**
  * A thing's sentence from its own life (`Want.lived`), as it is put to the cohost, or '' for a thing
- * that has none, which is all but two in a game. It is turned round to "you" so that it reads as
+ * that has none, which is all but one in a game. It is turned round to "you" so that it reads as
  * something true of the cohost and not as a line: a reason handed over as written was said as written
  * (see reasonFor), and turned round, the words that come out have to be its own. It is for one moment,
- * when the thing is read out or just after the cohost has won it, and whoever sends it sends it once.
+ * just after the cohost has won the thing, and whoever sends it sends it once.
  *
  * (2026-11-25. The hosts of the reference Shorts bring their own taste or life in on 8 content turns
  * in 100, nearly always starting from themselves; the cohost did on 3, and its best lines were the
  * ones that came out of what it always falls for: "Need it? No. But every old cartoon ever made, with
  * the villains. Lowkey I want it.")
+ * (Later on 2026-11-25. It is asked for as its reaction to getting the thing: sent as a fact alone, in
+ * place of the line about the sale, the Sonnet build-off's whole reaction to winning the ten-year food
+ * supply was a sentence about staying up late, with nothing of the food or the win in it. The life
+ * comes through the reaction; it does not stand in for one.)
  */
-export const livedFor = (want: Want | null | undefined) => (want?.lived ? `True of you, to bring up once in words of your own that start with "I": ${asYou(want.lived)}.` : '');
+export const livedFor = (want: Want | null | undefined) =>
+  want?.lived ? `True of you, to bring up once in words of your own that start with "I": ${asYou(want.lived)}. Say it as your reaction to getting this one.` : '';
 
 /** Who the cohost is, for a writer that has to decide things as it would. */
 export function characterOf(persona: Pick<Persona, 'name' | 'drive' | 'takes' | 'always'>): string {
@@ -185,9 +197,19 @@ export function alwaysOf(persona: Pick<Persona, 'name' | 'always'>): string {
  *   what its reason is about, and its words are shown only so that they are not used again.
  * - The two sayings quoted for what it always falls for and never stands are described, not quoted:
  *   a line quoted to a writer comes back (5 of 37 stored wants were a version of the second).
- * - Two things a game get a sentence from its own life (`Want.lived`): the reference hosts start from
+ * - Two things a game got a sentence from its own life (`Want.lived`): the reference hosts start from
  *   themselves on 8 content turns in 100 and the cohost did on 3. No example of one is quoted, for
  *   the same reason. What such a sentence may not claim is checked in code (see livedIn).
+ * Later the same day the twelve test games had the same small life in four of the five build-offs, and
+ * the sentence was one cause. The rule listed the life as what the player had watched, played, stayed
+ * up too late for and wanted, and the words came back: 8 of the 16 whole sentences written in those
+ * games stayed up late or past bedtime, on a food supply, a pizza and bagpipes as much as on a dog, and
+ * one was the Sonnet game's whole reaction to winning the ten-year food supply ("I stay up way too late
+ * planning this stuff"). So since then it is one thing a game, the life is said in the creator's own
+ * words for it (what it watches and what it wants), the sentence names the thing or its kind (and is
+ * dropped in code when it does not, see ofTheThing), and a thing that had one in an earlier game is
+ * passed over when another will do. One a game is still more than the reference: a line of a host's own
+ * life is in 23 of the 80 reference auctions, 27 lines between two hosts.
  * And one from the creator's decision of 2026-11-25 that the cohost has no body: it has never tasted
  * anything and has strong opinions about food anyway, from watching people eat. "I would eat it every
  * single day." stood first among the right reasons; a reason now never has it eat, taste or drink (nor,
@@ -197,7 +219,7 @@ export function alwaysOf(persona: Pick<Persona, 'name' | 'always'>): string {
  */
 export const WANTS_WRITER = `You decide what one player in a two-player party game wants, as that player. You are given who they are, the game, the things that will come up in it, and what they decided about some of those things in earlier games.
 
-For every thing, say how much THIS player wants it or rates it, from 1 (would not take it for free) to 10 (has to have it), and why, in four to nine words, the way they would say it out loud to a friend. Two of the things also get one sentence from the player's own life: the last rule says which and how.
+For every thing, say how much THIS player wants it or rates it, from 1 (would not take it for free) to 10 (has to have it), and why, in four to nine words, the way they would say it out loud to a friend. One of the things also gets one sentence from the player's own life: the last rule says which and how.
 
 Rules:
 - Decide as the character, from who they are: what they care about, what they look down on. Not what a sensible person would pick.
@@ -211,11 +233,11 @@ Rules:
 - THE REASON IS SAID, NOT WRITTEN. It is one plain thing a person blurts on a call, from their own side and as "I" wherever it can be: something they would do with it, or how it makes them feel; failing those, a thing everybody knows about it. The player has no body, so a reason never has them eat, taste, drink, drive, ride or wear anything, or do anything else a body does: what they think of such a thing comes from watching. Right: "I would never let that one go." "Nobody could ever guard him." "It is the only one I would rewatch." "The fries are always cold." Wrong: "Greasy buckets taste like pure victory." "Pure heart beats raw height always." "Chaos fuels the creative spirit." Those are slogans: a balanced little saying with an abstract word in it (pure, victory, spirit, heart, chaos, greatness, legacy, essence) that nobody has ever said out loud. If it would look good on a poster, write it again as something you would say with your mouth full.
 - Nothing made up about real people or real things: an opinion, or what is widely known.
 - Use each thing's name exactly as given, without what is in brackets after it.
-- TWO OF THE THINGS, AND ONLY TWO, ALSO GET ONE SENTENCE FROM THE PLAYER'S OWN LIFE with that kind of thing. Choose the two that sit nearest to what the player is said to ALWAYS fall for or NEVER stand; when nothing here is near either, the two they feel most strongly about. The sentence starts with "I" and is said the way the reason is: plain, out loud, with no numbers in it and nothing about the other player. It is something the player has done or keeps doing, not what they think of the thing: the reason already says that. Their life is small, recent and spent on their own: what they have watched, what they have played, what they have stayed up too late for, what they have wanted for a long time and are not allowed. So the sentence never reaches back to growing up, has nobody else in it, and is never about the player's body (nothing eaten, worn or hurt). Where an earlier sentence of this kind is given for a thing, what it says stays true: if that thing gets one again it is the same fact in new words, and you are free to choose two other things this time.
+- ONE OF THE THINGS, AND ONLY ONE, ALSO GETS A SENTENCE FROM THE PLAYER'S OWN LIFE with that very thing or its kind. Choose it from the things nearest to what the player is said to ALWAYS fall for or NEVER stand (when nothing here is near either, from the ones they feel most strongly about), and pass over a thing that already has one from an earlier game when another will do. The sentence starts with "I" and is said the way the reason is: plain, out loud, with no numbers in it and nothing about the other player. It is something the player has done or keeps doing with this thing or its kind, not what they think of it (the reason already says that), and it says the thing's name or what kind of thing it is: it could not be said of anything else on the list. Their life is small, recent and spent on their own, in what they watch and what they want. So the sentence never reaches back to growing up, has nobody else in it, and is never about the player's body (nothing eaten, worn or hurt). Where an earlier sentence of this kind is given for a thing, what it says stays true: if that thing gets one again it is the same fact in new words.
 
 Reply with one line for each thing and nothing else, in this form:
 Name | number | reason
-and for the two things that get a sentence from the player's own life, in this form:
+and for the one thing that gets a sentence from the player's own life, in this form:
 Name | number | reason | sentence`;
 
 /** What the wants writer is asked: the character, the game, the things, and what was decided before. */
@@ -282,8 +304,59 @@ export function livedIn(raw: string | undefined): string {
   return sentence;
 }
 
-/** How many things in a game carry a sentence from its own life: one or two lines of it a game, as the reference hosts have. */
-const LIVED_A_GAME = 2;
+/**
+ * The words that say nothing about which thing a sentence is about: the small words, and the words of
+ * the life itself (watching, wanting, staying up, how long, how often), which fit any thing at all.
+ */
+const SAYS_NOTHING_OF_IT = new Set(
+  (
+    'am an as at be by do go he if in is it me my no of on or so to up us we oh ok ve ll re ' +
+    'don doesn didn isn wasn aren won couldn wouldn shouldn haven hasn ain ' +
+    'the and for with this that these those them they their there then than what when where which who why how ' +
+    'every all any one ones its not never ever still just really way too much more most very only some same own also even yet ' +
+    'have has had having been being was were are can could would will should did does doing done get got gets getting ' +
+    'kind thing things stuff lot lots like liked likes love loved loves want wanted wants wanting need needs needed ' +
+    'watch watched watches watching rewatch rewatched rewatching see seen saw look looked looking ' +
+    'stay stayed staying late later night nights tonight asleep sleep bed midnight morning day days week weeks month months year years hour hours ' +
+    'time times again always forever long keep keeps kept over from into out off about back now here since ago once ' +
+    'nobody everyone everybody everything anything something nothing someone anyone ' +
+    'old new big little good great best bad worst first last real whole favourite favorite admit count'
+  ).split(' '),
+);
+/** A word as it is compared: "Cartoons" is "cartoon", "puppies" is "puppy". */
+const stem = (word: string) => word.replace(/ies$/, 'y').replace(/(?<!s)s$/, '');
+/** (Two letters count, so that Wi-Fi and a TV have words of their own.) */
+const wordsOf = (text: string) =>
+  new Set(
+    text
+      .toLowerCase()
+      .replace(/['’]s\b/g, '')
+      .split(/[^a-z]+/)
+      .filter((word) => word.length >= 2 && !SAYS_NOTHING_OF_IT.has(word))
+      .map(stem),
+  );
+
+/**
+ * Whether a sentence from its own life is about the thing it was written for: it shares a word with the
+ * thing's name, or with the writer's own reason for it, which is about the thing and so names its kind
+ * ("a dog" beside "A golden retriever"). The twelve test games of 2026-11-25 had "I stay up way too late
+ * planning this stuff" as the whole reaction to winning a ten-year food supply, and a sentence about
+ * staying up late on half of all the things that got one, where the reference hosts' life lines come
+ * out of the thing on the block ("me and Zack used to get this every single day"). It errs towards
+ * dropping, as livedIn does: a sentence about films on a home cinema is lost, and the thing keeps its
+ * number and its reason.
+ */
+export function ofTheThing(sentence: string, name: string, reason = ''): boolean {
+  const own = wordsOf(sentence);
+  return [...wordsOf(`${thing(name)} ${reason}`)].some((word) => own.has(word));
+}
+
+/**
+ * How many things in a game carry a sentence from its own life. Two until the test games of
+ * 2026-11-25, when it was the same small life in four build-offs of five; the reference auctions have
+ * one in about one Short in four (23 of 80), so one a game, about the thing, is the most.
+ */
+const LIVED_A_GAME = 1;
 
 /** Read the writer's lines. Null unless every thing has a number from 1 to 10. */
 export function readWants(reply: string | null | undefined, names: string[], at = new Date().toISOString()): Record<string, Want> | null {
@@ -299,12 +372,15 @@ export function readWants(reply: string | null | undefined, names: string[], at 
     // (A reason that claims a childhood, a family or, since 2026-11-25, a body is left blank: the game
     // plays that thing on its number alone.)
     const reason = why.replace(/[.!]+$/, '').replace(/\d+/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    // (And, since 2026-11-25, a sentence from its own life that is not about this thing is dropped: see
+    // ofTheThing. Its reason is looked at as written, before a body claim blanks it.)
     const own = livedIn(lived);
-    out[key] = { want, why: CLAIMS_A_PAST.test(reason) || claimsABody(reason) ? '' : reason, ...(own ? { lived: own } : {}), at };
+    const about = own && ofTheThing(own, byKey.get(key)!, reason) ? own : '';
+    out[key] = { want, why: CLAIMS_A_PAST.test(reason) || claimsABody(reason) ? '' : reason, ...(about ? { lived: about } : {}), at };
   }
   if (Object.keys(out).length !== names.length) return null;
-  // Asked for two, a writer may still hang a sentence on every thing. The two it feels most strongly
-  // about keep theirs (the furthest from the middle of the scale, first come first on a tie).
+  // Asked for one, a writer may still hang a sentence on every thing. The one it feels most strongly
+  // about keeps its (the furthest from the middle of the scale, first come first on a tie).
   const withOne = Object.keys(out).filter((key) => out[key]!.lived);
   const kept = new Set([...withOne].sort((a, b) => Math.abs(out[b]!.want - 5.5) - Math.abs(out[a]!.want - 5.5)).slice(0, LIVED_A_GAME));
   for (const key of withOne) if (!kept.has(key)) delete out[key]!.lived;

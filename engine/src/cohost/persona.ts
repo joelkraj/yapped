@@ -127,11 +127,13 @@ const TALK = 'talk';
 
 /** The persona's example lines for a game: its own set if it has one, else the general ones. */
 const examplesFor = (persona: Persona, game?: string) => {
-  // With no game on, the lines are talk: about their day, about its own small life, a question to
-  // them. (Until 2026-11-25 this was the auction set: all 25 moments it was shown for a stretch of
-  // plain conversation were bids, sales and trash talk. Long form is talk with short games dropped
-  // in: bidding takes 6 of 62 minutes in the one long-form reference.) A persona with no talk set
-  // of its own still gets its general lines.
+  // With no game on, the lines are talk: about their day, a question to them. (Until 2026-11-25 this
+  // was the auction set: all 25 moments it was shown for a stretch of plain conversation were bids,
+  // sales and trash talk. Long form is talk with short games dropped in: bidding takes 6 of 62 minutes
+  // in the one long-form reference.) A persona with no talk set of its own still gets its general
+  // lines. (Gremlin's two lines from its own small life went later on 2026-11-25: a quoted line comes
+  // back nearly as written, and in the test games of that day the same cartoon, villain and dog came
+  // up in four build-offs of five, twice in one Gemini game. Its life is described in its character.)
   if (!game) return persona.gameExamples?.[TALK]?.length ? persona.gameExamples[TALK]! : (persona.spokenExamples ?? []);
   // In the race both players ask in the same exchange. With one card on the table that
   // rhythm teaches the clue giver to ask about a card they haven't even been dealt.
@@ -317,7 +319,9 @@ const CREATOR_SAYS: CreatorSays[] = [
 const TALK_SAYS: CreatorSays[] = [
   [/about their day/, ["Hold on, I'm eating fries right now."], /what kind/i],
   [/you ask about them/, ['Okay, I am back.']],
-  [/small life/, ['What did you even do last night?'], /cartoon/i],
+  // (A row for its own small life stood here, planting "what did you do last night?" answered by its
+  // quoted cartoon line. Both went later on 2026-11-25, when the scripted test games asked it that and
+  // it answered with the cartoon on both voices: see examplesFor.)
   // (In talk the general row's "that one" points at nothing. 2026-11-25, with the row it stands in for.)
   [/opinion, said/, ['Is that show any good?', 'I might get a boat.']],
   [/you agree with them/, ['That movie was way too long.']],
