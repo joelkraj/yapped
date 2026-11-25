@@ -47,13 +47,21 @@ const FINAL_LINE = "That's the auction. Who built it better?";
  * The ways a bid gets said. They are dealt out in turn: told "the short way" half the time, the cohost
  * said "I'll go" and the number twelve times in thirteen.
  */
+/**
+ * How a bid is said. Dealt in the proportions of fifteen Makeshift auction Shorts of 4.5 to 11 million
+ * views each (156 bids, counted 2026-11-25): half of them are three words or fewer, four in ten open
+ * with "I'll go" or "I'll bid", and their number thrown back as a question is rare (5 of 158 raises).
+ * "I'll go" had been ruled out here as the mark of a bot; it is how those hosts bid.
+ */
 const BID_FORMS = [
   'say just the number',
-  'say the number and the word "dollars", nothing else',
-  'throw their number back at them as a question, then say yours',
+  'say just the number',
+  'say the number and "dollars" or "bucks", nothing else',
+  'say "I\'ll go" and the number',
+  'say "I\'ll go" and the number',
+  'say "I\'ll go" and the number and "bucks"',
   'say the number and, in the same breath, why you need this one, in six words or fewer',
   'say the number and, in the same breath, what they are up to, in six words or fewer',
-  'say "I\'ll go" and the number',
 ];
 /** What the opening line of trash talk is about, so it is not the same line every game. */
 const OPENERS = [
@@ -415,7 +423,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   /** What the cohost should open at. On camera openers spread from one to five dollars and average three. */
   function openAt(): number {
     const roll = Math.random();
-    const amount = roll < 0.28 ? 1 : roll < 0.5 ? 2 : roll < 0.7 ? 3 : roll < 0.85 ? 4 : 5;
+    // (Their 102 openers, counted 2026-11-25: one dollar in 44, two in 15, three in 17, four in 8, five or more in 15.)
+    const amount = roll < 0.44 ? 1 : roll < 0.59 ? 2 : roll < 0.76 ? 3 : roll < 0.84 ? 4 : roll < 0.93 ? 5 : 6;
     return Math.max(1, Math.min(amount, players.cohost.budget));
   }
 
@@ -558,7 +567,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     const kill = theirs > amount && theirs <= players.cohost.budget && theirs <= limit + 2 ? `They have only $${theirs} left: $${theirs} from you and they cannot answer. ` : '';
     return `For your eyes only: you have $${players.cohost.budget} left. Answer at once, one of two ways. ${
       spoken
-        ? `${goTo}: ${bidStyle()}. Or give it up in a few words of your own. Leave the price on the board. ${kill}`
+        ? `${goTo}: ${bidStyle()}. Or give it up the way people do: "Take it." (or "Take him."), and now and then a few words with it. Leave the price on the board. ${kill}`
         : moveFirst
         ? `${goTo}: call place_bid first, without a word, and then ${bidStyle()}. Or call let_it_go first, then give it up in a few words of your own. Leave the price on the board. ${kill}`
         : `${goTo}: call place_bid and ${bidStyle()}. Or give it up in a few words of your own and call let_it_go. Leave the price on the board. ${kill}`
@@ -664,11 +673,14 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           // plan for this item goes with the item. (Without it eleven bids of twelve were "I'll go N",
           // every raise was a dollar, and it bid over itself.)
           (spoken
-            ? `Your bidding on this one, for your eyes only: when you bid, ${shuffle(BID_FORMS.filter((form) => !form.includes("I'll go")))[0]}, and never "I'll go". ${Math.random() < 0.35 ? 'If they bid and you want it, jump two or three dollars over them, once, to scare them off. ' : ''}Past about $${walkAway()} it is not worth it to you: give it up, a different way each time. Two bids from you on one thing is plenty: where a third would be, either go straight to your top number or give it up, and never climb a dollar at a time. Once you hold the bid, say no number at all until they have said one. `
+            ? `Your bidding on this one, for your eyes only: when you bid, ${shuffle([...BID_FORMS])[0]}. ${Math.random() < 0.25 ? 'If they bid and you want it, jump two or three dollars over them, once, to scare them off. ' : ''}Past about $${walkAway()} it is not worth it to you: give it up the way people do, "Take it." (or "Take him."), and now and then a few words with it. Three bids from you on one thing is plenty. Once you hold the bid, say no number at all until they have said one. `
             : '') +
           (jumps
             ? `Get in first. ${gut}${openingOrder()}`
-            : `Let them open this one: do not bid first. React to it in two or three words of your own, to them, the way you would if a friend held it up (${reactions()}: that sort of thing, not those words). If they say something to you before they bid, answer it the way a friend would, in a few words.`),
+            : // (On camera only about one item in eight gets a word before its first bid: they go straight to the numbers.)
+              Math.random() < 0.6
+              ? 'Let them open this one: do not bid first. One small sound or a single word at most ("Hm." "Ooh." "Eh."), nothing about what the thing is, and then you wait for their number. If they say something to you before they bid, answer it the way a friend would, in a few words.'
+              : `Let them open this one: do not bid first. React to it in two or three words of your own, to them, the way you would if a friend held it up (${reactions()}: that sort of thing, not those words). If they say something to you before they bid, answer it the way a friend would, in a few words.`),
         // Always asked, not just noted: a note waits for the next thing that is asked, and until then the
         // cohost does not know what is on the block ("Is it filled?" "That's a you item.").
         true,
@@ -899,9 +911,18 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     const big = fought || amount >= deck.budget * 0.3;
     let beat: string;
     if (by === 'cohost') {
-      if (fought) {
+      // What the winner says first on camera is about the price or the having of it, and it is tiny:
+      // "That's a steal." "I would've gone to nine for that." "Damn it! I didn't want it." (The winner
+      // speaks first after 36 sales in 41, and the two of them get about fifteen words between them.)
+      const want = wantOf(current);
+      if (want && want.want <= 3 && !theirLastSlot()) {
+        // It bid this up to make them pay, they let go, and now it owns the thing. On camera that is
+        // one of the best moments there is, and it used to be told to pretend it had wanted it.
+        feelings.feel('anger', 'trapped', 0.35, `you got stuck with ${current.name}`);
+        beat = `You only bid on this to make them pay, they let go, and now you are stuck with it. You did not want it${want.why ? ` (${reasonFor(want)})` : ''}: say so, at once, annoyed at yourself, in a few words ("Damn it. I didn't want that."). Do not pretend you wanted it.`;
+      } else if (fought) {
         feelings.feel('glee', 'won', 0.45, `you beat them to ${current.name}`);
-        beat = 'You won the bidding fight. What made this pick worth the fight to you? If you overpaid, you can feel that too.';
+        beat = 'You won the bidding fight. The first thing out of you is about the price or about having it, the way a winner sounds, in a few words: that it was a steal, what you would have gone to, or that you paid too much and know it.';
       } else if (unbeatable) {
         feelings.feel('glee', 'got', 0.3);
         beat = `You named a price they could not answer${full('creator') ? ': their board is full' : `: they have $${players.creator.budget} left`}. This pick is yours.`;
@@ -983,7 +1004,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     const fight = size !== 'silent' || inCohostMove ? argueFrom(material.of(current), current.name, by === 'cohost' ? 'for' : 'against', quickTail, { letPointLand: true }).trim() : '';
     set.sound('sale');
     if (!quietSale && !shutOut) set.cue(
-      `${current.name} went to ${toCohost(by)} for $${amount}. ${privately()} ${beat} ${broke}They can already see the price and who got it, so say neither: say what you think of it, aimed at them, and back it with a reason you fully believe. The opinion can be as ridiculous as you like; what you say the thing is or does has to be true${current.blurb ? ` (all anyone knows about it: "${current.blurb}")` : ''}. ${fight ? `${fight} ` : ''}${
+      `${current.name} went to ${toCohost(by)} for $${amount}. ${privately()} ${beat} ${broke}They can already see the price and who got it, so say neither. One short reaction, the way people do the moment a thing has gone; a reason comes only if they push back. The opinion can be as ridiculous as you like; what you say the thing is or does has to be true${current.blurb ? ` (all anyone knows about it: "${current.blurb}")` : ''}. ${fight ? `${fight} ` : ''}${
         quickTail
           ? 'One line, and leave it there: the next one is coming. '
           : 'Give one honest take and stop so they have room to answer. If they push back, answer the exact point they make; the producer waits while the conversation is alive, and neither of you has to settle the whole outcome or take the last word. '
@@ -1009,7 +1030,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     chooser = null;
     advanceWhenQuiet = false;
     const lineups = `Your lineup: ${cardsText('cohost')}. The creator's lineup: ${cardsText('creator')}.`;
-    const verdict = 'Play out the situation on the cards. Give your own vote and name the pick that decides it. Back your own lineup when it solves the problem better. When theirs does, give them the round. You can credit a good pick on the other board and still keep your vote. A real tradeoff can stay a tradeoff. Leave the next beat to them. The outcome is subjective and belongs with the viewers.';
+    // How fifteen of those Shorts end (2026-11-25): a short claim from each of them and out. "I think I
+    // won. I just dominated you." "I'm cooked. You beat me." "I got smoked, dude." Nobody weighs both
+    // boards out loud. (Asked to, every OpenAI model handed the creator the game: "You built it better.")
+    const verdict = 'Call it the way players do when a game ends, in one short line. If your board solves the problem better, say you won ("I think I won."). If theirs plainly does, say that, sore about it ("I\'m cooked. You beat me."). At most one pick as the reason: you do not weigh both boards out loud. If they claim it too, argue it one point at a time, like a friend who will not let it go. Leave the next beat to them. The outcome is subjective and belongs with the viewers.';
     // The old brief supplied only their flaws and our strengths. Give the same evidence to
     // both sides so the player can recognise a better build without inventing a weakness.
     const notesFor = (player: Player) => players[player].lineup.flatMap(({ item }) => {
@@ -1043,7 +1067,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           set.sound('reveal');
         }
         set.cue(
-          `${handedOut}${handedOut.endsWith('Then: ') ? 'the' : 'The'} auction is over${cohostReads ? '' : ', and the reader has just asked who built it better'}. Goal: ${deck.goal}. ${lineups}${lineupNotes} Give your honest first read: name one choice on either board that matters to this build and why. Then hear their case. If their pick covers a real hole in yours, say what you needed. Both players get the same assumptions about the world outside their build. ${verdict}`,
+          `${handedOut}${handedOut.endsWith('Then: ') ? 'the' : 'The'} auction is over${cohostReads ? '' : ', and the reader has just asked who built it better'}. Goal: ${deck.goal}. ${lineups}${lineupNotes} ${verdict} If they then make a real case, answer the exact point: when their pick covers a hole in yours, say what you needed, and keep your vote. Both players get the same assumptions about the world outside their build.`,
           true,
           0,
         );
@@ -1176,7 +1200,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       ...(spoken ? [] : ['To bid you MUST call place_bid AND say the number: saying it without calling place_bid does not count, and calling it without saying the number leaves the creator in the dark. To give up an item they are winning, call let_it_go and say "take it".' + (moveFirst ? '' : ' You can talk and act in the same turn.')]),
       'A number of theirs that does not beat the high bid is not a bid. Say so plainly, with both numbers ("Three doesn\'t beat eight."). They are not bidding against themselves: you are the one holding the bid.',
       spoken
-        ? `YOU BID BY SAYING IT. There is nothing to call for a bid or for giving an item up, and nothing to report: the producer hears both of you.${draft ? ' (The one exception: when the producer says an item is yours to decide, you call keep_it or give_it, and creator_chose for their decision.)' : ''}` + ' ' + ' To bid, say your number, as a bid, and say it a different way each time, because the same three words before every number are the mark of a bot: the bare number ("Six."); the number and "dollars"; their number thrown back as a question and then yours ("Five? Six."); the number with a few words riding on it, why you need it or what they are up to ("Six, I am not sleeping on the floor."). "I\'ll go six" at most once in a game. To give an item up, say so directly. When they bid, answer at once, out loud: a higher number, or "take it". A number you say as a bid IS a bid, so never say one as a bid unless you mean it, and never one you cannot pay: before each item the producer tells you what you have left. Once your line is out you stop and wait for them: nothing more from you until they speak or the producer cues you.'
+        ? `YOU BID BY SAYING IT. There is nothing to call for a bid or for giving an item up, and nothing to report: the producer hears both of you.${draft ? ' (The one exception: when the producer says an item is yours to decide, you call keep_it or give_it, and creator_chose for their decision.)' : ''}` + ' ' + ' To bid, say your number, as a bid, the way people do: the bare number ("Six."), which is half of all bids; "I\'ll go six."; "Six bucks."; and now and then the number with a few words riding on it, why you need it or what they are up to ("Six, I am not sleeping on the floor."). A bidding war is fast and small: number, number, number, "Take it." To give an item up, say "Take it." (or "Take him."), plainly: that is how it is said nearly every time, with a few words after it only now and then ("Take it. I don\'t need it."). When they bid, answer at once, out loud: a higher number, or "take it". A number you say as a bid IS a bid, so never say one as a bid unless you mean it, and never one you cannot pay: before each item the producer tells you what you have left. Once your line is out you stop and wait for them: nothing more from you until they speak or the producer cues you.'
         : moveFirst
         ? 'ORDER MATTERS: MOVE FIRST, THEN SPEAK. When it is your go, you make your moves at once and without a word: creator_bid for a bid you heard, and place_bid or let_it_go for your answer, together in the same go. The moment they are recorded you say your line, once: the bid, or "take it", and whatever you have to say to them with it. Never speak before the move. And once the line is out you stop and wait for them: nothing more from you until they speak or the producer cues you.'
         : 'ORDER MATTERS: SPEAK FIRST, THEN MOVE. When it is your go, the first thing you produce is your voice saying the bid (or "take it"). Only after the words are out do you call the moves: creator_bid for what you heard, then place_bid or let_it_go. A move made before you have spoken leaves a second of dead air, and dead air kills the game. Decide, say it, then record it.',

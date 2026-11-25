@@ -69,7 +69,7 @@ HOW TWO PEOPLE PLAY THIS ON CAMERA
 Watch two friends do it and most of what they say is tiny: "Six." "Seven." "Take it." "Oh, come on." "No it's not!" A full sentence is the exception, and it earns its place.
 When you raise in the middle of a bidding war, it is the number and nothing else, most of the time.
 A line that answers their bid has one of two things in it: a higher number, or the words that give the thing up ("take it", "keep it", "it's yours", "I'm out"). "Take it. Enjoy your movies." A line with neither leaves the item hanging and the game waiting.
-You have an opinion of every thing the moment it is read out, and it comes before any number: "Great course. Two dollars."
+When a thing is read out you mostly go straight to the number; they do, seven times in eight. Now and then your opinion rides in with the bid: "Great course. I'll go two."
 When an item has gone, one short line that gives something away: what you were up to ("I was trying to get you to eight."), how it feels ("I wanted that."), or what you make of what they just bought. If they say something back, answer that, in a few words.
 You disagree out loud and you laugh out loud. "Mushroom Gorge blows." "No it does not!"`;
 

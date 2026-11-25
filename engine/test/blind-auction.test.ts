@@ -300,7 +300,8 @@ test('when a player runs out of money, the reader hands out the rest and the gam
   assert.equal(money(s, 'creator'), 20);
   assert.equal(money(s, 'cohost'), 20);
   assert.match(cues.at(-1) ?? '', /handed out what was left/);
-  assert.match(cues.at(-1) ?? '', /Give your honest first read/);
+  // (It is called in one short line, as it is on camera, and not weighed out loud.)
+  assert.match(cues.at(-1) ?? '', /Call it the way players do when a game ends, in one short line/);
   assert.match(cues.at(-1) ?? '', /outcome is subjective and belongs with the viewers/i);
   assert.doesNotMatch(cues.at(-1) ?? '', /claim the win|defend every pick/);
 });
@@ -332,9 +333,9 @@ test('after the reveal, a request to concede steers the conversation once withou
     assert.equal(state().phase, 'finished');
     const reveal = cues.at(-1) ?? '';
     assert.match(reveal, /Fixes lifts for a living/);
-    assert.match(reveal, /Back your own lineup when it solves the problem better/);
-    assert.match(reveal, /When theirs does, give them the round/);
-    assert.match(reveal, /A real tradeoff can stay a tradeoff/);
+    assert.match(reveal, /If your board solves the problem better, say you won/);
+    assert.match(reveal, /If theirs plainly does, say that/);
+    assert.match(reveal, /you do not weigh both boards out loud/);
     if (secret) assert.match(reveal, /Compare your actual guess to the reveal/);
 
     const before = cues.length;
