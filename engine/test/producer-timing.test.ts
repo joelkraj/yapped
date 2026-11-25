@@ -253,7 +253,8 @@ test('a move whose line has started stands, and a give-up said out loud without 
   const tie = play(auction);
   tie.wait(3000);
   tie.game.onCohostMove('place_bid', { amount: 2 });
-  assert.equal((tie.game.onCohostMove('creator_bid', { amount: 2 }) as { result?: string }).result, 'They said $2 and you already hold $2: most likely they said it over you. Remind them you are already at two, in four words or fewer of your own. Do not bid again.');
+  // (Its own number said back as its own since 2026-11-25: "you already hold" came out as the engine's words, rank 5.)
+  assert.equal((tie.game.onCohostMove('creator_bid', { amount: 2 }) as { result?: string }).result, 'They said $2 over you, and you had already said $2. Say your own number back to them as yours, in a few words of your own. Do not bid again.');
 });
 
 test('the cohost does not bid against itself, and a pass has to be what the creator said', () => {
@@ -263,7 +264,7 @@ test('the cohost does not bid against itself, and a pass has to be what the crea
   const state = () => game.state() as AuctionState;
   game.onCohostMove('place_bid', { amount: 2 });
   const low = game.onCohostMove('creator_bid', { amount: 1 }) as { ok: boolean; result?: string };
-  assert.match(low.result ?? '', /^They said \$1 and you already hold \$2: most likely they said it over you\. Remind them you are already at two/);
+  assert.match(low.result ?? '', /^They said \$1 over you, and you had already said \$2\. Say your own number back to them as yours/);
   const raise = game.onCohostMove('place_bid', { amount: 3 }) as { ok: boolean; reason?: string };
   assert.equal(raise.ok, false);
   assert.match(raise.reason ?? '', /already hold the high bid/);

@@ -1,7 +1,7 @@
 import type { LiveModelInfo, Persona } from '@yapped/shared';
 import { env } from '../env.js';
 import { UserError } from '../http-util.js';
-import { chainReady, openChainCohost } from './chain-voice.js';
+import { chainReady, openChainCohost, type ChainOptions } from './chain-voice.js';
 import { geminiKey, openGeminiCohost } from './gemini-live.js';
 import { openLiveCohost, type LiveCohost, type LiveCohostHandlers, type LiveCohostOptions } from './grok-voice.js';
 
@@ -25,7 +25,16 @@ export function liveModels(): LiveModelInfo[] {
 /** A cohost made of a writer and a voice (see chain-voice.ts), which plays as the Gemini one does: it moves by saying so. */
 export const isChain = (model: string) => model.startsWith('chain-');
 
-export function openCohost(model: string, persona: Persona, showSetup: string, handlers: LiveCohostHandlers, options: LiveCohostOptions = {}): LiveCohost {
+/**
+ * What only a chain can do with what the session knows, passed with the rest and read by no other voice.
+ * Since 2026-11-25: whether its share of online words and stand-in swears is spent, which a chain
+ * enforces on its text before the voice (rank 11 of the second run's judging, who-sonnet-replay: "bro"
+ * or "dude" in 7 of 48 lines). And the category of a secret deck once it is out, for the chain's
+ * habit note in the read-back (rank 20, mystery-sonnet-scripted).
+ */
+export type CohostOptions = LiveCohostOptions & Pick<ChainOptions, 'slangSpent' | 'category'>;
+
+export function openCohost(model: string, persona: Persona, showSetup: string, handlers: LiveCohostHandlers, options: CohostOptions = {}): LiveCohost {
   const info = liveModels().find((m) => m.id === model);
   if (!info) throw new UserError(`Unknown voice model "${model}".`);
   const writer = model === 'chain-haiku' ? 'haiku' : model === 'chain-sol' ? 'sol' : 'sonnet';

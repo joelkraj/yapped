@@ -320,13 +320,18 @@ test('a line left hanging is chased sooner when it was a question or the cohost 
 });
 
 test('what it is told when they bring their own life in asks for no hurry and names no line to say', () => {
-  assert.match(LIFE_CUE, /^They have just let you into their day\. Stay with it for two or three lines/);
+  assert.match(LIFE_CUE, /^They have just let you into their day\./);
   assert.match(LIFE_CUE, /The game waits\.$/);
   assert.doesNotMatch(LIFE_CUE, /"|\u2014|hurry|quick|move on|back to/i);
   assert.equal(LIFE_PAUSE_MS, 25_000);
   // No body (the creator's decision): its view is from watching people, not "from the couch" (2026-11-25).
   assert.doesNotMatch(LIFE_CUE, /couch|taste|smell|eat\b/i);
-  assert.match(LIFE_CUE, /from watching people\. Not agreement for its own sake\./);
+  assert.match(LIFE_CUE, /from watching people, or one small question about it\./);
+  // A line at a time, and never advice: "Moderation is probably a good idea here, dude." was its answer
+  // to his fries (who-gemini-replay t=102.1; second judging of 2026-11-25, rank 14). It names no food.
+  assert.match(LIFE_CUE, /a line at a time/);
+  assert.match(LIFE_CUE, /Never advice, and never agreement for its own sake\./);
+  assert.doesNotMatch(LIFE_CUE, /food|fries|healthy/i);
 });
 
 test('what it is told when they ask about it: one line from its own life, never a question about its own answer, and the game is not held (2026-11-25)', () => {

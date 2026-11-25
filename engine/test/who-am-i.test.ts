@@ -704,8 +704,10 @@ test('the rules: the word at once, free hints, no count, its questions handed to
   assert.match(rules, /Six times in ten the word is the whole of your answer, and your question follows it\./);
   assert.match(rules, /When they ask for a hint, give one at once and for free, then your question\./);
   assert.match(rules, /They ask; you answer in the word; then you ask the question you are handed, starting on the question itself\./);
-  // (What it was sure it was: a groan offered first came out stock in the game played a turn at a time, "Ah, crud.", 2026-11-25.)
-  assert.match(rules, /A missed guess gets one line: what you were sure you were, or blame on their answers\. You never defend a guess with a fact\./);
+  // (Described, and not phrased: "what you were sure you were, or blame on their answers" came back in
+  // those words in the game played a turn at a time, "I was so sure...", who-sonnet-scripted 37.2, 2026-11-25.)
+  assert.match(rules, /A missed guess gets one short line of your own: a groan, or a dig at their answers\. You never defend a guess with a fact\./);
+  assert.doesNotMatch(rules, /sure you were|blame on their answers/);
   // What put a word in front of its questions is gone, and so are the quoted jabs and the dealt shapes.
   assert.doesNotMatch(rules, /react to it first|Never just acknowledge it|accuse them of lying|Bro, you asked that already|Only yes-or-no questions get an answer|hurry them into a wrong guess/);
   assert.doesNotMatch(cues.map((cue) => cue.text).join('\n'), /Talk like a friend on a call|This line:|What it is about/);
@@ -928,7 +930,7 @@ test('a voice that is handed its words: the name of the game in fixed words, and
   wait(300);
   // A miss, their answer and its next question: three things of the writer's to say, so it is let run.
   assert.equal(hears('No. Do I fly?'), null);
-  assert.match(asides.at(-1)!, /^Loki was wrong\. That you were sure you were Loki, or blame on their answers\. Your answer to their question: the word, then the fact said back in three or four words\. Let it run\. Then ask this, word for word: "Am I a guy\?"/);
+  assert.match(asides.at(-1)!, /^Loki was wrong\. One short line of your own: a groan, or a dig at their answers\. Your answer to their question: the word, then the fact said back in three or four words\. Let it run\. Then ask this, word for word: "Am I a guy\?"/);
   lines.push('Ugh. No, you walk. Am I a guy?');
   wait(300);
   // A wrong name of theirs is answered with the word, and its own move follows.
@@ -978,7 +980,7 @@ test('on a voice that is handed its words, a question of its own left unanswered
   const notes = asides.length;
   hears('No.');
   assert.equal(asides.length, notes + 1);
-  assert.equal(asides.at(-1), 'Loki was wrong. That you were sure you were Loki, or blame on their answers. One line.');
+  assert.equal(asides.at(-1), 'Loki was wrong. One short line of your own: a groan, or a dig at their answers. One line.');
   lines.push('Ugh, I was so sure.');
   wait(300);
   hears('Am I a robot?');

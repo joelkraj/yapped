@@ -2,7 +2,7 @@ import WebSocket from 'ws';
 import type { LiveEvent, Persona } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { buildSystemPrompt } from '../cohost/persona.js';
-import { numberInWords, wrongHandoverPrice } from '../game/spoken.js';
+import { cohostGivesUp, numberInWords, wrongHandoverPrice } from '../game/spoken.js';
 import { env } from '../env.js';
 import { UserError } from '../http-util.js';
 import type { LiveCohost, LiveCohostHandlers, LiveCohostOptions } from './grok-voice.js';
@@ -95,6 +95,21 @@ export function sameWords(one: string, other: string): boolean {
   const theirs = new Set(wordsOf(other));
   const mine = wordsOf(one);
   return mine.length > 0 && mine.filter((word) => theirs.has(word)).length / mine.length >= 0.6;
+}
+
+/**
+ * A cue's first sentence: up to the first stop outside brackets, so that a thing's card in brackets
+ * ("Wi-Fi (Works. Nobody else is online)") goes with it whole. The whole text when it has one sentence.
+ */
+export function firstSentence(text: string): string {
+  let depth = 0;
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at]!;
+    if (char === '(') depth += 1;
+    else if (char === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && /[.!?]/.test(char) && /\s/.test(text[at + 1] ?? '')) return text.slice(0, at + 1);
+  }
+  return text;
 }
 
 /** Whether open-mic silence leaves an actual question waiting, rather than an ordinary remark. */
@@ -394,6 +409,8 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
    * is dropped at once.
    */
   const reactions = new Map<string, { since: number; passes: boolean }>();
+  /** Put-up cues whose first sentence has gone in ahead of them (see ask). */
+  const toldAhead = new Set<string>();
   let answerTimer: ReturnType<typeof setTimeout> | undefined;
   /** The second in which the service answers them by itself is up: what waited for it is asked, unless that answer has begun (it then goes when the answer ends, or not at all: see reactions). */
   const askHeld = () => {
@@ -416,6 +433,15 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
     if (!cutIn && !stuck && theirVoice > lastDoneAt && Date.now() - theirVoice < ANSWER_SECOND_MS) {
       waiting.push(text);
       handlers.onTrace?.(`cue held: their voice was on the microphone ${Date.now() - theirVoice} ms ago, and the service is about to answer it`);
+      // A thing just put up goes in at once as context that asks for no turn, its first sentence only:
+      // held whole, the answer it gave meanwhile came from the last sale's board, "There's nothing on the
+      // board right now." with Gordon Ramsay up and bid on (rank 5f of the second judging, 2026-11-25,
+      // mystery-gemini-replay 39.6). The whole cue is still asked when the second is up.
+      if (/^PRODUCER: (?:Next:|The reader just put up)/.test(text) && !toldAhead.has(text)) {
+        toldAhead.add(text);
+        send({ clientContent: { turns: [{ role: 'user', parts: [{ text: firstSentence(text) }] }], turnComplete: false } });
+        handlers.onTrace?.(`what was put up went in ahead, as context: ${firstSentence(text).slice(0, 160)}`);
+      }
       clearTimeout(answerTimer);
       answerTimer = setTimeout(askHeld, theirVoice + ANSWER_SECOND_MS - Date.now() + 20);
       answerTimer.unref?.();
@@ -1039,15 +1065,24 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         // they did, and came in after they did it, is not asked on top of that (see reactions). What it
         // says happened is kept for the next thing the cohost is asked, marked as dealt with.
         const answered = spoke && !!replyText.trim();
+        // A reply of give-up words and nothing else ("Take it.", "You got it.") is no answer to a sale it
+        // won: it sounds like handing the thing back. (Rank 18 of the second judging, 2026-11-25: "Take it
+        // for 6." got "Take it." twice, and that counted as its line about winning, mystery-gemini-scripted
+        // 27.4 and 47.3.)
+        const sentences = replyText.split(/(?<=[.!?])\s+/).map((one) => one.trim()).filter(Boolean);
+        const onlyGaveUp = answered && sentences.length > 0 && sentences.every((one) => cohostGivesUp(one, true));
         for (const [cue, { since, passes }] of reactions) {
           const at = waiting.indexOf(cue);
           if (at === -1) reactions.delete(cue);
-          else if (answered && replyStartedAt >= since) {
+          else if (answered && replyStartedAt >= since && !(onlyGaveUp && / went to you for /.test(cue))) {
             waiting.splice(at, 1);
             reactions.delete(cue);
             if (!passes) {
               // (For the next thing it is asked and no longer: if it speaks again unasked first, this is old news.)
-              heldNotes.push(`PRODUCER: This was for a moment you have since answered in words of your own. Keep what it tells you, and react to it no further: ${cue.replace(/^PRODUCER:\s*/, '')}`);
+              // Only its first sentence, the fact ("Shrek went to you for $7."): passed on whole, its ask
+              // came out one item late on top of his jab (rank 13 of the second judging, 2026-11-25,
+              // mystery-gemini-scripted 51.2-52.5).
+              heldNotes.push(`PRODUCER: This was for a moment you have since answered in words of your own. Keep what it tells you, and react to it no further: ${cue.replace(/^PRODUCER:\s*/, '').split(/(?<=[.!?])\s+/)[0]}`);
               passing.add(heldNotes.at(-1)!);
             }
             handlers.onTrace?.(`it answered them in its own words, so the reaction it was to be asked for is ${passes ? 'dropped' : 'only noted'}: ${cue.replace(/\s+/g, ' ').slice(0, 120)}`);

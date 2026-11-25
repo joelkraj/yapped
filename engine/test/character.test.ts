@@ -254,7 +254,8 @@ test('in an auction it goes for what it wants and pays more for it, and does not
   const cold = await play(all('1 | a waste of floor'));
   assert.match(cold.cue, /You do not want this/);
   // (It used to be told to let them have it, and gave a doctor away for two dollars and food for one.)
-  assert.match(cold.cue, /bid once if it is going under \$\d+, to make them pay/);
+  // (Reworded on 2026-11-25 for rank 6 of the second judging.)
+  assert.match(cold.cue, /bid once if it is going under \$\d+, to run the price up on them/);
   assert.match(cold.cue, /Let them open/); // and hangs back from what it does not
   // What it is willing to pay follows: about half as much again for the thing it has to have.
   const price = (cue: string) => Number(/Stop at about \$(\d+)/.exec(cue)?.[1]);

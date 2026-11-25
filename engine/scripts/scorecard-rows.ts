@@ -13,6 +13,7 @@
  * by the word "category", a leftover or a read-back line by the thing's name inside it.
  */
 import { median, share, wordsIn, type Board, type GameLog, type Line } from './game-log.js';
+import { recited } from '../src/cohost/worn.js';
 import type { Judged } from './line-judge.js';
 import {
   advertWords,
@@ -254,6 +255,12 @@ export const SESSION: Rows = {
   'memories handed to it': '',
   'lines that share six words with a memory': '(aim: 0)', // rank 29: a memory is a gist, never said in its words
   'lines it has said in its earlier sessions on this deck': '(aim: 0)', // rank 35: phrases stay spent
+  // What the second judging of 2026-11-25 found between the moves (its ranks 1, 3, 4 and 15).
+  'lines that are a quoted example': '(aim: 0)', // rank 1: its examples came out word for word
+  'sentences said again': '(aim: 0)', // rank 4: told it is spent
+  'AI teases told to tease back': '', // rank 3
+  'shots roasted': '',
+  'shots reversed': '(aim: 1 or fewer)', // rank 15: once a session at most, the creator's decision
   // With no game on (rank 23: no silence over about 10 s, and a thread of its own at least once a minute of quiet).
   'minutes with no game on': '',
   'silences over 10 s with no game on': '(aim: 0)',
@@ -1214,6 +1221,18 @@ export function sessionRows(game: GameLog): Rows {
   const kinds = new Map<string, number>();
   for (const one of game.initiatives) kinds.set(one.kind, (kinds.get(one.kind) ?? 0) + 1);
   const passing = game.traces.flatMap((trace) => /^chain: with this answer only: (.*)$/s.exec(trace.what)?.[1]?.split(' | ') ?? []);
+  // Its quoted examples said back (rank 1 of the second judging of 2026-11-25): the session's own trace
+  // of each, or, in a log from before that check, its lines set against the quoted lines of the examples
+  // it was last shown, by the session's own test (recited in src/cohost/worn.ts: bids, give-ups and lines
+  // under three words left out).
+  const shown = game.traces
+    .filter((trace) => trace.what.startsWith('shown at start: '))
+    .map((trace) => ({ t: trace.t, lines: [...(/; examples (.*?); planted /s.exec(trace.what)?.[1] ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1]!) }));
+  const recitedTraced = traced(/^recited an example: /);
+  const recitedFound = cohost.filter((line) => {
+    const last = shown.filter((one) => one.t <= line.t).at(-1);
+    return !!last?.lines.length && recited(line.text, last.lines) !== null;
+  }).length;
   const geminiOnly = (value: number): number | string => (gemini ? value : '');
   const chainOnly = (value: number | string): number | string => (chain ? value : '');
   return {
@@ -1232,6 +1251,11 @@ export function sessionRows(game: GameLog): Rows {
     'memories handed to it': handed.length,
     'lines that share six words with a memory': fromMemory.length,
     'lines it has said in its earlier sessions on this deck': traced(/as it has in earlier sessions on this deck/),
+    'lines that are a quoted example': recitedTraced || recitedFound,
+    'sentences said again': traced(/again, or near enough: told it is spent/),
+    'AI teases told to tease back': traced(/^teased about being an AI \(/),
+    'shots roasted': traced(/^this shot gets the roast/),
+    'shots reversed': traced(/^this shot gets the reversal, not the roast/),
     'minutes with no game on': tenth((Math.min(firstBoard, game.seconds) + Math.max(0, game.seconds - gameOver)) / 60),
     'silences over 10 s with no game on': silences,
     'threads it started with no game on': game.initiatives.length ? `${game.initiatives.length} (${[...kinds].map(([kind, n]) => `${kind} ${n}`).join(', ')})` : 0,

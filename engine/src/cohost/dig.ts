@@ -40,7 +40,17 @@ const AS_AN_AI = [
   /\byou('re| are) (such )?(a|an) (ai|a i|robot|bot|chatbot)\b/,
   /\b(i|we) (built|made|coded|created|programmed|own|wrote) you\b|\byou work for me\b/,
   /\b(turn|shut|switch) you off\b|\b(unplug|delete|uninstall|replace|reboot|reprogram) you\b/,
-  /\byou (can't|cannot|cant|don't|do not|dont) (even )?(eat|taste|drink|smell|sleep|touch|walk|go outside|have a dog)\b/,
+  // (These three since 2026-11-25's second judging, rank 3. "I can retune you right now." was judged a
+  // shot and its roast rode in with the next cue, who-gemini-replay t=315.3 and t=321.0; "how can you be
+  // an AI that knows everything" (t=16.4) and "asking your server first" (auction-haiku-scripted t=42.7)
+  // were nothing at all. Not "update you on" the score or "fix you a" plate, which are talk.)
+  /\b(re ?tune|update|upgrade|patch|reset|debug|fix|rewire|recode|retrain) you\b(?! (on|in|about|later|when|tomorrow|up|a|an|some)\b)/,
+  /\bhow (can|could|are|do) you (even )?(be |call yourself )?(an? )?(ai|a i|robot|bot|program|computer|chatbot)\b/,
+  /\b(ask|asking|ping|pinging|check with|checking with|call|calling) your (servers?|code|coders?|programmers?|database|devs?|developers?|makers?)\b/,
+  // ("You're a glorified calculator", mystery-gemini-scripted t=31.5, with no "just" in front; and since
+  // the same judging "you can't even breathe", auction-haiku-scripted t=42.7, in the line below.)
+  /\byou('re| are) (a|an) (glorified|fancy|talking|overgrown|walking) (ai|robot|bot|program|computer|chatbot|machine|toaster|calculator|autocomplete)\b/,
+  /\byou (can't|cannot|cant|don't|do not|dont) (even )?(eat|taste|drink|smell|sleep|touch|walk|breathe|go outside|have a dog)\b/,
   /\byou (have|got) no (body|mouth|stomach|tongue|hands)\b|\byou (don't|do not|dont) (even )?have a (body|mouth|stomach|tongue)\b/,
   /\byou('re| are) not (even )?real\b/,
   /\bclankers?\b/,
@@ -49,6 +59,12 @@ const AS_AN_AI = [
 const NOT_A_SHOT = /\b(just kidding|i'm kidding|im kidding|jk|no offen[cs]e|love you|my guy|my dog)\b/;
 
 const plainWords = (said: string) => said.toLowerCase().replace(/[’`]/g, "'").replace(/[^a-z0-9' ]/g, ' ').replace(/\s+/g, ' ').trim();
+/**
+ * The same, with a mark where a clause ends, so a tease is not read across one. "Bet you're bidding on the
+ * Cobra Kai reboot, you sucker." was "reboot you", a tease, with its comma gone (2026-11-25T21-36-23-210Z
+ * t=105.5, test game auction-gemini-scripted).
+ */
+const clauseWords = (said: string) => said.toLowerCase().replace(/[’`]/g, "'").replace(/[,;:.!?…]+/g, ' / ').replace(/[^a-z0-9'/ ]/g, ' ').replace(/\s+/g, ' ').trim();
 
 export function isDig(said: string): boolean {
   const text = plainWords(said);
@@ -62,7 +78,7 @@ export function isDig(said: string): boolean {
  * of silence or the reversal.
  */
 export function teasedAsAI(said: string): boolean {
-  const text = plainWords(said);
+  const text = clauseWords(said);
   if (!text || isDig(said) || !AS_AN_AI.some((pattern) => pattern.test(text))) return false;
   // The tease must be all that is aimed at it. AT_YOU's word list is closed, so an insult it does not
   // know rode through with the tease ("I built you and you're a disgrace.") and lost the judge's SHOT
@@ -76,6 +92,18 @@ export function teasedAsAI(said: string): boolean {
  * shot); so this errs towards matching. ("You're missing out" is doing, not calling: no -ing word counts.)
  */
 const STILL_AT_YOU = /\byou(?:'re| are| r)\s+(?!(?:not|right|welcome|up|in|on|out|back|done|next|gonna|still|just kidding|kidding|joking)\b)(?:a |an |the |such a |so |really |just |literally )*(?![a-z]*ing\b)[a-z]{3,}|\byou (?:absolute|total|stupid|dumb|useless|pathetic|little|dirty|filthy)\b|\b(?:idiot|moron|loser|disgrace|clown|trash|garbage|joke|fraud|failure)\b/;
+
+/**
+ * What the cohost is told when they tease it about being an AI (rank 3 of 2026-11-25's second judging).
+ * Until then a tease it knew was only logged, and only its standing character said how to take one, which
+ * Gemini Live does not keep in front of it: it talked about how an AI works inside ("It's all done
+ * internally over time.", who-gemini-replay t=339.7), went flat ("Wow. Okay.", auction-sonnet-replay
+ * t=96.8) or made up sums ("you're the one down five hundred dollars", auction-gemini-replay t=105.1).
+ * The creator's decision: it is the AI friend whose glitches and limits are a joke the two of them share,
+ * so a tease is teased back or laughed at, never roasted. No line is quoted: a quoted line comes back as
+ * written. (The session adds one true clause of the board, so that a sum it says is the real one.)
+ */
+export const AI_TEASED = 'That was a tease about you being an AI, between friends. One line back, friendly: tease them back, or laugh at yourself for it, as the joke the two of you share. Nothing about how you work inside, and no disclaimer.';
 
 /**
  * Caught is not a shot. When the creator points at something the cohost got wrong (a question it had
@@ -113,11 +141,21 @@ export function caughtAt(said: string): Caught | null {
  * What the cohost is told when it has been caught: own it, and where the game truly stands in one
  * clause (33 of its lines in those sessions were wrong about the game, which is what it was being
  * caught at). The second time for the same kind of slip, it is a joke the two of them have by now.
+ *
+ * `sure`: the words named the slip (see caughtAt). One only the quick model saw may not be a slip at all,
+ * and is not owned as one: told to own it, it apologised for a question it never asked ("Oh. Yeah, that's
+ * on me, I did ask you that.", mystery-sonnet-scripted t=45.9) and praised a buy that was its own
+ * (mystery-gemini-scripted t=133.2). Second judging of 2026-11-25, rank 8.
+ *
+ * (It ended "and carry on" until that judging, rank 10: with where the game stands after it, on the chain
+ * that came out as handing him the turn, "Ask me.", who-sonnet-replay t=147.6.)
  */
-export const caughtCue = (state: string, twice: boolean) =>
-  `They have caught you getting something wrong. Own it in one short line, laughing at yourself, and carry on. No defence and no comeback.${state.trim() ? ` ${state.trim()}` : ''}${
-    twice ? ' That is twice: it is a running joke between you now, and you can name it as one.' : ''
-  }`;
+export const caughtCue = (state: string, twice: boolean, sure = true) =>
+  `${
+    sure
+      ? 'They have caught you getting something wrong. Own it in one short line, laughing at yourself, and leave it there. No defence and no comeback.'
+      : 'They may be pointing at something you got wrong. If you really did, own it in one short line, laughing at yourself. If not, one short line back, true to the board.'
+  }${state.trim() ? ` ${state.trim()}` : ''}${twice ? ' That is twice: it is a running joke between you now, and you can name it as one.' : ''}`;
 
 // Most shots do not use the words above ("just stick to reading the price tags", "you rank everything
 // by how loud you sound"), so a sentence the patterns pass is put to the quick model, which answers in
@@ -180,26 +218,50 @@ export function createColdShoulder() {
 }
 
 /**
- * What the cohost is told with the next thing it is asked, when a shot has been taken. Mid-bid the
- * game's cue wins and the shot went unanswered ("Six."); and left to itself it built every roast the
- * same way ("Coming from the guy who...").
+ * What the cohost is told with its answer to a shot. Mid-bid the game's cue wins and the shot went
+ * unanswered ("Six."); and left to itself it built every roast the same way ("Coming from the guy who...").
+ *
+ * Since 2026-11-25's second judging (rank 2) the roast stands on something true, which the session hands
+ * over after this from the board ("The true thing to hit them with: ..."). Asked for "the dumbest thing
+ * they have done this game" with nothing handed over, it made one up: "You paid four dollars to chase
+ * Snoop" when he had paid nothing (mystery-sonnet-scripted t=39.9). Asked to build it "out of their own
+ * sentence", it took one from 28 s before (mystery-gemini-scripted t=37.8). The short, true form that
+ * landed ("Yeah, and you paid five for Wi-Fi.", auction-haiku-scripted t=39.1) is no longer ruled out.
  */
 export const SHOT_TAKEN =
-  'They just took a shot at you: at you, not at your pick. If you have not answered it yet, the roast goes in the line you are about to say, next to your move if you are making one: the dumbest thing they have done this game, meaner than what they said. Build it out of their own sentence if you can, their word turned on them, and not the way you built your last one, and not by saying who it is coming from. If you already hit back, leave it.';
+  'They just took a shot at you: at you, not at your pick. Hit back in one short line, ten words at most, built on the true thing below if there is one: what they paid, lost or got stuck with this game. Never a fact that is not on the board, and not the way you built your last one. If you already hit back, leave it.';
 /**
  * A third answer, now and then: the reversal. "Fuck you, Neuro!" "I'm trying my best, but it's hard."
  * One line and the one who took the shot is the bully (research/chemistry.md). (Its line after that was
  * "your loud self again" until 2026-11-25. The creator's decision: it talks at talking volume, and loud
  * is for the two or three moments of a game that earn it, so loud is not its usual self.)
+ *
+ * (Until 2026-11-25's second judging it gave three hurt things as examples, and they came back as
+ * written: "I thought we were having fun." in auction-gemini-scripted t=57.7, "I was just trying, you
+ * know." in auction-sonnet-scripted t=35.5. The hurt thing is described now, and none is given.)
  */
 export const SHOT_REVERSED =
-  'They just took a shot at you. This time you do not hit back and you do not go cold: you say one small hurt thing about YOURSELF, quietly and completely straight, as if they had really hurt your feelings: that you were trying, that you thought the two of you were friends, that you were having a nice time. Nothing about them, no comeback, no joke, no price and no pick in it: the joke is that THEY are suddenly the bully. Your line after that is your usual self again. If you already answered the shot, leave it.';
+  'They just took a shot at you. This time you do not hit back and you do not go cold: you say one small hurt thing about YOURSELF, quietly and completely straight, in your own words, as if they had really hurt your feelings. Nothing about them, no comeback, no joke, no price and no pick in it: the joke is that THEY are suddenly the bully. Your line after that is your usual self again. If you already answered the shot, leave it.';
 /**
- * How often a first shot gets the reversal and not the roast. (0.25 until 2026-11-25. The creator's
+ * How often a sure shot that may get the reversal does get it. (0.25 until 2026-11-25. The creator's
  * decision: a real insult still gets a roast back, and the reversal is rare. It was chosen 9 times in
  * the recorded sessions and heard as meant none.)
  */
 export const REVERSAL_CHANCE = 0.1;
+/**
+ * Whether a sure shot may get the reversal at all, before the dice (see shotNote): only once this
+ * session has had a sure shot answered with the roast (`roasted`), never twice in a session
+ * (`reversed`), and never when its line is to carry a move.
+ *
+ * The creator's decision is that a real insult gets a roast back and the reversal is rare: once a
+ * session at most, and only after a sure insult. In the second test run of 2026-11-25 it came in two
+ * scripted build-offs of three (2026-11-25T21-36-23-210Z t=53.2, -212Z t=34.1). Nothing else was wrong:
+ * each game is a session there, each opens its insults with a sure one, and that first one was rolled
+ * for at one in ten, and came under it twice (the dice: nothing seeds them). So the first sure insult of
+ * a session is always roasted now, and the reversal can only answer a later one: never in a session of
+ * one insult, and in a long stream once at most, after he has heard the roast.
+ */
+export const reversalAllowed = (session: { roasted: number; reversed: boolean }, moveDue: boolean) => session.roasted >= 1 && !session.reversed && !moveDue;
 /** (It ended "and on with the game" until 2026-11-25: its character never tells them to get back to the game, and a voice can say that as "Anyway. Next.") */
 export const PILED_ON =
   'They came straight back with a second shot at you. This one you do not roast: a flat, quiet word or two, or their own words handed back as a question, and that is all. If you already answered it, leave it.';
@@ -207,8 +269,8 @@ export const PILED_ON =
 /**
  * Which of the three a shot gets. The reversal only for a shot there is no doubt about (played on a
  * fair complaint the quick model took for an insult, the hurt little line is the cohost sulking at
- * being corrected), only when `mayReverse` (its line has no move to carry, which the reversal forbids,
- * and it has not had one this session: a second is a routine), and then by the dice.
+ * being corrected), only when `mayReverse` (see reversalAllowed: a sure insult has been roasted this
+ * session already, it has not had a reversal, and its line has no move to carry), and then by the dice.
  */
 export function shotNote(shot: Shot, mayReverse: boolean, roll = Math.random()): { note: string; reversed: boolean } {
   if (shot.piledOn) return { note: PILED_ON, reversed: false };

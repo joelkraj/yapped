@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { LiveEvent, Persona } from '@yapped/shared';
-import { BARE_LINES, chainSystem, habits, handedIn, handsBack, keptTakes, openChainCohost, sameLine, saysHanded, silence, spokenByAVoice, takeSentences, trimTake, withoutTags, withoutVocative, wornOut, type ChainOptions, type ChainTurn, type ChainWrite } from '../src/live/chain-voice.js';
+import { BARE_LINES, chainSystem, habits, handedIn, handsBack, keptTakes, openChainCohost, saidAgain, sameLine, saysHanded, silence, spokenByAVoice, takeSentences, trimTake, withoutHandBack, withoutLaughWord, withoutSlangWords, withoutTags, withoutVocative, wornOut, type ChainOptions, type ChainTurn, type ChainWrite } from '../src/live/chain-voice.js';
 import { MURMUR_LINES } from '../src/cohost/murmurs.js';
 import { buildSystemPrompt } from '../src/cohost/persona.js';
 import { cohostGivesUp } from '../src/game/spoken.js';
@@ -33,6 +33,9 @@ test('"you take it" gives an item up', () => {
   assert.equal(cohostGivesUp('You take it.'), true);
   assert.equal(cohostGivesUp('You take it or leave it.'), false);
   assert.equal(cohostGivesUp('Would you take it?'), false);
+  // Opening on its address word, as "Okay, take it." is read (review of 2026-11-25).
+  for (const line of ['Bro, take it.', 'Dude, take it.', 'Man, take it.', "Dude, it's yours.", 'Brooo, you can have the tub.', "Bro, I'm out."]) assert.equal(cohostGivesUp(line), true, line);
+  for (const line of ['Bro, take it or leave it.', 'Man, keep it coming.', 'Dude, would you take it?']) assert.equal(cohostGivesUp(line), false, line);
 });
 
 test('the creator giving an item up is read from one unbroken breath of it', async () => {
@@ -162,7 +165,9 @@ test('each game gets its own block of how two people play it, and open talk gets
   const head = 'HOW TWO PEOPLE PLAY THIS ON CAMERA';
   assert.match(spokenByAVoice('blind-auction'), /Now and then a word about the thing rides in front of your number\./);
   assert.match(spokenByAVoice('blind-auction'), /unless the producer has asked you to think out loud first/);
-  assert.match(spokenByAVoice('mystery-draft'), /more often than not you say one line about it before any number/);
+  // (About a third of the time since the review of 2026-11-25, as the auction's own rule says: rank 9.)
+  assert.match(spokenByAVoice('mystery-draft'), /About a third of the time, when a thing is read out, a word or two of your own on it before any number; the rest of the time the number alone\./);
+  assert.doesNotMatch(spokenByAVoice('mystery-draft'), /more often than not/);
   assert.doesNotMatch(spokenByAVoice('mystery-draft'), /rides in front of your number|what you make of what they just bought/);
   for (const game of ['who-am-i', 'who-am-i-turns']) {
     assert.match(spokenByAVoice(game), /"and my" at the start of a line is "am I"/);
@@ -256,16 +261,18 @@ test('their name called out again within ninety seconds comes out of the sentenc
 });
 
 test('a sentence built on a phrase it has worn out is left out, unless it is all there is', async () => {
-  const before = ['That vending machine is junk.', 'I said that vending machine is junk.'];
-  assert.equal(wornOut('That vending machine is junk, though.', before), true);
-  assert.equal(wornOut('That vending machine is junk, though.', before.slice(1)), false);
+  // (The phrase rides in sentences that are otherwise new: since 2026-11-25 one said again near word for
+  // word is not said at all, see the saidAgain test below.)
+  const before = ['That vending machine is junk.', 'I bet that vending machine eats coins.'];
+  assert.equal(wornOut('Nobody wants that vending machine, though.', before), true);
+  assert.equal(wornOut('Nobody wants that vending machine, though.', before.slice(1)), false);
   assert.equal(wornOut('I want it.', before), false);
-  const game = chain([before[0]!, before[1]!, 'That vending machine is junk, though. I mean it.', 'That vending machine is junk.']);
+  const game = chain([before[0]!, before[1]!, 'Nobody wants that vending machine, though. I mean it.', 'That vending machine again.']);
   for (let i = 1; i <= 4; i++) {
     game.cohost.heard!(`Why do you keep going on about it, take ${i}?`);
     await until(() => game.count('cohost-done') === i);
   }
-  assert.deepEqual(game.lines().slice(2), ['I mean it.', 'That vending machine is junk.']);
+  assert.deepEqual(game.lines().slice(2), ['I mean it.', 'That vending machine again.']);
   game.cohost.close();
 });
 
@@ -307,6 +314,28 @@ test('in Who Am I a small word alone before its own question is dropped, and its
   // The same small word opening two of its last four lines is told to it, without the word.
   assert.equal(habits(['Okay, fine.', 'I wanted that.', 'Okay, that hurt.']), 'You have opened your last few lines on the same small word. Not this one.');
   assert.equal(habits(['Okay, fine.', 'Ha, no.', 'Ugh, that hurt.']), '');
+});
+
+test('in the read-back of a mystery draft, a run that leans on the category is spent at its second use (rank 20, review of 2026-11-25)', async () => {
+  // mystery-sonnet-scripted 152.6 and 160.7, then "Twelve hours. With her." at 167.6.
+  const goal = 'people to be stuck in a lift with for twelve hours';
+  const said = ['Twelve hours with the bagpipes.', 'Twelve hours with free pizza.'];
+  assert.match(habits(said, true, goal), /You keep saying "twelve hours with"\. That is spent/);
+  // Before the category is out, and with any other run, it waits for a third, as before.
+  assert.equal(habits(said), '');
+  assert.equal(habits(['That bagpipe guy is loud.', 'That bagpipe guy again.'], true, goal), '');
+  // The chain reads the category from the session, with a secret deck only.
+  let category = '';
+  const game = chain([...said, 'Unused.'], { game: 'mystery-draft', category: () => category });
+  game.cohost.heard!('The bagpipe player, then.');
+  await until(() => game.count('cohost-done') === 1);
+  category = goal;
+  game.cohost.heard!('And the pizza.');
+  await until(() => game.count('cohost-done') === 2);
+  game.cohost.heard!('Your ex, Gremlin.');
+  await until(() => game.shown.length === 3);
+  assert.match(lastShown(game.shown[2]!).join('\n'), /You keep saying "twelve hours with"/);
+  game.cohost.close();
 });
 
 test('a sentence that contradicts the board is not said: the line is written once more, and then not at all', async () => {
@@ -737,7 +766,7 @@ test('a reaction cue that came in under a line which had answered them is not as
   const line = 'A long enough line.';
   const tease = 'They were handed a generator. Tease them about it in five words or fewer, or laugh.';
   let voiceAt = Date.now();
-  const game = chain([line, 'Ha. You wish.', 'Unused.'], { instantPlayback: false, creatorLastVoiceAt: () => voiceAt });
+  const game = chain([line, 'Oh. You wish.', 'Unused.'], { instantPlayback: false, creatorLastVoiceAt: () => voiceAt });
   game.cohost.heard!('I got the generator for nothing, look at that.');
   await until(() => game.count('cohost-start') === 1);
   game.cohost.note(tease, true, 0, false, true);
@@ -749,22 +778,24 @@ test('a reaction cue that came in under a line which had answered them is not as
   game.cohost.heard!('Say something about it, then.');
   await until(() => game.count('cohost-done') === 2);
   assert.match(lastShown(game.shown[1]!).at(-1)!, /^PRODUCER: This was for a moment you have since answered in words of your own\. .*They were handed a generator\./);
+  // Only the fact, not its ask (rank 13 of the second judging, review of 2026-11-25).
+  assert.doesNotMatch(lastShown(game.shown[1]!).at(-1)!, /Tease them/);
   game.cohost.close();
   // Their voice came after its line began: the line did not answer that, so the reaction is asked for when it is over.
-  const late = chain([line, 'Ha. You wish.'], { instantPlayback: false, creatorLastVoiceAt: () => voiceAt });
+  const late = chain([line, 'Oh. You wish.'], { instantPlayback: false, creatorLastVoiceAt: () => voiceAt });
   late.cohost.heard!('I got the generator for nothing, look at that.');
   await until(() => late.count('cohost-start') === 1);
   await pause(30);
   voiceAt = Date.now();
   late.cohost.note(tease, true, 0, false, true);
   await until(() => late.count('cohost-done') === 2, line.length * 65 + 3000);
-  assert.deepEqual(late.lines(), [line, 'Ha. You wish.']);
+  assert.deepEqual(late.lines(), [line, 'Oh. You wish.']);
   late.cohost.close();
   // With no line of its own out, it is asked for at once.
-  const now = chain(['Ha. You wish.'], { creatorLastVoiceAt: () => voiceAt });
+  const now = chain(['Oh. You wish.'], { creatorLastVoiceAt: () => voiceAt });
   now.cohost.note(tease, true, 0, false, true);
   await until(() => now.count('cohost-done') === 1);
-  assert.deepEqual(now.lines(), ['Ha. You wish.']);
+  assert.deepEqual(now.lines(), ['Oh. You wish.']);
   now.cohost.close();
 });
 
@@ -1097,4 +1128,165 @@ test('no answer is begun at their pause while it is busy, something waits, or a 
   await pause(100);
   assert.equal(lost.count('cohost-start'), 0);
   lost.cohost.close();
+});
+
+// ---- 2026-11-25, the second run's judging: what gave the chain away between moves, held in code before the voice.
+
+test('it never tells them to ask, and in Who Am I never waits on their question out loud; a clause that does comes off (rank 10)', async () => {
+  // Said on the chain in who-sonnet-replay, or written there and cut only by the one-sentence cap.
+  for (const line of ["Take your time, I'm not going anywhere.", "It's still your turn, I'm just sitting here.", "You're up."]) assert.equal(handsBack(line), true, line);
+  // On their card only: in an auction these are a dare, and in plain talk "Ask me." can be the answer
+  // to "Can I ask you something?" (review of 2026-11-25).
+  for (const line of ['Ask me.', "Okay, ask me when you're ready.", "Ask me one and I'll answer it.", "Just say it as a question and I'll give you the answer.", 'You gonna ask me something?', 'Hit me with one.', 'Then ask me something about your card.', 'Go ahead, ask me.', 'Keep going, or ask me for a hint.', "Okay, I'm ready.", "Whenever you want, I'm ready.", "Your card's still on, ask away."]) {
+    assert.equal(handsBack(line, true), true, line);
+    assert.equal(handsBack(line), false, line);
+  }
+  // A real question of its own, the answer to "are you there?", and a tease answered stay.
+  for (const line of ['Wait, was that a question?', "Yeah, I'm here, I keep leaving you hanging.", 'Go ahead, retune me.', "Go for it, I'm not stopping you.", 'Ask me nicely.']) assert.equal(handsBack(line, true), false, line);
+  // "I'm ready." answers "Are you ready?".
+  assert.equal(handsBack("I'm ready.", true, true), false);
+  assert.equal(withoutHandBack("Yeah, I'm here, ask me.", true), "Yeah, I'm here.");
+  assert.equal(withoutHandBack('Yeah, still here, just waiting for your next question, bro.', true), 'Yeah, still here.');
+  assert.equal(withoutHandBack('That is mine, good luck charm.'), 'That is mine, good luck charm.');
+  // A line that only handed the turn back is silence, and is not written again: leaving him be is the point.
+  const who = chain(["Okay, I'm ready. Ask me.", "Yeah, I'm here, I keep leaving you hanging. Ask me.", 'Unused.'], { game: 'who-am-i-turns', dice: () => 0.1 });
+  who.cohost.heard!('Ok, come on.');
+  await until(() => who.traces.filter((trace) => /\(it hands them the turn\)/.test(trace)).length === 2);
+  await pause(150);
+  assert.equal(who.count('cohost-start'), 0);
+  assert.equal(who.shown.length, 1);
+  who.cohost.heard!('Are you still there?');
+  await until(() => who.count('cohost-done') === 1);
+  assert.deepEqual(who.lines(), ["Yeah, I'm here, I keep leaving you hanging."]);
+  assert.equal(who.shown.length, 2);
+  who.cohost.close();
+});
+
+test('asked "Can I ask you something?", its "Yeah, ask me." is said, in plain talk and on their card (review of 2026-11-25)', async () => {
+  // Left out as handing the turn back, it was never written again: silence where the answer was.
+  const talk = chain(['Yeah, ask me.']);
+  talk.cohost.heard!('Can I ask you something?');
+  await until(() => talk.count('cohost-done') === 1);
+  assert.deepEqual(talk.lines(), ['Yeah, ask me.']);
+  talk.cohost.close();
+  // "Ask away." hands back in every game, but not as the answer to asking leave.
+  const who = chain(['Ask away.'], { game: 'who-am-i-turns', dice: () => 0.1 });
+  who.cohost.heard!('Could I ask you something real quick?');
+  await until(() => who.count('cohost-done') === 1);
+  assert.deepEqual(who.lines(), ['Ask away.']);
+  assert.ok(!who.traces.some((trace) => /\(it hands them the turn\)/.test(trace)));
+  who.cohost.close();
+});
+
+test('a laugh written as a word opening a sentence is the voice\'s laugh at most once in twenty seconds, and otherwise goes (rank 12)', async () => {
+  assert.deepEqual(withoutLaughWord('Ha, retune me all you want.', true), { sentence: '[laughs] Retune me all you want.', had: true });
+  assert.deepEqual(withoutLaughWord("Ha, you're not even close on this one.", false), { sentence: "You're not even close on this one.", had: true });
+  // Never a second direction in a sentence.
+  assert.deepEqual(withoutLaughWord('[smug] Haha, no.', true), { sentence: '[smug] No.', had: true });
+  assert.deepEqual(withoutLaughWord('Hahaha.', true), { sentence: '[laughs]', had: true });
+  assert.deepEqual(withoutLaughWord('Ha, ha, ha, okay.', false), { sentence: 'Okay.', had: true });
+  for (const line of ['Hate that.', 'Huh?', 'Hal is a robot.', 'Oh, ha.']) assert.equal(withoutLaughWord(line, true).had, false, line);
+  const { asked, voiceSays } = stubVoice();
+  const game = chain(["Ha, that one's on the producer, not me.", 'Ha, retune me all you want.'], { game: 'who-am-i-turns', silentVoice: false, voiceSays, takesDir: tempDir() });
+  game.cohost.heard!('The producer takes way too long, honestly.');
+  await until(() => game.count('cohost-done') === 1);
+  game.cohost.heard!('I can retune you right now, in five seconds.');
+  await until(() => game.count('cohost-done') === 2);
+  // The voice laughs once, the second time within twenty seconds the word only goes, and no caption has the word.
+  assert.deepEqual(asked, ["[laughs] That one's on the producer, not me.", 'Retune me all you want.']);
+  assert.deepEqual(game.lines(), ["That one's on the producer, not me.", 'Retune me all you want.']);
+  game.cohost.close();
+  // A sentence that is the laugh and nothing else goes in front of the next one, and is not counted as one.
+  const alone = stubVoice();
+  const laugh = chain(['Hahaha! Fine, you win that one. Not the next.'], { silentVoice: false, voiceSays: alone.voiceSays, takesDir: tempDir() });
+  laugh.cohost.heard!('That was a steal for me and you know it.');
+  await until(() => laugh.count('cohost-done') === 1);
+  assert.deepEqual(alone.asked, ['[laughs] Fine, you win that one.']);
+  laugh.cohost.close();
+});
+
+test('past its share of online words and stand-in swears it loses the address word, or the sentence; a line left with nothing is written once more (rank 11)', async () => {
+  assert.equal(withoutSlangWords('Bro, that was your guess, not mine.'), 'That was your guess, not mine.');
+  assert.equal(withoutSlangWords("I didn't start a sentence, bro."), "I didn't start a sentence.");
+  assert.equal(withoutSlangWords("Dude, you're eating them anyway."), "You're eating them anyway.");
+  assert.equal(withoutSlangWords('Damn it, I wanted that.'), 'I wanted that.');
+  assert.equal(withoutSlangWords('[sighs] Brooo, come on.'), '[sighs] Come on.');
+  assert.equal(withoutSlangWords('Bruh.'), '');
+  for (const line of ['Your karate guy is cooked.', 'My brother would buy it.', 'okay.']) assert.equal(withoutSlangWords(line), line);
+  // The session keeps the count and the words: here bro, dude and cooked, and the share is spent after the first line.
+  let spent = false;
+  const slangSpent = (sentence: string) => spent && /\b(?:bro+|du+de+|cooked)\b/i.test(sentence);
+  const game = chain(['Bro, that was a steal.', "Dude, you're eating them anyway.", 'Your karate guy is cooked. Mine is not.', 'Cooked, bro.', 'Fine, you got me there.', 'Cooked.', 'Still cooked.', 'Unused.'], { slangSpent, dice: () => 0.1 });
+  const says = async (theirs: string, done: number) => {
+    game.cohost.heard!(theirs);
+    await until(() => game.count('cohost-done') === done);
+  };
+  await says('I got the generator for two, a total steal.', 1);
+  spent = true;
+  await says('I am eating fries while we play, by the way.', 2);
+  await says('My karate guy beats your whole bunker.', 3);
+  await says('You are finished in this game, you know that.', 4);
+  assert.deepEqual(game.lines(), ['Bro, that was a steal.', "You're eating them anyway.", 'Mine is not.', 'Fine, you got me there.']);
+  // Nothing of the fourth line was left: it was written once more, told why in words that name none of them.
+  const told = lastShown(game.shown[4]!).at(-1)!;
+  assert.match(told, /PRODUCER: What you just wrote had one of your online words or stand-in swears in it/);
+  assert.doesNotMatch(told, /\bbro\b|\bcooked\b/i);
+  assert.ok(game.sent.some((one) => one.kind === 'note' && /online words or stand-in swears/.test(one.text)));
+  // Written again and left out again: nothing, and no third writing.
+  game.cohost.heard!('Say something, anything at all, come on.');
+  await until(() => game.shown.length === 7);
+  await pause(200);
+  assert.equal(game.count('cohost-done'), 4);
+  assert.equal(game.shown.length, 7);
+  game.cohost.close();
+  // A move is said whatever it carries: a give-up left unsaid leaves the game waiting.
+  const move = chain(["Bro, I'm out."], { game: 'blind-auction', slangSpent: (sentence) => /\bbro\b|\bout\b/i.test(sentence) });
+  move.cohost.heard!('Seven dollars for the generator.');
+  await until(() => move.count('cohost-done') === 1);
+  assert.deepEqual(move.lines(), ["I'm out."]);
+  move.cohost.close();
+});
+
+test('a sentence it said a moment ago, or the point its last line made, is not said again; a line left with nothing is written once more (rank 4)', async () => {
+  // From the second run: the same words, near enough, or said whole inside a longer one; and the same point twice running.
+  assert.equal(saidAgain("The bid's already at four.", ["The bid's already at four."]), "The bid's already at four.");
+  assert.equal(saidAgain('I have one dollar.', ["I can't. I've only got one dollar left."]), "I've only got one dollar left.");
+  assert.equal(saidAgain("Wolverine's your guess, not mine.", ['That was your guess, not mine.', 'No.']), 'That was your guess, not mine.');
+  assert.equal(saidAgain("It's not dead, it runs as long as the fuel lasts, and that's plenty.", ['It runs as long as the fuel lasts.']), 'It runs as long as the fuel lasts.');
+  assert.equal(saidAgain('You just handed me every movie ever made.', ['Every movie ever made, Joel.']), 'Every movie ever made, Joel.');
+  // And within the line being said.
+  assert.equal(saidAgain('I wanted that one, honestly.', [], 'Ugh. I wanted that one, honestly.'), 'I wanted that one, honestly.');
+  // Not: another number, another point in the same frame, a few words, a point two lines back, or past its last twelve lines.
+  assert.equal(saidAgain("The bid's already at four.", ["The bid's already at six."]), null);
+  assert.equal(saidAgain('Is that a hint?', ['Is that a joke?']), null);
+  assert.equal(saidAgain('Not for me.', ['Not for me.']), null);
+  assert.equal(saidAgain('You just handed me every movie ever made.', ['Every movie ever made, Joel.', 'That dog is a menace.']), null);
+  assert.equal(saidAgain("The bid's already at four.", ["The bid's already at four.", ...Array.from({ length: 12 }, (_, n) => `Line ${n}.`)]), null);
+  const game = chain(['I wanted that one, honestly.', 'I wanted that one, honestly. Next time, then.', 'I wanted that one, honestly.', 'Fair enough, you earned it.'], { dice: () => 0.1 });
+  for (let n = 1; n <= 3; n++) {
+    game.cohost.heard!(`That one is mine now and you know it, round ${n}.`);
+    await until(() => game.count('cohost-done') === n);
+  }
+  assert.deepEqual(game.lines(), ['I wanted that one, honestly.', 'Next time, then.', 'Fair enough, you earned it.']);
+  assert.match(lastShown(game.shown[3]!).at(-1)!, /PRODUCER: What you just wrote, you had said a moment ago, so none of it was said\./);
+  assert.ok(game.traces.some((trace) => /none of it was said \(again\), so the line is written once more/.test(trace)));
+  game.cohost.close();
+  // A move is said however often it has been: bids are meant to sound alike.
+  const bids = chain(["I'll go four, I need that doctor.", "I'll go four, I need that doctor."], { game: 'blind-auction' });
+  for (let n = 1; n <= 2; n++) {
+    bids.cohost.heard!(`Three dollars for the doctor, take ${n}.`);
+    await until(() => bids.count('cohost-done') === n);
+  }
+  assert.deepEqual(bids.lines(), ["I'll go four, I need that doctor.", "I'll go four, I need that doctor."]);
+  bids.cohost.close();
+  // Written once more and talked over before a sound of it: stopped, and nothing fails (the crash of 2026-11-24 stays fixed).
+  const over = chain(['Every single time, honestly.', 'Every single time, honestly.', { text: 'Something new.', afterMs: 300 }, 'After that.']);
+  over.cohost.heard!('You always do this to me, every time.');
+  await until(() => over.count('cohost-done') === 1);
+  over.cohost.heard!('No, really, you always do this to me.');
+  await until(() => over.shown.length === 3);
+  over.cohost.heard!('Hello? Are you listening to me?');
+  await until(() => over.count('cohost-done') === 2);
+  assert.deepEqual(over.lines(), ['Every single time, honestly.', 'After that.']);
+  over.cohost.close();
 });

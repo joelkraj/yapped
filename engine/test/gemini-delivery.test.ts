@@ -40,12 +40,18 @@ async function open(t: TestContext, handlers: Partial<LiveCohostHandlers>, optio
   receive({ setupComplete: {} });
   /** Everything sent to the service as text, in order. */
   const asked = () => sent.flatMap((line) => (JSON.parse(line) as { realtimeInput?: { text?: string } }).realtimeInput?.text ?? []);
+  /** What went in as context that asks for no turn (clientContent with the turn left open), in order. */
+  const context = () =>
+    sent.flatMap((line) => {
+      const content = (JSON.parse(line) as { clientContent?: { turns?: { parts?: { text?: string }[] }[]; turnComplete?: boolean } }).clientContent;
+      return content && content.turnComplete === false ? (content.turns ?? []).flatMap((turn) => (turn.parts ?? []).flatMap((part) => part.text ?? [])) : [];
+    });
   /** One whole reply of the service's own: its voice, its words, the end of its turn. */
   const replies = (words: string, pcm = VOICE) => {
     receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: pcm.toString('base64') } }] }, outputTranscription: { text: words } } });
     receive({ serverContent: { turnComplete: true } });
   };
-  return { cohost, receive, asked, replies, events, traces };
+  return { cohost, receive, asked, context, replies, events, traces };
 }
 
 test('a cue is not sent in the second Gemini is about to answer them, and goes when that answer is over', async (t) => {
@@ -130,6 +136,8 @@ test('a cue that only asks for a reaction is not asked once it has answered them
   cohost.note('Next: a doctor.', true);
   const next = asked().at(-1)!;
   assert.match(next, /^PRODUCER: This was for a moment you have since answered in words of your own\. Keep what it tells you, and react to it no further: A generator went to you for \$6\./);
+  // Only the fact: its ask, passed on with it, was said one item late (rank 13, review of 2026-11-25).
+  assert.doesNotMatch(next, /One beat/);
   assert.equal(next.split('\n').at(-1), 'PRODUCER: Next: a doctor.');
   replies('Three.');
 
@@ -151,6 +159,56 @@ test('a cue that only asks for a reaction is not asked once it has answered them
   now += 3000;
   cohost.note('Next: a hot tub.', true);
   assert.equal(asked().at(-1), 'PRODUCER: Next: a hot tub.');
+});
+
+test('"Take it." alone is no answer to a sale it won: the line about winning is still asked (rank 18, review of 2026-11-25)', async (t) => {
+  // mystery-gemini-scripted 27.4 and 47.3: "Take it for 6." got "Take it.", and that counted as its line.
+  let now = 3_200_000;
+  t.mock.method(Date, 'now', () => now);
+  let theirVoice = 0;
+  const { cohost, asked, replies, traces } = await open(t, {}, { creatorLastVoiceAt: () => theirVoice });
+  now += 5000;
+  theirVoice = now - 500;
+  const sale = 'The Rock went to you for $6. One beat: gloat in three words.';
+  cohost.note(sale, true, 0, false, true);
+  assert.deepEqual(asked(), []);
+  now += 1000;
+  replies('Take it.');
+  assert.equal(asked().at(-1), `PRODUCER: ${sale}`);
+  assert.equal(traces.filter((what) => what.includes('is only noted')).length, 0);
+  replies('Mine. Six well spent.');
+  // A sale to them is answered by its give-up all the same.
+  now += 5000;
+  theirVoice = now - 500;
+  cohost.note('Shrek went to them for $7. One beat.', true, 0, false, true);
+  now += 1000;
+  replies('Take it.');
+  assert.equal(asked().length, 1);
+  assert.equal(traces.filter((what) => what.includes('is only noted')).length, 1);
+});
+
+test('a thing put up while their voice holds the cue back goes in at once as context, its first sentence only (rank 5f, review of 2026-11-25)', async (t) => {
+  // mystery-gemini-replay 39.6: "There's nothing on the board right now." with Gordon Ramsay up and bid on.
+  let now = 3_300_000;
+  t.mock.method(Date, 'now', () => now);
+  let theirVoice = 0;
+  const { cohost, asked, context, replies } = await open(t, {}, { creatorLastVoiceAt: () => theirVoice });
+  now += 5000;
+  theirVoice = now - 500;
+  cohost.note('Next: Wi-Fi (Works. Nobody else is online). You $20, them $17. Let them open.', true);
+  assert.deepEqual(asked(), []);
+  assert.deepEqual(context(), ['PRODUCER: Next: Wi-Fi (Works. Nobody else is online).']);
+  // The whole cue is still asked, once its answer to them is over; the first sentence went in once.
+  now += 1000;
+  replies('Yeah, whatever.');
+  assert.equal(asked().at(-1), 'PRODUCER: Next: Wi-Fi (Works. Nobody else is online). You $20, them $17. Let them open.');
+  assert.equal(context().length, 1);
+  // Any other cue held that way goes in whole when it is asked, and not ahead.
+  replies('Two.');
+  now += 5000;
+  theirVoice = now - 500;
+  cohost.note('They have gone quiet on your bid.', true);
+  assert.equal(context().length, 1);
 });
 
 test('a reaction it was never asked for is old news once it has spoken again unasked', async (t) => {

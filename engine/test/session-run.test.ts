@@ -16,7 +16,9 @@ import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 process.env.YAPPED_PROJECTS = fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-session-run-'));
 delete process.env.YAPPED_INITIATIVE;
 const { handleLiveSocket, LIFE_CUE, LIFE_PAUSE_MS, ASKED_CUE, NOT_ENGLISH, PLAIN_AFTER_ONE, PLAIN_FROM_HERE } = await import('../src/live/socket.js');
-const { caughtCue } = await import('../src/cohost/dig.js');
+const { AI_TEASED, caughtCue, SHOT_REVERSED, SHOT_TAKEN } = await import('../src/cohost/dig.js');
+const { JOKE_HEARD } = await import('../src/cohost/laughs.js');
+const { RECITED, SPENT } = await import('../src/cohost/worn.js');
 const { quieter } = await import('../src/live/socket.js');
 const { sameLine } = await import('../src/live/chain-voice.js');
 const { MURMUR_LINES } = await import('../src/cohost/murmurs.js');
@@ -68,6 +70,8 @@ interface Script {
   judged?: [string, string][];
   boastTaken?: boolean;
   whereItStands?: string;
+  /** Whether the game waits on the cohost's move (Game.expectsCohostMove); left out, the game has no such test. */
+  expectsMove?: boolean;
   onCreatorSaid?: (text: string, set: Set) => void;
 }
 
@@ -162,6 +166,7 @@ async function session(
                 return as === 'boast' ? script.boastTaken === true : undefined;
               },
               ...(script.whereItStands !== undefined ? { whereItStands: () => script.whereItStands! } : {}),
+              ...(script.expectsMove !== undefined ? { expectsCohostMove: () => script.expectsMove === true } : {}),
             };
           },
         }
@@ -330,13 +335,43 @@ test('teased about being an AI, even when the quick model calls it a shot, gets 
     await run.pass(100);
     assert.deepEqual(run.named('shot'), []);
     assert.equal(run.traces().filter((what) => what.startsWith('a shot at the cohost')).length, 0);
-    assert.equal(run.traces().filter((what) => what.includes('but it is teasing about being an AI: no shot, its character answers it')).length, 2);
+    // Since the second judging of 2026-11-25 (rank 3) the voice is told how to take it, from the words
+    // alone, and it rides on their typed line: until then such a tease was only logged.
+    assert.equal(run.traces().filter((what) => what.startsWith('teased about being an AI')).length, 2);
+    assert.deepEqual(run.named('ai-tease').filter(Boolean), [AI_TEASED, AI_TEASED]);
     // A real insult is still the shot it was, with its beat and its roast.
     await run.pass(6000);
     run.studio.type("Shut up, I built you.");
     await run.pass(100);
-    assert.equal(run.named('shot').length, 1);
+    assert.deepEqual(run.named('shot'), [SHOT_TAKEN]);
     assert.ok(run.traces().some((what) => what.startsWith('a shot at the cohost ("Shut up, I built you.")')));
+  } finally {
+    run.close();
+  }
+});
+
+test('an AI tease the quick model never sees, and one inside a clause it is not, and what is true of its board (rank 3 of 2026-11-25, second judging)', async (t) => {
+  const item = (name: string) => ({ id: name, name });
+  const script: Script = {
+    board: {
+      format: 'blind-auction',
+      phase: 'bidding',
+      players: { creator: { budget: 15, lineup: [{ item: item('Wi-Fi'), price: 5 }] }, cohost: { budget: 7, lineup: [{ item: item('A golden retriever'), price: 6 }, { item: item('A generator'), price: 7 }] } },
+    },
+  };
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, script, { verdict: () => 'SHOT' });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    // Three words, so never put to the quick model: told all the same, with the board's true sums.
+    run.studio.type('Okay, clanker.');
+    await run.pass(100);
+    assert.deepEqual(run.named('ai-tease'), [`${AI_TEASED} If the game comes up, this is what is true: you own a golden retriever ($6) and a generator ($7), and have $7 left.`]);
+    // "Reboot, you sucker" is no "reboot you" (2026-11-25T21-36-23-210Z t=105.5): a shot, with his own buy to hit him with.
+    await run.pass(6000);
+    run.studio.type("Bet you're bidding on the Cobra Kai reboot, you sucker.");
+    await run.pass(100);
+    assert.equal(run.named('ai-tease').length, 1);
+    assert.deepEqual(run.named('shot'), [`${SHOT_TAKEN} The true thing to hit them with: they paid $5 for Wi-Fi.`]);
   } finally {
     run.close();
   }
@@ -453,6 +488,23 @@ test('with no game on, it brings something up itself after eight to ten seconds 
     await run.pass(11_000);
     assert.equal(run.asked().length, 2);
     assert.match(run.asked()[1]!, /^It has gone quiet\./);
+  } finally {
+    run.close();
+  }
+});
+
+test('after a game it conceded, the first line it starts itself is told so, and only that one (rank 26, review of 2026-11-25)', async (t) => {
+  // auction-haiku-scripted 155.0 and 172.8: "I think you're winning." and then "Who buys that?" of his water purifier.
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, { board: { format: 'blind-auction', phase: 'finished', verdict: 'conceded' } });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    await run.pass(30_000);
+    assert.equal(run.asked().length, 1);
+    assert.match(run.asked()[0]!, /^It has gone quiet\. .* You conceded this game: they won\. Do not run down what they won with\.$/);
+    run.studio.type('Not much, just working on the app today.');
+    await run.pass(11_000);
+    assert.equal(run.asked().length, 2);
+    assert.doesNotMatch(run.asked()[1]!, /conceded/);
   } finally {
     run.close();
   }
@@ -798,6 +850,40 @@ test('its slang is counted by the stretch: a game, and with none as long as one 
   }
 });
 
+test('on a chain the session tells its voice when the slang share is spent, so a third "Bro, ..." line loses the word (rank 11, review of 2026-11-25)', async (t) => {
+  // Until the review nothing passed slangSpent, and the chain's filter never ran in a session
+  // (who-sonnet-replay: "bro" or "dude" in 7 of 48 lines).
+  const { withoutSlangWords } = await import('../src/live/chain-voice.js');
+  let reply = 0;
+  const lines = (run: { handlers: () => LiveCohostHandlers }, ...texts: string[]) => {
+    for (const text of texts) {
+      run.handlers().onEvent({ type: 'cohost-start', reply: ++reply, latencyMs: 0 });
+      run.handlers().onEvent({ type: 'cohost-text', delta: text });
+      run.handlers().onEvent({ type: 'cohost-done' });
+    }
+  };
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding' } };
+  const run = await session(t, { deck: 'draft-bunker', model: 'chain-sonnet' }, script, { chain: true });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    const spent = (run.options() as { slangSpent?: (sentence: string) => boolean }).slangSpent;
+    assert.equal(typeof spent, 'function');
+    const third = 'Bro, that one is mine.';
+    lines(run, 'Bro, seven.');
+    assert.equal(spent!(third), false, 'one such line is its share and more');
+    lines(run, 'Dude, eight.');
+    assert.equal(spent!(third), true);
+    assert.equal(spent!('That one is mine.'), false, 'a line with none of the words is never held up');
+    // What the chain does with a sentence it is told of (see reply() in chain-voice.ts).
+    assert.equal(withoutSlangWords(third), 'That one is mine.');
+    // Once the game is over, the first line after it is a new stretch, not held to the game's count.
+    script.board = { format: 'blind-auction', phase: 'finished' };
+    assert.equal(spent!(third), false);
+  } finally {
+    run.close();
+  }
+});
+
 test('a question about the cohost itself holds no game and keeps nothing for the next cue (rank 11 of 2026-11-25)', async (t) => {
   // Test game auction-gemini-scripted t=102.2: judged their own life, the game was held, and the word
   // about their day rode in with the next item: "Which villains showed up in those cartoons? Three dollars."
@@ -904,5 +990,209 @@ test('a big word is told after one line on a voice that hears the room, and afte
     assert.deepEqual(chain.named('plain'), [PLAIN_FROM_HERE]);
   } finally {
     chain.close();
+  }
+});
+
+/** The cohost says these lines, one after another. */
+let replies = 100;
+const saysLines = (run: { handlers: () => LiveCohostHandlers }, ...texts: string[]) => {
+  for (const text of texts) {
+    run.handlers().onEvent({ type: 'cohost-start', reply: ++replies, latencyMs: 0 });
+    run.handlers().onEvent({ type: 'cohost-text', delta: text });
+    run.handlers().onEvent({ type: 'cohost-done' });
+  }
+};
+
+test('the first sure insult of a session is always roasted; a later one may get the reversal, once (second judging of 2026-11-25)', async (t) => {
+  // The dice at their lowest: until this judging the very first insult got the reversal on such a roll,
+  // as it did in two scripted build-offs of three (2026-11-25T21-36-23-210Z and -212Z).
+  t.mock.method(Math, 'random', () => 0);
+  const script: Script = { board: { format: 'blind-auction', phase: 'sold' } };
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, script);
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    run.studio.type("You're trash at this, nobody asked.");
+    await run.pass(60_000);
+    run.studio.type('Shut up, Gremlin.');
+    await run.pass(60_000);
+    run.studio.type("You're so annoying.");
+    await run.pass(100);
+    assert.deepEqual(run.named('shot').filter(Boolean), [SHOT_TAKEN, SHOT_REVERSED, SHOT_TAKEN]);
+    assert.equal(run.traces().filter((what) => what === 'this shot gets the reversal, not the roast').length, 1);
+  } finally {
+    run.close();
+  }
+});
+
+test('on a voice that hears the room, the word about a shot it answered by itself is let go, not left to ride the next cue (rank 2 of 2026-11-25, second judging)', async (t) => {
+  const item = (name: string) => ({ id: name, name });
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding', players: { creator: { budget: 19, lineup: [{ item: item('A lift repairman'), price: 1 }] }, cohost: { budget: 14, lineup: [] } } } };
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, script, { verdict: () => 'SHOT' });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    await run.pass(3000);
+    // Heard by the voice itself: the word, with his own buy, waits for its answer to that line.
+    run.studio.speak(400);
+    await run.pass(300);
+    run.ears().final("Shut the hell up, Gremlin. You're trash at this.");
+    await run.pass(100);
+    assert.deepEqual(run.named('shot'), [`${SHOT_TAKEN} The true thing to hit them with: they paid $1 for a lift repairman.`]);
+    // Its own answer begins (after the beat): the word was for that answer, and is taken back, so the
+    // next bid's cue does not carry it ("Four. Trusting one cable is stupid.", mystery-gemini-scripted t=57.4).
+    run.handlers().onEvent({ type: 'cohost-start', reply: 1, latencyMs: 0 });
+    await run.pass(1500);
+    assert.equal(run.named('shot').at(-1), '');
+    assert.equal(run.asked().some((cue) => cue.startsWith(SHOT_TAKEN)), false, 'nor asked for on top of its answer');
+    // A shot only the quick model saw, judged after its answer had begun: nothing is told at all.
+    await run.pass(60_000);
+    const before = run.named('shot').length;
+    run.studio.type('You rank everything by how loud you sound.');
+    run.handlers().onEvent({ type: 'cohost-start', reply: 2, latencyMs: 0 });
+    await run.pass(2000);
+    assert.ok(run.traces().some((what) => what.startsWith('a shot at the cohost ("You rank everything')));
+    assert.equal(run.named('shot').length, before);
+  } finally {
+    run.close();
+  }
+});
+
+test("a jab at how it plays that the quick model calls a catch gets the roast, and a catch it only may have made is not owned as one (rank 8 of 2026-11-25, second judging)", async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding' }, whereItStands: 'they hold the bid on Shrek, at $4' };
+  const run = await session(t, { deck: 'draft-bunker', model: 'chain-sonnet' }, script, { chain: true, verdict: () => 'CAUGHT' });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    // mystery-sonnet-scripted t=43.9: it apologised for a question it never asked.
+    run.studio.type("You couldn't even bid on a dog's bone without my help, Gremlin.");
+    await run.pass(100);
+    assert.deepEqual(run.named('caught'), []);
+    assert.ok(run.traces().some((what) => what.includes('but it names no slip and is aimed at it: a shot')));
+    assert.ok(run.asked().includes(SHOT_TAKEN), 'its answer is written again with the roast in front');
+    // A line with a number in it may be a real catch: told to own it only if it really slipped.
+    await run.pass(10_000);
+    run.studio.type('Why did you just double bid four dollars?');
+    await run.pass(100);
+    assert.ok(run.asked().includes(caughtCue('They hold the bid on Shrek, at $4.', false, false)));
+  } finally {
+    run.close();
+  }
+});
+
+test('a joke with no laugh to answer it reaches the voice, and an AI tease that is funny keeps its own word (rank 7 of 2026-11-25, second judging)', async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'sold' } };
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, script, { verdict: () => 'PUNCHLINE' });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    // auction-gemini-scripted t=76.6, answered "Maybe she does."
+    run.studio.type("Bet she's already got a tiny bunker inside her stethoscope.");
+    await run.pass(100);
+    assert.deepEqual(run.named('joke'), [JOKE_HEARD]);
+    assert.ok(run.traces().some((what) => what.endsWith('; its answer is told to play along')));
+    await run.pass(10_000);
+    run.studio.type("You're just a toaster with opinions.");
+    await run.pass(100);
+    assert.equal(run.named('joke').filter(Boolean).length, 1);
+    assert.deepEqual(run.named('ai-tease'), [AI_TEASED]);
+  } finally {
+    run.close();
+  }
+});
+
+test('a joke of theirs while its next line owes a move is not played along with: the move comes first (review of 2026-11-25)', async (t) => {
+  // "No game point" in front of the game's order to answer a bid could leave the move out.
+  // The stand-in game expects its answer to their bid.
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding' }, expectsMove: true };
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, script, { verdict: () => 'PUNCHLINE' });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    run.studio.type("Seven, and I'm sealing it with a dead raccoon.");
+    await run.pass(100);
+    assert.deepEqual(run.named('joke'), []);
+    assert.ok(run.traces().some((what) => what.endsWith('; its next line owes a move, so it is not told to play along')));
+    // Once the move is not owed, a joke is played along with as before.
+    script.expectsMove = false;
+    await run.pass(10_000);
+    run.studio.type("Bet she's already got a tiny bunker inside her stethoscope.");
+    await run.pass(100);
+    assert.deepEqual(run.named('joke'), [JOKE_HEARD]);
+  } finally {
+    run.close();
+  }
+});
+
+test('on a voice that hears the room, the word about their day goes in as its line ends, for the rest of the stretch (rank 14 of 2026-11-25, second judging)', async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding' } };
+  const fries = 'How does that feel that you can\'t eat? I\'m having fries right now.';
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, script, { verdict: (said) => (said === fries ? 'LIFE' : null) });
+  const kept = () => run.calls.filter((call) => call[0] === 'remember' && call[1] === LIFE_CUE);
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    // Its answer had begun before the verdict, as on Gemini it mostly has (who-gemini-replay t=100.7).
+    run.studio.type(fries);
+    run.handlers().onEvent({ type: 'cohost-start', reply: 1, latencyMs: 0 });
+    await run.pass(100);
+    assert.deepEqual(script.paused, [LIFE_PAUSE_MS]);
+    assert.equal(kept().length, 0, 'not on top of the answer it is giving');
+    run.handlers().onEvent({ type: 'cohost-text', delta: 'I think about how people eat all the time anyway.' });
+    run.handlers().onEvent({ type: 'cohost-done' });
+    assert.equal(kept().length, 1);
+    // Once: its next line does not put it in again.
+    saysLines(run, 'Fair enough.');
+    assert.equal(kept().length, 1);
+  } finally {
+    run.close();
+  }
+  // A writer keeps what it is told already: nothing more for it.
+  t.mock.timers.reset();
+  const chain = await session(t, { deck: 'draft-bunker', model: 'chain-sonnet' }, { board: { format: 'blind-auction', phase: 'bidding' } }, { chain: true, verdict: (said) => (said === fries ? 'LIFE' : null) });
+  try {
+    chain.handlers().onEvent({ type: 'ready', voice: 'test' });
+    chain.studio.type(fries);
+    await chain.pass(100);
+    saysLines(chain, 'Wait, what kind?');
+    assert.equal(chain.calls.filter((call) => call[0] === 'remember' && call[1] === LIFE_CUE).length, 0);
+  } finally {
+    chain.close();
+  }
+});
+
+test('a sentence it has just said is told spent on a voice that hears the room, without being quoted back (rank 4 of 2026-11-25, second judging)', async (t) => {
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, { board: { format: 'blind-auction', phase: 'bidding' } });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    // auction-gemini-scripted t=141.1 and 155.8.
+    saysLines(run, "I can't. I have one dollar.", 'Take it.', "I can't. I have one dollar.");
+    assert.deepEqual(run.named('spent'), [SPENT]);
+    assert.ok(run.traces().some((what) => what.startsWith('it said "I have one dollar." again, or near enough')));
+    // Bare moves are meant to sound alike.
+    saysLines(run, 'Take it.', "I'll go two.", "I'll go two.", 'Take it for four.', 'Take it for four.');
+    assert.equal(run.named('spent').length, 1);
+  } finally {
+    run.close();
+  }
+});
+
+test('a line that was one of the examples it was shown is noted, told without the line, and not shown again (rank 1 of 2026-11-25, second judging)', async (t) => {
+  const { buildSystemPrompt, getPersona, recitable } = await import('../src/cohost/persona.js');
+  const gremlin = await getPersona('gremlin');
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, { board: { format: 'blind-auction', phase: 'bidding' } });
+  try {
+    // What its instructions were put together with, as the voice's own connection does it.
+    buildSystemPrompt(gremlin, 'TEST', 'voice', 'blind-auction');
+    const example = recitable().find((words) => words.split(/\s+/).length >= 5);
+    assert.ok(example, 'an example of five words or more was shown');
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    saysLines(run, 'Fine, whatever you say.');
+    assert.deepEqual(run.named('recited'), []);
+    saysLines(run, example!);
+    assert.deepEqual(run.named('recited'), [RECITED]);
+    assert.ok(run.traces().some((what) => what === `recited an example: "${example!.slice(0, 80)}"`));
+    assert.doesNotMatch(RECITED, /"/);
+    // Its instructions put together again (Gemini Live reconnects about every ten minutes): never shown again this session.
+    for (let i = 0; i < 20; i++) {
+      buildSystemPrompt(gremlin, 'TEST', 'voice', 'blind-auction');
+      assert.equal(recitable().includes(example!), false);
+    }
+  } finally {
+    run.close();
   }
 });

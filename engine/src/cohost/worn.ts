@@ -13,6 +13,9 @@ import path from 'node:path';
  * session on that deck starts, and a line of its own that leans on one is caught.
  *
  * The runs are kept here, in code, and never listed to it: a word named to it is a word it says.
+ *
+ * And, since the second judging of 2026-11-25, what it wears out inside one session: a sentence said
+ * again a moment later (saidAgain), and an example line it was shown said back as written (recited).
  */
 
 const SMALL = new Set(['the', 'a', 'an', 'of', 'to', 'for', 'and', 'or', 'but', 'is', 'it', 'its', "it's", 'i', "i'm", 'you', "you're", 'your', 'my', 'me', 'that', "that's", 'this', 'in', 'on', 'at', 'with', 'not', 'no', 'so', 'do', 'got', 'get', 'have', 'what', 'are', 'was', 'be', 'just']);
@@ -128,3 +131,80 @@ export function createWorn(runs: ReadonlySet<string>) {
     },
   };
 }
+
+/**
+ * How alike two lines are, 0 to 1, by the pairs of words they share. (The game's own test for a line
+ * said again, kept in game/blind-auction.ts until 2026-11-25; here so that the session can make it of
+ * every line, in every game and on every voice.)
+ */
+export function alike(a: string, b: string): number {
+  const pairs = (line: string) => {
+    const words = line.toLowerCase().replace(/[’`]/g, "'").match(/[a-z']+/g) ?? [];
+    return new Set(words.length > 1 ? words.slice(0, -1).map((word, i) => `${word} ${words[i + 1]}`) : words);
+  };
+  const [x, y] = [pairs(a), pairs(b)];
+  const shared = [...x].filter((pair) => y.has(pair)).length;
+  return x.size && y.size ? shared / (x.size + y.size - shared) : 0;
+}
+
+const sentencesOf = (line: string) => line.split(/(?<=[.!?…])\s+/).map((sentence) => sentence.trim()).filter(Boolean);
+/** The words a thing is given up with. */
+const GIVES_UP = /\b(?:take it|have it|keep it|all yours|it'?s yours|take (?:him|her|that)|have (?:him|her|that)|you got it|i pass)\b/;
+/**
+ * A sentence that is only a move: four words or fewer with a number in it, a bid's opening, or the words
+ * a thing is given up with. Bare moves are meant to sound alike. ("One" is not a number here, as above:
+ * "I have one dollar." was said twice in 15 s in test game auction-gemini-scripted, t=141.1 and 155.8.)
+ */
+const onlyAMove = (sentence: string) => {
+  const words = wordsOf(sentence);
+  return words.length <= 4 && (/\d|\$/.test(sentence) || words.some((word) => NUMBER.test(word)) || BID_OPENS.test(words.join(' ')) || GIVES_UP.test(words.join(' ')));
+};
+
+/**
+ * A sentence of this line that it said a moment ago, or near enough: 0.7 alike a sentence of one of its
+ * `earlier` lines (the session keeps its last twelve). Null when there is none. Sentences under three
+ * words and bare moves do not count.
+ *
+ * (Second judging of 2026-11-25, rank 4: "I can't. I have one dollar." twice in auction-gemini-scripted,
+ * "The bid's already at four." twice 2.5 s apart in auction-gemini-replay. The game's own check rode only
+ * on its sale cues, and the session's only on an exact sentence once a game was over.)
+ */
+export function saidAgain(line: string, earlier: string[]): string | null {
+  const before = earlier.flatMap(sentencesOf).filter((sentence) => wordsOf(sentence).length >= 3);
+  for (const sentence of sentencesOf(line)) {
+    if (wordsOf(sentence).length < 3 || onlyAMove(sentence)) continue;
+    if (before.some((one) => alike(sentence, one) >= 0.7)) return sentence;
+  }
+  return null;
+}
+/** What it is told when it has. Its sentence is not quoted back to it: a line quoted to it is a line it says. */
+export const SPENT = 'You just said one of your own sentences again, or near enough, and they heard it both times. It is spent: not again, and not a version of it.';
+
+const runsOfFive = (line: string) => {
+  const words = wordsOf(line);
+  return new Set(words.length >= 5 ? words.slice(0, -4).map((_, i) => words.slice(i, i + 5).join(' ')) : []);
+};
+/**
+ * Which of the example lines this session was shown (`examples`: their spoken words, see recitable in
+ * cohost/persona.ts) a finished line of its own recites: 0.7 alike the line or one of its sentences, or
+ * five words of it in the same order. Null for none, and for a line that is only a move. Examples under
+ * three words are left out: "Nope." is how anyone says no.
+ *
+ * (Second judging of 2026-11-25, rank 1: its quoted examples came out word for word where they did not
+ * fit. "I hate that that was smart." when he credited Gremlin's own pick, auction-haiku-scripted t=124.0;
+ * "I didn't even want it. I wanted you to pay." just after it had paid $6 itself, auction-gemini-scripted
+ * t=43.2. What it was shown was only logged, and nothing compared a line with it.)
+ */
+export function recited(line: string, examples: string[]): string | null {
+  if (wordsOf(line).length < 3 || onlyAMove(line)) return null;
+  const sentences = sentencesOf(line).filter((sentence) => wordsOf(sentence).length >= 3);
+  const fives = runsOfFive(line);
+  for (const example of examples) {
+    if (wordsOf(example).length < 3) continue;
+    if (alike(line, example) >= 0.7 || sentences.some((sentence) => alike(sentence, example) >= 0.7)) return example;
+    for (const run of runsOfFive(example)) if (fives.has(run)) return example;
+  }
+  return null;
+}
+/** What it is told when a line of its own was one of its examples. The example is not named: named back to it, it is said again. */
+export const RECITED = 'That line was one of your examples, word for word. From now on, your own words.';

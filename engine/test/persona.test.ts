@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildSystemPrompt, chatWord, getPersona, rehearsal, shownAtStart, slipIn, slipNote, STAND_IN_SWEARS } from '../src/cohost/persona.js';
+import { buildSystemPrompt, chatWord, forgetRetired, getPersona, recitable, rehearsal, retireExample, shownAtStart, slipIn, slipNote, STAND_IN_SWEARS } from '../src/cohost/persona.js';
 import { cohostGivesUp, numbersIn, readCohostBid } from '../src/game/spoken.js';
 import { spokenByAVoice } from '../src/live/chain-voice.js';
 
@@ -443,9 +443,10 @@ test('caught is not a shot: a mistake they point out is owned, and nothing asks 
   // The caught lines are among its examples and are planted with what was said to it.
   const caught = new Set<string>();
   for (let i = 0; i < 2000; i++) for (const turn of rehearsal(gremlin, 30, 'blind-auction')) if (/already asked|not what I said/.test(turn.creator)) caught.add(`${turn.creator} / ${turn.cohost}`);
-  assert.ok(caught.has("You already asked that. / Wait, did I? My bad."));
-  assert.ok(caught.has("That's not what I said. I said four. / Oh. Yeah, that's on me."));
-  assert.ok(![...caught].some((pair) => /I said four\. \/ Wait, did I/.test(pair)), [...caught].join(' | '));
+  // (One line since 2026-11-25: "Oh. Yeah, that's on me." came back as an insult's answer, "Oh. Yeah,
+  // that's on me, I did ask you that." in mystery-sonnet-scripted 45.9, and "Okay, I lost track. Where
+  // are we?" asks to be told where the game is.)
+  assert.deepEqual([...caught], ['You already asked that. / Wait, did I? My bad.']);
 });
 
 test('the laugh that is played for it is only spoken of when the session plays one', () => {
@@ -462,7 +463,10 @@ test('Gremlin\'s lines for Who Am I: the bare word first, and nothing that sends
   // (The word alone since 2026-11-25: the question after it is the one it is handed, never one of its own.)
   const answering = who.filter((had) => /^\[answering (?:no|yes)\b/.test(had));
   assert.ok(answering.length >= 2);
-  for (const line of answering) assert.match(line, /^\[answering (?:no|yes)\] (?:No|Ha, no|Yeah|Yes)\.$/, line);
+  // (Not "Ha, no." since 2026-11-25: a written "Ha," is said by a chain voice as a word, five lines of
+  // who-sonnet-replay opened on one, and the bare word is what the game's rules deal.)
+  for (const line of answering) assert.match(line, /^\[answering (?:no|yes)\] (?:No|Yeah|Yes)\.$/, line);
+  assert.ok(!who.some((line) => /^\[[^\]]*\] Ha\b/.test(line)), 'a line that opens on a written laugh');
   assert.ok(!who.some((line) => !/^\[you guess/.test(line) && /\b(?:Am|Do) I\b[^.?!]*\?$/.test(line)), 'a question of its own');
   assert.deepEqual(who.filter((line) => line.startsWith('[they guess wrong]')), ['[they guess wrong] No.', '[they guess wrong] No. Good guess, though.']);
   // (A third, "Hm. I thought he was. Fine, yes.", turned the answer to yes whatever the right one was.)
@@ -476,8 +480,11 @@ test('Gremlin\'s lines for Who Am I: the bare word first, and nothing that sends
   assert.doesNotMatch(all, /Three questions|Watch this|You have no idea|Not even close|Go on, ask/);
   // The half of a hint that needs the card's own fact after it is never planted as a whole turn of its own.
   for (let i = 0; i < 500; i++) for (const turn of rehearsal(gremlin, 30, 'who-am-i')) assert.doesNotMatch(turn.creator, /hint/i);
-  // Its own wrong guess is answered with a no, not with a guess of theirs.
-  for (let i = 0; i < 500; i++) for (const turn of rehearsal(gremlin, 30, 'who-am-i')) if (turn.cohost === 'I was so sure about that one.') assert.match(turn.creator, /^No/);
+  // Its own wrong guess has no quoted line since 2026-11-25: the moment comes up every card, and "I was
+  // so sure" opened two of its misses in 10 s (who-sonnet-scripted 37.2, 46.5; the game's own cue says
+  // what a miss gets).
+  assert.ok(!who.some((line) => line.startsWith('[you guess wrong]') || /so sure/i.test(line)));
+  for (let i = 0; i < 500; i++) for (const turn of rehearsal(gremlin, 30, 'who-am-i')) assert.doesNotMatch(turn.cohost, /so sure/i);
 });
 
 test('what the plan changed in Gremlin\'s own lines is there, once each', async () => {
@@ -504,7 +511,8 @@ test('what the plan changed in Gremlin\'s own lines is there, once each', async 
     "[deciding whether to go higher] I don't know if it's worth that.",
     // (Not a question about what is still coming, 2026-11-25: the rules rule that question out.)
     '[deciding whether to go higher] Hold on. Something better might still be coming.',
-    "[you only bid it up, owning up after] I didn't even want it. I wanted you to pay.",
+    // (Its partner, "I didn't even want it. I wanted you to pay.", went on 2026-11-25: see the test of the lines said back.)
+    '[THEY won it, and you were only bidding it up] Yeah, I was never taking that.',
     "[you agree with them] No, you're right.",
     "[you are handed a leftover] I'll take it. I'll take it.",
     '[asking about them] Would you really use that?',
@@ -632,4 +640,106 @@ test('who Gremlin is, as the creator decided it on 2026-11-25', async () => {
   }
   // The written prompt and the short one say it once too.
   assert.equal(buildSystemPrompt(gremlin, 'setup').split('teasing between friends').length, 2);
+});
+
+test('the example lines said back where they did not fit are cut, or tagged with whose moment it is (2026-11-25)', async () => {
+  const gremlin = await getPersona('gremlin');
+  const spoken = gremlin.spokenExamples ?? [];
+  const who = gremlin.gameExamples?.['who-am-i'] ?? [];
+  // Cut: each came back word for word in the second run of test games, where it did not fit.
+  // "I didn't even want it. I wanted you to pay." just after it paid $6 (auction-gemini-scripted 43.2);
+  // "Wow. Okay." twice in 9 s and "Okay." on things it never opened (auction-sonnet-replay 96.8, 105.4;
+  // auction-gemini-replay 131.0, 157.5); "Oh. Yeah, that's on me." to an insult (mystery-sonnet-scripted 45.9).
+  const cut = /Wow\. Okay|I wanted you to pay|that's on me|I lost track|pile on|go cold/;
+  assert.doesNotMatch(JSON.stringify(spoken), cut);
+  assert.ok(!spoken.some((line) => /^\[[^\]]*\] Okay\.$/.test(line)), 'the bare flat word');
+  // Who Am I: no written laugh to open on, and no quoted miss.
+  assert.ok(!who.includes('[answering no] Ha, no.'));
+  assert.doesNotMatch(JSON.stringify(who), /so sure/);
+  // Tagged with whose win it is: "I hate that that was smart." answered his credit for its own $6 doctor
+  // (auction-haiku-scripted 124.0). Both lines of that moment keep one tag, so one is shown a session.
+  const tagOf = (line: string) => line.match(/^\[([^\]]+)\]/)![1];
+  assert.deepEqual(spoken.filter((line) => /that's a steal|that was smart/.test(line)).map(tagOf), ['THEY got a good one cheap, and you hate it', 'THEY got a good one cheap, and you hate it']);
+  assert.deepEqual(spoken.filter((line) => /never taking that/.test(line)).map(tagOf), ['THEY won it, and you were only bidding it up']);
+  assert.doesNotMatch(JSON.stringify(spoken), /\[they made a good buy\]|\[you only bid it up/);
+  // Shown and planted as their moments, with what he said for each.
+  const shown = new Set<string>();
+  const planted = new Map<string, Set<string>>();
+  for (const game of ['blind-auction', 'mystery-draft']) {
+    for (let i = 0; i < 400; i++) {
+      buildSystemPrompt(gremlin, 'setup', 'voice', game);
+      for (const example of shownAtStart().examples) if (/^When THEY /.test(example)) shown.add(example);
+      for (const turn of rehearsal(gremlin, 100, game)) {
+        assert.doesNotMatch(turn.cohost, cut, turn.cohost);
+        if (/that's a steal|that was smart|never taking that/.test(turn.cohost)) planted.set(turn.cohost, (planted.get(turn.cohost) ?? new Set()).add(turn.creator));
+      }
+    }
+  }
+  assert.deepEqual([...shown].sort(), [
+    'When THEY got a good one cheap, and you hate it: "...okay, that\'s a steal."',
+    'When THEY got a good one cheap, and you hate it: "I hate that that was smart."',
+    'When THEY won it, and you were only bidding it up: "Yeah, I was never taking that."',
+  ]);
+  assert.deepEqual([...planted.get('I hate that that was smart.')!].sort(), ['Got it for three.', 'Two dollars. Mine.']);
+  assert.deepEqual([...planted.get("Yeah, I was never taking that.")!].sort(), ["Wait. Were you just bidding me up?", "You didn't even want that, did you?"]);
+  // The guard against reciting stays where it was.
+  assert.match(buildSystemPrompt(gremlin, 'setup', 'voice', 'blind-auction'), /This is the sound, by moment\. They set the voice; never reuse one, vary every time\. Only the quoted words are speech:/);
+});
+
+test('a line said back word for word is not shown or planted again that session, and a move is never counted as one (2026-11-25)', async () => {
+  const gremlin = await getPersona('gremlin');
+  try {
+    // What the session checks a finished line against: the quoted lines it was shown and planted, without
+    // the moves (a bid, a give-up, the bare answer, a guess) and without the lines of a word or two.
+    const persona = stub({
+      spokenExamples: [
+        '[opening bid] I will go two.',
+        '[raising] I am going eight.',
+        '[letting it go] Take it.',
+        '[about the thing itself] That thing is terrifying.',
+        '[they outbid you] Oh, come on.',
+        '[you just lost one you wanted] Damn it.',
+      ],
+    });
+    buildSystemPrompt(persona, 'setup', 'voice', 'blind-auction');
+    assert.deepEqual(recitable(), ['That thing is terrifying.', 'Oh, come on.']);
+    // A planted line is checked too, and a build with nothing planted carries none of the last one's.
+    // (Gremlin plants no opening bid or raise, and its give-up is two words, so here the rule is the length.)
+    const ownLines = rehearsal(gremlin, 30, 'blind-auction').map((turn) => turn.cohost);
+    assert.ok(ownLines.length > 5);
+    for (const line of ownLines) assert.equal(recitable().includes(line), line.split(/\s+/).length >= 3, line);
+    buildSystemPrompt(persona, 'setup', 'voice', 'blind-auction');
+    assert.deepEqual(recitable(), ['That thing is terrifying.', 'Oh, come on.']);
+
+    // Once said back, it is left out of every later build and every planted exchange in the session.
+    const smart = 'I hate that that was smart.';
+    retireExample(smart);
+    for (let i = 0; i < 300; i++) {
+      for (const game of ['blind-auction', 'mystery-draft']) {
+        const prompt = buildSystemPrompt(gremlin, 'setup', 'voice', game);
+        assert.ok(!prompt.includes(smart), game);
+        // The moment is still there, with its other line.
+        assert.ok(prompt.includes('When THEY got a good one cheap, and you hate it: "...okay, that\'s a steal."'), game);
+        for (const turn of rehearsal(gremlin, 100, game)) assert.notEqual(turn.cohost, smart);
+      }
+    }
+    // A moment with no line left is not shown at all. (As a voice service writes it, with a curly apostrophe.)
+    retireExample('...okay, that’s a steal.');
+    for (let i = 0; i < 50; i++) {
+      assert.doesNotMatch(buildSystemPrompt(gremlin, 'setup', 'voice', 'blind-auction'), /got a good one cheap/);
+      assert.ok(!rehearsal(gremlin, 100, 'blind-auction').some((turn) => /that's a steal|that was smart/.test(turn.cohost)));
+    }
+    // A new session has them all again.
+    forgetRetired();
+    let back = false;
+    for (let i = 0; i < 100 && !back; i++) back = buildSystemPrompt(gremlin, 'setup', 'voice', 'blind-auction').includes(smart);
+    assert.ok(back);
+    assert.match(buildSystemPrompt(gremlin, 'setup', 'voice', 'blind-auction'), /When THEY got a good one cheap, and you hate it: "/);
+  } finally {
+    forgetRetired();
+  }
+  // The note after it names the slip, never the line.
+  const note = slipNote('recited');
+  assert.match(note, /^Your last line was one of your examples, word for word\./);
+  for (const line of [...(gremlin.spokenExamples ?? []), ...Object.values(gremlin.gameExamples ?? {}).flat()]) assert.ok(!note.includes(line.replace(/^\[[^\]]*\]\s*/, '')), line);
 });

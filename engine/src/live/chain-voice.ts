@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { LIVE_SAMPLE_RATE, type Persona } from '@yapped/shared';
+import { LAUGH_EVERY_MS } from '../cohost/laughs.js';
 import { MURMUR_LINES } from '../cohost/murmurs.js';
-import { buildSystemPrompt, rehearsal } from '../cohost/persona.js';
+import { buildSystemPrompt, rehearsal, STAND_IN_SWEARS } from '../cohost/persona.js';
 import { runsOfThree } from '../cohost/worn.js';
 import { projectsDir } from '../config.js';
 import { env } from '../env.js';
@@ -190,6 +191,11 @@ A thing you have said twice is spent. Make the point a new way or make a new poi
  * 2026-11-25: bunker words on every deck, and the second with Gremlin's own example came to three times
  * in one prompt. What it was up to is described instead.)
  *
+ * (With a secret deck, "more often than not" a line on a thing before any number until the review of
+ * 2026-11-25: the same prompt carries the auction's own rule of about a third of the time, and the two
+ * disagreed. The three mystery test games spoke on 100, 100 and 83% of items (mystery-sonnet-scripted
+ * on 7 of 7), the muted drafts on 59%: rank 9.)
+ *
  * (With a secret deck, their number said back as a question just before a give-up is not a bid, since
  * 2026-11-25: the commonest small reaction to a bid in the muted drafts, 15 lines in 9 of 10 Shorts, and
  * the line above kept a writer from starting with their number, so none of its give-ups did it,
@@ -200,7 +206,7 @@ Watch two friends do it: the bids are tiny ("Six." "Seven." "Take it.") and the 
 A number at the start of a line, or after "I'll go", is a bid: say one that way only to bid.${secret ? ' Their own number said back as a question, just before you give the thing up, is not a bid.' : ''} A sum in passing comes after "have", "got", "paid", "spent" or "gone to".
 When you raise in the middle of a bidding war, it is the number and nothing else, most of the time.
 A line that answers their bid has one of two things in it: a higher number, or the words that give the thing up ("take it", "keep it", "it's yours", "I'm out"). A line with neither leaves the item hanging and the game waiting, unless the producer has asked you to think out loud first.
-${secret ? 'When a thing is read out, more often than not you say one line about it before any number.' : 'Now and then a word about the thing rides in front of your number.'}
+${secret ? 'About a third of the time, when a thing is read out, a word or two of your own on it before any number; the rest of the time the number alone.' : 'Now and then a word about the thing rides in front of your number.'}
 When an item has gone, one short line that gives something away: what you were up to with the price${secret ? ' or how it feels ("I wanted that.")' : ', how it feels ("I wanted that."), or what you make of what they just bought'}. If they say something back, answer that, in a few words.
 You disagree out loud, flatly, in three words, and you laugh out loud.`;
 
@@ -329,10 +335,180 @@ export function saysHanded(sentence: string, words: string): boolean {
  * A sentence that only hands the turn back, wishes them luck or hurries them. Sonnet closed 5 of 41
  * lines of its first real game that way ("Beat it or don't." "Your move."), and the creator's rule is
  * that it never tells them to hurry, guess, decide or move on: pace is the edit's job.
+ *
+ * Since 2026-11-25 (rank 10 of the second run's judging), also a sentence that tells them to ask, or
+ * how to: in who-sonnet-replay it said eight ("Okay, I'm ready. Ask me." "Take your time, I'm not
+ * going anywhere." "Just say it as a question and I'll give you the answer.") and wrote fourteen more
+ * that only the one-sentence cap cut, and no reference player says one. Such a sentence may run on
+ * after a comma or an "and" ("Keep going, or ask me for a hint."): the opening is what hands it back.
  */
-const HANDS_BACK =
-  /^(?:(?:so|okay|ok|well|now|alright|all right|there|come on)[, ]+)*(?:(?:it(?:'s| is) )?your (?:move|turn|go)|good luck(?: with (?:that|it))?|beat (?:it|that)(?: or don'?t)?|go on,? (?:ask|guess|bid)|next question|ask away|hurry up|any day now|tick tock|we don'?t have all day|(?:the )?clock(?:'s| is) ticking)(?:, [\w' -]{1,20})?[.!?…]*$/i;
-export const handsBack = (sentence: string) => HANDS_BACK.test(withoutTags(sentence));
+const LEADS_IN = String.raw`(?:(?:so|okay|ok|well|now|alright|all right|there|come on|yeah|then|fine|hey|whoa|hm+|bro+|du+de+)[, ]+)*`;
+const RUNS_ON = String.raw`(?:,? (?:and|or|then|so) [\w' ,-]{1,40}|, [\w' -]{1,30})?[.!?…]*$`;
+const HANDS_BACK = new RegExp(
+  `^${LEADS_IN}(?:(?:it(?:'s| is) )?(?:still )?your (?:move|turn|go)|you(?:'re| are) up|good luck(?: with (?:that|it))?|beat (?:it|that)(?: or don'?t)?|go on,? (?:ask|guess|bid)|next question|ask away|hurry up|any day now|tick tock|we don'?t have all day|(?:the )?clock(?:'s| is) ticking` +
+    `|take your time)${RUNS_ON}`,
+  'i',
+);
+/**
+ * And in Who Am I only, where the card is on their head: words that wait on their next question. Not in
+ * an auction, where "Keep going" and "I'm ready" are a dare. "Go ahead" only with an ask in it: alone it
+ * is the answer to "I can retune you", and a tease is answered (the creator's decision).
+ *
+ * The ask-me group ("Ask me.", "Hit me with one.", "You gonna ask me something?") is here and not in
+ * HANDS_BACK since the review of 2026-11-25: there it ran in every game and in plain talk, and "Yeah, ask
+ * me." in answer to "Can I ask you something?" was left out, never written again, and so was silence.
+ * Rank 10's fault was Who Am I with the card on his head (who-sonnet-replay).
+ */
+const ON_THEIR_CARD = new RegExp(
+  `^${LEADS_IN}(?:go ahead,? (?:and )?ask(?: me)?(?: (?:something|anything))?|keep (?:going|asking)|i'?m (?:all )?ready|i am ready|whenever you(?:'re| are)? (?:ready|want)|your card(?:'s| is) still (?:on|up|there|waiting)|(?:one|a) question at a time|one at a time|(?:i'?m )?(?:just )?waiting (?:on|for) (?:you|your|the) (?:next )?(?:question|move|turn|go)` +
+    `|ask me(?: (?:something(?: else)?|anything|again|one|another(?: one)?|a (?:real )?(?:one|question)))?(?: (?:when(?:ever)? you(?:'re| are) ready|when you(?:'ve| have) got one|about (?:your|the) card|one at a time|for a hint))?` +
+    `|hit me with (?:one|another(?: one)?|a question)|(?:are )?you (?:gonna|going to) ask(?: me)?(?: (?:something|anything|a question))?|(?:just )?say it (?:again )?as a question)${RUNS_ON}`,
+  'i',
+);
+/**
+ * A line of theirs that asks leave to ask ("Can I ask you something?"). Whatever the game, the answer
+ * to it is let through: "Yeah, ask me." and "Ask away." are what it is for (review of 2026-11-25).
+ */
+export const ASKS_LEAVE_TO_ASK = /\b(?:can|could|may|let) (?:i|me) ask\b|\bask you something\b/i;
+/** Of those, the one that answers a question of theirs ("Are you ready?" "I'm ready."), and is said then. */
+const ANSWERS_THEIR_QUESTION = new RegExp(`^${LEADS_IN}(?:i'?m (?:all )?ready|i am ready)[.!…]*$`, 'i');
+/** Whether a sentence hands them the turn: in any game, or (`onTheirCard`) the Who Am I ones too, unless it answers a question they just asked. */
+export const handsBack = (sentence: string, onTheirCard = false, theyAsked = false) => {
+  const clean = withoutTags(sentence).replace(/[’`]/g, "'");
+  return HANDS_BACK.test(clean) || (onTheirCard && ON_THEIR_CARD.test(clean) && !(theyAsked && ANSWERS_THEIR_QUESTION.test(clean)));
+};
+/**
+ * The sentence without a clause after a comma that hands them the turn, when what comes before it is
+ * a thing of its own: "Yeah, I'm here, ask me." is "Yeah, I'm here." (2026-11-25, from the first run's
+ * who-gemini-replay: "Yeah, still here, just waiting for your next question, bro."). The same sentence
+ * when there is none.
+ */
+export function withoutHandBack(sentence: string, onTheirCard = false, theyAsked = false): string {
+  for (let at = sentence.indexOf(', '); at >= 0; at = sentence.indexOf(', ', at + 2)) {
+    const head = sentence.slice(0, at);
+    const tail = sentence.slice(at + 2);
+    if (withoutTags(head).split(/\s+/).filter(Boolean).length < 2 || !handsBack(tail, onTheirCard, theyAsked)) continue;
+    return `${head}${/\?["')\]]*\s*$/.test(tail) ? '?' : /!["')\]]*\s*$/.test(tail) ? '!' : '.'}`;
+  }
+  return sentence;
+}
+
+/**
+ * A laugh written as a word at the start of a sentence ("Ha, retune me all you want."): the voice says
+ * it as the word. In who-sonnet-replay (2026-11-25) 5 of 48 lines opened on it, and the habit note,
+ * which waits for two in four lines, came after the fifth (rank 12 of the second run's judging). So the
+ * word comes off before the voice: it becomes the voice's own laugh when it has not laughed for
+ * LAUGH_EVERY_MS, and otherwise it goes, and the next word starts the sentence.
+ */
+const LAUGH_WORD = /^((?:\s*\[[^\]]*\])*\s*)(?:ha(?:[\s,!]*ha)*h?|heh(?:eh)*|he(?:he)+)[,!.…]+(?:\s+|$)/i;
+/** A direction to the voice that is a laugh. */
+const LAUGH_TAG = /\[(?:laughs?|laughing|chuckles?)\b[^\]]*\]/i;
+/**
+ * The sentence with an opening laugh word taken off, and whether one was. `laugh` puts the voice's
+ * [laughs] in its place (never as a second direction: a sentence that has one already only loses the
+ * word). What is left may be empty: the sentence was the laugh and nothing else.
+ */
+export function withoutLaughWord(sentence: string, laugh: boolean): { sentence: string; had: boolean } {
+  const match = LAUGH_WORD.exec(sentence);
+  if (!match) return { sentence, had: false };
+  const lead = match[1] ?? '';
+  const rest = sentence.slice(match[0].length).replace(/^./, (first) => first.toUpperCase());
+  const tag = laugh && !/\[[^\]]*\]/.test(sentence) ? '[laughs] ' : '';
+  return { sentence: `${lead}${tag}${rest}`.trim(), had: true };
+}
+
+/**
+ * Its address words ("Bro, ..." "..., dude.") and a stand-in swear opening a sentence by itself
+ * ("Damn, ..."), taken out of a sentence once it has had its share of online words and stand-in swears
+ * for the stretch (see ChainOptions.slangSpent). The rest of the sentence stays. (The words are here and
+ * never in what it is told: a word named to it is a word it says.)
+ */
+const ADDRESS = String.raw`(?:bro+|du+de+|bruh+)`;
+const OPENING_SWEAR = [...STAND_IN_SWEARS].sort((a, b) => b.length - a.length).map((word) => escaped(word).replace(/\s+/g, '\\s+')).join('|');
+export function withoutSlangWords(sentence: string): string {
+  const atEnd = sentence.replace(new RegExp(`,?\\s+${ADDRESS}(?=\\s*[.!?…]*["')\\]]*\\s*$)`, 'i'), '');
+  // (The word after one taken off the front starts the sentence.)
+  return atEnd.replace(new RegExp(`^((?:\\s*\\[[^\\]]*\\])*\\s*)(?:${ADDRESS}|${OPENING_SWEAR})(?:[,!.…]+\\s*|\\s+|$)(.?)`, 'i'), (_, lead: string, first: string) => `${lead}${first.toUpperCase()}`).trim();
+}
+
+/**
+ * A sentence as words, for setting it against what it has said: lower case, the short forms spelled
+ * out ("I've" is "I have") and numbers as words, so "I've got 1 dollar" and "I have got one dollar"
+ * are the same words.
+ */
+const wordsIn = (text: string) =>
+  withoutTags(text)
+    .toLowerCase()
+    .replace(/[’`]/g, "'")
+    .replace(/\b\d+\b/g, (digits) => numberInWords(Number(digits)))
+    .replace(/\bi'm\b/g, 'i am')
+    .replace(/\bcan't\b/g, 'can not')
+    .replace(/\bwon't\b/g, 'will not')
+    .replace(/n't\b/g, ' not')
+    .replace(/'(ve|re|ll|d)\b/g, (_, short: string) => ` ${{ ve: 'have', re: 'are', ll: 'will', d: 'would' }[short]}`)
+    .replace(/[^a-z0-9' -]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+/** How alike two lists of words are: twice the words they share over the words in both (1 is the same words). */
+function alike(a: string[], b: string[]): number {
+  const left = new Map<string, number>();
+  for (const word of a) left.set(word, (left.get(word) ?? 0) + 1);
+  let shared = 0;
+  for (const word of b) {
+    const had = left.get(word) ?? 0;
+    if (had > 0) {
+      shared += 1;
+      left.set(word, had - 1);
+    }
+  }
+  return a.length + b.length ? (2 * shared) / (a.length + b.length) : 0;
+}
+/** The words that carry no point of their own, for telling whether two sentences make the same one. */
+const NO_POINT = new Set(['the', 'a', 'an', 'of', 'to', 'for', 'and', 'or', 'but', 'is', 'it', "it's", 'its', 'i', 'am', 'you', 'are', 'your', 'my', 'me', 'that', "that's", 'this', 'in', 'on', 'at', 'with', 'so', 'do', 'got', 'get', 'have', 'what', 'was', 'be', 'just', 'not', 'no', 'yeah', 'okay', 'oh', 'well', 'like', 'really', 'there', 'they', 'them', 'he', 'she', 'his', 'her', 'we', 'us', 'our', 'one', 'all', 'if', 'then', 'too', 'still', 'even', 'now', 'up', 'out', 'about', 'would', 'will', 'can', 'did', 'does', 'go']);
+const SENTENCE_ENDS = /(?<=[.!?…])\s+(?=\S)/;
+/**
+ * The sentence of its own this one says again, or null (rank 4 of the second run's judging,
+ * 2026-11-25: the blind reader named four games of thirteen for their loops). Against the sentences of
+ * its last twelve lines and of the line being said (`soFar`): the same words or nearly (0.7 alike, for
+ * a sentence of four words or more, with half the words that carry a point the same), or a sentence
+ * of five words or more said whole inside it. And against the line just before, the same point twice
+ * running: most of the words that carry a point are the same ("Every movie ever made." and then "You
+ * just handed me every movie ever made.", auction-sonnet-scripted). Sentences with different numbers
+ * in them are different sentences: "The bid's already at four." is not "The bid's already at six." Nor
+ * are two that differ in the one word that carries their point: "Is that a hint?" is not "Is that a
+ * joke?" (A point made again in other words, "useless for survival" and then "doesn't help us
+ * survive", is past what a word count can tell.)
+ */
+export function saidAgain(sentence: string, lines: string[], soFar = ''): string | null {
+  const mine = wordsIn(sentence);
+  if (mine.length < 4) return null;
+  const numbers = (text: string) => numbersIn(withoutTags(text)).sort((a, b) => a - b).join(' ');
+  const sentencesOf = (line: string) => withoutTags(line).split(SENTENCE_ENDS).filter(Boolean);
+  const pointOf = (words: string[]) => words.filter((word) => !NO_POINT.has(word));
+  const ours = numbers(sentence);
+  const same = (earlier: string) => numbers(earlier) === ours;
+  const point = pointOf(mine);
+  for (const earlier of [...lines.slice(-12), soFar].flatMap(sentencesOf)) {
+    const theirs = wordsIn(earlier);
+    if (theirs.length < 3 || !same(earlier)) continue;
+    const samePoint = (!point.length && !pointOf(theirs).length) || alike(point, pointOf(theirs)) >= 0.5;
+    if ((alike(mine, theirs) >= 0.7 && samePoint) || (theirs.length >= 5 && ` ${mine.join(' ')} `.includes(` ${theirs.join(' ')} `))) return earlier;
+  }
+  for (const earlier of [lines.at(-1) ?? '', soFar].flatMap(sentencesOf)) {
+    const theirs = pointOf(wordsIn(earlier));
+    if (point.length >= 2 && theirs.length >= 2 && same(earlier) && alike(point, theirs) >= 0.6) return earlier;
+  }
+  return null;
+}
+
+/**
+ * What a writer is told when none of a line was said, and why, before it writes the line once more
+ * (see `unsaid` in reply()). Neither names a word or quotes a line: a word named to it is a word it says.
+ */
+const UNSAID_WHY = {
+  again: 'What you just wrote, you had said a moment ago, so none of it was said. Answer them with something you have not said yet.',
+  slang: 'What you just wrote had one of your online words or stand-in swears in it, and you have had your share of them for now, so none of it was said. Say it without them.',
+};
 /** The small words it opens line after line on, by family (Sonnet's first real game). */
 const OPENS_ON: RegExp[] = [/^ha(?:ha)*h?(?![a-z'])/i, /^(?:okay|ok)(?![a-z'])/i, /^ugh+(?![a-z'])/i];
 /** Words that open a line before a comma and are nobody's name. */
@@ -345,8 +521,14 @@ const NOT_A_NAME = new Set(['okay', 'ok', 'fine', 'wait', 'well', 'look', 'liste
  * lines are what is looked at. With `phrases` false the three-word test is left out: in Who Am I its
  * questions are built alike on purpose ("Am I from space?" "Am I from a film?"), and the test would
  * tell it that "am I from" is spent.
+ *
+ * With `goal`, the category of a secret deck once it is out, a run that leans on it (two of its words
+ * are the category's own) is spent at its second use, not its third: in the read-back of test game
+ * mystery-sonnet-scripted, "Twelve hours with the bagpipes." and "Twelve hours with free pizza." of
+ * "people to be stuck in a lift with for twelve hours", then "Twelve hours. With her." (152.6 to 167.6;
+ * rank 20 of the second judging, 2026-11-25). The hosts say the category back 1 time in 103.
  */
-export function habits(lines: string[], phrases = true): string {
+export function habits(lines: string[], phrases = true, goal = ''): string {
   const recent = lines.slice(-10).map((line) => withoutTags(line));
   const out: string[] = [];
   // A name called out: after a comma, or opening the line before one. (Not the small words a line
@@ -363,7 +545,9 @@ export function habits(lines: string[], phrases = true): string {
   // Three words in a row that have come up in three of its lines.
   const seen = new Map<string, number>();
   for (const line of phrases ? recent : []) for (const phrase of runsOfThree(line)) seen.set(phrase, (seen.get(phrase) ?? 0) + 1);
-  const worn = [...seen].filter(([, count]) => count >= 3).sort((a, b) => b[1] - a[1]).map(([phrase]) => phrase);
+  const goalWords = new Set((goal.toLowerCase().match(/[a-z']+/g) ?? []).filter((word) => !NO_POINT.has(word)));
+  const onGoal = (phrase: string) => phrase.split(' ').filter((word) => goalWords.has(word)).length >= 2;
+  const worn = [...seen].filter(([phrase, count]) => count >= 3 || (count >= 2 && onGoal(phrase))).sort((a, b) => b[1] - a[1]).map(([phrase]) => phrase);
   // (Overlapping threes of one phrase, "ten years of" and "years of food", are one habit.)
   const spent = worn.filter((phrase, i) => !worn.slice(0, i).some((other) => other.split(' ').filter((word) => phrase.split(' ').includes(word)).length >= 2)).slice(0, 2);
   if (spent.length) out.push(`You keep saying ${spent.map((phrase) => `"${phrase}"`).join(' and ')}. That is spent: not again in this game.`);
@@ -406,6 +590,20 @@ export interface ChainOptions extends LiveCohostOptions {
    * sentence: the runs are read from the logs while the game starts, and arrive late.
    */
   wornBefore?(): ReadonlySet<string>;
+  /**
+   * Whether this sentence carries one of its online words or stand-in swears while the session's count
+   * of them for the stretch is spent (createSlangCount in socket.ts keeps the count and the words).
+   * Such a sentence loses its address word ("Bro, ...") or an opening swear and is said, or, if one is
+   * still in it, is not said (rank 11 of the second run's judging, 2026-11-25: the note that it had had
+   * its share lasted one line on the chain, and who-sonnet-replay had "bro" or "dude" in 7 of 48 lines
+   * against the creator's about once a game, three at most).
+   */
+  slangSpent?(sentence: string): boolean;
+  /**
+   * The category of a secret deck once it has been read out, '' before: in the read-back a run of three
+   * that leans on it is spent at its second use (see habits; rank 20 of the second run's judging).
+   */
+  category?(): string;
   /** For tests: the writer, in place of Claude or OpenAI. */
   write?: ChainWrite;
   /** For tests: the dice, 0 to 1. */
@@ -649,6 +847,8 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
   let said: string[] = [];
   /** When it last said the creator's name. */
   let nameSaidAt = 0;
+  /** When a line of its last laughed (a laugh direction to the voice): a laugh word turns into one no oftener than LAUGH_EVERY_MS. */
+  let laughedAt = 0;
 
   let creatorSpeaking = false;
   let creatorStartedAt = 0;
@@ -949,7 +1149,7 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       gate.notes.push(...mine.filter((note) => !gate.notes.includes(note)));
     }
     // What it has fallen into saying, for this answer only.
-    const tics = fixed ? '' : habits(lines, !whoAmI);
+    const tics = fixed ? '' : habits(lines, !whoAmI, secret ? asked<string>(options.category, '') || '' : '');
     if (tics) passing.push(`PRODUCER: ${tics}`);
     const handed = fixed ? [] : mine.flatMap((note) => handedIn(note.text)).map((one) => ({ ...one, said: false }));
     return { taken: mine, passing, long, two, cued, bare, theirs, handed };
@@ -1031,6 +1231,7 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     // it but where the item stands.
     const theirWords = front.theirs.split(/\s+/).filter(Boolean).length;
     const theyAsked = /\?["')\]]*\s*$/.test(front.theirs);
+    const leaveAsked = ASKS_LEAVE_TO_ASK.test(front.theirs);
     const theyMoved = !!front.theirs && (asked<boolean | undefined>(options.moveJustMade, undefined) ?? (readSpokenMove(front.theirs) !== null || numbersIn(front.theirs).length > 0));
     const free = !fixed && !front.cued && front.bare && !!front.theirs && !theyAsked && !theyMoved && !moveExpected();
     // Short begets short: to five words or fewer of theirs, a word or two back about one time in three.
@@ -1091,12 +1292,21 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
      */
     let spare: { sentence: string; clean: string; filler: boolean } | null = null;
     let spareTimer: ReturnType<typeof setTimeout> | undefined;
+    /** A sentence that was a laugh word and nothing else: the laugh goes in front of the next one said. */
+    let laughNext = '';
+    /**
+     * Why sentences of this round were left out that, had every one of them gone, call for the line to be
+     * written once more and not for silence: it said them a moment ago, or they carried a word it has had
+     * its share of. (Not a sentence that hands the turn back: silence there is what the creator asked for.)
+     */
+    const unsaid = new Set<keyof typeof UNSAID_WHY>();
 
     /** Hand one sentence to the voice, as it is. */
     const voice = (sentence: string, clean: string, counts: boolean) => {
       voiced += 1;
       if (counts) counted += 1;
       if (!sentenceAt) sentenceAt = Date.now();
+      if (LAUGH_TAG.test(sentence)) laughedAt = Date.now();
       kept.push(sentence);
       const before = spoken;
       spoken = `${spoken} ${clean}`.trim();
@@ -1190,6 +1400,20 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       if (/^\(\s*nothing\s*\)[.!]*$/i.test(written.trim())) return void (changed = true);
       // A direction written the way a script has it (*scoffs*) is one to the voice, not a word to say.
       let sentence = written.replace(/\*([^*]{1,30})\*/g, '[$1]');
+      // A laugh written as a word does not open a sentence: it becomes the voice's own laugh, at most once
+      // in LAUGH_EVERY_MS and never as a second direction in a line, or it goes (see withoutLaughWord).
+      const laughWord = withoutLaughWord(sentence, !laughNext && Date.now() - laughedAt >= LAUGH_EVERY_MS && !kept.some((one) => /\[[^\]]*\]/.test(one)));
+      if (laughWord.had) {
+        changed = true;
+        handlers.onTrace?.(`chain: took the laugh word off "${withoutTags(sentence).slice(0, 60)}"${LAUGH_TAG.test(laughWord.sentence) ? ': the voice laughs there instead' : ''}`);
+        sentence = laughWord.sentence;
+        // (The laugh and nothing else: it goes in front of the next sentence said, or nowhere.)
+        if (!withoutTags(sentence)) return void (laughNext = LAUGH_TAG.test(sentence) ? '[laughs] ' : '');
+      }
+      if (laughNext) {
+        if (!/\[[^\]]*\]/.test(sentence)) sentence = `${laughNext}${sentence}`;
+        laughNext = '';
+      }
       let clean = withoutTags(sentence);
       if (!clean) return void (changed = true);
       // What is always said, however much has been: a bid or a give-up in an auction, its own question
@@ -1208,8 +1432,18 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       if (stoppedAfterHanded && !move && !owes) return leaveOut(clean, 'it was to stop after the words it was handed');
       const must = move || owes || !!handedHere || answers || (whoAmI && ASKS_ABOUT_ITSELF.test(clean));
       if (!must && (counted >= room || (!long && wordsSaid >= WORDS_BEFORE_CUT))) return leaveOut(clean, counted >= room ? `more than the ${room === 1 ? 'one sentence' : `${room} sentences`} this line has` : `the line is past ${WORDS_BEFORE_CUT} words`);
-      // The creator is never told to hurry, to move or to guess, and a line does not end on a wish.
-      if (!must && HANDS_BACK.test(clean)) return leaveOut(clean, 'it hands them the turn');
+      // The creator is never told to hurry, to move or to guess, and a line does not end on a wish. In Who
+      // Am I nor is he told to ask, or that it is waiting for his question (see handsBack).
+      // (Not when they asked leave to ask: then that is the answer. See ASKS_LEAVE_TO_ASK.)
+      if (!must && !leaveAsked && handsBack(clean, whoAmI, theyAsked)) return leaveOut(clean, 'it hands them the turn');
+      // (A clause that does, after something of its own, comes off: "Yeah, I'm here, ask me.")
+      const handing = must || leaveAsked ? sentence : withoutHandBack(sentence, whoAmI, theyAsked);
+      if (handing !== sentence) {
+        handlers.onTrace?.(`chain: took the end that hands them the turn off "${clean.slice(0, 60)}"`);
+        sentence = handing;
+        clean = withoutTags(sentence);
+        changed = true;
+      }
       // Their name, called out again too soon, comes out of the sentence.
       const calledAgain = !!namesThem && Date.now() - nameSaidAt < NAME_AGAIN_MS;
       if (calledAgain) {
@@ -1221,6 +1455,33 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
           changed = true;
           if (!clean) return;
         }
+      }
+      // Past its share of online words and stand-in swears (see ChainOptions.slangSpent): the address word
+      // or the opening swear comes out, and a sentence with one still in it is not said. A move is said as
+      // it is: a bid or a give-up left unsaid leaves the game waiting on it.
+      const slangy = (text: string) => asked<boolean>(() => options.slangSpent?.(text) === true, false);
+      if (slangy(clean)) {
+        const had = clean;
+        const plain = withoutSlangWords(sentence);
+        if (plain !== sentence) {
+          sentence = plain;
+          clean = withoutTags(sentence);
+          changed = true;
+          handlers.onTrace?.(`chain: took an address word or a stand-in swear out of "${had.slice(0, 60)}": it has had its share of them`);
+        }
+        // (Read for a move again as it now stands: the game reads "Bro, I'm out." as no give-up, and "I'm out." as one.)
+        const moves = must || (auction && (readCohostBid(clean, secret) !== null || cohostGivesUp(clean, secret)));
+        if (!clean || (!moves && slangy(clean))) {
+          unsaid.add('slang');
+          return leaveOut(had, 'an online word or a stand-in swear, and it has had its share of them');
+        }
+        if (slangy(clean)) handlers.onTrace?.(`chain: a move with an online word or a stand-in swear in it is said as it is ("${clean.slice(0, 60)}")`);
+      }
+      // A sentence it said a moment ago, or the point its last line made, is not said again (see saidAgain).
+      const repeated = must ? null : saidAgain(clean, lines, spoken);
+      if (repeated) {
+        unsaid.add('again');
+        return leaveOut(clean, `it said "${repeated.slice(0, 40)}" a moment ago`);
       }
       // A sentence that contradicts the board is not said: the line is written once more from the true state.
       const state = asked<string | null>(() => options.vet?.(clean) ?? null, null);
@@ -1272,7 +1533,8 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
         if (clean) voice(fixed, clean, true);
         keep({ role: 'assistant', content: fixed });
       }
-      let again = ''; // the state a refused line is written again from
+      let again = ''; // the state a refused line is written again from, or why none of it was said
+      let againFor: 'board' | 'unsaid' | '' = '';
       let called = false; // it has made a move by a call in this reply
       for (let round = 0; round < (fixed ? 0 : 4); round++) {
         const riding = again ? [...passing, `PRODUCER: ${again}`] : passing;
@@ -1281,6 +1543,7 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
         kept = [];
         changed = false;
         refused = null;
+        unsaid.clear();
         // (The writer of one round can be stopped without stopping the reply: see `refused`.)
         const writing = new AbortController();
         const stopRound = () => writing.abort();
@@ -1338,13 +1601,26 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
           // What it had said of this round stands. The sentence that was wrong about the board was never
           // said, and neither was anything after it: a move it made with that sentence is not made.
           keep({ role: 'assistant', content: kept.join(' ') });
-          if (again) {
-            handlers.onTrace?.('chain: written again, and still wrong about the board: saying nothing');
+          if (againFor) {
+            handlers.onTrace?.(`chain: written again, and ${againFor === 'board' ? 'still' : 'this time'} wrong about the board: saying nothing`);
             break;
           }
           handlers.onTrace?.(`chain: a sentence of it was wrong about the board, so the line is written once more (${wrong.slice(0, 80)})`);
           handlers.onSent?.('note', `PRODUCER: ${wrong}`);
           again = wrong;
+          againFor = 'board';
+          continue;
+        }
+        // Every sentence of the round was left out because it had said it a moment ago or it carried a
+        // word it has had its share of, and nothing of the line has been heard: it is written once more,
+        // told why, and not left unanswered (2026-11-25). Once: written again and left out again, it says
+        // nothing. (A line left out for handing them the turn is not written again: silence is the point.)
+        if (written && !written.calls.length && !voiced && unsaid.size && !againFor && !stop.signal.aborted && !closed) {
+          const why = [...unsaid].map((one) => UNSAID_WHY[one]).join(' ');
+          handlers.onTrace?.(`chain: none of it was said (${[...unsaid].join(', ')}), so the line is written once more`);
+          handlers.onSent?.('note', `PRODUCER: ${why}`);
+          again = why;
+          againFor = 'unsaid';
           continue;
         }
         if (!written) break; // (a round has no account from its writer only when it was refused, which is dealt with above)
@@ -1576,7 +1852,10 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
         const out = current && current.started && !current.done ? current : Date.now() < itsLineEnds() ? sounded : null;
         const theirVoiceAt = creatorSpeaking ? Date.now() : (asked<number | undefined>(options.creatorLastVoiceAt, undefined) ?? creatorStoppedAt);
         if (out?.text && out.startedAt >= theirVoiceAt) {
-          if (passes !== true) notes.push({ text: `This was for a moment you have since answered in words of your own. Keep what it tells you, and react to it no further: ${text}`, passing: true, asks: false });
+          // (Its first sentence only, the fact: passed on whole, its ask came out one item late on top of
+          // his jab on Gemini, by the same path. Rank 13 of the second judging, 2026-11-25,
+          // mystery-gemini-scripted 51.2-52.5.)
+          if (passes !== true) notes.push({ text: `This was for a moment you have since answered in words of your own. Keep what it tells you, and react to it no further: ${text.split(/(?<=[.!?])\s+/)[0]}`, passing: true, asks: false });
           handlers.onTrace?.(`chain: it answered them in its own words, so the reaction it was to be asked for is ${passes === true ? 'dropped' : 'only noted'}: ${text.replace(/\s+/g, ' ').slice(0, 120)}`);
           return;
         }

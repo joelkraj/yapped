@@ -74,17 +74,37 @@ export function shortened(pcm: Buffer, longestMs = LONGEST_LAUGH_MS): Buffer {
  * friend whose glitches and limits are a joke the two of them share, and its character answers such a
  * tease with one back or a laugh at itself, never the roast. So the judge is told so, and a SHOT on a
  * line that cohost/dig.ts knows for such a tease (`teasedAsAI`) is read as no shot.
+ *
+ * CAUGHT since 2026-11-25's second judging (rank 8) needs a slip named: it took in "being lost in the
+ * game" and "bidding against itself", and jabs at how the cohost plays were judged catches ("You couldn't
+ * even bid on a dog's bone without my help, Gremlin.", mystery-sonnet-scripted t=43.9, and "Bidding like
+ * that, you'd lose a fight to a toaster, Gremlin.", mystery-gemini-scripted t=51.4), as was a sentence of
+ * his that trailed off ("Wait, the Rock, so I was just... um, yeah.", t=132.5). Each then got an apology
+ * for a slip nobody made. A slip said in so many words is still caught by the patterns in cohost/dig.ts
+ * before this judge is asked. (The quoted jabs are for this judge, which says one word; never for the voice.)
  */
 export const HEARD_JUDGE = `Two friends are playing a party game on a call and teasing each other. One of them has just said the line you are given to the other. Answer with ONE word, the first of these that fits:
-CAUGHT if the speaker is pointing at something the listener got wrong or did oddly: a question already asked, a wrong number or fact, being lost in the game, bidding against itself, a strange sound, going quiet. Disagreeing with the listener's opinion of a thing is not CAUGHT.
+CAUGHT only if the speaker names a concrete slip of the listener's: a question it already asked, a number or fact it got wrong, a strange sound, going quiet. An insult about how the listener plays ("bidding like that", "you couldn't even...") is SHOT. A sentence that trails off unfinished is NO. Disagreeing with the listener's opinion of a thing is not CAUGHT.
 LIFE if the speaker is talking about their own day, body, food, family or room. A tease that is also a way in ("you can't even eat") is LIFE.
 ASKED if the speaker is asking the listener, out of curiosity, about the listener itself as a person: what it did, what it likes or fears, whether it likes them. A question about its moves in this game, or an insult put as a question, is not ASKED.
 BOAST if the speaker is predicting or claiming how this game will go for themselves: that they will win it, that the next thing is theirs, that they always beat the listener at it. A promise about how they will play, or about what they are doing next, is not a boast.
-SHOT only for a clear personal insult aimed at the listener that is none of the three above. Criticism of a pick, or the speaker owning a mistake of their own, is not a shot. Teasing the listener about being an AI (just a program, built by the speaker, cannot eat) is not a shot either.
+SHOT only for a clear personal insult aimed at the listener that is none of the four above. Criticism of a pick, or the speaker owning a mistake of their own, is not a shot. Teasing the listener about being an AI (just a program, built by the speaker, cannot eat) is not a shot either.
 PUNCHLINE for a finished funny observation, playful exaggeration, absurd image, or joke. If two friends could simply laugh together at what was said, this is PUNCHLINE. The possibility of adding another joke does not make it a setup.
 FUNNY for a distinctly funny setup that invites the listener to play along. Use NO, not FUNNY, for a straightforward vote, game question, correction, or challenge.
 NEWS if the speaker is telling the listener, as a fact, about something that has happened in the real world lately (a casting, a release, a trade, an announcement, a result), or insisting that it is true, or asking whether the listener has heard about it. Not an opinion, and not something about the game being played.
 NO for anything else: a bid, a rank, a plain opinion, an argument, a question, ordinary talk.`;
+
+/**
+ * What the cohost is told when they made a joke and no recorded laugh answers it (laughs are off unless
+ * the session asks for them). Until 2026-11-25's second judging (rank 7) a joke only ever bought a laugh,
+ * and nothing reached the voice: "Bet she's already got a tiny bunker inside her stethoscope." got "Maybe
+ * she does." (auction-gemini-scripted t=77.6), and "...sealing it with a dead raccoon." got the sale's
+ * own-up (auction-sonnet-scripted t=45.9). The hosts play along: "Pillage my village?" "Basically."
+ * (MIBL9soTOc4 24.3). It is not asked to laugh in words: a voice says "ha ha" as words (see above). And
+ * "Okay, that one's funny." was the blind reader's tell for a graded answer to a joke, so it is told not
+ * to rate it, without the word it said.
+ */
+export const JOKE_HEARD = 'That was a joke of theirs. Play along in a few words: take it one step further. No game point, and never rate it.';
 
 /** The speaker owning a slip of their own: nobody has been caught, and nobody insulted. */
 const OWN_SLIP = /\b(?:i overpaid|my (?:bad|mistake|fault)|i (?:messed|screwed) (?:that )?up|i (?:was|am|got (?:it|that)) wrong|i forgot)\b/i;

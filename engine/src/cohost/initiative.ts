@@ -110,6 +110,29 @@ export const threadClause = {
 };
 
 /**
+ * Whether a funny line of theirs can be a running bit yet: from at least three of the cohost's lines
+ * back, and never their latest line. Brought back at once, a bit is only their sentence said back
+ * ("you just stacked movies on a dead generator, Gremlin." then "Your dead generator, huh.",
+ * auction-sonnet-scripted 144.4 and 162.6; rank 26 of the second judging, 2026-11-25).
+ */
+export const BIT_LINES_BACK = 3;
+export function bitReady(bit: { text: string; lines: number }, linesNow: number, theirLatest: string): boolean {
+  return linesNow - bit.lines >= BIT_LINES_BACK && tidied(bit.text).toLowerCase() !== tidied(theirLatest).toLowerCase();
+}
+
+/**
+ * What the first line it starts by itself after a game is told of how that game was called, so that it
+ * does not take it back: "Honestly? I think you're winning." at the end, and then "I still can't believe
+ * you got the water purifier. Who buys that?" as its first line of its own (auction-haiku-scripted 155.0
+ * and 172.8; rank 26 of the second judging, 2026-11-25). '' for a game left open, or none called.
+ */
+export function calledGame(verdict: unknown): string {
+  if (verdict === 'conceded') return 'You conceded this game: they won. Do not run down what they won with.';
+  if (verdict === 'claimed') return 'You claimed this game.';
+  return '';
+}
+
+/**
  * What a session has to hand for a new thread. Each is asked for only once its kind has been dealt,
  * and taking it uses it up (a row of memory is marked as brought up, a topic is not brought up twice).
  * `topic` and `chat` are left out when there is none to be had, so that they are not dealt at all.

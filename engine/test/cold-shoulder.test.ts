@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BEAT_MS, caughtAt, caughtCue, createColdShoulder, isDig, LONG_SILENCE_MS, PILED_ON, REVERSAL_CHANCE, SHOT_REVERSED, SHOT_TAKEN, shotNote, teasedAsAI } from '../src/cohost/dig.js';
+import { AI_TEASED, BEAT_MS, caughtAt, caughtCue, createColdShoulder, isDig, LONG_SILENCE_MS, PILED_ON, REVERSAL_CHANCE, reversalAllowed, SHOT_REVERSED, SHOT_TAKEN, shotNote, teasedAsAI } from '../src/cohost/dig.js';
 import { news } from '../src/game/deck-writer.js';
 import { parseTrends, trendFor, trendNotes } from '../src/trends.js';
 
@@ -135,6 +135,83 @@ test('which word in its ear a shot gets: the flat one for piling on, the reversa
   // After the reversal it is itself again, and loud is not its usual self (2026-11-25).
   assert.match(SHOT_REVERSED, /Your line after that is your usual self again\./);
   assert.doesNotMatch(SHOT_REVERSED, /loud/);
+});
+
+test('the reversal never answers the first sure insult of a session, and comes once at most (second judging of 2026-11-25)', () => {
+  // It came in two scripted build-offs of three, each game its own session with one sure insult: the
+  // creator decided a real insult gets the roast and the reversal is rare, once a session at most.
+  assert.equal(reversalAllowed({ roasted: 0, reversed: false }, false), false, 'the first sure insult is roasted');
+  assert.equal(reversalAllowed({ roasted: 1, reversed: false }, false), true, 'a later one may get it, by the dice');
+  assert.equal(reversalAllowed({ roasted: 3, reversed: true }, false), false, 'once a session');
+  assert.equal(reversalAllowed({ roasted: 1, reversed: false }, true), false, 'never with a move to carry');
+  // Its hurt thing is described, and none is given to say: the three it was given came back as written
+  // ("I thought we were having fun.", "I was just trying, you know.").
+  assert.doesNotMatch(SHOT_REVERSED, /trying|friends|nice time|having fun|"/);
+  assert.match(SHOT_REVERSED, /one small hurt thing about YOURSELF, quietly and completely straight, in your own words/);
+});
+
+test('the roast stands on something true, and is not built out of their own sentence (rank 2 of 2026-11-25, second judging)', () => {
+  assert.doesNotMatch(SHOT_TAKEN, /their own sentence|who it is coming from|dumbest thing|"/);
+  assert.match(SHOT_TAKEN, /one short line, ten words at most, built on the true thing below if there is one/);
+  assert.match(SHOT_TAKEN, /Never a fact that is not on the board/);
+  assert.match(SHOT_TAKEN, /If you already hit back, leave it\.$/);
+});
+
+test('teases about being an AI it missed are known, and a clause is not read across (rank 3 of 2026-11-25, second judging)', async () => {
+  // who-gemini-replay t=315.3 and t=16.4, auction-haiku-scripted t=42.7, mystery-gemini-scripted t=31.5 (without its insult).
+  for (const tease of [
+    'I can retune you right now. I can do it in five seconds.',
+    "No, how can you be an AI that knows everything but can't answer a question correctly?",
+    "Bet you can't even breathe without asking your server first.",
+    "You're a glorified calculator.",
+    "I'll reset you, I swear.",
+    'Somebody debug you already.',
+  ]) {
+    assert.equal(teasedAsAI(tease), true, tease);
+    assert.equal(isDig(tease), false, tease);
+  }
+  // Talk that only looks like one, and the comma it was read across (2026-11-25T21-36-23-210Z t=105.5).
+  for (const talk of ["I'll update you on the score later.", 'Let me fix you a plate.', "Bet you're bidding on the Cobra Kai reboot, you sucker.", 'How can you be so sure about that?'])
+    assert.equal(teasedAsAI(talk), false, talk);
+  // With a real insult in the same breath it is still the shot.
+  assert.equal(teasedAsAI("Shut the hell up, Gremlin. You're a glorified calculator and you're trash at this."), false);
+  // What it is told: tease back or laugh at itself, nothing about how it works, never the roast, and no line to say.
+  assert.match(AI_TEASED, /^That was a tease about you being an AI, between friends\. One line back, friendly: tease them back, or laugh at yourself for it/);
+  assert.match(AI_TEASED, /Nothing about how you work inside, and no disclaimer\.$/);
+  // (A word named to it is a word it says: not the roast it is not to give, nor a glitch to say every time.)
+  assert.doesNotMatch(AI_TEASED, /"|glitch|roast/);
+});
+
+test('a catch only the quick model saw is not owned as a slip, and the judge needs a slip named (rank 8 of 2026-11-25, second judging)', async () => {
+  const unsure = caughtCue('They hold the bid on Shrek, at $4.', false, false);
+  assert.match(unsure, /^They may be pointing at something you got wrong\. If you really did, own it in one short line, laughing at yourself\. If not, one short line back, true to the board\. They hold the bid on Shrek, at \$4\.$/);
+  assert.doesNotMatch(unsure, /No defence/);
+  // A slip named in so many words is still owned; "and carry on" became "and leave it there" (rank 10:
+  // with where the game stands after it, the chain heard it as handing him the turn).
+  assert.match(caughtCue('', false), /Own it in one short line, laughing at yourself, and leave it there\. No defence and no comeback\.$/);
+  assert.doesNotMatch(caughtCue('', false), /carry on/);
+  const { HEARD_JUDGE } = await import('../src/cohost/laughs.js');
+  const line = HEARD_JUDGE.split('\n').find((one) => one.startsWith('CAUGHT '))!;
+  assert.match(line, /^CAUGHT only if the speaker names a concrete slip of the listener's/);
+  assert.match(line, /An insult about how the listener plays \("bidding like that", "you couldn't even\.\.\."\) is SHOT\. A sentence that trails off unfinished is NO\./);
+  assert.doesNotMatch(line, /lost in the game|bidding against itself/);
+  assert.match(HEARD_JUDGE, /\nSHOT only for a clear personal insult aimed at the listener that is none of the four above\./);
+  // Which of the judge's catches are jabs at how it plays: aimed at it, no number, nothing said or asked before.
+  const { jabNotCatch } = await import('../src/live/socket.js');
+  for (const jab of ["You couldn't even bid on a dog's bone without my help, Gremlin.", "Bidding like that, you'd lose a fight to a toaster, Gremlin."]) assert.equal(jabNotCatch(jab), true, jab);
+  for (const catchOf of ['Wait, the Rock, so I was just... um, yeah.', 'Why did you just double bid four dollars?', 'You asked me that two minutes ago.', 'You said the opposite before.', "How can you be an AI that can't even count?"])
+    assert.equal(jabNotCatch(catchOf), false, catchOf);
+  // A plain correction is a catch, not a shot: these were let through to the roast (review of 2026-11-25).
+  for (const correction of ['No, Gremlin, that doctor is mine.', "You're wrong, Gremlin, he's a hero.", "You've got it backwards, the Rock is yours.", "Gremlin, Batman isn't a villain."])
+    assert.equal(jabNotCatch(correction), false, correction);
+});
+
+test('a joke with no laugh to answer it is played along with, and never rated (rank 7 of 2026-11-25, second judging)', async () => {
+  const { JOKE_HEARD } = await import('../src/cohost/laughs.js');
+  assert.match(JOKE_HEARD, /^That was a joke of theirs\. Play along in a few words: take it one step further\./);
+  assert.match(JOKE_HEARD, /No game point, and never rate it\.$/);
+  // Not asked to laugh in words (a voice says "ha ha" as words), and "funny", its graded answer, is not named.
+  assert.doesNotMatch(JOKE_HEARD, /laugh|\bha\b|funny|"/i);
 });
 
 test('pointing at something the cohost got wrong is caught, not a shot, and the slip is known from the words', () => {

@@ -146,12 +146,19 @@ const examplesFor = (persona: Persona, game?: string) => {
       : (persona.spokenExamples ?? []);
 };
 
-/** Example lines grouped by the moment they are tagged with: "[they stall] Any day now." */
+/** What an example line says, without the moment it is tagged with. */
+const spokenPart = (example: string) => example.replace(/^\[[^\]]+\]\s*/, '');
+
+/**
+ * Example lines grouped by the moment they are tagged with: "[they stall] Any day now." A line this
+ * session has already said back word for word is left out (see retireExample), and a moment with no
+ * line left is not shown at all.
+ */
 function examplesByMoment(persona: Persona, game?: string): Map<string, string[]> {
   const groups = new Map<string, string[]>();
   for (const line of examplesFor(persona, game)) {
     const tag = line.match(/^\[([^\]]+)\]/)?.[1] ?? '';
-    if (BITS.test(tag)) continue;
+    if (BITS.test(tag) || retired.has(retiredKey(spokenPart(line)))) continue;
     groups.set(tag, [...(groups.get(tag) ?? []), line]);
   }
   return groups;
@@ -171,17 +178,22 @@ const BITS = /built you|admit it|human versus ai|the last word|laugh at yourself
  * the same lines every time is how it ends up repeating them word for word;
  * a different handful each game keeps the sound and loses the script.
  *
- * The moment is written out as a description and the line is quoted. A bare
- * "[they stall]" tag in front of a line looks like something to say, and a
- * voice model said those tags out loud ("Stuck." "Letting go.").
+ * Each is kept with its moment, for telling a line said back from a move (see recitable).
  */
-function pickExamples(persona: Persona, game?: string): string[] {
-  return [...examplesByMoment(persona, game).entries()].map(([moment, lines]) => {
-    const line = pickOne(lines).replace(/^\[[^\]]+\]\s*/, '');
-    const when = moment.replace(/\s*\([^)]*\)$/, '');
-    return when ? `When ${when}: "${line}"` : `"${line}"`;
-  });
+function pickExamples(persona: Persona, game?: string): Drawn[] {
+  return [...examplesByMoment(persona, game).entries()].map(([moment, lines]) => ({ moment, line: spokenPart(pickOne(lines)) }));
 }
+type Drawn = { moment: string; line: string };
+
+/**
+ * An example as the cohost is shown it. The moment is written out as a description and the line is
+ * quoted. A bare "[they stall]" tag in front of a line looks like something to say, and a voice model
+ * said those tags out loud ("Stuck." "Letting go.").
+ */
+const asShown = ({ moment, line }: Drawn) => {
+  const when = moment.replace(/\s*\([^)]*\)$/, '');
+  return when ? `When ${when}: "${line}"` : `"${line}"`;
+};
 
 /**
  * How the cohost handles the creator, said as what it does rather than as a
@@ -249,11 +261,16 @@ const CREATOR_SAYS: CreatorSays[] = [
   // exchanges were all bids and comebacks, and it copies the turns it can see.)
   [/lost one you wanted/, ['Seven. Mine.', "Ten. It's mine."]],
   [/made a bad bid/, ['You just bid against yourself.']],
-  [/made a good buy/, ['Two dollars. Mine.', 'Got it for three.']],
+  // (Two moments were tagged "they made a good buy" and "you only bid it up, owning up after" until
+  // 2026-11-25, and both were read the wrong way round: its line for HIS cheap win, "I hate that that
+  // was smart.", answered his credit for its own $6 doctor (auction-haiku-scripted 124.0), and its
+  // owning-up line came just after it had paid $6 itself (auction-gemini-scripted 43.2). The tags now
+  // say whose the win is.)
+  [/got a good one cheap/, ['Two dollars. Mine.', 'Got it for three.']],
   [/both like the thing/, ['Oh, that one is good.', 'Okay, I love that.']],
   [/about the thing itself/, ['What even is that?', 'Oh no. Look at it.']],
   [/laugh at yourself/, ['Look at your lineup. Look at it.', 'Why did you do that?']],
-  [/only bid it up/, ["You didn't even want that, did you?", 'Wait. Were you just bidding me up?']],
+  [/only bidding it up/, ["You didn't even want that, did you?", 'Wait. Were you just bidding me up?']],
   [/you agree with them/, ['That one is actually good.', 'Okay, that was worth it.']],
   // (An opinion said as its own, "I think" or "I feel like", the way the reference hosts say one: the
   // creator's decision of 2026-11-25, plan rank 19.)
@@ -342,14 +359,16 @@ const SAYS_FIRST: Record<string, CreatorSays[]> = {
  * are the strongest style guide there is.
  */
 export function rehearsal(persona: Persona, count = 5, game?: string): { creator: string; cohost: string }[] {
-  const out: { creator: string; cohost: string }[] = [];
+  const out: { creator: string; cohost: string; moment: string }[] = [];
   const rows = [...(SAYS_FIRST[game ?? TALK] ?? []), ...CREATOR_SAYS];
   for (const [tag, lines] of examplesByMoment(persona, game)) {
-    const cohost = pickOne(lines).replace(/^\[[^\]]+\]\s*/, '');
+    const cohost = spokenPart(pickOne(lines));
     const said = rows.find(([moment, , fits]) => moment.test(tag) && (!fits || fits.test(cohost)))?.[1];
-    if (said) out.push({ creator: pickOne(said), cohost });
+    if (said) out.push({ creator: pickOne(said), cohost, moment: tag });
   }
-  shownLast.planted = out.sort(() => Math.random() - 0.5).slice(0, count);
+  const planted = out.sort(() => Math.random() - 0.5).slice(0, count);
+  shownLast.plantedFrom = planted.map(({ moment, cohost }) => ({ moment, line: cohost }));
+  shownLast.planted = planted.map(({ creator, cohost }) => ({ creator, cohost }));
   return shownLast.planted;
 }
 
@@ -360,8 +379,56 @@ export function rehearsal(persona: Persona, count = 5, game?: string): { creator
  * were not a bid were a quoted example or a stored reason said back, and which examples it is shown
  * is drawn afresh each session, so a recited line can only be traced if the draw is in the log.
  */
-const shownLast: { sound: string; examples: string[]; planted: { creator: string; cohost: string }[] } = { sound: '', examples: [], planted: [] };
+const shownLast: { sound: string; examples: string[]; planted: { creator: string; cohost: string }[]; drawn: Drawn[]; plantedFrom: Drawn[] } = {
+  sound: '',
+  examples: [],
+  planted: [],
+  drawn: [],
+  plantedFrom: [],
+};
 export const shownAtStart = () => ({ sound: shownLast.sound, examples: [...shownLast.examples], planted: [...shownLast.planted] });
+
+/**
+ * The moments whose line is a move of the game: a bid, a give-up, the bare answer, a guess. The hosts
+ * say a move in the same few words every time (a repeat bid in the same form as the last 56% of the
+ * time), so a move said as it was quoted is the game, not a line recited.
+ */
+const MOVES = /^(?:opening bid|raising|letting it go|answering (?:no|yes)|you guess)$/i;
+
+/**
+ * The lines it was shown as its own at the last build, for the session to check each finished line
+ * against: the example drawn for each moment and its side of each planted exchange, quoted words
+ * only. In the test games of 2026-11-25 its examples came out word for word where they did not fit
+ * ("I didn't even want it. I wanted you to pay." just after it had paid $6 itself, auction-gemini-
+ * scripted 43.2; "Wow. Okay." twice in 9 s, auction-sonnet-replay 96.8 and 105.4), and nothing but
+ * this log saw what it had been shown.
+ *
+ * Left out: the moves (see MOVES), and lines under three words. A word or two ("Damn it.", "Take it.")
+ * is what both hosts say all the time, "damn it" 28 times in 24 of 97 Makeshift Shorts, and the
+ * creator decided "damn" stays: a note after it telling it to use its own words would talk it out of
+ * one of them.
+ */
+export function recitable(): string[] {
+  const words = (line: string) => line.match(/[a-z0-9']+/gi)?.length ?? 0;
+  const lines = [...shownLast.drawn, ...shownLast.plantedFrom].filter(({ moment, line }) => !MOVES.test(moment) && words(line) >= 3).map(({ line }) => line);
+  return [...new Set(lines)];
+}
+
+/**
+ * Example lines this session has already said back word for word. The session adds one when a
+ * finished line is one of recitable(); every later build of its instructions in the session (Gemini
+ * Live reconnects about every ten minutes and builds them again) leaves it out of the examples and the
+ * planted exchanges, so a line said once as written is not handed back to be said again. Kept here
+ * for the one session at a time this engine runs, like shownLast; the session clears it when it opens.
+ */
+const retired = new Set<string>();
+const retiredKey = (line: string) => line.trim().replace(/[‘’]/g, "'").replace(/\s+/g, ' ').toLowerCase();
+export function retireExample(line: string): void {
+  retired.add(retiredKey(line));
+}
+export function forgetRetired(): void {
+  retired.clear();
+}
 
 /** Which voice the instructions are for, and what the session has switched on. */
 export interface VoicePromptOptions {
@@ -385,7 +452,8 @@ export interface VoicePromptOptions {
  * out, and how the cohost SOUNDS comes first.
  */
 function buildVoicePrompt(persona: Persona, showSetup: string, game?: string, voice: VoicePromptOptions = {}): string {
-  const shown = pickExamples(persona, game);
+  const drawn = pickExamples(persona, game);
+  const shown = drawn.map(asShown);
   // The first thing it reads about how it sounds is three lines in its own voice, so they come from the game being played.
   // (No word in them for how sure or how far off something is: Gemini Live used such a word in 15.7
   // of 100 lines that were not a bid, the reference hosts in under 2, and two of them stood here.)
@@ -425,7 +493,9 @@ function buildVoicePrompt(persona: Persona, showSetup: string, game?: string, vo
   const sound = game ? (sounds[game] ?? pickOne(auction)) : talk;
   shownLast.sound = sound;
   shownLast.examples = shown;
+  shownLast.drawn = drawn;
   shownLast.planted = [];
+  shownLast.plantedFrom = [];
   // (No deck's things for Who Am I, whose full prompt shows no takes: they are the cards on their heads.)
   if (env('YAPPED_PROMPT') === 'short') return buildShortVoicePrompt(persona, showSetup, sound, shown, game?.startsWith('who-am-i') ? [] : voice.deckItems);
   const examples = shown.length ? `\nThis is the sound, by moment. They set the voice; never reuse one, vary every time. Only the quoted words are speech:\n${bullets(shown)}\n` : '';
@@ -735,11 +805,16 @@ const HEDGES = /^(?:kind of|kinda|sort of|sorta|part|partly|sometimes|technicall
  * waits."), which a voice can say back as written. 2026-11-25.
  */
 const MOVES_ALONG = /\b(?:back to|next|ask away|ready when|taking a second|the game (?:waits|can wait))\b/i;
-type Slip = 'stage' | 'apology' | 'banned' | 'hurry';
+/**
+ * The kinds of slip. 'recited' is never found by slipIn: the session finds it, by checking a finished
+ * line against recitable(), and has only the note from here (rank 1 of the second judging, 2026-11-25).
+ */
+type Slip = 'stage' | 'apology' | 'banned' | 'hurry' | 'recited';
 
 /** What the cohost is told after a slip. It names the kind of slip, never the words, so they are not put back in its head. */
 export function slipNote(kind: Slip): string {
   if (kind === 'stage') return 'Your last line was a stage direction said out loud, not something a person says. Only ever say real words to them.';
+  if (kind === 'recited') return 'Your last line was one of your examples, word for word. From now on, your own words.';
   if (kind === 'apology') return 'A plain admission sounds like you. Skip the customer-service phrasing.';
   if (kind === 'hurry') return 'Your last line was about the pace of the game. Nothing here is in a hurry and the game is not yours to run: stay with what they just said.';
   return 'Your last line sounded like a polite assistant, not you. Get back to being yourself: blunt, competitive, and on their case.';

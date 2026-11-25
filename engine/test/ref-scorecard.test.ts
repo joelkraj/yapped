@@ -763,6 +763,13 @@ test("the session's own record: cue handling, the quick model's judgements, memo
       { t: 43, type: 'trace', what: 'it said "you are cooked" as it has in earlier sessions on this deck: told to find new words' },
       { t: 44, type: 'trace', what: 'a cue waits for the answer to their question to begin: "x"' },
       { t: 45, type: 'trace', what: 'nothing came back in 1200 ms: asking for the line (reaction)' },
+      // (The second judging's rows, 2026-11-25.)
+      { t: 45.1, type: 'trace', what: 'recited an example: "I wanted you to pay."' },
+      { t: 45.2, type: 'trace', what: 'it said "I have one dollar" again, or near enough: told it is spent' },
+      { t: 45.3, type: 'trace', what: 'teased about being an AI ("Okay, clanker."): told to tease back or laugh at itself' },
+      { t: 45.4, type: 'trace', what: 'this shot gets the roast' },
+      { t: 45.5, type: 'trace', what: 'this shot gets the roast' },
+      { t: 45.6, type: 'trace', what: 'this shot gets the reversal, not the roast' },
       ...says(46, 'You want the dog, and their bid is five.'),
       board(50, 'finished', 0, undefined),
       ...says(51, 'Good game.'),
@@ -786,6 +793,11 @@ test("the session's own record: cue handling, the quick model's judgements, memo
     'memories handed to it': 1,
     'lines that share six words with a memory': 1,
     'lines it has said in its earlier sessions on this deck': 1,
+    'lines that are a quoted example': 1,
+    'sentences said again': 1,
+    'AI teases told to tease back': 1,
+    'shots roasted': 2,
+    'shots reversed': 1,
     // Thirty seconds before the game, and from 60 to the end of the log at 80.5.
     'minutes with no game on': 0.8,
     'silences over 10 s with no game on': 2,
@@ -805,6 +817,22 @@ test("the session's own record: cue handling, the quick model's judgements, memo
   assert.deepEqual(Object.keys(rows), ['game', ...Object.keys(SESSION)]);
   // A passing note (only ever in its trace) said back word for word is caught like a cue.
   assert.deepEqual(recitedLines(game).map((one) => one.run), ['you want the dog']);
+});
+
+test('in a log from before the check, a quoted example said back is found from what it was shown at start (second judging of 2026-11-25, rank 1)', () => {
+  replies = 0;
+  const game = readGame(
+    log([
+      { t: 0, type: 'model', model: 'gemini' },
+      { t: 0.5, type: 'trace', what: 'shown at start: first read "Six." "Take it."; examples When they made a good buy: "I hate that that was smart." | When opening bid: "I\'ll go four." | When you only bid it up, owning up after: "I didn\'t even want it. I wanted you to pay."; planted Hi. / Hey.' },
+      ...says(10, 'I hate that that was smart.'),
+      ...says(20, "I'll go four."),
+      ...says(30, "Honestly? I didn't even want it. I wanted you to pay."),
+      ...says(40, 'That one was smart of you, I hate it.'),
+    ]),
+  );
+  // Two said back; the bid is a move, and the last is its own words.
+  assert.equal(sessionRows(game)['lines that are a quoted example'], 2);
 });
 
 test('a run that asks nothing leaves the kept answers as they were, and a new answer is added to them', async () => {

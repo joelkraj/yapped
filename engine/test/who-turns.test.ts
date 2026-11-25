@@ -208,7 +208,9 @@ test('then the cohost guesses: its questions are handed to it, a right guess is 
   game.onAction({ kind: 'next' });
   assert.equal(shown(game).guesser, 'creator');
   assert.match(announced.at(-1)!, /Your turn to guess.*Stuck\? Ask for a hint\./);
-  assert.match(asked.at(-1)!, /A new card, on THEIR head this time.*hand it over to them/);
+  // (Where the card is, and nothing that hands them the turn or tells them to ask: 2026-11-25.)
+  assert.match(asked.at(-1)!, /A new card, on THEIR head this time.*say that this one is on their head\. Then stop\./);
+  assert.doesNotMatch(asked.at(-1)!, /hand it over|they ask/);
   game.onCreatorSaid('Am I strong?', at());
   game.onAction({ kind: 'got-it', by: 'cohost' }); // not the one guessing: nothing happens
   assert.equal(shown(game).phase, 'asking');
@@ -1028,8 +1030,12 @@ test('a right guess is confirmed by amazement as well as by yes, and a joke no i
     assert.deepEqual(shown(game).tally!.cohost, [{ card, questions: 1, gaveUp: false }]);
     assert.ok(!announced.some((line) => /was right|not correct/.test(line)), reply);
     // What its line is about went to it with the guess; this is for a writer, and has no number in it.
-    // Its own card is a loud moment, and how it got there is for when they ask (2026-11-25).
-    assert.match(cues.at(-1)!, new RegExp(`^You were right: you are ${card}\\. One or two loud words first, the moment they say yes: .* How you got there only if they ask\\. No number\\.`));
+    // Its own card is a loud moment, and how it got there is for when they ask (2026-11-25). Asked in
+    // the same line, the how follows the loud word (who-sonnet-scripted 67.1, 2026-11-25).
+    const how = reply.endsWith('?')
+      ? 'One or two loud words first: getting your own card is one of the moments a game earns\\. They asked how you got it: then that, in a few words of your own\\.'
+      : 'One or two loud words first, the moment they say yes: .* How you got there only if they ask\\.';
+    assert.match(cues.at(-1)!, new RegExp(`^You were right: you are ${card}\\. ${how} No number\\.`), reply);
     assert.doesNotMatch(cues.at(-1)!, COUNTS);
   }
   // A plain no is held for three seconds. The yes that takes it back settles it, and nothing corrects them.
@@ -1105,43 +1111,39 @@ test('what it says after the yes goes by how the card went, and never by a numbe
   }
 });
 
-test('after their card it now and then asks them one small thing, and its own card waits for the answer', () => {
+test('after their card it asks how they got it, never a question about them and the card, and its own card waits for the answer', () => {
+  // (A question about them and the card was dealt at their solve until 2026-11-25. It came out in the
+  // cue's own words, "Yes! Would you want her powers?", and was never answered: who-gemini-scripted 24.7.
+  // The hosts ask how: "Yes! How'd you get that?")
   const { set, said, quiet, asked } = table();
   const game = turns(set, { dice: () => 0 }, ['you beat them at Who Am I']);
   game.start();
   game.tick();
   assert.doesNotMatch(asked[0]!, /earlier game|last time/); // the game does not open on a memory any more
-  const question =/Then one short line: ask them one small thing about them and \w+: whether they have watched it, or would want it on their side\. Six words or fewer, then stop\. No number\./;
+  const how = /Then one short line: you cannot believe how fast that was: ask how they got it, or accuse them, as a joke, of seeing the card\. No number\./;
   const told: string[] = [];
-  let waited = 0;
   for (const round of [1, 2]) {
     const card = (game.logEntry().cards as { creator: string }).creator;
     game.onCreatorSaid(`Am I ${card}?`, at());
     told.push((game.onCohostMove('creator_guessed', { name: card }) as { result: string }).result);
-    if (question.test(told.at(-1)!)) {
-      // It asks; the card does not go on over the answer it is waiting for.
-      waited += 1;
-      said.push(`Yes! Have you even seen the film, though? ${round}`);
-      quiet.ms = 0;
-      game.tick();
-      quiet.ms = 2600;
-      wait(3100);
-      game.tick();
-      assert.equal(shown(game).guesser, 'creator', 'the answer is waited for');
-      assert.match((game.onCohostMove('my_next_question', { their_answer: 'none' }) as { result: string }).result, /^Not yet\. You asked them something/);
-      game.onCreatorSaid('Yeah, twice.', at());
-      game.tick();
-      assert.equal(shown(game).guesser, 'cohost');
-    } else game.onAction({ kind: 'next' });
+    assert.match(told.at(-1)!, how);
+    assert.doesNotMatch(told.at(-1)!, /watched|on their side|small thing about them/);
+    // It asks; the card does not go on over the answer it is waiting for.
+    said.push(`Yes! How did you get that so fast? ${round}`);
+    quiet.ms = 0;
+    game.tick();
+    quiet.ms = 2600;
+    wait(3100);
+    game.tick();
+    assert.equal(shown(game).guesser, 'creator', 'the answer is waited for');
+    assert.match((game.onCohostMove('my_next_question', { their_answer: 'none' }) as { result: string }).result, /^Not yet\. You asked them something/);
+    game.onCreatorSaid('I just knew.', at());
+    game.tick();
+    assert.equal(shown(game).guesser, 'cohost');
     // Its own card, by hand, and on to their next one.
     game.onAction({ kind: 'got-it', by: 'cohost' });
     if (round === 1) game.onAction({ kind: 'next' });
   }
-  // Dealt, not left to it: their first card can be the one (a game as it is played has one card of
-  // theirs), and it is never asked twice running.
-  assert.match(told[0]!, question);
-  assert.doesNotMatch(told[1]!, question);
-  assert.equal(waited, 1);
   // What it remembers of an earlier game comes with the first card that is settled, once, as a gist.
   assert.match(told[0]!, /Something from an earlier game, yours to bring up if it fits, as a gist and never in these words: you beat them at Who Am I\.$/);
   assert.doesNotMatch(told[1]!, /earlier game/);
@@ -1152,28 +1154,19 @@ test('after their card it now and then asks them one small thing, and its own ca
   const short = turns(again.set, { dice: () => 0 });
   short.start();
   short.tick();
-  for (const round of [1, 2]) {
-    const card = (short.logEntry().cards as { creator: string }).creator;
-    short.onCreatorSaid(`Am I ${card}?`, at());
-    const result = (short.onCohostMove('creator_guessed', { name: card }) as { result: string }).result;
-    if (question.test(result)) {
-      again.said.push(`Yeah. Ever watched it? ${round}`);
-      again.quiet.ms = 0;
-      short.tick();
-      again.quiet.ms = 7000;
-      wait(7000);
-      short.tick();
-      assert.equal(shown(short).guesser, 'creator');
-      wait(1100);
-      short.tick();
-      assert.equal(shown(short).guesser, 'cohost');
-      return;
-    }
-    short.onAction({ kind: 'next' });
-    short.onAction({ kind: 'got-it', by: 'cohost' });
-    short.onAction({ kind: 'next' });
-  }
-  assert.fail('no question was dealt in two cards');
+  const card = (short.logEntry().cards as { creator: string }).creator;
+  short.onCreatorSaid(`Am I ${card}?`, at());
+  short.onCohostMove('creator_guessed', { name: card });
+  again.said.push('Yes! Wait, how?');
+  again.quiet.ms = 0;
+  short.tick();
+  again.quiet.ms = 7000;
+  wait(7000);
+  short.tick();
+  assert.equal(shown(short).guesser, 'creator');
+  wait(1100);
+  short.tick();
+  assert.equal(shown(short).guesser, 'cohost');
 });
 
 // The cohost's own card, played from the deck's table of answers (see who-table.ts), and how its moves
@@ -1422,9 +1415,11 @@ test('a voice that is handed its words has no moves to call: the engine makes th
   const own = game.rules.split('HOW YOU PLAY')[0]!;
   assert.doesNotMatch(own, /my_next_question|guess_my_card|creator_guessed|creator_gave_up|call /);
   assert.match(own, /YOU DO NOT MAKE UP YOUR OWN QUESTIONS, and you do not pick the name to guess\. Both are the producer's\./);
-  // (What it was sure it was, as the hosts take a miss: a groan offered first came out stock, "Ah, crud.", 2026-11-25.)
-  assert.match(own, /A missed guess gets one line: what you were sure you were, or blame on their answers\. You never defend a guess with a fact\./);
-  assert.doesNotMatch(own, /groan/);
+  // (Most misses get no line, as in the reference Shorts, and the line is described and not phrased: asked
+  // for as what it was sure it was, two misses 9 s apart came back "I was so sure...", who-sonnet-scripted
+  // 37.2 and 46.5, 2026-11-25.)
+  assert.match(own, /After a missed guess your next move usually comes straight away; now and then one short line of your own first, a groan or a dig at their answers\. You never defend a guess with a fact\./);
+  assert.doesNotMatch(own, /sure you were|blame on their answers/);
   // Its card goes to its writer in silence, and its first question is said for it.
   assert.match(cues.at(-1)!, /^A card is on YOUR head now: they can see it and you cannot\./);
   assert.deepEqual(spoken.map((one) => one.line), ['Guess your hero. Fewest questions wins.', 'Am I green?']);
@@ -1441,11 +1436,11 @@ test('a voice that is handed its words has no moves to call: the engine makes th
   // Their answer is answered at once with its next move, in fixed words: here the guess.
   assert.deepEqual(hears('Yes.'), { line: 'Am I Loki?' });
   says('Am I Loki?');
-  // A miss is the writer's line: what happened, the one line asked of it, and the question to ask after it.
+  // The first miss of a card is the writer's line: what happened, the line asked of it, and the question to ask after it.
   const notes = asides.length;
   assert.equal(hears('No.'), null);
   assert.equal(asides.length, notes + 1);
-  assert.equal(asides.at(-1), 'Loki was wrong. One line: that you were sure you were Loki, or blame on their answers. Then ask this, word for word: "Am I a guy?" Then stop and wait for their answer.');
+  assert.equal(asides.at(-1), 'Loki was wrong. One short line of your own first: a groan, or a dig at their answers. Then ask this, word for word: "Am I a guy?" Then stop and wait for their answer.');
   says('Ugh. Am I a guy?');
   // The engine's ears are the only judge of their answer: one that does not open on the word is still
   // read. It shows on the board as a move of theirs, until the cohost's next move takes it.
@@ -1468,7 +1463,7 @@ test('on a voice that is handed its words, one question in five is its writer\'s
   assert.equal(spoken.at(-1)!.line, "I'm Venom.");
   says("I'm Venom.");
   assert.equal(hears('No.'), null);
-  assert.match(asides.at(-1)!, /^Venom was wrong\. One line: .* Then ask this, word for word: "Do I fly\?"/);
+  assert.match(asides.at(-1)!, /^Venom was wrong\. One short line of your own first: .* Then ask this, word for word: "Do I fly\?"/);
   says('Fine. Do I fly?');
   assert.equal(hears('No, you walk.'), null);
   // (About itself, in the first person: see askQueued.)
@@ -1481,7 +1476,7 @@ test('on a voice that is handed its words, one question in five is its writer\'s
   assert.equal(busy.asked.at(-1), 'Your next line is this, word for word, with nothing in front of it: Am I green?');
 });
 
-test('on a voice that is handed its words, a hint is asked for in its writer\'s words, taken in one surprised word, and the move after it follows at the first quiet', async () => {
+test('on a voice that is handed its words, a hint is asked for in its writer\'s words, taken in one word handed to its voice, and the move after it follows at the first second of quiet', async () => {
   const { set, spoken, asides, asked, said, quiet } = chainTable();
   const game = turns(set, { chain: true, dice: () => 0.9 });
   game.start();
@@ -1514,26 +1509,31 @@ test('on a voice that is handed its words, a hint is asked for in its writer\'s 
   assert.equal(asked.at(-1), 'Ask them for a hint now, in a few words. Then stop.');
   says('Come on, a hint?');
   assert.equal(asked.length, before + 1);
-  // The hint is taken in one surprised word of the writer's, and more of it is only added to it. (Told
-  // to take it in three or four words, it said "Shield. Okay, that helps." and asked one more question
-  // before its guess, 2026-11-25.)
-  assert.equal(hears('You are very, very angry.'), null);
-  assert.equal(asides.at(-1), 'That was their hint. One surprised word about it, and stop.');
+  // The hint is taken in one word handed straight to its voice, with nothing for its writer, and more of
+  // it is only added to it. (Told to take it in three or four words, it said "Shield. Okay, that helps."
+  // and asked one more question before its guess; handed one surprised word for its writer, it said "Wait,
+  // what?" and the guess came 2.5 s later as another line: who-sonnet-scripted 60.7, 2026-11-25.)
   const notes = asides.length;
+  const took = hears('You are very, very angry.');
+  assert.ok(!!took && ['Ohh.', 'Ohhh.'].includes(took.line), JSON.stringify(took));
+  assert.equal(asides.length, notes, 'nothing for its writer');
   assert.equal(hears('And you are green all over.'), null);
   assert.equal(asides.length, notes);
   assert.deepEqual((game.logEntry() as { learned: string[] }).learned.filter((fact) => fact.startsWith('A hint')), ['A hint they gave you You are very, very angry. And you are green all over.']);
-  says('Whoa.');
+  says(took!.line);
   const fixed = spoken.length;
   game.tick();
-  assert.equal(spoken.length, fixed, 'not into the half second after its own line');
+  assert.equal(spoken.length, fixed, 'not into the half second after its own word');
+  quiet.ms = 900;
+  game.tick();
+  assert.equal(spoken.length, fixed, 'not before a second of quiet');
   // Held, because they have brought their own life in, its move waits with the rest of the game.
   game.pause!(25_000);
-  quiet.ms = 1600;
+  quiet.ms = 1000;
   game.tick();
   assert.equal(spoken.length, fixed, 'held');
   wait(25_100);
-  // Its next move comes at the first quiet, in fixed words, and asking for the hint did not count as a question.
+  // Its next move comes at the first second of quiet, in fixed words, and asking for the hint did not count as a question.
   game.tick();
   assert.equal(spoken.length, fixed + 1);
   assert.ok(deck.openers!.includes(spoken.at(-1)!.line), spoken.at(-1)!.line);
@@ -1548,7 +1548,9 @@ test('where it stands is whose head the card is on, and with the card on the cre
   game.start();
   assert.equal(game.whereItStands!(), '');
   game.tick();
-  assert.equal(game.whereItStands!(), 'the card is on their head: they ask, and you answer');
+  // (Nothing about who asks: "they ask, and you answer" went with every sentence of theirs and came back
+  // as "Okay, I'm ready. Ask me.", who-sonnet-replay 116.6, 2026-11-25.)
+  assert.equal(game.whereItStands!(), 'the card is on their head');
   const card = (game.logEntry().cards as { creator: string }).creator;
   game.onCreatorSaid('Am I a guy?', at());
   assert.equal(game.quickLine!('Am I a guy?'), null);
@@ -1933,4 +1935,210 @@ test('on a live voice, after its own wrong guess has been taken in a line, its n
   quiet.ms = 9000;
   game.tick();
   assert.equal(asked.length, before + 1, 'once');
+});
+
+// From the second judging of twelve test games, 2026-11-25: each of these failed before its fix.
+
+test('with the card on their head nothing it is told says who asks or hands them the turn', () => {
+  // (who-sonnet-replay: "Okay, I'm ready. Ask me.", "Take your time, I'm not going anywhere." and six
+  // more lines that sent him back to his card, from the engine's own words sent with every sentence.)
+  const asides: string[] = [];
+  const { set, cues, said } = chainTable({ aside: (text) => void (text && asides.push(text)) });
+  const game = turns(set, { chain: true, dice: () => 0.9 });
+  game.start();
+  game.tick();
+  const told = () => [game.whereItStands!(), ...cues, ...asides].join('\n');
+  game.onCreatorSaid('Am I a guy?', at());
+  said.push('Do I fly, though?'); // a question about itself, which it has no card to ask
+  game.onCohostSaid!('Do I fly, though?');
+  game.onCreatorSaid('Are you still there?', at());
+  const own = game.rules.split('WHEN THE CARD IS ON YOUR HEAD')[0]!;
+  for (const text of [told(), own]) assert.doesNotMatch(text, /they ask,|they ask when|ask me|your turn|the floor is theirs|leave them the floor|time to think|hand it over/i, text);
+  assert.match(own, /You have no card\. You ask nothing about yourself and you guess nothing: you only answer, every time\./);
+  assert.match(asides.at(-1)!, /^You have no card: the card is on their head, and you only answer\.$/);
+});
+
+/** Its own card on a voice that is handed its words, played to a miss at a time: a picker that guesses a name not yet tried for any answer. */
+async function toItsMisses(roll: { value: number }) {
+  const names = ['Thor', 'Loki', 'Groot', 'Rocket'];
+  const picks = (user: string) => {
+    if (!/not answered yet/.test(user)) return null;
+    const tried = /Names already guessed, all wrong: ([^.]*)\./.exec(user)?.[1] ?? '';
+    const name = names.find((one) => !tried.includes(one))!;
+    return JSON.stringify({ yes: { guess: name }, no: { guess: name }, 'kind of': { guess: name } });
+  };
+  const made = await ownCard({ chain: true, noTable: true, picks, dice: () => roll.value });
+  /** Its question is answered, its guess at a name is said, and that guess is ruled wrong: what its voice and its writer are handed. */
+  const miss = async (question: string) => {
+    made.says(question);
+    await settled();
+    const guess = made.hears('Yes.') as { line: string };
+    made.says(guess.line);
+    const notes = made.asides.length;
+    const line = made.hears('No.');
+    return { guess: guess.line, line, note: made.asides.length > notes ? made.asides.at(-1)! : null };
+  };
+  return { ...made, miss };
+}
+
+test('on a voice that is handed its words, a miss of its own gets a line of its own on the first of a card and about one in three after, never two running', async () => {
+  // (Every miss had one, asked for as what it was sure it was, or blame on their answers: "I was so sure,
+  // that mask threw me." and "I was so sure I was Deadpool, your answers are junk." 9 s apart,
+  // who-sonnet-scripted 37.2 and 46.5. In the reference Shorts most wrong names get no line at all.)
+  const roll = { value: 0.9 };
+  const { spoken, miss } = await toItsMisses(roll);
+  const first = await miss(spoken.at(-1)!.line);
+  assert.equal(first.guess, 'Am I Thor?');
+  assert.equal(first.line, null);
+  assert.equal(first.note, 'Thor was wrong. One short line of your own first: a groan, or a dig at their answers. Then ask this, word for word: "Do I fly?" Then stop and wait for their answer.');
+  assert.doesNotMatch(first.note!, /sure you were|blame on their answers/);
+  // The next, straight after one that had a line, has none: its question goes to the voice in fixed words.
+  const second = await miss('Ugh. Do I fly?');
+  assert.equal(second.guess, 'Am I Loki?');
+  assert.deepEqual(second.line, { line: 'Am I a villain?' });
+  assert.equal(second.note, null);
+  // The third is dealt. Here the draw has no line in it: the request for a hint it is stuck on comes with nothing in front.
+  const third = await miss('Am I a villain?');
+  assert.equal(third.note, 'No question this time. You are sick of this card: ask them for a hint, in five words or fewer of your own. Then stop and wait.');
+  // And when the draw has one, it comes first.
+  const other = await toItsMisses(roll);
+  await other.miss(other.spoken.at(-1)!.line);
+  await other.miss('Ugh. Do I fly?');
+  roll.value = 0;
+  const dealt = await other.miss('Am I a villain?');
+  assert.match(dealt.note!, /^Groot was wrong\. One short line of your own first: a groan, or a dig at their answers\. No question this time\./);
+});
+
+test('on a voice that is handed its words, the guess the hint points at follows its one word at the first second of quiet, in fixed words with nothing in front', async () => {
+  // (who-sonnet-scripted 60.0 to 63.2: the hint, "Wait, what?" of its writer's, and the guess 2.5 s later.)
+  const picks = (user: string) => (/A hint they gave you/.test(user) ? '{"next": {"guess": "Hulk", "left": ["Hulk"]}}' : null);
+  const made = await ownCard({ chain: true, noTable: true, picks });
+  made.quiet.ms = 500;
+  let line = made.spoken.at(-1)!.line;
+  for (let i = 0; i < 12 && !/ask them for a hint/.test(made.asides.at(-1) ?? ''); i++) {
+    made.says(line);
+    // (Out of stock questions, its writer makes one up, as it is told to.)
+    line = made.hears('No.')?.line ?? `Do I have power number ${i}?`;
+  }
+  made.says('Ugh, give me a hint.');
+  const took = made.hears('You are very, very angry.');
+  assert.ok(!!took && ['Ohh.', 'Ohhh.'].includes(took.line), JSON.stringify(took));
+  await settled(); // the picker reads the hint
+  made.says(took!.line);
+  const fixed = made.spoken.length;
+  made.quiet.ms = 900;
+  made.game.tick();
+  assert.equal(made.spoken.length, fixed);
+  made.quiet.ms = 1000;
+  made.game.tick();
+  assert.equal(made.spoken.at(-1)!.line, 'Am I Hulk?');
+});
+
+/** The last card is its own, and the game is theirs on the board: they had their own card at once (chain voice, played from the table). */
+async function toItsLastGuess() {
+  const made = chainTable({ think: async () => null, thinkWell: tableOf });
+  const game = turns(made.set, { dice: () => 0.9, chain: true }, [], heroes());
+  game.start();
+  await settled();
+  game.tick();
+  game.onCreatorSaid('Am I Wasp?', at());
+  game.onAction({ kind: 'next' });
+  const says = (line: string) => {
+    made.said.push(line);
+    game.tick();
+  };
+  const hears = (line: string) => {
+    game.onCreatorSaid(line, at() + 1000);
+    return game.quickLine!(line);
+  };
+  says('Am I green?');
+  says((hears('Yes.') as { line: string }).line); // "Am I Loki?"
+  hears('No.');
+  says('Ugh. Am I a guy?');
+  says((hears('Yes.') as { line: string }).line); // "Am I Hulk?"
+  made.quiet.ms = 500;
+  return { ...made, game, says, hears };
+}
+
+test('asked how in the line that says its own guess is right, it says how after the loud word, and on its last card that they beat it waits for the line after', async () => {
+  // (who-sonnet-scripted 66.2: "Yes! How did you get that?" got "LET'S GO! I'm Rocket! You beat me, Joel.",
+  // and who-gemini-scripted 87.9 "Yes! You definitely beat me this time.": the how went unanswered.)
+  const CONCEDE = 'That was the last card, and they won the game: one line that they beat you, and you mean it. Nothing after it, and how many each card took is on the board.';
+  const asked = await toItsLastGuess();
+  assert.equal(asked.hears('Yes! How did you get that?'), null);
+  assert.equal(shown(asked.game).phase, 'finished');
+  assert.equal(asked.asides.at(-1), 'You were right: you are Hulk. One or two loud words first: getting your own card is one of the moments a game earns. They asked how you got it: then that, in a few words of your own. No number. That was the last card. Nothing about who won in this line: that is for your next one.');
+  const before = asked.asked.length;
+  asked.says("YES! I'm Hulk! Green, and a guy.");
+  assert.equal(asked.asked.length, before, 'not into its own line');
+  asked.quiet.ms = 1000;
+  asked.game.tick();
+  assert.equal(asked.asked.at(-1), CONCEDE);
+  asked.game.tick();
+  assert.equal(asked.asked.length, before + 1, 'once');
+  // They speak first: it is dropped.
+  const moved = await toItsLastGuess();
+  moved.hears('Yes! How did you get that?');
+  moved.says("YES! I'm Hulk! Green, and a guy.");
+  moved.hears('Okay, run it back.');
+  const had = moved.asked.length;
+  moved.quiet.ms = 5000;
+  moved.game.tick();
+  assert.equal(moved.asked.length, had);
+  // Their yes taken from the first sentence of the line, before the rest is written down: the how goes in front of its line all the same.
+  const split = await toItsLastGuess();
+  split.hears('Yes!');
+  assert.match(split.asides.at(-1)!, /after your reaction, one line that they beat you/);
+  split.game.onCreatorSaid('Yes! How did you get that?', at() + 1000);
+  assert.equal(split.asides.at(-1), 'They asked how you got it: after the loud word, that, in a few words of your own. Nothing about who won in this line: that is for your next one.');
+  split.says("YES! I'm Hulk! Green, and a guy.");
+  split.quiet.ms = 1000;
+  split.game.tick();
+  assert.equal(split.asked.at(-1), CONCEDE);
+  // Not asked: the whoop and the concession in one line, as before, and nothing after.
+  const plain = await toItsLastGuess();
+  plain.hears('Yes!');
+  assert.match(plain.asides.at(-1)!, /How you got there only if they ask\. No number\. That was the last card, and they won the game: after your reaction, one line that they beat you, and you mean it\./);
+  const was = plain.asked.length;
+  plain.says("YES! I'm Hulk! You beat me, though.");
+  plain.quiet.ms = 5000;
+  plain.game.tick();
+  assert.equal(plain.asked.length, was);
+  // A question with no how in it is not asking how: "Did I win?" asks who won, and who won is not held
+  // back from it (review of 2026-11-25).
+  for (const question of ['Yes! Did I win?', 'Yes! Are you serious?']) {
+    const won = await toItsLastGuess();
+    won.hears(question);
+    assert.doesNotMatch(won.asides.at(-1)!, /They asked how|Nothing about who won/, question);
+    assert.match(won.asides.at(-1)!, /after your reaction, one line that they beat you/, question);
+    const had = won.asked.length;
+    won.says("YES! I'm Hulk! You beat me, though.");
+    won.quiet.ms = 5000;
+    won.game.tick();
+    assert.equal(won.asked.length, had, `${question}: no concession held for the line after`);
+  }
+  const after = await toItsLastGuess();
+  after.hears('Yes!');
+  const asides = after.asides.length;
+  after.game.onCreatorSaid('Did I win?', at() + 1000);
+  assert.equal(after.asides.length, asides, 'no how note for a question about who won');
+});
+
+test('what the last answer ruled out is said only while that answer is their last word and fresh', async () => {
+  // (who-gemini-replay 154.3: "I'm not Venom. Am I a guy?" came 78 s after the answer that ruled Venom
+  // out, with fries and producer talk between.)
+  const play = async (between: (made: Awaited<ReturnType<typeof ownCard>>) => void) => {
+    const made = await ownCard({ dice: () => 0, order: ['Venom', 'Wasp', 'Hulk', 'Thor', 'Loki', 'Groot', 'Rocket', 'Storm'] });
+    made.says(quoted(made.next().result)); // "I'm Venom."
+    made.hears('No.');
+    made.says(quoted(made.next('no').result)); // "Do I fly?"
+    made.hears('No.');
+    between(made);
+    return made.next('no').result;
+  };
+  assert.match(await play(() => undefined), /that their last answer means you yourself are not Thor\./);
+  // Talk of theirs after the answer: it is not their last word any more.
+  assert.doesNotMatch(await play((made) => made.hears('Having french fries right now, so good.')), /you yourself are not/);
+  // Or it was given too long ago.
+  assert.doesNotMatch(await play(() => wait(9000)), /you yourself are not/);
 });

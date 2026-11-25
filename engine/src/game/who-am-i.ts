@@ -1104,10 +1104,12 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
    * What it is told when a guess of its own has just been ruled wrong: one line, and never a fact argued.
    * (What it was sure it was, as the hosts say a miss, "Daaamn, I thought I was Chris Brown."; a groan
    * was the choice until 2026-11-25, and came out as "Ah, crud." in the game played a turn at a time,
-   * who-gemini-scripted 61.7.)
+   * who-gemini-scripted 61.7. Then the words "sure you were" and "blame on their answers" came back as
+   * they were written, "I was so sure..." twice in 9 s, who-sonnet-scripted 37.2 and 46.5, 2026-11-25:
+   * the line is described now, and nothing in it is phrased for it.)
    */
   const missTold = (miss: { name: string; corrected: boolean }) =>
-    `${miss.corrected ? `The board corrected their yes: ${miss.name} was a wrong guess.` : `${miss.name} was wrong.`} That you were sure you were ${miss.name}, or blame on their answers.`;
+    `${miss.corrected ? `The board corrected their yes: ${miss.name} was a wrong guess.` : `${miss.name} was wrong.`} One short line of your own: a groan, or a dig at their answers.`;
 
   /** A line of theirs thrown back at it after its own miss: kept as a clue, and told once (see thrownBackTold). Returns what it is told. */
   function takeThrownBack(text: string): string {
@@ -1607,7 +1609,9 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       'GUESSING:',
       '- The name on their card is the one name you can never be. Never guess it.',
       '- A guess is said the way it is handed to you: as a question most times ("Am I Thor?"), now and then flat. Either way you sound sure, and then you STOP. THEY tell you if you are right, out loud, and that moment belongs to them. Never answer your own guess.',
-      '- A missed guess gets one line: what you were sure you were, or blame on their answers. You never defend a guess with a fact.',
+      // (Described, and not phrased: "what you were sure you were, or blame on their answers" came back in
+      // those words, "I was so sure...", who-sonnet-scripted 37.2 and 46.5, 2026-11-25.)
+      '- A missed guess gets one short line of your own: a groan, or a dig at their answers. You never defend a guess with a fact.',
       `- When ${chain ? 'the producer' : 'my_next_question'} tells you to ask them for a hint, ask, sick of this card. What they tell you is a clue like any answer.`,
       ...(chain
         ? []

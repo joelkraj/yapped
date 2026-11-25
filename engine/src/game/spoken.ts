@@ -430,10 +430,13 @@ export function cohostGivesUp(sentence: string, gotIt = false): boolean {
   const bare = text.replace(/,/g, '');
   // ("I'm good" in front counts like "fine" in front: "I'm good, you can have it." went unread, 2026-11-25.
   // "I'm good." alone is not a give-up: it is as often the answer to something they asked.)
-  if (/^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just|i'?m good|i am good)\s+)*(?:you can |go ahead and )?(?:take|have|keep) (?:the|this) [\w' -]{2,40}[.!]*$/.test(bare)) return true;
-  if (/^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|i'?m good|i am good)\s+)*(?:i'?m out(?: on [\w' -]{2,40})?|enjoy (?:your|the) [\w' -]{2,40})[.!]*$/.test(bare)) return true;
+  // (And its address words, bro, dude and man, since the review of 2026-11-25: "Bro, take it." and
+  // "Dude, it's yours." left the item sitting, while "Okay, take it." was read. The chain takes the word
+  // out only once its slang share is spent.)
+  if (/^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just|i'?m good|i am good|bro+|du+de+|man)\s+)*(?:you can |go ahead and )?(?:take|have|keep) (?:the|this) [\w' -]{2,40}[.!]*$/.test(bare)) return true;
+  if (/^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|i'?m good|i am good|bro+|du+de+|man)\s+)*(?:i'?m out(?: on [\w' -]{2,40})?|enjoy (?:your|the) [\w' -]{2,40})[.!]*$/.test(bare)) return true;
   // With something riding on it after a comma or an "and": "Take it, have fun." "Take it and choke."
   // (It went unread, and the item sat on the creator's bid for twenty seconds.) Not "Take it or leave it".
-  if (new RegExp(`^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just|i'?m good|i am good)[, ]+)*(?:you (?:can )?|go ahead and )?(?:take|have|keep) (?:it|him|her|them)(?: then)?(?: for \\$?(?:${NUMBER}))?(?: (?:dollars?|bucks?))?\\s*(?:[,;:\\u2014-]\\s*(?!or\\b|if\\b|unless\\b|but\\b|i dare\\b)\\S|\\s+and\\b)`).test(text)) return true;
-  return new RegExp(`^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just|i'?m good|i am good)\\s+)*(?:(?:you (?:can )?|go ahead and )?(?:take|have|keep) (?:it|him|her|them)(?: then)?(?: for \\$?(?:${NUMBER}))?(?: (?:dollars?|bucks?))?|i pass|i'?m out|i fold|(?:it|he|she)(?:'s| is) (?:all )?yours|all yours|too rich for me)[.!]*$`).test(text.replace(/,/g, ''));
+  if (new RegExp(`^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just|i'?m good|i am good|bro+|du+de+|man)[, ]+)*(?:you (?:can )?|go ahead and )?(?:take|have|keep) (?:it|him|her|them)(?: then)?(?: for \\$?(?:${NUMBER}))?(?: (?:dollars?|bucks?))?\\s*(?:[,;:\\u2014-]\\s*(?!or\\b|if\\b|unless\\b|but\\b|i dare\\b)\\S|\\s+and\\b)`).test(text)) return true;
+  return new RegExp(`^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just|i'?m good|i am good|bro+|du+de+|man)\\s+)*(?:(?:you (?:can )?|go ahead and )?(?:take|have|keep) (?:it|him|her|them)(?: then)?(?: for \\$?(?:${NUMBER}))?(?: (?:dollars?|bucks?))?|i pass|i'?m out|i fold|(?:it|he|she)(?:'s| is) (?:all )?yours|all yours|too rich for me)[.!]*$`).test(text.replace(/,/g, ''));
 }
