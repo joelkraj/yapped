@@ -24,6 +24,10 @@ const NO_TAKERS_AFTER = 14_000;
 const NEEDLE_AFTER = 3000;
 /** A bid nobody answers wins the item after this much silence. Anyone talking starts the count again. */
 const SOLD_AFTER = 5000;
+/** A bid of the creator's that the cohost has neither beaten nor given up on is put to it again after this long. */
+const ANSWER_AFTER = 4000;
+/** ...and the item does not go to them for this long after that, so it has the time to say its answer. */
+const ANSWER_HOLD = 3500;
 /** A bid wins after this long whatever is being said. Only a backstop, so a game cannot hang on one item. */
 const SOLD_AT_LATEST = 60_000;
 /** After a sale, the next item waits at least this long... */
@@ -305,7 +309,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       WANTS_WRITER,
       wantsAsk(
         options.character?.who ?? 'A player with strong, uneven opinions of their own.',
-        `The game: an auction. Each player has $${deck.budget} to buy ${deck.slots} things${deck.secret ? ', for a purpose neither has been told yet' : ` and build ${deck.goal}`}.`,
+        `The game: an auction. Each player has $${deck.budget} to buy ${deck.slots} things${deck.secret ? ', for a purpose neither has been told yet' : ` and build ${deck.goal}. They are playing to win it, so whatever the build plainly cannot do without is never below 5 for them, however they feel about it: their tastes decide what they love and overpay for, not whether they turn up`}.`,
         deck.items,
         options.character?.wants ?? {},
       ),
@@ -338,6 +342,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   let inCohostMove = false; // a sale made by the cohost's own move is reported in that move's result
   let lastRejected = '';
   let judging = 0; // goes up whenever a newer line or a real bid makes a pending referee check stale
+  let answerAskedFor = 0; // the bid (by when it was made) that the cohost has been asked again to answer
+  let answerAskedAt = 0;
   let passNoted = -1; // the item on which a pointless "pass" was last answered
   let lastWords: { text: string; at: number } | null = null; // the creator's last words, as heard
   let numberHeardAt = 0; // when the creator last said anything with a number in it
@@ -396,6 +402,16 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     return me.lineup.length > them.lineup.length || (me.lineup.length === them.lineup.length && me.budget >= them.budget);
   };
 
+  /**
+   * The creator is one thing from a full board and the cohost is not: if they get this one the bidding
+   * is over and the cohost is handed whatever is left. (24 November: it let a doctor go for $2 and ten
+   * years of food for $1, the creator's board filled after five items of eight, and it finished with
+   * one thing bought and $16 unspent. "Why are you giving me everything?")
+   */
+  const theirLastSlot = () => draft && players.creator.lineup.length === deck.slots - 1 && players.cohost.lineup.length < deck.slots - 1;
+  /** A price under which the cohost does not wave an item through, even one it does not care for. */
+  const cheapUnder = () => Math.max(2, Math.min(4, walkAway() - 1));
+
   /** What the cohost should open at. On camera openers spread from one to five dollars and average three. */
   function openAt(): number {
     const roll = Math.random();
@@ -413,7 +429,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     const stillWanted = Math.max(1, deck.slots - me.lineup.length);
     // What it wants it pays for: half as much again for the thing it has to have, a little over half
     // for the thing it would not take for free.
-    const keen = wantOf(current) ? 0.55 + wantOf(current)!.want / 11 : 1;
+    const keen = theirLastSlot() ? 1.5 : wantOf(current) ? 0.55 + wantOf(current)!.want / 11 : 1;
     // (Measured over 99 items in fifteen Makeshift auctions: the price is five dollars of twenty at
     // the median, after two bids. At 1.6 times an even share the cohost held on to ten and eleven
     // dollars, a dollar at a time, and one item took forty seconds where theirs take ten.)
@@ -606,7 +622,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     const turn = lastTwo.length === 2 && lastTwo[0] === lastTwo[1] ? (lastTwo[0] === 'cohost' ? 0.2 : 0.8) : 0.5;
     // It goes for what it wants and hangs back from what it does not, whoever opened last.
     const want = wantOf(item);
-    const chance = !want ? turn : want.want >= 8 ? Math.max(turn, 0.85) : want.want <= 3 ? Math.min(turn, 0.12) : turn;
+    const lastSlot = theirLastSlot();
+    const chance = lastSlot ? Math.max(turn, 0.7) : !want ? turn : want.want >= 8 ? Math.max(turn, 0.85) : want.want <= 3 ? Math.min(turn, 0.12) : turn;
     const jumps = Math.random() < chance;
     askedToOpen = jumps;
     jumped = jumps;
@@ -631,14 +648,16 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
               : `Say your theory of the secret category again in this line. You do not drop the one you had easily: if this item can be made to fit it at any stretch, it still is that, and you explain it away ("That still counts. Sort of."). Only if nothing can save it do you change, and then you are exactly as sure of the new one. What has come up: ${sealed.slice(0, index + 1).map((it) => it.name).join(', ')}. `
             : '') +
           // How it feels about the thing, before anyone has bid: the same as last time it came up.
-          (!want
+          (lastSlot
+            ? `If they get this one their board is full, the bidding is over and you are handed whatever is left. So you fight for this one, whatever you think of it, and they pay properly if they do get it. `
+            : !want
             ? ''
             : want.want >= 9 && !told
               ? ((told = true), `This is the one you want most in the whole game${want.why ? ` (${reasonFor(want)})` : ''}, and you are trying to hide it, badly: act bored and casual about it ("Eh. I guess."), and do not say why you want it. The moment they bid against you the act is over and you fight for it with everything. `)
               : want.want >= 8
                 ? `You want this one badly${want.why ? ` (${reasonFor(want)})` : ''}. It shows, and you fight for it. `
               : want.want <= 3
-                ? `You do not want this${want.why ? ` (${reasonFor(want)})` : ''}. Let them have it, or bid once or twice only to make them pay more, and say what you think of it. `
+                ? `This is not what you came for${want.why ? ` (${reasonFor(want)})` : ''}, and you can say so. But you have a board to fill and nothing goes to them for a dollar or two${players.cohost.budget > cheapUnder() ? `: if they bid under $${cheapUnder()}, answer with a bid of your own, once, before you let it go` : ''}. `
                 : '') +
           // Where it bids by saying so, nothing reaches it between their bid and its answer: the order
           // to answer (how to say it, when to walk away) used to ride on the result of a call. So the
@@ -1503,6 +1522,16 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           askedToOpen = true;
           set.cue(`Nobody has bid on ${current.name} yet. If you want it, open: ${openingOrder()} If you do not want it at any price, say two or three words of disgust instead and leave it.`, true);
         } else if (sinceMove >= NO_TAKERS_AFTER * pace && idle >= 1500 * pace) noTakers();
+      } else if (highBid.by === 'creator' && answerAskedFor !== lastMoveAt && sinceMove >= ANSWER_AFTER * pace && quiet >= 1200 * pace) {
+        // Their bid stands and the cohost has neither raised nor given the item up: it was talking when
+        // they bid, or what it was told to do about the bid got lost under something else it was asked.
+        // (24 November: "Take it." a second before "one dollar", then a memory to bring up; the food
+        // sat at $1 for 44 seconds. "Are you gonna bid? Pass if you're gonna pass.")
+        answerAskedFor = lastMoveAt;
+        answerAskedAt = now;
+        set.cue(`Their $${highBid.amount} on ${current.name} is still standing and you have not answered it. ${answerOrder(highBid.amount)}`, true);
+      } else if (highBid.by === 'creator' && now - answerAskedAt < ANSWER_HOLD * pace) {
+        // It has just been asked for its answer: the item does not go while it is drawing breath.
       } else if (unbeatable && highBid.by === 'cohost' ? (idle >= 1200 * pace && sinceMove >= 2500) || sinceMove >= 6000 : idle >= SOLD_AFTER * pace || (sinceMove >= SOLD_AT_LATEST * pace && (quiet >= 600 || sinceMove >= (SOLD_AT_LATEST + 10_000) * pace))) sell();
       else if (!needled && highBid.by === 'cohost' && idle >= NEEDLE_AFTER * pace) {
         // Nobody calls "going once" in this game, so the cohost does the job: when the creator sits on

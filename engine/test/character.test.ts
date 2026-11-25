@@ -107,7 +107,9 @@ test('in an auction it goes for what it wants and pays more for it, and says why
   assert.match(fond.cue, /You want this one badly \(what it comes down to.*not as a saying: it keeps the lights on\)\. It shows, and you fight for it\./);
   assert.match(keen.cue, /Get in first/); // it goes for what it wants
   const cold = await play(all('1 | a waste of floor'));
-  assert.match(cold.cue, /You do not want this \(what it comes down to.*not as a saying: a waste of floor\)\./);
+  assert.match(cold.cue, /This is not what you came for \(what it comes down to.*not as a saying: a waste of floor\), and you can say so\./);
+  // (It used to be told to let them have it, and gave a doctor away for two dollars and food for one.)
+  assert.match(cold.cue, /nothing goes to them for a dollar or two: if they bid under \$\d, answer with a bid of your own, once/);
   assert.match(cold.cue, /Let them open this one/); // and hangs back from what it does not
   // What it is willing to pay follows: about half as much again for the thing it has to have.
   const price = (cue: string) => Number(/Past about \$(\d+)/.exec(cue)?.[1]);

@@ -602,6 +602,7 @@ test('a bid of the cohost\'s that nobody can answer is said before it is sold, a
   game.onCohostMove('place_bid', { amount: 16 });
   game.onAction({ kind: 'bid', amount: 17 });
   game.onAction({ kind: 'let-go' });
+  wait(20_000); // the cohost is asked once more for its answer to seventeen
   wait(20_000); // the creator takes it for seventeen, and is down to three dollars
   wait(20_000); // the next item is read
   assert.equal(state().phase, 'bidding');
@@ -620,4 +621,31 @@ test('a bid of the cohost\'s that nobody can answer is said before it is sold, a
     if (to) targets.add(Number(to[1]));
   }
   assert.ok(targets.has(3) && [...targets].some((n) => n > 3), [...targets].join(','));
+});
+
+test('a bid of the creator\'s that gets no answer is put to the cohost again, once, and the item waits for its answer', () => {
+  const { game, state, cues, wait } = play();
+  game.onCreatorSaid('One dollar.', Date.now());
+  assert.deepEqual(state().highBid, { by: 'creator', amount: 1 });
+  const before = cues.length;
+  wait(4200);
+  assert.match(cues.at(-1) ?? '', /Their \$1 on Item [A-D] is still standing and you have not answered it/);
+  assert.equal(cues.length, before + 1);
+  wait(1500); // five and a half seconds of quiet used to be a sale: it has only just been asked
+  assert.equal(state().phase, 'bidding');
+  assert.equal(cues.length, before + 1, 'asked once for one bid');
+  wait(4000);
+  assert.equal(state().phase, 'sold', 'no answer still means it goes to them');
+});
+
+test('the cohost is told to fight for the item that would fill the creator\'s board and end the bidding', () => {
+  const three: Deck = { ...deck, style: 'draft', slots: 3, items: ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id, name: `Item ${id.toUpperCase()}` })) };
+  const { game, state, cues, wait } = play([], three);
+  for (let item = 0; item < 2; item++) {
+    game.onAction({ kind: 'bid', amount: 2 });
+    for (let i = 0; i < 6 && state().itemNumber === item + 1; i++) wait(20_000);
+  }
+  assert.equal(state().players.creator.lineup.length, 2);
+  assert.equal(state().phase, 'bidding');
+  assert.match(cues.at(-1) ?? '', /their board is full, the bidding is over and you are handed whatever is left/);
 });
