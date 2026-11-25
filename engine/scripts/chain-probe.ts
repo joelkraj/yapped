@@ -2,6 +2,9 @@
  * Time the chain cohost (Claude writes, ElevenLabs speaks) on a few turns, with nobody at the microphone.
  *
  *   npx tsx --env-file=<the .env with the keys> scripts/chain-probe.ts [sonnet|haiku] [out.pcm]
+ *
+ * With YAPPED_CHAIN_VOICE=silent nothing is asked of ElevenLabs: each line is silence of the length
+ * its words would take, so only the writer is paid for and the times are the writer's.
  */
 import fs from 'node:fs';
 import { getPersona } from '../src/cohost/persona.js';

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AuctionState, Deck, RankingState } from '@yapped/shared';
-import { argueAhead, argueFrom, isThin, parseMaterial, prepareArguments, WHAT_IF } from '../src/game/arguments.js';
+import { argueAhead, argueFrom, firstNote, isThin, notesFor, parseMaterial, prepareArguments, WHAT_IF } from '../src/game/arguments.js';
 import { createGame, type Set } from '../src/game/game.js';
 
 const realNow = Date.now;
@@ -80,6 +80,21 @@ test('the cohost is handed the side it is on, as notes and never as numbered lin
   const brief = argueFrom(m, 'A vending machine', 'for', true);
   assert.match(brief, /If they argue about A vending machine, true things in its favour.*holds snacks/);
   assert.doesNotMatch(brief, /catch|question|\?/);
+  // The one note a sale cue carries: the plain fact for its side, with nothing round it.
+  assert.equal(firstNote(m, 'for'), ' If they push back: holds snacks and drinks for the bunker.');
+  assert.equal(firstNote(m, 'against'), ' If they push back: stocked once, so it only feeds anyone until it is empty.');
+  // A scene only when there is nothing else, and still marked as a picture.
+  assert.equal(firstNote({ ...m, for: [m.for[1]!, m.for[2]!] }, 'for'), ' If they push back: no cooking for a while.');
+  assert.match(firstNote({ ...m, for: [m.for[1]!] }, 'for'), /If they push back: a what-if to paint once, not a fact: locked steel doors/);
+  assert.equal(firstNote({ ...m, flaw: null, against: [] }, 'against'), '');
+  assert.equal(firstNote(null, 'for'), '');
+  // Every note for its side, for the moment they do push back in an auction: nothing to admit and come
+  // back from, nothing to press them on, and none of the orders the rules already hold.
+  assert.equal(notesFor(m, 'for'), ` True things in its favour, to put your own way: holds snacks and drinks for the bunker | ${WHAT_IF}locked steel doors, winter outside, picking a candy bar | no cooking for a while.`);
+  assert.equal(notesFor(m, 'against'), ' True things against it, to put your own way: stocked once, so it only feeds anyone until it is empty | takes up a wall and needs the right coins | still needs real food once the stock is gone.');
+  assert.doesNotMatch(notesFor(m, 'for') + notesFor(m, 'against'), /catch|admit|press|\?|only for an argument|for your eyes only/);
+  assert.equal(notesFor({ ...m, flaw: null, against: [] }, 'against'), '');
+  assert.equal(notesFor(null, 'for'), '');
   // Committed first, it gets what it may need whichever way they go, and only the ways still open.
   assert.match(argueAhead(m, 'A vending machine', true, false), /lower than you.*holds snacks/);
   assert.doesNotMatch(argueAhead(m, 'A vending machine', true, false), /higher/);
@@ -193,25 +208,27 @@ test('in an auction the notes go with the sale, for what the cohost bought and a
     game.tick();
     const state = () => game.state() as AuctionState;
     const item = nameOf(state().current);
-    assert.ok(!cues.some((cue) => /True things/.test(cue)), 'not while it is still to be bid on');
-    // The creator takes it: the cohost gives it up itself, and the notes against it ride on that result.
+    assert.ok(!cues.some((cue) => /True things|If they push back/.test(cue)), 'not while it is still to be bid on');
+    // The creator takes it: the cohost gives it up itself, and one note against it rides on that
+    // result, the catch its own card states.
     game.onAction({ kind: 'bid', amount: 3 });
     const gave = game.onCohostMove('let_it_go', {}) as { result?: string };
-    assert.match(gave.result ?? '', new RegExp(`If they argue about ${item}, true things against it.*catch of ${item}`));
+    assert.match(gave.result ?? '', new RegExp(`If they push back: catch of ${item}\\.$`));
     // An ordinary bid of its own carries none.
     ahead += 20_000;
     game.tick();
     const second = nameOf(state().current);
     const bid = game.onCohostMove('place_bid', { amount: 2 }) as { result?: string };
-    assert.doesNotMatch(bid.result ?? '', /True things/);
-    // The creator passes: sold to the cohost, and the sale cue has the notes for it.
+    assert.doesNotMatch(bid.result ?? '', /True things|If they push back/);
+    // The creator passes: sold to the cohost, and the sale cue has one note for it.
     cues.length = 0;
     game.onAction({ kind: 'let-go' });
-    // A cheap sale nobody fought over: one line is asked for, so the notes come without the orders.
+    // One note, a plain fact and not the scene, and none of the orders that used to come with every
+    // set of notes: those are in the rules once.
     const sale = cues.find((cue) => cue.includes(`${second} went to you`)) ?? '';
-    assert.match(sale, new RegExp(`If they argue about ${second}, true things in its favour.*use of ${second}`));
-    assert.match(sale, /One line, and leave it there/);
-    assert.doesNotMatch(sale, /One question to put to them/);
+    assert.match(sale, new RegExp(`If they push back: use of ${second}\\.$`));
+    assert.doesNotMatch(sale, /scene for|gap in|only for an argument|for your eyes only|One question to put to them/);
+    assert.match(game.rules, /A note the producer hands you for when they push back about a thing is a fact on a card/);
   } finally {
     Math.random = random;
   }
@@ -228,7 +245,7 @@ test('with no notes in time the cues are what they always were', async () => {
     game.tick();
     game.onAction({ kind: 'bid', amount: 3 });
     const gave = game.onCohostMove('let_it_go', {}) as { result?: string };
-    assert.doesNotMatch(`${gave.result} ${cues.join(' ')}`, /True things/);
+    assert.doesNotMatch(`${gave.result} ${cues.join(' ')}`, /True things|If they push back/);
   }
 });
 
@@ -488,29 +505,34 @@ test('the end of a game waits for the last word', async () => {
       set.quietFor = () => quiet;
       const game = createGame(auction, set, 'Gremlin', [], { moveFirst: true });
       game.start();
-      // Each spends everything on one thing: both are out of money, the rest is handed out, and the game ends.
+      // The creator spends everything on the first thing: the other three are handed out, one at a
+      // time and by name, and the game ends.
       ahead += 20_000;
       game.tick();
       game.onAction({ kind: 'bid', amount: 20 });
       game.onCohostMove('let_it_go', {});
-      ahead += 20_000;
-      game.tick();
-      game.onCohostMove('place_bid', { amount: 20 });
-      for (let i = 0; i < 4 && (game.state() as AuctionState).phase !== 'finished'; i++) {
+      const handed = () => read.filter((line) => / goes to /.test(line)).length;
+      for (let i = 0; i < 8 && handed() < 3; i++) {
         ahead += 20_000;
         game.tick();
       }
-      assert.equal((game.state() as AuctionState).phase, 'finished');
-      assert.equal(read.at(-1), 'The rest get handed out.');
-      // The hand-out line is over, but the cohost is answering what they just said.
+      assert.equal(handed(), 3);
+      assert.equal((game.state() as AuctionState).phase, 'sold', 'not over until the reader has said so');
+      const last = read.at(-1);
+      // The last hand-out line is over, but the cohost is answering what they just said.
       ahead += 2500;
       quiet = 0;
       game.tick();
-      assert.equal(read.at(-1), 'The rest get handed out.');
-      // A pause: now.
+      assert.equal(read.at(-1), last);
+      // A breath is not the end of it: the two of them get to go quiet about the last thing handed out.
       quiet = 800;
       game.tick();
-      assert.equal(read.at(-1), "That's the auction. Who built it better?");
+      assert.equal(read.at(-1), last);
+      // A pause: now.
+      quiet = 2600;
+      game.tick();
+      assert.equal(read.at(-1), "That's the auction.");
+      assert.equal((game.state() as AuctionState).phase, 'finished');
       const count = read.length;
       game.tick();
       assert.equal(read.length, count); // once

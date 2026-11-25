@@ -17,6 +17,8 @@ test('anger builds, blows once, then lingers', () => {
   const blow = f.direction(true);
   assert.equal(blow.blowing, true);
   assert.match(blow.text, /snapped/);
+  // Loud, and no order to swear: a character that swears lightly is held to about one stand-in word a game.
+  assert.equal(blow.text, 'You just snapped. Loud and fast, straight at them. Let it run.');
   // The blow-up happens once; what is left is the sulk.
   const after = f.direction(true);
   assert.equal(after.blowing, false);

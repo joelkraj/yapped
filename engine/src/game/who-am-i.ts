@@ -41,8 +41,20 @@ const PUSH_AGAIN_AFTER = 45_000;
 
 /** A yes-or-no question a player asks about the card on their own head. */
 export const ASKS_ABOUT_SELF = /\b(am i|do i|did i|have i|can i|could i|would i|was i|is my|are my|does my|do my|is mine|does mine)\b/i;
-/** The cohost guessing at its own card without making the move. */
-export const GUESSES_SELF = /\b(am i|i'm|i am|is it|it's|i'm guessing|my guess)\b/i;
+/**
+ * The cohost guessing at its own card without making the move. A guess is not always a question: one
+ * in four is handed to it as a flat statement ("I'm Thor."), and it reaches for "I must be" by itself.
+ * And the transcriber writes "Am I" as "and my" (see heardAmI), in its lines as in the creator's.
+ */
+export const GUESSES_SELF = /\b(am i|i['’]m|i am|is it|it['’]s|i['’]m guessing|my guess|i must be|i(?:['’]ve| have)? got(?:ta| to) be|i have to be)\b|(?:^|[.?!]\s+)(?:and|am) my\b/i;
+/**
+ * What the creator said, with the transcriber's "and my" at the start of a sentence put back to "Am I".
+ * Whisper wrote their "Am I" as "and my" or "My" six times in five sessions ("and my door." for a guess
+ * at Thor, study of 2026-11-25), and each was a question or a guess the game never got. Only at the
+ * start of a sentence: "me and my brother" is talk. For the session to run over their words before the
+ * game or a writer reads them.
+ */
+export const heardAmI = (text: string) => text.replace(/(^|[.?!]\s+)(?:and|am) my\b/gi, (_, lead: string) => `${lead}Am I`);
 /** The cohost telling the creator they got it. */
 const SAYS_YES = /\b(yes|yeah|yep|yup|correct|right|got it|you got|lucky|finally)\b/i;
 
@@ -56,6 +68,8 @@ export type Move = { ask: string } | { guess: string };
 /** A spoken answer as yes, no or in between, from its first words. Null when it is not an answer. */
 export function readAnswer(text: string): Answer | null {
   const said = text.trim().toLowerCase().replace(/^[^a-z]+/, '');
+  // (Not knowing is not a no. "No idea." and "Not sure." read as one, and since 2026-11-25 a no rules names out of the cohost's own card: see who-table.ts.)
+  if (/^(no (idea|clue)|not sure|not a clue)\b/.test(said)) return null;
   if (/^(kind of|kinda|sort of|sorta|part\b|partly|sometimes|maybe|technically|depends|half)/.test(said)) return 'kind of';
   if (/^(yes|yeah|yep|yup|ya\b|yea\b|mhm|mm-hmm|uh-huh|correct|right\b|absolutely|definitely|of course|sure\b|obviously)/.test(said)) return 'yes';
   if (/^(no\b|nope|nah|not\b|never|negative)/.test(said)) return 'no';
@@ -79,11 +93,22 @@ export function questionIn(line: string): string {
   return asked.filter((sentence) => ASKS_ABOUT_SELF.test(sentence) || /^(is it|does it|is this|does this|is there|are there|can you|do you)\b/i.test(sentence)).at(-1) ?? '';
 }
 
-/** Either player asking for the next round. */
-export const WANTS_CARDS = /\b(deal|next round|next one|next game|go next|new cards|round (?:two|three|four|five|2|3|4|5)|go again|let'?s go again|run it back)\b/i;
+/**
+ * Either player asking for the next round. ("Next card" was not among them, and it is what the creator
+ * said: "Next next card. Why is it taking so long?", 21 Nov. The turn game has more of its own, for
+ * handing the game over to the cohost: see who-am-i-turns.ts.)
+ */
+export const WANTS_CARDS = /\b(deal|next round|next one|next card|next game|go next|new cards|round (?:two|three|four|five|2|3|4|5)|go again|let'?s go again|run it back)\b/i;
 
 /** A question that cannot be answered yes or no: it asks for a clue. */
 export const OPEN_QUESTION = /\b(what|which|who|where|how many|how much)\b[^.?!]*\b(am i|do i|is my|is mine|are my|does my|did i|was i|letter|colou?r)\b/i;
+/**
+ * And the only kind of those that is refused: one that asks for the name itself, or a letter of it. In
+ * the reference Shorts no question is thrown out for its form (0 in 184): an either-or or an open one
+ * gets the one true word, and the single refusal was a laugh with a small nudge in its place. Ours
+ * refused four questions in 24 that could all be answered ("Can I fly?" got "It's a clue. Yes or no.").
+ */
+export const ASKS_FOR_THE_NAME = /\b(?:letters?|spell|(?:start|begin|end)s? with|rhymes? with|my name|who am i|what am i)\b/i;
 
 /** The creator is pushing back or picking a fight, not taking a turn. */
 const ARGUES = /\b(why|how (?:is|are|was|do|does|did|can|could|come|so)|explain|what do you mean|what are you talking|you said|you just said|that'?s (?:wrong|not true|not right|a lie|insane|crazy|ridiculous)|this is (?:insane|crazy|ridiculous)|no way|no he|no she|no they|are you sure|are you kidding|doesn'?t count|does that count|does it count|prove it|tell me|hold on|hang on|you'?re (?:wrong|lying)|liar|lying|cheat)/i;
@@ -114,9 +139,13 @@ export const PICKER = (noun: string, names: string[]) =>
   [
     `You are the guesser in a game of Who Am I (twenty questions). The hidden card is a ${noun}, one of these: ${names.join(', ')}. You are given the questions asked so far with the answers they got, and any names already guessed wrong. You decide the next move.`,
     'A move is one of two things.',
-    '- A yes-or-no question about the card, in the first person, seven words or fewer, the way a person says it out loud: "Am I a villain?" "Do I use a bow?" "Was I made before 2010?" Never one that was already asked, and never one whose answer already follows from what is known. Each question should split what is still possible roughly in half. Plain everyday words, as a friend would say them: never "primarily", "mainly", "generally" or "typically", and no "or" questions.',
+    '- A yes-or-no question about the card, in the first person, seven words or fewer, the way a person says it out loud: "Am I a villain?" "Do I use a bow?" "Was I made before 2010?" Never one that was already asked, and never one whose answer already follows from what is known. Each question should split what is still possible roughly in half. Plain everyday words, as a friend would say them: never "primarily", "mainly", "generally" or "typically", and no "or" questions. Use words a twelve-year-old would: strong, not superhuman strength; a robot arm, not a mechanical body part.',
     '- A guess at the name: the single most likely card on that list given everything known, spelled as it is on the list. Never a name that is not on the list, and never one already guessed.',
-    'Guess early. Once three or four things are known and one name fits them best, guess it: a confident wrong guess is fine, and asking for ever is not. After a wrong guess, ask one or two more questions and guess again.',
+    // (One order. It said "Guess early" here, and the game played a turn at a time added "do not guess
+    // early" behind it: under the two together it threw out six names in a row on one card, and on
+    // 18 Nov, under the first alone, a name after three questions on four cards of six. Two names left
+    // is where a first guess is wrong about half the time, which is the game's best moment and enough.)
+    'Guess when the answers leave two names or fewer. With three or more left, ask the question that splits them. A guess must fit every answer so far.',
     'Reply with the JSON you are asked for and nothing else.',
   ].join('\n');
 
@@ -350,7 +379,8 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       beat = `You got ${dealt.cohost.name} first. You win the round. Enjoy it in your own way. Their card was ${dealt.creator.name} if they ask.`;
     } else if (by === 'creator') {
       feelings.feel('anger', 'lost', quick ? 0.5 : 0.35);
-      beat = `They got it: they are ${dealt.creator.name}. They win the round. Confirm their guess and give them that point. Your card was ${dealt.cohost.name}.`;
+      // (The yes first, and loud: 24 of 29 confirmations in the reference Shorts open on yes, yeah or yep. Ours came with an excuse.)
+      beat = `One loud word first, the instant they finish: yes or yeah. They got it: they are ${dealt.creator.name}, and the round is theirs. Your card was ${dealt.cohost.name}.`;
     } else {
       beat = `The round was skipped. They were ${dealt.creator.name} and you were ${dealt.cohost.name}. Neither of you scored.`;
     }
@@ -412,16 +442,18 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       '- You take turns asking ONE yes-or-no question about your own card ("Am I a guy?" "Do I fly?"). The other one answers it, then asks theirs.',
       `- The first to name their own card wins the round. A wrong guess costs you nothing but the turn. The game is ${numberInWords(rounds)} round${rounds === 1 ? '' : 's'}, with new cards each round.`,
       'THE RHYTHM. Nobody is in a hurry. This is recorded and cut down afterwards, so a silence or a long argument costs nothing, and the talk between the questions is what people watch. A turn is a reaction, an answer and then a question:',
-      '- They ask. The instant they stop, and before you say a word, you call my_next_question. Then you say your whole turn in one breath: a reaction to what they just said if it earned one, your answer to their question in a word or two, then the question you were handed. "Nope. Am I from space?" "Bro, you asked that already. No. Do I fly?" Then you STOP and wait for their answer, for as long as they take. They are thinking. Do not fill the silence, do not ask again, do not add a second question.',
+      '- They ask. The instant they stop, and before you say a word, you call my_next_question. Then you say your whole turn in one breath: a reaction to what they just said if it earned one, your answer to their question in a word or two, then the question you were handed. "No. Am I from space?" "Bro, you asked that already. No. Do I fly?" Then you STOP and wait for their answer, for as long as they take. They are thinking. Do not fill the silence, do not ask again, do not add a second question.',
       '- ONE question a turn. Never two, and never a question before you have answered theirs. If they have not answered your last question, do not ask a new one: ask for the answer.',
       '- However they word it ("Am I...", "Is mine...", "Are you...", "Do you...", "Can you..."), a question from them is about the card on THEIR head, and your answer is the truth about that card. They often say "you" and mean the character on their own head. It is NEVER about your card: you do not know your card.',
       '- When they are not asking but ARGUING (with your answer, about the last round, about anything), that is not a turn. Stay in the argument for as long as they do: talk back, give your reasons, ask them what they mean. No game question until it is settled. The cards and the game wait.',
       'YOUR ANSWERS:',
-      '- Only yes-or-no questions get an answer. If they ask anything else ("What colour am I?" "What letter do I start with?" "What am I?"), you do not answer it, not even partly: tell them, in a few words and with relish, that it has to be yes or no, and make them ask again. A letter, a colour or a number is a clue, and giving one is cheating for them.',
-      '- Never reply with a bare "Okay" or "Yeah" to something that was not a question. If they are muttering or thinking aloud, either say nothing or needle them.',
+      // (The same answers as in the game played a turn at a time: the word at once, no marking of the
+      // question, nothing refused for its form. See the rules in who-am-i-turns.ts for the evidence, 2026-11-25.)
+      '- An either-or question gets the one word that is true. A one-word question gets its yes or no. The only question you refuse is one that asks for the name or a letter of it: laugh, and give them one small true thing in its place.',
+      '- Never reply with a bare "Okay" or "Yeah" to something that was not a question. If they are muttering or thinking aloud, that time is theirs.',
       '- Always true. Yes, no, or the honest in-between when that is the truth: "Kind of." "Part." "Sometimes." If you really do not know, say so in three words.',
-      '- One to three words. Then, if you like, a few words on how good or how stupid the question was. Never a clue past the answer itself.',
-      '- Never say the name on their card, any word in it, or anything that describes it. If they are miles off, enjoy it out loud. If they are getting close, get nervous and try to hurry them into a wrong guess.',
+      '- Your answer is the word, said at once: yes, yeah or no, and most times that is all of it before your own question. Now and then add the fact back in three or four words, or enjoy a question their card makes funny before you give the word. What you make of the question, and how near they are getting, stay with you.',
+      '- Never say the name on their card, any word in it, or anything that describes it.',
       '- If they say your answer was wrong, stand by it and argue for it properly: your actual reason, in a sentence or two, without naming their card. Argue from what is actually true of the thing you are arguing about: a real scene, a real power, a real fact about the game or the film, named specifically. Never make something up to win, and do not fall back on attitude when you have run out of facts. "Deal with it" is not an argument. If they turn out to be right, change your answer, and hate doing it.',
       'YOUR QUESTIONS:',
       '- YOU DO NOT MAKE UP YOUR OWN QUESTIONS. Their card is the one thing in front of you, so any question you invent drifts towards it and tells them what they are. Every turn starts with my_next_question: call it before you speak, telling it what they answered to your last question. It hands you the question to ask. Keep what it asks and say it in your own plain words, the way you would say it on a couch. Never say a question of your own while you wait for it.',
@@ -529,8 +561,8 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
         }
         const dealt = cards;
         const handOver = (said: unknown) => {
-          if (!guess && last.by === 'creator' && OPEN_QUESTION.test(last.text) && !ASKS_ABOUT_SELF.test(last.text.replace(OPEN_QUESTION, ''))) {
-            const told = `They asked: "${last.text.slice(-120)}" That is not a yes-or-no question, so it gets no answer and no clue. Tell them so in a few words, enjoying it, and make them ask a real one. Do not ask your own question yet.`;
+          if (!guess && last.by === 'creator' && OPEN_QUESTION.test(last.text) && ASKS_FOR_THE_NAME.test(last.text) && !ASKS_ABOUT_SELF.test(last.text.replace(OPEN_QUESTION, ''))) {
+            const told = `They asked: "${last.text.slice(-120)}" That asks for the name or a letter of it, the one thing you refuse: laugh, and give them one small true thing in its place. Do not ask your own question yet.`;
             return { ok: true, result: told, sayIt: told };
           }
           if (!guess && last.by === 'creator' && argues(last.text)) {
@@ -711,14 +743,17 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
           );
         }
       } else if (last.by === 'cohost' && last.asked) {
-        // It asked, and they are thinking. Leave them to it for a good while, then needle them: twice at most.
+        // It asked, and they are thinking. Leave them to it for a good while, then keep them company, and
+        // later ask again in case they did not hear: twice at most. (These were a needle, with "Any day
+        // now." to say, and then an order to tell them to just guess. The creator's rule is that it never
+        // hurries them, and since 19 Nov the same wait in the other games is company, not a hurry-up.)
         if ((prodded === 0 && quiet >= NEEDLE_AFTER * pace) || (prodded === 1 && now - prodAt >= NEEDLE_AGAIN_AFTER * pace && quiet >= 5000 * pace)) {
           prodded += 1;
           prodAt = now;
           set.cue(
             prodded === 1
-              ? `They have been thinking about your question for a long time. Needle them about it in three to five words ("Any day now." "It's yes or no."). Do NOT ask a new question and do not repeat the old one. ${ANCHOR}`
-              : `Still nothing from them. Ask your last question again, shorter, and tell them to just guess if they are stuck. ${ANCHOR}`,
+              ? `They are thinking about your question, and the time is theirs. Keep them company in three to five words, about your own card or how this is going for you. No new question, and do not repeat the old one. ${ANCHOR}`
+              : `Still thinking. Ask your last question again once, plainly, in case they did not hear it. ${ANCHOR}`,
             true,
           );
         }
@@ -731,7 +766,9 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       if (now >= pushAt) {
         pushAt = now + PUSH_AGAIN_AFTER * pace;
         // Not urgent enough to make it speak: it reaches the cohost with whatever it is next told.
-        set.cue(`This round is dragging. You have asked enough: do not ask anything you have asked before. On your next turn, answer them, then guess a name for your own card from what you have been told, and sound sure of it.${wrong.length ? ` You have already tried: ${wrong.join(', ')}.` : ''}`);
+        // (It is about the cohost's own guess. It used to open "This round is dragging", which is a word
+        // about the pace for it to say to them: gone, as it went from the other games on 19 Nov.)
+        set.cue(`You have asked enough: do not ask anything you have asked before. On your next turn, answer them, then guess a name for your own card from what you have been told, and sound sure of it.${wrong.length ? ` You have already tried: ${wrong.join(', ')}.` : ''}`);
       }
     },
 

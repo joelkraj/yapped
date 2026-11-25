@@ -123,8 +123,29 @@ const FOREIGN: Record<string, string> = {
   deux: 'two', trois: 'three', quatre: 'four', cinq: 'five', sept: 'seven', huit: 'eight', neuf: 'nine', dix: 'ten',
 };
 
-/** The game move in a spoken line, if there is one. With several amounts in a line, the last one wins. */
-export function readSpokenMove(said: string): SpokenMove {
+/**
+ * An opening bid of zero, as the creator says one: "Zero." "I'll go zero." "I'll take it for nothing."
+ * "For free." In the muted drafts of The Last Picks it means "mine unless you want it": 18 of 64
+ * openers (28%), and 15 of 64 things sold for nothing (counted 2026-11-25). Read only where a game
+ * asks for it (a secret category, with no bid on the thing yet: see `readSpokenMove`), and never from
+ * a question, a refusal or a sentence about somebody else. "Nothing." alone is not one: that is also
+ * what anyone says when asked what they are thinking. (None of these has met the ears' spellings yet.)
+ */
+const ZERO_ALONE = /^(?:(?:okay|ok|fine|all right|alright|yeah|yes|um+|uh+|well|so|then|and)[\s.]+)*\$?(?:zero|0)(?:\s+(?:dollars?|bucks?))?[.!]*$/;
+const ZERO_BID = /\b(?:bid|go|say|open(?: it)?(?: at| with)?|start(?: it)?(?: off)?(?: at| with)?|i'm at|i am at)\s+\$?(?:zero|0)\b/;
+const FOR_NOTHING =
+  /\b(?:i'll|i will|i'd|i would|i'm gonna|i am gonna|i'm going to|i am going to|let me|i)\s+(?:just\s+)?(?:take|have|grab|get)\s+(?:it|him|her|them|that|this|that thing|this thing)\s+for\s+(?:nothing|free|zero)\b|^(?:(?:okay|ok|fine|yeah|well|so|then)[\s.]+)*(?:mine\s+)?for\s+(?:nothing|free|zero)[.!]*$/;
+const opensAtZero = (sentence: string) => {
+  const one = sentence.trim();
+  if (!one || one.endsWith('?') || NEGATED.test(one) || ABOUT_SOMEONE_ELSE.test(one)) return false;
+  return ZERO_ALONE.test(one) || ZERO_BID.test(one) || FOR_NOTHING.test(one);
+};
+
+/**
+ * The game move in a spoken line, if there is one. With several amounts in a line, the last one wins.
+ * With `zeroOpens`, a bid of zero is read as well (amount 0): the caller says when one can be made.
+ */
+export function readSpokenMove(said: string, opts: { zeroOpens?: boolean } = {}): SpokenMove {
   const text = said
     .toLowerCase()
     .replace(/,/g, '')
@@ -180,6 +201,8 @@ export function readSpokenMove(said: string): SpokenMove {
     const talk = NEGATED.test(sentence) || ABOUT_SOMEONE_ELSE.test(sentence) || DESCRIBING.test(sentence) || sentence.trimEnd().endsWith('?');
     return { kind: 'bid', amount: best.amount, sure: best.clear && !talk };
   }
+  // No number above zero in it: where zero can open, "Zero." and "I'll take it for nothing." do.
+  if (opts.zeroOpens && sentences.some(opensAtZero)) return { kind: 'bid', amount: 0, sure: true };
   // Sentence by sentence: a question is not a pass ("Should I pass?"), and neither is the opposite of one.
   // "Pass" in a sentence of a few words is a pass, however it is dressed: "Okay, pass." "Nah, pass on that."
   const gives = sentences.some((sentence) => {
@@ -254,16 +277,49 @@ const COHOST_BIDS = [
   // "Six then." "Six it is."
   new RegExp(`^\\$?(${NUMBER})\\s+(?:then|it is)[.!]*$`),
 ];
+/** The bid said in so many words, wherever it sits in the sentence: "I'll go six", "I'm going six", "Make it seven". */
+const SAYS_ITS_BID = COHOST_BIDS[3]!;
+/** What it has left: "I've got seven left." "Seven left, so no." "You have $4 left, pal." */
+const WHAT_IS_LEFT = new RegExp(`\\b${NUMBER}(?:\\s+(?:dollars?|bucks?))?\\s+left\\b`);
+/**
+ * A bid weighed out loud, not made: "If I go eight that's my whole board." "Do I go five here." "Should I go five?"
+ * (And "Is it worth eight to me.": the three ways the auction asks for such a line to start are "Do I",
+ * "Is it" and "If I", see blind-auction.ts.)
+ */
+const WEIGHS_A_BID = /^(?:(?:okay|ok|so|well|but|and|man|ugh|hm+|like|wait|hold on)[,. ]+)*(?:(?:if|do|should|can|could|would|when|unless)\s+i|is\s+it)\b/;
+/** Whether a sentence of the cohost's is a bid being weighed out loud (see readCohostBid): talk, with its answer still to come. */
+export const weighsABid = (sentence: string): boolean => {
+  const text = sentence.toLowerCase().trim();
+  return WEIGHS_A_BID.test(text) && !THEN_BIDS.test(text);
+};
+/** ...unless the weighing ends in the bid itself, after a comma: "If I have to, I'll go eight." */
+const THEN_BIDS = new RegExp(`,\\s*(?:then\\s+)?i'?ll (?:go|bid|do|say)\\s+\\$?${NUMBER}\\b`);
+/** The cohost's opening bid of zero: the word alone, or with something riding on it after a comma ("Zero, I guess."), never "Zero chance." */
+const ZERO_OPENER = /^(?:(?:okay|ok|fine|yeah|well|so|then|ooh|oh|ugh)[, ]+)*\$?(?:zero|0)(?: dollars?| bucks?)?(?:\s*[,;:—-]\s*\S.*)?[.!]*$/;
+/** ...or said in so many words: "I'll start at zero." "I'll go zero." "I'll take it for nothing." */
+const ZERO_SAID = /\bi'?ll (?:(?:go|bid|do|say|start(?: it)?(?: off)?(?: at| with)?|open(?: it)?(?: at| with)?)\s+\$?(?:zero|0)\b|take (?:it|him|her|them|that|this) for (?:nothing|free|zero)\b)/;
 
 /**
  * The bid in a sentence the COHOST said, when bids are made by saying them. The creator's reader above
  * is careful about talk that only mentions money; the cohost's bids come in the shapes it is asked to
  * use, a number with a reason or a jab riding on it, and one in ten of those went unread: the creator
  * heard "Six, try me" and got the item for five. A question and a refusal are still not bids.
+ *
+ * With `blind` (a draft whose category is a secret) three more shapes are bids, each one the game asks
+ * for there: an opening bid of zero ("Zero." "I'll start at zero.", read as 0: the game says when one
+ * can be made); "I'll go" and the number with a doubt riding on it after a comma, whatever the doubt
+ * says ("I'll go four, I don't know what it is." was kept off the board by its "don't"); and the
+ * number with "and I" or "but I" after it ("Two and I have no idea what this is.").
  */
-export function readCohostBid(sentence: string): number | null {
+export function readCohostBid(sentence: string, blind = false): number | null {
   const text = sentence.toLowerCase().trim();
   if (handoverPrices(text).length) return null;
+  if (blind && text && !text.endsWith('?')) {
+    const rides = new RegExp(`^(?:(?:okay|ok|fine|no|nah|yeah|then|so|ooh|oh|ugh)[, ]+)*(?:i'?ll (?:go|bid|do|say)\\s+\\$?(${NUMBER})(?: dollars?| bucks?)?\\s*[,;:\\u2014]\\s*\\S|\\$?(${NUMBER})(?: dollars?| bucks?)?\\s+(?:and|but)\\s+i\\b)`).exec(text);
+    const amount = rides ? toNumber(rides[1] ?? rides[2]!) : null;
+    if (amount !== null && amount > 0) return amount;
+    if (ZERO_OPENER.test(text) || ZERO_SAID.test(text)) return 0;
+  }
   // The number first and something riding on it after a comma is a bid whatever the rest says: "Nine,
   // I'm not dying of smallpox." was heard as nine, and the "not" kept it off the board.
   const led = text.endsWith('?') ? null : new RegExp(`^(?:(?:okay|ok|fine|no|nah|yeah|then|so|ooh|oh|ugh)[, ]+)*\\$?(${NUMBER})(?: dollars?| bucks?)?\\s*[,;:\\u2014]\\s*\\S`).exec(text);
@@ -272,6 +328,15 @@ export function readCohostBid(sentence: string): number | null {
     if (amount !== null && amount > 0) return amount;
   }
   if (!text || text.endsWith('?') || NEGATED.test(text) || /\b(?:doesn'?t|don'?t|won'?t|can'?t|isn'?t)\b/.test(text)) return null;
+  // Money said in passing is talk (2026-11-25: the hosts of fifteen reference Shorts say a sum outside
+  // a bid about 3.5 times each, and the cohost said none, because any number it said was a bid). Of 34
+  // such sentences 26 already read as talk here: every one that starts with "I" or "You" and puts the
+  // number after have, got, paid, spent or gone to. Two shapes did not: a bid weighed out loud, and
+  // what is left. (Both come after the number-first reading above and give way to a bid said in so
+  // many words: "Six, and I've got ten left." and "I'll go six, I've got ten left." were heard as six,
+  // and the board has to match what was heard.)
+  if (WEIGHS_A_BID.test(text) && !THEN_BIDS.test(text)) return null;
+  if (WHAT_IS_LEFT.test(text) && !SAYS_ITS_BID.test(text)) return null;
   for (const pattern of COHOST_BIDS) {
     const amount = toNumber(pattern.exec(text)?.[1] ?? '');
     if (amount !== null && amount > 0) return amount;
@@ -281,13 +346,40 @@ export function readCohostBid(sentence: string): number | null {
 }
 
 /**
+ * "You got it.", as the words that give a thing up: at the start of a sentence or after a comma, and
+ * then the end, a comma with more behind it, or "and". ("You got it wrong." and "You got it for a
+ * steal." have the words in them and give nothing up.)
+ */
+const YOU_GOT_IT =
+  /(?:^|[,;:—-]\s*)(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just|man|bro)[, ]+)*you got (?:it|him|her|them|that(?: one)?|this one)(?:[, ]+(?:man|bro|buddy|dude|then))?\s*(?:[.!]*$|[,;:—-]\s*\S|\s+and\b)/;
+/**
+ * The creator saying "You got it." to give a thing up. The game says when that can be what it means
+ * (the cohost holds the bid): here it is only whether the words are there, in a line with no number
+ * in it, that is not a question and not the opposite ("No way you got it.").
+ */
+export function saysYouGotIt(said: string): boolean {
+  const text = said.toLowerCase().replace(/’/g, "'").trim();
+  if (numbersIn(text.replace(/\b(?:that|this) one\b/g, '')).length) return false;
+  return text.split(/(?<=[.!?])\s+/).some((sentence) => {
+    const one = sentence.trim();
+    return !!one && !one.endsWith('?') && !NOT_GIVING.test(one) && YOU_GOT_IT.test(one);
+  });
+}
+
+/**
  * A sentence of the cohost's that gives the item up, in the forms people give things up in: "Take it."
  * "Take it for six." "Fine, you can have him." "I'm out." Not the taunts built on the same words
  * ("Have it your way." "Take that!" "Keep it coming."), which would hand the item over mid-fight.
+ *
+ * With `gotIt` (a draft whose category is a secret), "You got it." gives the thing up as well: it is
+ * how 31 of 55 give-ups are said in the muted drafts of The Last Picks, about half of them with a doubt
+ * in the same breath ("You got it, I have no idea what that is."). As plain words they are also praise,
+ * so only where the game asks for them, and never with more hanging straight off them ("You got it wrong.").
  */
-export function cohostGivesUp(sentence: string): boolean {
+export function cohostGivesUp(sentence: string, gotIt = false): boolean {
   const text = sentence.toLowerCase().trim();
   if (!text || text.endsWith('?') || NOT_GIVING.test(text)) return false;
+  if (gotIt && YOU_GOT_IT.test(text)) return true;
   if (handoverPrices(text).length) return true;
   // Naming the thing and not "it", as a writer with a free hand does: "You can have the tub." "Keep the
   // cinema." "I'm out on the tub." "Enjoy your movies." (Each went unread in a test game on GPT-6.2 Sol,

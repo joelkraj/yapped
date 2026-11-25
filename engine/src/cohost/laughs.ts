@@ -2,6 +2,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { repoRoot } from '../config.js';
+import { isBoast } from './chemistry.js';
+import { caughtAt } from './dig.js';
 
 /**
  * The cohost's laugh.
@@ -48,20 +50,48 @@ export function shortened(pcm: Buffer, longestMs = LONGEST_LAUGH_MS): Buffer {
 /**
  * One call to the quick model for each whole sentence of the creator's: is it a shot at the cohost,
  * is it meant to be funny, or neither. (The shot is what cohost/dig.ts is about.)
+ *
+ * Two verdicts come before the shot, and are tested in that order (2026-11-25). CAUGHT: of 32 lines
+ * this judge called a shot in 15 sessions, about 9 were fair complaints that the cohost had got
+ * something wrong, and each got the roast ("No, we need to fix your memory here." "My hardware is
+ * perfectly fine."). LIFE: he brought something from outside the game in 11 times, none got a question
+ * back, and "I'm having french fries right now. You can't eat. How does that feel?" was roasted as a
+ * shot. What each then does is in live/socket.ts (see `caught` and `life` there).
+ *
+ * And a third, BOAST, also ahead of the shot (2026-11-25): "What are you talking about? I always beat
+ * you at this game." was judged a shot and got hurt feelings back, and he made at least seven plain
+ * boasts in those sessions that the patterns in cohost/chemistry.ts let by. A boast is held, and given
+ * back to him when it fails (see `boastHeard` in live/socket.ts).
  */
-export const HEARD_JUDGE = `Two friends are playing a party game on a call and teasing each other. One of them has just said the line you are given to the other. Answer with ONE word:
-SHOT only for a clear personal insult aimed at the listener. Criticism of a pick, the speaker owning a mistake, or pointing out a repeat or scoring error is not a shot.
+export const HEARD_JUDGE = `Two friends are playing a party game on a call and teasing each other. One of them has just said the line you are given to the other. Answer with ONE word, the first of these that fits:
+CAUGHT if the speaker is pointing at something the listener got wrong or did oddly: a question already asked, a wrong number or fact, being lost in the game, bidding against itself, a strange sound, going quiet. Disagreeing with the listener's opinion of a thing is not CAUGHT.
+LIFE if the speaker is talking about their own day, body, food, family or room, or is asking the listener about itself as a person. A tease that is also a way in ("you can't even eat") is LIFE.
+BOAST if the speaker is predicting or claiming how this game will go for themselves: that they will win it, that the next thing is theirs, that they always beat the listener at it. A promise about how they will play, or about what they are doing next, is not a boast.
+SHOT only for a clear personal insult aimed at the listener that is none of the three above. Criticism of a pick, or the speaker owning a mistake of their own, is not a shot.
 PUNCHLINE for a finished funny observation, playful exaggeration, absurd image, or joke. If two friends could simply laugh together at what was said, this is PUNCHLINE. The possibility of adding another joke does not make it a setup.
-FUNNY for a distinctly funny setup that invites the listener to play along. Use NO for a straightforward vote, game question, correction, or challenge.
+FUNNY for a distinctly funny setup that invites the listener to play along. Use NO, not FUNNY, for a straightforward vote, game question, correction, or challenge.
 NEWS if the speaker is telling the listener, as a fact, about something that has happened in the real world lately (a casting, a release, a trade, an announcement, a result), or insisting that it is true, or asking whether the listener has heard about it. Not an opinion, and not something about the game being played.
 NO for anything else: a bid, a rank, a plain opinion, an argument, a question, ordinary talk.`;
 
-export function verdictOf(reply: string | null | undefined, said?: string): 'shot' | 'punchline' | 'funny' | 'news' | 'no' {
+/** The speaker owning a slip of their own: nobody has been caught, and nobody insulted. */
+const OWN_SLIP = /\b(?:i overpaid|my (?:bad|mistake|fault)|i (?:messed|screwed) (?:that )?up|i (?:was|am|got (?:it|that)) wrong|i forgot)\b/i;
+
+export type Verdict = 'caught' | 'life' | 'boast' | 'shot' | 'punchline' | 'funny' | 'news' | 'no';
+
+export function verdictOf(reply: string | null | undefined, said?: string): Verdict {
+  // Caught comes before everything, and their own life and a boast before the shot (see HEARD_JUDGE).
+  if (/^\W*caught\b/i.test(reply ?? '')) return said !== undefined && OWN_SLIP.test(said) ? 'no' : 'caught';
+  if (/^\W*life\b/i.test(reply ?? '')) return 'life';
+  // (Asking is not staking anything: "Do you guarantee that?")
+  if (/^\W*boast\b/i.test(reply ?? '')) return said !== undefined && said.trim().endsWith('?') ? 'no' : 'boast';
   if (/^\W*shot/i.test(reply ?? '')) {
     // The classifier only gets one line, sometimes just its tail. Don't treat self-criticism
     // or ordinary gameplay corrections as a personal attack. Explicit digs bypass this fallback.
-    if (said !== undefined && (!/\b(you|your|youre|gremlin)\b/i.test(said) ||
-      /\b(overpaid|my (?:bad|mistake)|already asked|asked (?:me )?that (?:already|before)|(?:fix|check) your memory)\b/i.test(said))) return 'no';
+    // (A line that points at a slip of the cohost's in so many words was never a shot: it is caught.)
+    if (said !== undefined && caughtAt(said)) return 'caught';
+    // (Nor was a boast: "I guarantee I win the next one" was judged a shot, and got hurt feelings back.)
+    if (said !== undefined && isBoast(said)) return 'boast';
+    if (said !== undefined && (!/\b(you|your|youre|gremlin)\b/i.test(said) || /\boverpaid\b/i.test(said) || OWN_SLIP.test(said))) return 'no';
     return 'shot';
   }
   if (/^\W*punchline\b/i.test(reply ?? '')) return 'punchline';

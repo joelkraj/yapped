@@ -3,9 +3,11 @@ import type { LiveCommand, LiveEvent, Persona } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { env } from '../env.js';
 import { getPersona, slipIn, slipNote } from '../cohost/persona.js';
-import { createColdShoulder, isDig, LONG_SILENCE_MS, PILED_ON, REVERSAL_CHANCE, SHOT_REVERSED, SHOT_TAKEN } from '../cohost/dig.js';
+import { caughtAt, caughtCue, createColdShoulder, isDig, shotNote, type Caught, type Shot } from '../cohost/dig.js';
 import { createBoasts, isBoast, VERDICT_GIVEN } from '../cohost/chemistry.js';
-import { checkClaim, checkedNote } from '../trends.js';
+import { AFTER_A_GAME_MS, createInitiative, mayStartItself, STAY_ON_IT, waitsOnThem, type Thread } from '../cohost/initiative.js';
+import { createWorn, earlierLines, plainOnDeck, SAID_BEFORE, wornIn } from '../cohost/worn.js';
+import { checkClaim, checkedNote, keptTrends, type Trend } from '../trends.js';
 import { createLaughs, HEARD_JUDGE, LAUGH_CHANCE, LAUGH_KEEPS_MS, loadLaughs, verdictOf } from '../cohost/laughs.js';
 import { UserError } from '../http-util.js';
 import { getDeck } from '../game/decks.js';
@@ -16,6 +18,7 @@ import { createGame, type Game, type Set } from '../game/game.js';
 import { asksForNext } from '../game/player.js';
 import { numberInWords, readSpokenMove } from '../game/spoken.js';
 import { spokenRank } from '../game/blind-ranking.js';
+import { ASKS_ABOUT_SELF, namesCard, readAnswer } from '../game/who-am-i.js';
 import { expectsSpokenAnswer, heardAfterMs, sameWords } from './gemini-live.js';
 import { liveSessions } from './open.js';
 import { judgeBid } from '../game/referee.js';
@@ -39,17 +42,24 @@ const SEES =
 /** At most one still in this long reaches the voice service. */
 const SEE_EVERY_MS = 12_000;
 
-/** How long nobody has to have spoken before the cohost may bring something up by itself. */
-const QUIET_BEFORE_PIPING_UP_MS = 20_000;
+// (How long nobody has to have spoken before the cohost brings something up by itself, and what it
+// then brings up, is the open-talk clock's to say: see cohost/initiative.ts and `openTalk` below.)
 import { openEars, type Ears } from './ears.js';
 import { getChannel, writeSessionInfo } from '../channels.js';
 import { produceLater } from '../produce.js';
 import { createReader } from './reader.js';
-import type { Deck } from '@yapped/shared';
+import type { Deck, GameItem, GameState } from '@yapped/shared';
 import { isChain, openCohost } from './cohost.js';
 import type { LiveCohost } from './grok-voice.js';
 
-const DEFAULT_SETUP = 'No game is running. This is open conversation: react to whatever the creator brings up.';
+/**
+ * What the cohost is told the show is when no game is on. It used to be told to react to whatever the
+ * creator brought up, and that is all it did: in the one session without a game it said 50 lines in 22
+ * minutes, asked nothing and started nothing (study of 2026-11-25). When it brings something up, and
+ * what, is dealt to it by the open-talk clock (cohost/initiative.ts).
+ */
+export const DEFAULT_SETUP =
+  'No game is running. You are half of this conversation, not its audience: answer what they bring up and ask about it, and when it goes quiet bring something up yourself (something you watched, something they told you before, a question about their day).';
 /** The small words of the languages the voice service drifts into. (None that is also an English word.) */
 const OTHER_TONGUES = new Set(
   'ich du das ist nicht und kannst kann der ein eine mit mir dir wir sie auf zu ja nein mithalten aber auch sehr gut dein mein wie wo warum danke bitte haben habe hast bin bist sind mehr viel nur noch schon jetzt el los las que es en una por para con tu yo muy pero esto eso como porque gracias tienes tengo puedes puedo nada todo le les des est et je vous nous pas ne qui pour avec mais bien oui merci mon peux suis'.split(' '),
@@ -117,7 +127,8 @@ export function looksForeign(line: string): boolean {
   const english = tokens.filter((word) => ENGLISH_SMALL.has(word)).length;
   return foreign >= 2 && foreign > english;
 }
-const TICK_MS = 250;
+/** How often the game is asked whether anything is due. (250 ms until 2026-11-25: every wait in a game ended up to a quarter of a second late for nothing.) */
+const TICK_MS = 100;
 /** Only exceptionally quick natural replies need a chance for the creator to finish a breath. */
 const NATURAL_REPLY_GAP_MS = 600;
 
@@ -156,6 +167,379 @@ export function settledJokeWindow(board: { format: string; phase: string; itemNu
   if (board?.format === 'who-am-i' && board.phase === 'solved') return `round-${board.round}`;
   return null;
 }
+
+/** Sentences a transcriber makes up when nobody is talking. */
+const STOCK_PHRASE = /^(thank you( so much| very much)?( for watching)?|thanks( for watching)?|bye( bye)?|okay|you|so)[.!]*$/i;
+/**
+ * The other scraps it writes for a breath or a chair. To a cohost that reads the creator's words (see
+ * chain-voice.ts) each one is a line to answer, and the answer cut off whatever it was saying: 16 of 22
+ * cut-offs in three such sessions were its own next reply (study of 2026-11-25). A line that is only
+ * one of these never reaches the writer as the creator's, however loud the microphone was.
+ */
+const STOCK_SCRAP = /^(this|if|it|we|end|your|to me)[.!?,]*$/i;
+export const onlyStockPhrase = (said: string) => STOCK_PHRASE.test(said.trim()) || STOCK_SCRAP.test(said.trim());
+
+/**
+ * The names on a board that the memory desk may go by: only what both players can see. The desk whispers
+ * what the cohost remembers about a name on the table, and in a game with a hidden card that name was
+ * the card: a memory naming Iron Man reached the cohost with Iron Man on its own head, and one naming
+ * Black Widow with her on the creator's (two sessions of 2026-11-21). So a card, or a secret in a duel,
+ * is passed on once it has been turned over and not before. An auction's item is read out to both, and
+ * goes as it always did.
+ */
+export function namesOnTable(entry: {
+  format?: string;
+  phase?: string;
+  item?: string;
+  cards?: Record<string, string | null> | null;
+  secrets?: Record<string, string> | null;
+  lastResult?: { creator?: string; cohost?: string } | null;
+}): string[] {
+  const hidden = entry.format === 'who-am-i' || entry.format === 'scale-battle' || entry.format === 'guess-number';
+  if (!hidden) return [entry.item ?? '', ...Object.values(entry.cards ?? {}).map((name) => name ?? ''), ...Object.values(entry.secrets ?? {})].filter(Boolean);
+  if (entry.phase !== 'solved' && entry.phase !== 'finished') return [];
+  return [entry.lastResult?.creator ?? '', entry.lastResult?.cohost ?? ''].filter(Boolean);
+}
+
+/**
+ * In Who Am I the transcriber writes the creator's "Am I" as "and my" ("and my door." for a guess at
+ * Thor): six times in five sessions (study of 2026-11-25), each a question or a guess the game never
+ * got. Put right before the game or a writer reads the line. (A copy for now: the game's own module is
+ * to export this rewrite, and then this one goes.)
+ */
+export const heardAmI = (text: string) => text.replace(/(^|[.?!]\s+)(?:and|am) my\b/gi, (_, lead: string) => `${lead}Am I`);
+
+/**
+ * Whether a line of the creator's in Who Am I is the game being played and not talk: a question about
+ * the card on their own head, a name tried, or their answer to the cohost's question. The quick judge
+ * of shots and jokes is not asked about these: an answer of theirs was judged a shot at the cohost
+ * (session of 2026-11-21, 01:07).
+ */
+export function whoAmIPlay(said: string, board: { phase?: string; guesser?: string | null }, cards: GameItem[]): boolean {
+  if (board.phase !== 'asking') return false;
+  // (A turn at a time one of them has the card; played together both do, and `guesser` is missing.)
+  if (board.guesser !== 'cohost' && (ASKS_ABOUT_SELF.test(said) || cards.some((card) => namesCard(said, card)))) return true;
+  return board.guesser !== 'creator' && readAnswer(said) !== null;
+}
+
+/**
+ * A count of questions said out loud in Who Am I, or what one cost. In fourteen reference Shorts nobody
+ * says one; sixteen of the cohost's lines did (study of 2026-11-25), and the board keeps the count
+ * anyway. The words to catch are here and not in the note, which would put them back in its mouth.
+ */
+const SAYS_A_COUNT = /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) questions?\b|cost you|new record/i;
+export const saysACount = (line: string) => SAYS_A_COUNT.test(line);
+export const COUNT_SAID = 'You said a count. The board has it: never again in this game.';
+
+/**
+ * Words that only make a thing sound bigger or surer. The hosts of the reference Shorts use one in 1.5
+ * to 1.9 lines of a hundred; on Gemini Live the cohost used one in 15.7 ("Absolutely, it's a massive
+ * W!"), the chain's writers in 0 to 1.6 (study of 2026-11-25). The list lives here and never in a
+ * prompt or a note: a word named to it is a word it says. (Left out on purpose: the words that are
+ * also plain talk in a game, "complete" of a lineup, "total" of money, "actually", "exactly",
+ * "seriously", and "guarantee", which is the creator's own boast handed back.)
+ */
+const BIG_WORD =
+  /\b(?:absolute(?:ly)?|completely|totally|entirely|utter(?:ly)?|definitely|obviously|clearly|literally|genuinely|perfectly|massive(?:ly)?|pure(?:ly)?|ultimate(?:ly)?|incredibl[ey]|insane(?:ly)?|ridiculous(?:ly)?|easily|not even close|no contest|no[- ]brainer)\b/i;
+export const hasBigWord = (line: string) => BIG_WORD.test(line);
+export const PLAIN_FROM_HERE = 'Two of your last few lines leaned on a big word for how sure or how huge something is. Friends say it smaller. Plain from here.';
+/** Says when the cohost is to be told so: this line leaned on such a word, so did another of its last six, and it has not been told in its last eight. */
+export function createPlainWords() {
+  const recent: boolean[] = [];
+  let since = 8; // lines finished since it was last told
+  return {
+    said(line: string): boolean {
+      const big = hasBigWord(line);
+      recent.push(big);
+      if (recent.length > 6) recent.shift();
+      since += 1;
+      if (!big || since < 8 || recent.filter(Boolean).length < 2) return false;
+      since = 0;
+      return true;
+    },
+  };
+}
+
+/** The words that stand in for swearing (see SOFT_SWEARS in cohost/persona.ts). */
+const STAND_IN_SWEAR = /\b(?:effing|freakin[g']?|frickin[g']?|fricking|dang|heck|crap)\b/i;
+/**
+ * How each of the persona's online words is caught in a line, where the word alone would also catch
+ * plain talk ("bet" in "I bet", "ate" in "I ate lunch", "mid" in "mid-game"). A word with no entry
+ * here is caught as it is written.
+ */
+const LINGO_SAID: Record<string, RegExp> = {
+  // (Only as the people a line is said to: "Chat, is this real?" "Is this real, chat?")
+  chat: /(?:^|[.!?]\s+|\b(?:okay|ok|yo|hey|oh|so|and|but|right|well),?\s+)chat\s*[,!?]|,\s*chat\s*[.!?]/i,
+  cooked: /\bcooked\b|\bcook(?:ing)? you\b/i,
+  'w / l': /\b(?:an?|the|massive|easy|big|huge|another)\s+[wl]\b|\b[wl] take\b|\bdubs?\b/i,
+  mid: /\bmid\b(?!-)/i,
+  lowkey: /\blow ?key\b/i,
+  'cap / no cap': /\bno cap\b|\bcapping\b|\bthat'?s cap\b/i,
+  glazing: /\bglaz(?:e|ed|es|ing)\b/i,
+  'crashing out': /\bcrash(?:ing|ed)? out\b/i,
+  'locked in': /\b(?:i'?m|i am|we'?re|you'?re|stay|get|so|fully) locked in\b/i,
+  ragebait: /\brage ?bait\w*/i,
+  bet: /(?:^|[.!?]\s+)bet[.!]/i,
+  ate: /\b(?:he|she|you|i|they|we) ate(?:[.!?]|$| that[.!?]| that one\b| with that\b)/i,
+  'fanum tax': /\bfanum\b/i,
+  'six seven': /\bsix[- ]?seven\b|\b6[- ]?7\b/i,
+  clanker: /\bclankers?\b/i,
+};
+/**
+ * Counts the cohost's lines that carry one of its online words or a stand-in swear. Its rule is about
+ * once a game and three at most; the two latest long games on Gemini Live had nine and eight in 40 and
+ * 46 lines (study of 2026-11-25), and a rule about how often is not one it keeps by itself. So the
+ * count is kept here, and after the first it is told that it has had it.
+ */
+export function createSlangCount(persona: { lingo?: string[]; swears?: boolean | 'soft' }) {
+  const caught = (persona.lingo ?? []).flatMap((entry) => {
+    const head = entry.split(':')[0]!.trim().toLowerCase();
+    if (LINGO_SAID[head]) return [LINGO_SAID[head]];
+    return head.split('/').map((word) => word.trim()).filter(Boolean).map((word) => new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'));
+  });
+  if (persona.swears === 'soft') caught.push(STAND_IN_SWEAR);
+  let lines = 0;
+  return {
+    /** A finished line: how many such lines there have been, this one included, or 0 when it carries none. */
+    said: (line: string): number => (caught.some((word) => word.test(line)) ? (lines += 1) : 0),
+    /** What it is told once it has had one. */
+    spent: `You have had your one ${[persona.lingo?.length ? 'online word' : '', persona.swears === 'soft' ? 'stand-in swear' : ''].filter(Boolean).join(' or ')} for this game. None for the rest of it.`,
+  };
+}
+
+/**
+ * The words for a raise that goes straight to the voice (see quickAnswer below), dealt in the shares
+ * the reference Shorts have them: of 256 bids there 220 are bare, about four in ten start "I'll go",
+ * and the other's number said back as a question is 5 raises of 158 (study of 2026-11-25). It had been
+ * the number alone 55 times in a hundred, never "I'll go", and the question one time in four.
+ */
+export function quickBidLine(quick: { over: number; to: number }, roll: number): string {
+  const word = (n: number) => numberInWords(n).replace(/^./, (first) => first.toUpperCase());
+  if (roll < 0.7) return `${word(quick.to)}.`;
+  if (roll < 0.76) return `${word(quick.to)} dollars.`;
+  if (roll < 0.82) return `${word(quick.to)} bucks.`;
+  if (roll < 0.97) return `I'll go ${numberInWords(quick.to)}.`;
+  return `${word(quick.over)}? ${word(quick.to)}.`;
+}
+/**
+ * How often the two words that give a thing up go straight to the voice, when the game says the cohost
+ * would give it up at once (see Game.quickGiveUp). In the reference Shorts a contested item ends on two
+ * words a second after the last number, and 12 give-ups of 33 are the same two (study of 2026-11-25);
+ * through a writer they came 1.5 to 2.5 s after it. The rest are still written, so that some carry a
+ * few words. The share itself is a first setting, not a measurement.
+ */
+export const QUICK_GIVE_UP_SHARE = 0.7;
+/** A bid of the creator's that is a number and nothing else: "Seven." "I'll go six." "Okay, 8 dollars." */
+const BARE_BID = /^(?:(?:i'?ll (?:go|say|do)|make it|okay|ok|yeah|uh|um|fine|and)[,\s]+)*\$?\s*(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s+(?:dollars?|bucks?))?[.!]*$/i;
+/**
+ * The words to hand straight to the cohost's voice in answer to what the creator just said, for a voice
+ * that can be handed words: a raise over their bare bid, the two words that give the thing up, or the
+ * game's own fixed words for this moment (see Game.quickRaise, quickGiveUp and quickLine). 'writer'
+ * when the dice leave a give-up to its writer, and null when there is nothing to hand over. `bid` is
+ * whether a bare number of theirs may be answered as a bid, `fixed` whether the game's own words may be
+ * asked for.
+ */
+export function quickWords(
+  said: string,
+  game: Pick<Game, 'quickRaise' | 'quickGiveUp' | 'quickLine'>,
+  may: { bid: boolean; fixed: boolean },
+  dice: () => number = Math.random,
+): { line: string; then?: string; bid: boolean } | 'writer' | null {
+  if (may.bid && BARE_BID.test(said.trim())) {
+    const quick = game.quickRaise?.() ?? null;
+    if (quick) return { line: quickBidLine(quick, dice()), bid: true };
+    if (game.quickGiveUp?.()) return dice() < QUICK_GIVE_UP_SHARE ? { line: 'Take it.', bid: true } : 'writer';
+  }
+  const own = may.fixed ? (game.quickLine?.(said) ?? null) : null;
+  const line = own?.line.trim() ?? '';
+  return line ? { line, ...(own?.then?.trim() ? { then: own.then.trim() } : {}), bid: false } : null;
+}
+
+/**
+ * How much of a block of microphone audio is new voiced time. A voice counts once it has run a tenth of
+ * a second (see hearMic): the block that takes it past that brings the whole run so far, each one after
+ * brings itself.
+ */
+export const voicedStep = (runMs: number, blockMs: number) => (runMs < 100 ? 0 : runMs - blockMs < 100 ? runMs : blockMs);
+
+/**
+ * Where the game truly stands, in one clause: who holds the bid and at what, or who got the last thing
+ * and for how much; in Who Am I, whose head the card is on. For a cohost that has just been caught
+ * getting something wrong (see caughtCue in cohost/dig.ts): what it was wrong about was the game in 33
+ * of its lines over 15 sessions (2026-11-25T03-00-54 t=123.1: "You're the one who just paid six for a
+ * generator", which it had paid itself). '' when there is nothing to say. A game that says it in its
+ * own words (Game.whereItStands) is asked first; this is for one that does not.
+ */
+export function stateInAClause(board: GameState | undefined): string {
+  if (board?.format === 'blind-auction') {
+    if (board.phase === 'bidding' && board.current) {
+      return board.highBid ? `${board.highBid.by === 'cohost' ? 'You hold' : 'They hold'} the bid on ${board.current.name}, at $${board.highBid.amount}.` : `Nobody has bid on ${board.current.name} yet.`;
+    }
+    if (board.phase !== 'intro' && board.lastResult) {
+      const name = board.lastResult.item.name;
+      return `${name.slice(0, 1).toUpperCase()}${name.slice(1)} went to ${board.lastResult.winner === 'cohost' ? 'you' : 'them'} for $${board.lastResult.price}.`;
+    }
+    return '';
+  }
+  if (board?.format === 'who-am-i' && board.phase === 'asking') {
+    if (board.guesser === 'creator') return 'The card is on their head: they are the one asking.';
+    if (board.guesser === 'cohost') return 'The card is on your head: you are the one asking.';
+  }
+  return '';
+}
+
+/**
+ * What the cohost is told when the creator brings their own life into a game (LIFE in HEARD_JUDGE,
+ * cohost/laughs.ts). In the podcast this is measured against, one sandwich ingredient becomes 106 s
+ * of talk in six hops; he brought something from outside the game 11 times in 15 sessions and none got
+ * a question back ("No, that's my son in the background." "Ah, gotcha. Let's get back to it then.",
+ * 2026-11-24T21-09-53 t=181.5). The game is held meanwhile (Game.pause): its own next cue was what
+ * pulled the talk back.
+ */
+export const LIFE_CUE = 'They have just let you into their day. Stay with it for two or three lines: ask them one small thing about it, or say what you would say from the couch. The game waits.';
+/** How long the game is held for it at the most. The game itself lets go sooner, at four seconds of quiet. */
+export const LIFE_PAUSE_MS = 25_000;
+/** A slip pointed at twice inside this long is one catch: their sentence comes from the producer's ears and again as the service wrote it down. */
+const SAME_MOMENT_MS = 5000;
+/** How long a word in the cohost's ear about the line just said is worth having: after that it is about nothing. */
+const ABOUT_THAT_LINE_MS = 12_000;
+/** On a voice that hears the room, how long it is given to answer by itself before it is asked to (see createEar). */
+const ASKED_IF_SILENT_MS = 1200;
+
+/**
+ * Whether a finished line of the creator's is a question put to the cohost, and not the game being
+ * played: it ends in a question mark, the game took no move from it (a bid said with a rising voice, a
+ * question about their own card), and it is not a call for the next item, which is said to the producer.
+ * Such a question is answered before a game cue that is waiting to go (see Set.cue): in the Shorts
+ * this is measured against, 72% of the questions one host asks the other are answered in the very
+ * next turn, and in 7 of 123 turns the cohost's next line answered a producer cue and not him (study
+ * of 2026-11-25).
+ */
+export function asksItSomething(said: string, is: { moved: boolean; play: boolean; forNext: boolean }): boolean {
+  return /\?["')\]]*\s*$/.test(said.trim()) && !is.moved && !is.play && !is.forNext;
+}
+/** How long a cue waits for the answer to such a question to begin, at the most. */
+const QUESTION_FIRST_MS = 5000;
+
+/**
+ * The real question a line of the cohost's ends on, put to the creator and about them, or null: four
+ * words or more, with "you" in it. Not a number said back with a rising voice ("Six?") and not a
+ * follow-up that means nothing without the line before it ("Wait, what kind?"). What they answer to
+ * such a question is kept as something about them (see MemoryDesk.answered): the cohost asked 6 real
+ * questions in 70 minutes, and nothing he answered was something it knew the next day (study of
+ * 2026-11-25).
+ */
+export function asksThemSomething(line: string): string | null {
+  const last = line.trim().split(/(?<=[.!?])\s+/).at(-1)?.trim() ?? '';
+  if (!/\?["')\]]*$/.test(last) || last.split(/\s+/).length < 4 || !/\byou(?:r|rs|'re|'ve|'d|'ll)?\b/i.test(last.replace(/[’`]/g, "'"))) return null;
+  return last;
+}
+/** How long after such a question a line of theirs is still the answer to it. */
+const ANSWER_TO_IT_MS = 20_000;
+/** How old a line of theirs that was funny has to be before bringing it back is a bit and not an echo, and how often one comes back. */
+const BIT_AGES_MS = 45_000;
+const BIT_COMES_BACK = 2;
+/** A line in the stream's chat that the cohost was not shown is still worth bringing up for this long. */
+const CHAT_LINE_KEEPS_MS = 3 * 60_000;
+
+/**
+ * How long the creator has to have been quiet before the cohost is put back on a line of theirs it
+ * heard and did not answer (see leftHanging): three and a half seconds, and two and a half when the
+ * line was a question or the game is waiting on the cohost's move. (Ten of the twenty silences over
+ * three seconds in 859 s on Gemini Live were the cohost owing a line or a move: study of 2026-11-25.)
+ */
+export const hangingQuietMs = (said: string, moveOwed: boolean) => (moveOwed || expectsSpokenAnswer(said) ? 2500 : 3500);
+
+/**
+ * A word in the cohost's ear about how to take the line the creator has just said (they caught it
+ * out; they let it into their day), for its answer to that line. It waits to go with the next thing
+ * the cohost is shown or asked, and is taken back when its next line begins or after twelve seconds:
+ * it is about the line just said and nothing later.
+ *
+ * The quick model's verdict comes after the cohost has been shown or has heard the line (`late`). If
+ * its answer has begun by then, the answer is left alone, and the word is only kept when it is worth
+ * having for the lines after it too (`stays`: their day).
+ *
+ * A voice that is shown their words (`chain`) has it with the sentence when it was known in time (the
+ * words themselves said so, before the writer was asked). Late, an answer that has not begun to sound
+ * is asked for again with this in front of it.
+ *
+ * A voice that hears the room can only be told something by being asked for a line. If no reply of
+ * any kind has begun 1.2 s on, it is asked for the line itself, marked as one not to ask for on top of
+ * an answer of its own, and not to keep either (see LiveCohost.note).
+ */
+export function createEar(to: {
+  chain: () => boolean;
+  /** LiveCohost.note. */
+  note: (text: string, respond?: boolean, delayMs?: number, passes?: boolean | string, ifSilent?: boolean) => void;
+  /** When the cohost last began a reply. */
+  replyBeganAt: () => number;
+  /** When it was last asked for a line or sent a typed line of theirs: whatever was waiting for it went with that. */
+  askedAt: () => number;
+  /** It is being asked for a line now. */
+  asking: () => void;
+  trace?: (what: string) => void;
+}) {
+  const held = new Map<string, { timers: NodeJS.Timeout[]; stays: boolean }>();
+  const takeBack = (name: string) => {
+    const word = held.get(name);
+    if (!word) return;
+    for (const timer of word.timers) clearTimeout(timer);
+    held.delete(name);
+    to.note('', false, 0, name);
+  };
+  return {
+    /** `since`: from when a reply of the cohost's is an answer to that line (the last of their voice). */
+    tell(text: string, name: string, since: number, late: boolean, stays: boolean) {
+      takeBack(name);
+      const begun = () => to.replyBeganAt() >= since;
+      // (Its answer to this line is already being heard: a word about that answer is not left lying for the next one.)
+      if (late && begun() && !stays) return;
+      const drop = setTimeout(() => takeBack(name), ABOUT_THAT_LINE_MS);
+      drop.unref?.();
+      const word = { timers: [drop], stays };
+      held.set(name, word);
+      if (to.chain()) {
+        if (late && !begun()) {
+          to.asking();
+          to.note(text, true);
+        } else to.note(text, false, 0, name);
+        return;
+      }
+      to.note(text, false, 0, name);
+      const heldAt = Date.now();
+      const ask = setTimeout(() => {
+        // Answered, or asked something by the game or sent their typed line since: it went with that, or is not needed.
+        if (held.get(name) !== word || begun() || to.askedAt() >= heldAt) return;
+        to.note('', false, 0, name);
+        to.asking();
+        to.trace?.(`nothing came back in ${ASKED_IF_SILENT_MS} ms: asking for the line (${name})`);
+        // (For that answer only: if it turns out to be answering them already, this is dropped.)
+        to.note(text, true, 0, true, true);
+      }, ASKED_IF_SILENT_MS);
+      ask.unref?.();
+      word.timers.push(ask);
+    },
+    /**
+     * Its next line has begun: it has the word by now, or the word came too late for it. (What is worth
+     * having for the lines after stays with a voice that is shown their words, to go with their next sentence.)
+     */
+    lineBegan() {
+      for (const [name, word] of held) if (!to.chain() || !word.stays) takeBack(name);
+    },
+  };
+}
+
+/**
+ * Two things the quick model says about a line of the creator's that a game can do something with,
+ * and only a game can: a boast about how the game will go (it is the game that knows when it has
+ * failed), and a line that was funny (the bit of this game, to bring back at a later moment). A game
+ * that returns true for a boast has taken it, and the session then tells the cohost nothing about it.
+ * (The shared Game interface has no such hook yet: this is the session's own name for it until it has.)
+ */
+type JudgedGame = Game; // (Game.onJudged is on the shared interface now; the name is kept where it is used.)
+/** A cue's `when` as the session reads it: with the mark for a line the cohost starts by itself (see Set.cue below), which the shared Set interface does not have yet either. */
+type CueWhen = NonNullable<Parameters<Set['cue']>[3]>;
 
 // Ceilings on a live session. The voice service bills by the minute, so a session
 // that is forgotten, or opened by something that should not have, cannot run on.
@@ -202,6 +586,22 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     return done.join(' ');
   };
   let nameUses = 0; // how often the cohost has said the creator's name
+  /** Two more habits of its talk, each caught by a list kept in code: its online words and stand-in swears (counted once the persona is known), and the words that only make a thing bigger. */
+  let slang: ReturnType<typeof createSlangCount> | null = null;
+  const plainWords = createPlainWords();
+  /** And a third, read from the logs of earlier sessions on this deck as the session starts: three words in a row it has worn out there (see cohost/worn.ts). */
+  let worn: ReturnType<typeof createWorn> | null = null;
+  let chainVoice = false; // the cohost is a writer and a voice (see chain-voice.ts), not a voice that hears the room
+  /**
+   * Tell the cohost something about how it has been talking, without asking it for a line. In a game it
+   * rides in with the next thing it is asked or shown (sent by itself there, a note can make Gemini
+   * repeat a move or stop answering). With no game on there may never be a next cue, so it goes in at
+   * once where the service can take it. Under a name, a newer one takes the place of one still waiting.
+   */
+  const quietly = (text: string, name: string) => {
+    if (cohost?.remember && (!game || (game.state() as { phase?: string }).phase === 'finished')) cohost.remember(text);
+    else cohost?.note(text, false, 0, name);
+  };
 
   // If the session is being recorded, the same events (and the cohost's voice) also go into the project.
   const recording = new LiveRecording();
@@ -233,11 +633,17 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   let sentencesTaken = 0; // how much of the line now being said has been given to the game
   let refusal = ''; // why a move said in this reply did not count, if one did not
   let corrected = false; // the reply before this one was asked for to put such a move right
-  const spokenMoves = (over: boolean) => {
+  /**
+   * @param over the line has been said to its end.
+   * @param written all of it has been written and its voice is still arriving (see onWritten): its last
+   * sentence is finished too, and is read for a move now, not when the turn ends. Where the board
+   * shows the move is unchanged: as the voice reaches the word.
+   */
+  const spokenMoves = (over: boolean, written = false) => {
     if (!game?.onCohostSentence) return;
     // What the studio cut off was not heard: nothing more of that reply is a move.
     if (currentReply !== cutReply) {
-      const { sentences, next } = finishedSentences(cohostSaid, sentencesTaken, over);
+      const { sentences, next } = finishedSentences(cohostSaid, sentencesTaken, over || written);
       sentencesTaken = next;
       for (const { text, at: startsAt } of sentences) {
         inOwnMove = true;
@@ -363,6 +769,40 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       if (creatorUsed && new RegExp(`\\b${creatorUsed}\\b`, 'i').test(cohostSaid) && (nameUses += 1) >= 2) {
         cohost?.note(`You have said ${creatorUsed}'s name ${nameUses} times already. That is enough for this game: do not say it again, just talk to them.`);
       }
+      if (cohostSaid.trim()) {
+        // In Who Am I the board keeps the count of questions, and nobody says it (see saysACount).
+        if (deckUsed?.format === 'who-am-i' && saysACount(cohostSaid)) {
+          log({ type: 'trace', what: `it said a count ("${cohostSaid.trim().slice(0, 60)}"): told that the board has it` });
+          quietly(COUNT_SAID, 'count');
+        }
+        // An online word or a stand-in swear is about once a game (see createSlangCount). A writer gets
+        // this for its next line only: anything else it is told stays in its conversation for good,
+        // and this would be there once for every such line.
+        const had = slang?.said(cohostSaid) ?? 0;
+        if (had && slang) {
+          log({ type: 'trace', what: `a line with an online word or a stand-in swear in it, ${had} so far: told it has had its one` });
+          if (chainVoice) cohost?.note(slang.spent, false, 0, true);
+          else quietly(slang.spent, 'slang');
+        }
+        // And words that only make a thing bigger or surer (see hasBigWord).
+        if (plainWords.said(cohostSaid)) {
+          log({ type: 'trace', what: 'two of its last six lines leaned on a big word: told to say it plain' });
+          quietly(PLAIN_FROM_HERE, 'plain');
+        }
+        // And three words in a row it has said in two or more earlier sessions on this deck (see
+        // cohost/worn.ts). The run is in the log, and not in what it is told.
+        const stale = worn?.said(cohostSaid) ?? null;
+        if (stale) {
+          log({ type: 'trace', what: `it said "${stale}" as it has in earlier sessions on this deck: told to find new words` });
+          if (chainVoice) cohost?.note(SAID_BEFORE, false, 0, true);
+          else quietly(SAID_BEFORE, 'worn');
+        }
+        // A real question of its own to them: what they answer is kept as something about them (see
+        // theyAnswered). Its next line, with or without one, takes the place of this.
+        const asked = asksThemSomething(cohostSaid);
+        const board = game?.state();
+        itAsked = asked && !(board && board.phase !== 'finished' && waitsOnThem(board)) ? { text: asked, at: Date.now() } : null;
+      }
       cohostSaid = '';
     } else if (event.type === 'cohost-start') {
       currentReply = event.reply;
@@ -371,6 +811,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       audibleFrom = audibleUntil = Date.now();
       replyLoudMs = 0;
       laughedInReply = false;
+      voicedSinceItsLine = 0; // whatever they said before this, this is its answer
+      // A word in its ear about the line they just said was for this answer (see createEar).
+      ear.lineBegan();
       // Its line has begun, so its last move was heard: it stands, whatever is cut off after this.
       lastOwnMove = null;
       game?.settle?.();
@@ -394,8 +837,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       heldEntry.delete(event);
       keep({ type: 'game', ...entry });
       // Something new on the table: if the cohost remembers it, the producer says so before anyone speaks.
-      const shown = entry as { item?: string; cards?: Record<string, string | null> | null; secrets?: Record<string, string> | null };
-      desk?.onTable([shown.item ?? '', ...Object.values(shown.cards ?? {}).map((v) => v ?? ''), ...Object.values(shown.secrets ?? {})]);
+      // (Only what both of them can see: never a card still on somebody's head.)
+      desk?.onTable(namesOnTable(entry as Parameters<typeof namesOnTable>[0]));
     } else if (event.type === 'reader') keep({ type: 'reader', text: event.text, ms: Math.round(event.audio.length * 0.75 / (LIVE_SAMPLE_RATE * 2) * 1000) });
     else if (event.type === 'sound') keep(event);
     // (Its small sounds are logged where they are made, by name: the sound itself is not written down again each time.)
@@ -459,6 +902,31 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   let deliveredAt = 0; // when the cohost's voice last went out to the studio
   const shoulder = createColdShoulder();
   const boasts = createBoasts();
+  /**
+   * They have staked themselves on something about this game: the patterns in cohost/chemistry.ts say
+   * so (`sure` false), or the quick model does (BOAST in HEARD_JUDGE). A game that knows when a boast
+   * has failed (they lose the thing they fought for, pay too much, the board is plainly the cohost's)
+   * takes it, and gives their words back at that moment itself. Where the game does not, the cohost is
+   * told to hold on to it, one a game: left to remember three in fifteen sessions it gave none back
+   * (study of 2026-11-25).
+   */
+  let boastAt = 0;
+  const boastHeard = (said: string, sure: boolean) => {
+    const now = Date.now();
+    // (The same sentence comes from the patterns and again from the quick model, and from two sets of ears.)
+    if (ended || !game || (game.state() as { phase?: string }).phase === 'finished' || now - boastAt < SAME_MOMENT_MS) return;
+    if ((game as JudgedGame).onJudged?.(said, 'boast', now) === true) {
+      boastAt = now;
+      return void log({ type: 'trace', verdict: 'boast', what: `they staked themselves on something ("${said.slice(0, 60)}"): the game holds it, to give back if it fails` });
+    }
+    const note = boasts.heard(said, sure);
+    if (!note) return;
+    boastAt = now;
+    log({ type: 'trace', verdict: 'boast', what: `they staked themselves on something ("${said.slice(0, 60)}"): the cohost is told to hold on to it` });
+    cohost?.note(note, false, 0, 'boast');
+  };
+  /** The first line of theirs in this session that the quick model found funny: a bit that can come back when the talk has gone quiet (see openTalk). */
+  let sessionBit: { text: string; at: number; back: number } | null = null;
   let newsLooked = 0; // how many things they have told it that were looked up
   let newsAt = 0;
   let verdictGiven = false; // it has said its piece on the finished game, and been told that it has
@@ -477,11 +945,82 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   let judged = { key: '', at: 0 };
   let verdictBy = 0; // until when its answer is held for the verdict on what they just said
   let jokeDecision: Promise<void> | null = null;
+  /** From when a reply of the cohost's is an answer to the line just heard: after the last of their voice, or from now for a line that was typed (or said under the cohost's own). */
+  const answersFrom = () => (Date.now() - theirVoiceAt < 6000 ? theirVoiceAt : Date.now());
+  let textSentAt = 0; // when a typed line of theirs last went to the cohost (whatever was waiting for it went with it)
+  /** How to take the line they have just said, put in front of the cohost for its answer to it (see createEar). */
+  const ear = createEar({
+    chain: () => chainVoice,
+    note: (...told) => (ended ? undefined : cohost?.note(...told)),
+    replyBeganAt: () => replyStartedAt,
+    askedAt: () => Math.max(cueAskedAt, textSentAt),
+    asking: () => (cueAskedAt = Date.now()),
+    trace: (what) => log({ type: 'trace', what }),
+  });
+  /**
+   * They have pointed at something the cohost got wrong (see caughtAt and caughtCue in cohost/dig.ts).
+   * It is told to own it, with where the game truly stands, and the second time for the same kind of
+   * slip that it is a joke between the two of them by now. `slip` is what the words themselves say was
+   * caught, or null when only the quick model saw it.
+   */
+  let caughtLast = 0;
+  const caughtBefore = new Set<Caught>();
+  const caught = (said: string, slip: Caught | null, since: number, late: boolean) => {
+    const now = Date.now();
+    // (The same sentence comes twice, from the producer's ears and as the service wrote it down.)
+    if (ended || now - caughtLast < SAME_MOMENT_MS) return;
+    const board = game?.state();
+    // While a card is on a head, whether an answer about it was right is the game's to rule, from the
+    // checked answers: told to own a "wrong fact" there, the cohost would take back an answer that was
+    // true. So only a slip the words themselves name (a question asked twice, a mishearing) counts.
+    if (!slip && board?.format === 'who-am-i' && board.phase === 'asking') {
+      return void log({ type: 'trace', verdict: 'caught', what: `judged caught ("${said.slice(0, 60)}"), with a card on a head: left to the game's own ruling` });
+    }
+    caughtLast = now;
+    const twice = !!slip && caughtBefore.has(slip);
+    if (slip) caughtBefore.add(slip);
+    const playing = !!game && board?.phase !== 'finished';
+    const told = playing ? (game!.whereItStands?.() ?? stateInAClause(board)).trim() : '';
+    const where = told ? `${told[0]!.toUpperCase()}${told.slice(1).replace(/[.!?]*$/, '.')}` : '';
+    log({ type: 'trace', verdict: 'caught', what: `they caught the cohost out ("${said.slice(0, 60)}"${slip ? `: ${slip}` : ''}${twice ? ', for the second time' : ''}): told to own it${where ? `, and that ${where}` : ''}` });
+    ear.tell(caughtCue(where, twice), 'caught', since, late, false);
+  };
+  /**
+   * They have brought their own life into the session (LIFE in HEARD_JUDGE). In a game, the game is
+   * held so that its next cue does not pull the talk back, and the cohost is told to stay on it (see
+   * LIFE_CUE). The line is kept as something about them that is left open, for another day.
+   */
+  let lifeCuedAt = 0;
+  const life = (said: string, since: number, heardAt: number) => {
+    if (ended) return;
+    // (A line the game took a move from is the game being played, whatever else is in it: the move was
+    // taken from these words as they ended, or at their first pause a moment before.)
+    if (creatorMovedAt >= heardAt - 1500) return void log({ type: 'trace', verdict: 'life', what: `judged their own life ("${said.slice(0, 60)}"), but the game took a move from it: nothing is held` });
+    const playing = !!game && (game.state() as { phase?: string }).phase !== 'finished';
+    log({ type: 'trace', verdict: 'life', what: `they brought their own life in ("${said.slice(0, 60)}")${playing ? `: the game waits, ${LIFE_PAUSE_MS / 1000} s at most` : ''}` });
+    desk?.lifeSaid(said);
+    // With no game on there is nothing to hold, and staying on it is simply how the cohost talks.
+    if (!playing) return;
+    game!.pause?.(LIFE_PAUSE_MS);
+    // (The game is held again for every line of it; the cohost is told once for the stretch.)
+    if (Date.now() - lifeCuedAt < LIFE_PAUSE_MS) return;
+    lifeCuedAt = Date.now();
+    ear.tell(LIFE_CUE, 'life', since, true, true);
+  };
   const tookAShot = (said: string, whole = false) => {
     if (whole) latestHumanWords = said;
+    // What they point at that the cohost got wrong is not a shot at it. Said in so many words, it is
+    // known here and now, before a cohost that reads their words is shown them. (A shot the patterns
+    // are sure of comes first: a real insult taken for a catch would get an apology.)
+    const slip = whole && !ended && !isDig(said) ? caughtAt(said) : null;
+    if (slip) return caught(said, slip, answersFrom(), false);
     // A whole sentence the patterns pass is put to the quick model: most shots use none of their words.
     // (And the same call says whether they were being funny, which is when it laughs: see cohost/laughs.ts.)
-    if (whole && !isDig(said) && said.trim().split(/\s+/).length >= 4 && !ended) {
+    // (Not a line that is the game being played: a question about their card, a name tried, their
+    // answer to its question. See whoAmIPlay.)
+    const board = game?.state();
+    const play = board?.format === 'who-am-i' && deckUsed?.format === 'who-am-i' && whoAmIPlay(said, board, deckUsed.items);
+    if (whole && !isDig(said) && !play && said.trim().split(/\s+/).length >= 4 && !ended) {
       const key = wordsKey(said);
       // (The same sentence comes twice, from the producer's ears and as the service wrote it down, and
       // not always in the same words: "Bet he's been" and "Betty's been".)
@@ -492,6 +1031,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       if ((!extendsJoke && Date.now() - judged.at < 2500) || (key === judged.key && Date.now() - judged.at < 5000)) return;
       const line = { key, at: Date.now() };
       judged = line;
+      const since = answersFrom();
       const window = jokeWindow();
       // Its answer is not let out until the verdict is in, or a laugh would land in the middle of it.
       const holdBy = Date.now() + 900;
@@ -502,8 +1042,13 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
           // The verdict is in: its answer is let go at once, unless something else is holding it.
           if (beatUntil === holdBy && verdictBy === holdBy) beatUntil = 0;
           if (ended || judged !== line) return;
-          // (A boast is not a shot: "I guarantee I win the next one" was judged one, and got hurt feelings back.)
-          if (verdict === 'shot') return isBoast(said) ? undefined : holdFor(shoulder.shot(Date.now(), false), said);
+          // Caught out, or let into their day: neither is a shot (see caught and life above).
+          if (verdict === 'caught') return caught(said, null, since, true);
+          if (verdict === 'life') return life(said, since, line.at);
+          // (A boast is not a shot: "I guarantee I win the next one" was judged one, and got hurt feelings
+          // back. It is held, to be given back when it fails: see boastHeard.)
+          if (verdict === 'boast') return boastHeard(said, true);
+          if (verdict === 'shot') return holdFor(shoulder.shot(Date.now(), false), said);
           // News from the last year is newer than the cohost knows. It is looked up while they are still on
           // it (a few seconds), and the cohost is handed what is true: a few times a session at most.
           if (verdict === 'news') {
@@ -518,6 +1063,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
             });
           }
           if (verdict !== 'funny' && verdict !== 'punchline') return;
+          // A finished funny line of theirs is a bit that can come back: the game's, if it keeps one
+          // (see JudgedGame), and the session's own first one, for when the talk has gone quiet.
+          if (verdict === 'punchline') {
+            (game as JudgedGame | null)?.onJudged?.(said, 'punchline', line.at);
+            sessionBit ??= { text: said.trim(), at: line.at, back: 0 };
+          }
           const now = Date.now();
           if (now - line.at >= LAUGH_KEEPS_MS || doneAt >= line.at) return;
           const alone = window && verdict === 'punchline' && samePunchline(key, said);
@@ -538,23 +1089,35 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     }
     holdFor(shoulder.heard(said, Date.now()), said);
   };
-  const holdFor = (beat: number, said: string) => {
+  const holdFor = (shot: Shot | null, said: string) => {
     const now = Date.now();
-    if (!beat) return;
+    if (!shot) return;
     const sounding = now - deliveredAt < 400 || now < audibleUntil;
-    log({ type: 'trace', what: `a shot at the cohost ("${said.slice(0, 60)}"): ${sounding ? 'its answer has already begun, so no pause' : `its answer is held ${beat} ms`}` });
-    if (!sounding) beatUntil = Math.max(micLoudAt, now - 600) + beat;
+    // Only a shot the patterns are sure of is answered with silence (see createColdShoulder).
+    log({
+      type: 'trace',
+      what: `a shot at the cohost ("${said.slice(0, 60)}"): ${!shot.beat ? 'only the quick model saw it, so no pause' : sounding ? 'its answer has already begun, so no pause' : `its answer is held ${shot.beat} ms`}`,
+    });
+    if (shot.beat && !sounding) beatUntil = Math.max(micLoudAt, now - 600) + shot.beat;
     // In the middle of a bid the game's own cue wins, and the shot went unanswered ("Six."). So the
     // cohost is told, with whatever it is asked next, that one is owed. Not for long: a roast that
     // arrives three items later is about nothing.
-    const reversed = beat < LONG_SILENCE_MS && Math.random() < REVERSAL_CHANCE;
-    if (reversed) log({ type: 'trace', what: 'this shot gets the reversal, not the roast' });
-    cohost?.note(beat >= LONG_SILENCE_MS ? PILED_ON : reversed ? SHOT_REVERSED : SHOT_TAKEN, false, 0, 'shot');
+    // (The reversal has no move in it: never when the cohost's next line is to carry one, a bid to
+    // answer or its own question about its card. And once a session.)
+    const state = game?.state();
+    const moveDue = game?.expectsCohostMove?.() === true || (state?.format === 'who-am-i' && state.phase === 'asking' && state.guesser === 'cohost');
+    const { note, reversed } = shotNote(shot, !shotReversed && !moveDue);
+    if (reversed) {
+      shotReversed = true;
+      log({ type: 'trace', what: 'this shot gets the reversal, not the roast' });
+    }
+    cohost?.note(note, false, 0, 'shot');
     clearTimeout(shotTimer);
-    shotTimer = setTimeout(() => cohost?.note('', false, 0, 'shot'), 12_000);
+    shotTimer = setTimeout(() => cohost?.note('', false, 0, 'shot'), ABOUT_THAT_LINE_MS);
     shotTimer.unref();
   };
   let shotTimer: NodeJS.Timeout | undefined;
+  let shotReversed = false; // a shot has had the reversal in this session
   const heldUntil = () => Math.max(readerUntil + READER_TAIL_MS, beatUntil);
   const direction = { depth: 0 };
   const spokenOnly = (delta: string) => withoutDirections(delta, direction);
@@ -623,6 +1186,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   let micLoudAt = 0; // when the creator's mic last carried a voice
   let micFloor = 0.004; // the level of the room when nobody is talking
   let micLoudMs = 0;
+  let voicedSinceItsLine = 0; // how long their voice has been on the mic since the cohost last began a line (see Set.creatorVoicedSinceItsLine)
+  let theirVoiceAt = 0; // when the mic last carried a voice that was theirs: not the cohost's own line coming back in through a phone's speaker
+  let creatorMovedAt = 0; // when the game last took a move from something they said
   let speechStartedAt = 0; // when the stretch of speech now on the mic began
   let stretchPeak = 0; // the loudest that stretch has been
   let serviceHeardAt = 0; // when the voice service last wrote down something the creator said
@@ -643,10 +1209,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       if (laughTake && currentReply !== cutReply) laughs.played(laughTake, deliveredAt);
     }
   }
-  /** Sentences a transcriber makes up when nobody is talking. */
-  const STOCK_PHRASE = /^(thank you( so much| very much)?( for watching)?|thanks( for watching)?|bye( bye)?|okay|you|so)[.!]*$/i;
   /** The last sentence the producer's own ears finished, and the start time it was filed under. */
   let lastEars = { at: 0, startedAt: 0 };
+  /** When the ears last finished a sentence at all, taken for the creator's or not (see Set.earsBusy). */
+  let earsFinalAt = 0;
   /** How loud the creator's own voice runs: learnt as they talk, and slow to forget. */
   let voiceLevel = 0.05;
   /**
@@ -685,6 +1251,15 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         stretchPeak = 0;
       }
       micLoudAt = Date.now();
+      // Talk the cohost has not answered yet: the game learns that they spoke from the ears' final
+      // reading, 1.1 to 1.5 s after their last sound, and the reader came in on, or within 1.2 s of,
+      // talk aimed at the cohost 8 times in 46 (study of 2026-11-25). The microphone knows at once.
+      // (Not what it carries while the cohost's own line is sounding, unless the studio has said they
+      // are talking over it: through a phone's speaker that is the cohost's voice, not theirs.)
+      if (micLoudAt >= audibleUntil + 250 || talkedOverAt >= audibleFrom) {
+        voicedSinceItsLine += voicedStep(micLoudMs, ms);
+        theirVoiceAt = micLoudAt;
+      }
     }
     stretchPeak = Math.max(stretchPeak, level);
     return level;
@@ -730,6 +1305,69 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     return !move || stretchPeak < voiceLevel * 0.35;
   };
   const sentencesOf = (text: string) => text.trim().split(/(?<=[.!?])\s+/).filter(Boolean);
+  /**
+   * Give the game something the creator said, and say whether it took a move from it: a bid, a rank, a
+   * pass, a question about their card. The board is what tells (it changed). When it did is kept, so the
+   * voice can be told that an answer to a move is owed (see LiveCohostOptions.moveJustMade).
+   */
+  const tookMove = (text: string, give: (game: Game) => void): boolean => {
+    gameAnswered = false;
+    if (!game) return false;
+    const before = JSON.stringify(game.logEntry());
+    const mine = (giving = { text, answered: false });
+    try {
+      give(game);
+    } finally {
+      giving = null;
+    }
+    gameAnswered = mine.answered;
+    if (JSON.stringify(game.logEntry()) === before) return false;
+    creatorMovedAt = Date.now();
+    return true;
+  };
+  /**
+   * The line of theirs the game is being given right now. A game may answer it there and then with
+   * words handed straight to the voice (Set.say: the loud yes to a right guess). The voice is then shown
+   * their line with those words, so its writer reads the two in the order they happened, and the line
+   * is not put to the writer a second time as something still to answer (see gameAnswered).
+   */
+  let giving: { text: string; answered: boolean } | null = null;
+  let gameAnswered = false; // the game itself answered the last line it was given
+  /** Their words as the game and a writer read them (see heardAmI). */
+  const hisWords = (text: string) => (deckUsed?.format === 'who-am-i' ? heardAmI(text) : text);
+  /**
+   * A question of theirs to the cohost that it has not begun to answer (see asksItSomething), by when
+   * an answer to it could begin. A game cue that asks for a line waits for that answer (see Set.cue):
+   * sent first, the cue is what a voice that hears the room says next, and a writer that is shown both
+   * writes one line for the two, which is the cue's.
+   */
+  let questionAt = 0;
+  const askedIt = (said: string, moved: boolean) => {
+    const board = game?.state();
+    // (With a card on a head in Who Am I, a question is the game being played whoever asks it, and the
+    // game's own cue is what answers it: that cue is never held.)
+    const play = board?.format === 'who-am-i' && board.phase === 'asking';
+    if (asksItSomething(said, { moved, play, forNext: !!game && asksForNext(said) })) questionAt = answersFrom();
+  };
+  const questionOpen = () => questionAt > 0 && replyStartedAt < questionAt && Date.now() - questionAt < QUESTION_FIRST_MS;
+  /**
+   * The other way round: a real question the cohost has just put to them (see asksThemSomething), and
+   * what they answer. Their answer is kept as something about them (MemoryDesk.answered). Not while
+   * the game is waiting on a move of theirs, where a question is the game being played ("You sure you
+   * want it?"), and only a line they began after the question: three words or more, no move in it, and
+   * not a question back.
+   */
+  let itAsked: { text: string; at: number } | null = null;
+  const theyAnswered = (said: string, moved: boolean, began: number) => {
+    const asked = itAsked;
+    if (!asked || began < asked.at - 500) return;
+    if (Date.now() - asked.at > ANSWER_TO_IT_MS) return void (itAsked = null);
+    // ("Hm." is not the answer yet.)
+    if (said.trim().split(/\s+/).length < 3) return;
+    itAsked = null;
+    if (moved || /\?["')\]]*\s*$/.test(said.trim()) || onlyStockPhrase(said)) return;
+    if (desk?.answered(asked.text, said)) log({ type: 'trace', what: `their answer to "${asked.text.slice(0, 60)}" is kept as something about them: "${said.slice(0, 60)}"` });
+  };
   const hearingMoves = (soFar: string) => {
     if (!game) return;
     const now = sentencesOf(soFar);
@@ -740,7 +1378,11 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     const alike = (a: string, b: string) => a === b || wordsOf(a).join(' ') === wordsOf(b).join(' ');
     while (settled < now.length - 1 && settled < before.length && alike(now[settled]!, before[settled]!)) settled += 1;
     // (Not the cohost's own "Four." coming back through a phone's microphone: a move taken from that is its bid made twice.)
-    for (let i = hearing.done; i < settled; i++) if (!isEcho(now[i]!, speechStartedAt)) game.onCreatorSaid(now[i]!, Math.max(speechStartedAt, Date.now() - 2500));
+    for (let i = hearing.done; i < settled; i++) {
+      if (isEcho(now[i]!, speechStartedAt)) continue;
+      tookMove(now[i]!, (game) => game.onCreatorSaid(now[i]!, Math.max(speechStartedAt, Date.now() - 2500)));
+      if (gameAnswered) quickAnswered = { text: now[i]!, at: Date.now(), said: true };
+    }
     hearing = { text: soFar, done: Math.max(hearing.done, settled) };
     // The sentence they are on now: if it is a move the game is waiting for, and reads as finished,
     // their turn can be ended the moment the microphone goes quiet (see endEarly).
@@ -769,6 +1411,56 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     return false;
   };
   /**
+   * What the reading at their first pause did with their words (see moveAtPause): answered them at once,
+   * or left them to the writer by the dice. The final reading of the same words comes a moment later,
+   * and is neither answered a second time nor diced for again. Only that: a second "No." to the next
+   * question in Who Am I is a new line, the same words or not.
+   */
+  let quickAnswered: { text: string; at: number; said: boolean } | null = null;
+  /**
+   * A bid that is a number and nothing else, answered with a number and nothing else, at once: the game
+   * says what the cohost would raise to, and its voice is handed the words with no writer in between.
+   * In the Shorts this is measured against a contested item goes "$6." "$7." "$8." "Take it." in three
+   * seconds; with a writer in the loop each of those took the cohost two. Only for a cohost whose voice
+   * can be handed words (see chain-voice.ts), and only while the item is worth the next number to it:
+   * anything said with more than a number in it is still written.
+   *
+   * Giving up goes the same way most of the time: when the game says the cohost would let their number
+   * have the thing at once (Game.quickGiveUp), the two words go straight to the voice seven times in
+   * ten, and the game reads them as it reads any line of the cohost's. The other three are left to the
+   * writer, for a give-up with a few words on it. And a game may have fixed words of its own for what
+   * they just said (Game.quickLine): its next question in Who Am I, the loud yes to a right guess.
+   *
+   * `bid` is whether a bare number of theirs may be answered as a bid; `fixed` whether the game's own
+   * words may be asked for (not at their first pause, where the line may not be all of it). Returns
+   * 'said' when the words went to the voice, 'left' when the dice left a give-up to the writer.
+   */
+  const quickAnswer = (said: string, bid = true, fixed = true): 'said' | 'left' | null => {
+    if (ended || !cohost?.sayNow || !game) return null;
+    const now = Date.now();
+    const quick = quickWords(said, game, { bid, fixed });
+    if (!quick) return null;
+    if (quick === 'writer') {
+      log({ type: 'trace', what: `it gives up to "${said.slice(0, 30)}": left to its writer this time, for a few words with it` });
+      return 'left';
+    }
+    // The standing order to answer their bid is answered by this.
+    if (quick.bid) cohost.note('', false, 0, 'bid');
+    if (!cohost.sayNow(quick.line, said, quick.then)) {
+      // It is in the middle of a line of its own. A bid is left at that: the line is its answer. Words
+      // the game has already counted as said (its next question) go to its writer, as the line to say next.
+      if (!quick.bid) {
+        cohost.note(`Your next line is exactly this, with nothing in front of it: ${quick.line}`, false, 0, true);
+        if (quick.then) cohost.note(quick.then, false, 0, true);
+        log({ type: 'trace', what: `the game's words "${quick.line.slice(0, 60)}" could not go straight to the voice (it is mid-line): handed to its writer` });
+      }
+      return null;
+    }
+    cueAskedAt = now;
+    log({ type: 'trace', what: `answered "${said.slice(0, 30)}" at once with "${quick.line}" (no writer)` });
+    return 'said';
+  };
+  /**
    * Their voice has just stopped, and all they have said is one plain move: "Seven." "Number two."
    * "Pass." It used to wait for the final reading, half a second of quiet and then the reading itself,
    * so their bid reached the board one to two seconds after they said it, sometimes as the cohost was
@@ -777,31 +1469,6 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
    * finished, only when nobody else is sounding (so it cannot be the cohost's own "Four." in a phone's
    * microphone), and the game takes no notice when the final says it again.
    */
-  /**
-   * A bid that is a number and nothing else, answered with a number and nothing else, at once: the game
-   * says what the cohost would raise to, and its voice is handed the words with no writer in between.
-   * In the Shorts this is measured against a contested item goes "$6." "$7." "$8." "Take it." in three
-   * seconds; with a writer in the loop each of those took the cohost two. Only for a cohost whose voice
-   * can be handed words (see chain-voice.ts), and only while the item is worth the next number to it:
-   * giving up, and anything said with more than a number in it, is still written.
-   */
-  let quickAnswered: { text: string; at: number } | null = null;
-  const BARE_BID = /^(?:(?:i'?ll (?:go|say|do)|make it|okay|ok|yeah|uh|um|fine|and)[,\s]+)*\$?\s*(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s+(?:dollars?|bucks?))?[.!]*$/i;
-  const quickRaise = (said: string): boolean => {
-    if (ended || !cohost?.sayNow || !game?.quickRaise || !BARE_BID.test(said.trim())) return false;
-    const quick = game.quickRaise();
-    if (!quick) return false;
-    const word = (n: number) => numberInWords(n).replace(/^./, (first) => first.toUpperCase());
-    const roll = Math.random();
-    const line = roll < 0.55 ? `${word(quick.to)}.` : roll < 0.75 ? `${word(quick.to)} dollars.` : `${word(quick.over)}? ${word(quick.to)}.`;
-    // The standing order to answer their bid is answered by this.
-    cohost.note('', false, 0, 'bid');
-    if (!cohost.sayNow(line, said)) return false;
-    cueAskedAt = Date.now();
-    quickAnswered = { text: said, at: Date.now() };
-    log({ type: 'trace', what: `answered "${said.slice(0, 30)}" at once with "${line}" (no writer)` });
-    return true;
-  };
   const moveAtPause = (text: string) => {
     if (!game) return;
     const all = sentencesOf(text);
@@ -810,8 +1477,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     const now = Date.now();
     if (now < audibleUntil || now < readerUntil || isEcho(only, speechStartedAt)) return;
     log({ type: 'trace', what: `took "${only.slice(0, 40)}" at their first pause, ahead of the final reading` });
-    game.onCreatorSaid(only, Math.max(speechStartedAt, now - 2500));
-    quickRaise(only);
+    tookMove(only, (game) => game.onCreatorSaid(only, Math.max(speechStartedAt, now - 2500)));
+    const quick = gameAnswered ? 'said' : quickAnswer(only, true, false);
+    if (quick) quickAnswered = { text: only, at: now, said: quick === 'said' };
   };
   /**
    * They have been talking for a while and have just taken a breath: now and then the cohost makes a
@@ -854,6 +1522,37 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
                 : 'the cohost is busy';
     if (!skipped) earlyEndAt = now;
     log({ type: 'trace', what: `early end ${skipped ? `skipped (${skipped})` : 'sent'} for "${text.slice(0, 40)}": quiet ${quiet} ms, heard ${now - at} ms ago` });
+  };
+
+  /**
+   * A cohost that reads the creator's words (see chain-voice.ts) has nothing else in front of it but the
+   * conversation, and a few lines on it has lost who holds the bid: holding a generator at $6 it told
+   * the creator "Take it. It's yours." and then that they had paid six for it. So where the game stands
+   * goes with every sentence of theirs, for the answer to that sentence only. The game says it in its
+   * own words where it can (Game.whereItStands); an auction that cannot is read off its board.
+   */
+  const whereItStands = () => {
+    if (!cohost?.heard || !game) return;
+    const told = game.whereItStands?.();
+    if (told !== undefined) {
+      if (told.trim()) cohost.note(`Where it stands, for your eyes only: ${told.trim().replace(/[.!?]*$/, '.')}`, false, 0, true);
+      return;
+    }
+    const board = game.state();
+    const onBlock = board.format === 'blind-auction' ? (board.current?.name ?? board.lastResult?.item.name) : undefined;
+    if (board.format !== 'blind-auction' || !onBlock || (board.phase !== 'bidding' && board.phase !== 'sold')) return;
+    const name = onBlock;
+    const where =
+      board.phase === 'sold'
+        ? board.lastResult
+          ? `${name} has gone to ${board.lastResult.winner === 'cohost' ? 'YOU' : 'THEM'} for $${board.lastResult.price}. That is settled.`
+          : `Nobody took ${name}.`
+        : !board.highBid
+          ? `${name} is on the block and nobody has bid.`
+          : board.highBid.by === 'cohost'
+            ? `${name} is on the block and YOU hold the high bid, $${board.highBid.amount}. It is theirs to beat or let go. If they let it go it is YOURS: never tell them to take it.`
+            : `${name} is on the block and THEY hold the high bid, $${board.highBid.amount}. It is yours to beat or give up.`;
+    cohost.note(`Where it stands, for your eyes only: ${where}`, false, 0, true);
   };
 
   /**
@@ -912,45 +1611,36 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     send({ type: 'you-text', text: said });
     fromEars = false;
     desk?.creatorSaid(said);
-    // A boast or a guarantee of theirs is held, to be given back when it goes wrong (see cohost/chemistry.ts).
-    const boast = game ? boasts.heard(said, now) : '';
-    if (boast) {
-      log({ type: 'trace', what: `they staked themselves on something ("${said.slice(0, 60)}"): the cohost is told to hold on to it` });
-      cohost?.note(boast, false, 0, 'boast');
-    }
-    const board = game ? JSON.stringify(game.logEntry()) : '';
-    game?.onSpokenTurn?.('creator', said, startedAt);
-    game?.onCreatorSaid(said, startedAt);
+    // A boast or a guarantee of theirs is held, to be given back when it goes wrong (see boastHeard).
+    if (isBoast(said)) boastHeard(said, false);
     // A move the game took from these words (a bid, a rank, a pass) is real speech by definition.
-    const moved = !!game && JSON.stringify(game.logEntry()) !== board;
+    const moved = tookMove(said, (game) => {
+      game.onSpokenTurn?.('creator', said, startedAt);
+      game.onCreatorSaid(said, startedAt);
+    });
+    // A question to the cohost is answered before any game cue that is waiting to go (see questionOpen).
+    askedIt(said, moved || gameAnswered);
+    // And what they answer to a real question of the cohost's is kept (see theyAnswered).
+    theyAnswered(said, moved || gameAnswered, began);
     // A cohost that does not hear for itself (see chain-voice.ts) is told every sentence, the moment it
     // is written down. A call for the next item was said to the producer: it is shown that and does
     // not answer it.
     if (cohost?.heard) {
-      if (ended) return;
-      // It reads their words with nothing else in front of it but the conversation, and a few lines
-      // on it has lost who holds the bid: holding a generator at $6 it told the creator "Take it. It's
-      // yours." and then that they had paid six for it. Where the item stands goes with every sentence.
-      const board = game?.state();
-      const onBlock = board?.format === 'blind-auction' ? (board.current?.name ?? board.lastResult?.item.name) : undefined;
-      if (board?.format === 'blind-auction' && onBlock && (board.phase === 'bidding' || board.phase === 'sold')) {
-        const name = onBlock;
-        const where =
-          board.phase === 'sold'
-            ? board.lastResult
-              ? `${name} has gone to ${board.lastResult.winner === 'cohost' ? 'YOU' : 'THEM'} for $${board.lastResult.price}. That is settled.`
-              : `Nobody took ${name}.`
-            : !board.highBid
-              ? `${name} is on the block and nobody has bid.`
-              : board.highBid.by === 'cohost'
-                ? `${name} is on the block and YOU hold the high bid, $${board.highBid.amount}. It is theirs to beat or let go. If they let it go it is YOURS: never tell them to take it.`
-                : `${name} is on the block and THEY hold the high bid, $${board.highBid.amount}. It is yours to beat or give up.`;
-        cohost.note(`Where it stands, for your eyes only: ${where}`, false, 0, true);
+      // (The game answered this one itself, and their words were shown with its answer: see giving.)
+      if (ended || gameAnswered) return;
+      // Dealt with already, the moment they paused (see quickAnswered): the same words are not answered
+      // twice, and where the dice left them to the writer they go to the writer.
+      const early = quickAnswered && now - quickAnswered.at < 5000 && sameWords(said, quickAnswered.text) ? quickAnswered : null;
+      if (early) quickAnswered = null;
+      if (early?.said) return;
+      // A scrap the transcriber makes of a breath is not a line of theirs (see onlyStockPhrase).
+      if (!moved && !early && onlyStockPhrase(said)) {
+        log({ type: 'trace', what: `ears: "${said.slice(0, 30)}" is a transcriber's scrap, and is not shown to the writer` });
+        return;
       }
-      // Answered already, the moment they paused (see quickRaise): the same words are not answered twice.
-      if (quickAnswered && now - quickAnswered.at < 5000 && sameWords(said, quickAnswered.text)) return;
-      if (moved && quickRaise(said)) return;
-      cohost.heard(said, moved || !(game && words <= 8 && asksForNext(said)));
+      whereItStands();
+      if (!early && quickAnswer(said, moved) === 'said') return;
+      cohost.heard(said, !!early || moved || !(game && words <= 8 && asksForNext(said)));
       return;
     }
     // Did the voice service hear it at all? If it has written nothing down and has not answered, pass
@@ -1002,13 +1692,14 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   /**
    * The creator said a whole sentence to the cohost, the voice service heard it, and nothing came back:
    * "Oh my god, what did we create?" and "A hot tub and a doctor." each hung for nine or ten seconds.
-   * Once they have been quiet for three and a half, the cohost is put back on it, one time.
+   * Once they have been quiet for three and a half, the cohost is put back on it, one time. (Two and a
+   * half when it was a question, or the game is waiting on the cohost's move: see hangingQuietMs.)
    */
   const leftHanging = (said: string, since: number) => {
     const check = (tries: number) => {
       // Answered, asked about by the game, or they have said something else since (which has its own turn).
       if (ended || replyStartedAt >= since || cueAskedAt >= since || lastSaid?.text !== said || lastSaid.nudged) return;
-      if (Date.now() - micLoudAt < 3500 && tries < 20) return void setTimeout(() => check(tries + 1), 500).unref();
+      if (Date.now() - micLoudAt < hangingQuietMs(said, game?.expectsCohostMove?.() === true) && tries < 20) return void setTimeout(() => check(tries + 1), 500).unref();
       lastSaid.nudged = true;
       log({ type: 'trace', what: `nothing came back for "${said.slice(0, 80)}"; asking for an answer` });
       cueAskedAt = Date.now();
@@ -1025,6 +1716,17 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
    */
   let passesGate: ((message: { text: string; gift?: string }) => boolean) | null = null;
   let chatReader: { stop(): void } | null = null;
+  /** The latest line in the chat that was not put in front of the cohost. */
+  let chatUnread: { who: string; text: string; at: number } | null = null;
+  /**
+   * The open-talk clock (see cohost/initiative.ts and `openTalk` below): when nobody has sounded for
+   * eight to ten seconds with no game on, the cohost is asked for a line of its own. What it has to
+   * make a new thread of: this week's topics as they are on file, each brought up once.
+   */
+  const initiative = createInitiative();
+  let talkTicker: NodeJS.Timeout | undefined;
+  let topics: Trend[] = [];
+  let finishedAt = 0; // when the game was first seen to be over
   const chatSaid = (from: string, said: string, sent = '', place = '') => {
     const who = from.trim().replace(/\s+/g, ' ').slice(0, 40);
     const text = said.trim().replace(/\s+/g, ' ').slice(0, 300);
@@ -1034,10 +1736,11 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     log({ type: 'chat', who, text, ...(gift ? { gift } : {}), ...(place ? { platform: place } : {}) });
     recording.note({ from: 'chat', who, text, ...(gift ? { gift } : {}), ...(place ? { platform: place } : {}) });
     passesGate ??= chatGate(personaUsed?.name ?? '');
-    if (passesGate({ text, gift })) {
-      if (gift) cohost?.note(`${who} in the chat${on} has just sent ${gift} with this message: "${text}". Thank them by name and answer the message, in one line of your own.`, !game);
-      else if (!game) (cohost?.remember ?? cohost?.note)?.call(cohost, `In the chat${on}, ${who} says: "${text}". Answer it if it is to you or worth a line; otherwise carry on.`);
-    }
+    const passes = passesGate({ text, gift });
+    if (passes && gift) cohost?.note(`${who} in the chat${on} has just sent ${gift} with this message: "${text}". Thank them by name and answer the message, in one line of your own.`, !game);
+    else if (passes && !game) (cohost?.remember ?? cohost?.note)?.call(cohost, `In the chat${on}, ${who} says: "${text}". Answer it if it is to you or worth a line; otherwise carry on.`);
+    // A line it was not shown is one it can still bring up itself when the talk has gone quiet (see openTalk).
+    else chatUnread = { who, text, at: Date.now() };
     desk?.personSpoke(who, text, Date.now(), gift);
   };
   let readerLines = 0;
@@ -1059,6 +1762,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     liveSessions.open = sessionsOpen;
     liveSessions.closedAt = Date.now();
     clearInterval(ticker);
+    clearInterval(talkTicker);
     clearTimeout(timeLimit);
     cohost?.close();
     // What the cohost takes away from this game, for the next one. Kept on this machine only.
@@ -1118,6 +1822,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
   /** End the session cleanly: hang up on the voice service at once, then write the recording and say where it went. */
   const finalize = async () => {
     clearInterval(ticker);
+    clearInterval(talkTicker);
     cohost?.close();
     try {
       const saved = await recording.save();
@@ -1146,6 +1851,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     if (sessionsOpen > MAX_SESSIONS_AT_ONCE) throw new UserError('Too many live sessions are open at once. End one and try again.');
     const persona = await getPersona(url.searchParams.get('persona') ?? '');
     personaUsed = persona;
+    slang = createSlangCount(persona);
     const deckId = url.searchParams.get('deck');
     let setup = (url.searchParams.get('setup') ?? '').slice(0, 4000).trim() || DEFAULT_SETUP;
     const voice = /^[a-z]{2,12}$/.test(url.searchParams.get('voice') ?? '') ? url.searchParams.get('voice')! : undefined;
@@ -1182,21 +1888,71 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         return ms;
       },
       sound: (name) => present({ type: 'sound', name }),
-      cue: (text, respond, delayMs) => {
+      cue: (text, respond, delayMs, when) => {
         if (!respond) return void cohost?.note(text, false);
         // A cue that asks the cohost to speak is not sent into the creator's own sentence: the voice
         // service only says they are talking once they have stopped, and a reply asked for while they
         // talk is dropped unsaid. The microphone knows sooner. The cue goes when they have been quiet
         // for half a second (or after six, whatever they are doing).
-        const due = Date.now() + (delayMs ?? 0);
+        const queuedAt = Date.now();
+        const due = queuedAt + (delayMs ?? 0);
+        let behindAnswer = false;
         const go = (tries: number) => {
           if (ended) return;
-          if (Date.now() < due || (Date.now() - micLoudAt < 500 && tries < 50)) return void setTimeout(() => go(tries + 1), 120).unref();
+          // (Nor ahead of the answer to a question they have just put to the cohost: see questionOpen.
+          // Once that answer has begun, the cue goes after it like any cue that arrives during a line.)
+          // (And a cue that may stop being true is not judged on words of theirs the game has not been
+          // given yet: they have spoken since it was queued, and the ears are still on that line.)
+          const unread = !!when?.stillTrue && micLoudAt > queuedAt && set.earsBusy?.() === true;
+          if (Date.now() >= due && questionOpen() && tries < 50 && !behindAnswer) {
+            behindAnswer = true;
+            log({ type: 'trace', what: `a cue waits for the answer to their question to begin: "${text.replace(/\s+/g, ' ').slice(0, 60)}"` });
+          }
+          if (Date.now() < due || ((Date.now() - micLoudAt < 500 || questionOpen() || unread) && tries < 50)) return void setTimeout(() => go(tries + 1), 120).unref();
+          // A line the cohost starts by itself (a gap in the game that is its to fill, marked `unasked`)
+          // obeys the timing rules every such line does (see mayStartItself): their microphone quiet for
+          // four seconds (or for as long as the game says, with a number for the mark), the ears not on
+          // a line of theirs, and on a voice that hears the room never while the game waits on their
+          // move. It is company, never owed: one that cannot go is dropped.
+          const unasked = (when as CueWhen | undefined)?.unasked;
+          if (unasked) {
+            const waits = waitsOnThem(game?.state());
+            const short = text.replace(/\s+/g, ' ').slice(0, 60);
+            if (!chainVoice && waits) return void log({ type: 'trace', what: `a line of its own was not started: the game is waiting on their move, and this voice is deaf while it speaks ("${short}")` });
+            const room = { micQuietMs: Date.now() - micLoudAt, earsBusy: set.earsBusy?.() === true, sounding: false, chain: chainVoice, waitsOnThem: waits };
+            if (!(typeof unasked === 'number' ? mayStartItself(room, unasked) : mayStartItself(room))) {
+              if (tries < 50) return void setTimeout(() => go(tries + 1), 120).unref();
+              return void log({ type: 'trace', what: `a line of its own found no quiet to start in, and was dropped ("${short}")` });
+            }
+          }
+          // It was worded when it was queued and may have waited out a whole sentence of theirs since:
+          // four of six leans on a quiet bid landed on the creator's own move (study of 2026-11-25).
+          // The game says whether it still holds, now that it is leaving.
+          if (when?.stillTrue && !when.stillTrue()) return void log({ type: 'trace', what: `a cue was no longer true by the time it could go, and was not sent: "${text.replace(/\s+/g, ' ').slice(0, 90)}"` });
           cueAskedAt = Date.now();
-          cohost?.note(text, true);
+          // (A line that only reacts to what they just did is marked so: a voice that has already
+          // answered them in words of its own is not asked for a second line.)
+          cohost?.note(text, true, 0, false, when?.ifSilent === true);
         };
         go(0);
       },
+      say: (line, then) => {
+        // Only a voice that is handed its words can be handed these (see chain-voice.ts).
+        if (ended || !chainVoice || !cohost?.sayNow || !line.trim()) return false;
+        // Said while the game is being given a line of theirs, it is the answer to that line (see giving).
+        const answers = giving && !giving.answered ? giving : null;
+        if (!cohost.sayNow(line.trim(), answers?.text, then)) return false;
+        if (answers) answers.answered = true;
+        cueAskedAt = Date.now();
+        log({ type: 'trace', what: `the game's own words went straight to the voice: "${line.trim().slice(0, 60)}" (no writer)` });
+        return true;
+      },
+      micQuietFor: () => Date.now() - micLoudAt,
+      creatorVoicedSinceItsLine: () => voicedSinceItsLine,
+      // A voice since the ears last finished a sentence, and not so long ago that they would have
+      // finished this one: their final reading comes 1.1 to 1.5 s after the last sound (2.7 s at the
+      // slow end, study of 2026-11-25). A cough they never write down stops counting after that.
+      earsBusy: () => !!ears && micLoudAt > earsFinalAt && Date.now() - micLoudAt < 2700,
       aside: (text, name) => cohost?.note(text, false, 0, name ?? true),
       inform: (text) => {
         if (cohost?.remember) cohost.remember(text);
@@ -1222,6 +1978,13 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         log({ type: 'thought', ms: Date.now() - began, asked: user.slice(-400), reply: reply?.slice(0, 1200) ?? null });
         return reply;
       },
+      thinkWell: async (system, user) => {
+        if (ended) return null;
+        const began = Date.now();
+        const reply = await thinkWell(system, user);
+        log({ type: 'thought', careful: true, ms: Date.now() - began, asked: user.slice(-400), reply: reply?.slice(0, 1200) ?? null });
+        return reply;
+      },
       judgeBid: async (line, situation) => {
         const amount = await judgeBid(line, situation);
         keep({ type: 'referee', line, amount });
@@ -1231,6 +1994,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     };
     const model = url.searchParams.get('model') || 'grok';
     movesFirst = model === 'gemini' || isChain(model);
+    chainVoice = isChain(model);
     if (deckId) {
       deckUsed = await getDeck(deckId);
       // Automated tests ask for no memory, so a scripted game never becomes something the cohost "remembers" about the creator.
@@ -1267,9 +2031,23 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
             .slice(-6)
             .map((row) => `- ${row.text}`);
       const who = `${characterOf(persona)}${argued.length ? `\nWhat ${persona.name} has argued in earlier games (written to it as "you"):\n${argued.join('\n')}` : ''}`;
-      game = createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, ...(url.searchParams.get('who') === 'together' || url.searchParams.get('who') === 'turns' ? { whoStyle: url.searchParams.get('who') as 'together' | 'turns' } : {}), moveFirst: model === 'gemini' || isChain(model), spokenMoves: (model === 'gemini' || isChain(model)) && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
+      game = createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, creatorName, chain: chainVoice, ...(url.searchParams.get('who') === 'together' || url.searchParams.get('who') === 'turns' ? { whoStyle: url.searchParams.get('who') as 'together' | 'turns' } : {}), moveFirst: model === 'gemini' || isChain(model), spokenMoves: (model === 'gemini' || isChain(model)) && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
       log({ type: 'reads', who: cohostReads ? 'cohost' : 'reader' });
       log({ type: 'remembered', memories: recalled.map((m) => m.text) });
+      // What it has worn out on this deck in earlier sessions: three words in a row said in two or more
+      // of them (see cohost/worn.ts). Read from their logs while the reader's lines are being made. Not
+      // for Who Am I, where its questions are built alike on purpose.
+      if (deckUsed.format !== 'who-am-i') {
+        const deck = deckUsed as Deck & { topic?: string; noun?: string; category?: string };
+        const named = [deck.title, deck.topic ?? '', deck.noun ?? '', deck.category ?? '', ...deck.items.flatMap((item) => [item.name, item.blurb ?? '', ...(item.aliases ?? [])])];
+        void earlierLines(path.dirname(logFile), deck.title, { except: path.basename(logFile), persona: persona.id })
+          .then((sessions) => {
+            const runs = wornIn(sessions, plainOnDeck(named));
+            worn = createWorn(runs);
+            log({ type: 'trace', what: `${runs.size} runs of three words that it has said in two or more of its ${sessions.length} earlier sessions on this deck are known` });
+          })
+          .catch(() => undefined);
+      }
       // Record the reader's lines before anyone is on air. The first game on a deck waits a few seconds for this.
       log({ type: 'reader', voice: reader.voice, ...(await reader.prepare(game.lines, 20_000)) });
       setup = game.rules;
@@ -1307,9 +2085,16 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
         // A greeting, or a question to someone in the chat, is something to say now.
         (text) => cohost?.note(text, true),
       );
+      // Who Am I rests on a player not knowing the card on their own head: nothing it remembers that
+      // names a card of this deck reaches the cohost while one is on (see MemoryDesk.keepSecret).
+      if (deckUsed?.format === 'who-am-i') {
+        const cards = deckUsed.items;
+        desk.keepSecret((text) => cards.filter((card) => namesCard(text, card)).map((card) => card.name), () => (game?.state() as { phase?: string } | undefined)?.phase === 'asking');
+      }
       // What it remembers that matters here goes in with the instructions, so it is there from the first word.
       const about = deckUsed ? [deckUsed.title, (deckUsed as { topic?: string }).topic, (deckUsed as { noun?: string }).noun].filter(Boolean).join(' ') : '';
-      const remembered = await desk.opening(about).catch(() => '');
+      // (With the deck's title: in a game, one running joke that was made on this same deck comes back.)
+      const remembered = await desk.opening(about, Date.now(), deckUsed?.title ?? '').catch(() => '');
       if (remembered) setup += `\n\n${remembered}`;
     }
     // The stream's chat. "restream" is every chat Restream gathers, in one; anything else is the link
@@ -1336,10 +2121,14 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     // Hear the creator as they speak: a memory can reach the cohost before it answers, and the game
     // gets their moves even when the voice service misses them.
     void openEars(
-      (text, final, _ms, timing) => {
+      (written, final, _ms, timing) => {
         // With where the time went, so a slow first reading of a one-word move can be traced to its cause.
-        log({ type: final ? 'ears-heard' : 'ears-hearing', text, ...(timing ? { timing } : {}) });
+        log({ type: final ? 'ears-heard' : 'ears-hearing', text: written, ...(timing ? { timing } : {}) });
+        // (The log keeps what the transcriber wrote; everything after this reads what they said.)
+        const text = hisWords(written);
+        if (final && text !== written) log({ type: 'trace', what: `ears: read "${written.slice(0, 40)}" as "${text.slice(0, 40)}"` });
         if (final) {
+          earsFinalAt = Date.now();
           hearing = { text: '', done: 0 };
           moveHeard = null; // by the time the sentence is final the service is about to move by itself
           heardLocally(text);
@@ -1360,6 +2149,77 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     });
     used.model = model;
     log({ type: 'model', model });
+    // Whose session this is and on which deck, for whoever reads the logs of earlier sessions (see cohost/worn.ts).
+    log({ type: 'session', persona: persona.id, ...(deckUsed ? { deck: deckUsed.id, title: deckUsed.title } : {}) });
+    // This week's topics, as the planner last left them on file: something it can bring up itself.
+    // (Nothing is looked up from a session.)
+    void keptTrends().then((found) => (topics = found.slice()), () => undefined);
+
+    /**
+     * The open-talk clock (see cohost/initiative.ts). With no game on, and once a game is over for the
+     * rest of the session, the cohost starts things itself: when nobody has sounded for eight to ten
+     * seconds it is asked for a line of its own. A new thread of a kind dealt here, at most one a
+     * minute; in between, a line that stays on what the two of them were on. Never two in a row
+     * without their answer. While a game is being played this does nothing: the gaps of a game that
+     * are the cohost's to fill are dealt by the game.
+     */
+    const openTalk = () => {
+      // (YAPPED_INITIATIVE=off is for a scripted session that counts its own lines.)
+      if (ended || !cohost || env('YAPPED_INITIATIVE') === 'off') return;
+      const now = Date.now();
+      if (game) {
+        if ((game.state() as { phase?: string }).phase !== 'finished') return;
+        // (The game's own last lines come first: the verdict, the reaction the video ends on.)
+        finishedAt ||= now;
+        if (now - finishedAt < AFTER_A_GAME_MS) return;
+      }
+      const sounding = cohost.floorBusy() || now < audibleUntil || now < readerUntil || heldOutput.length > 0;
+      if (!mayStartItself({ micQuietMs: now - micLoudAt, earsBusy: set.earsBusy?.() === true, sounding, chain: chainVoice, waitsOnThem: false })) return;
+      const quietMs = now - Math.max(cohost.quietSince(), micLoudAt, audibleUntil, readerUntil, cueAskedAt, textSentAt);
+      // (What they said, by the best account there is: the producer's ears, which leave out the room and
+      // the cohost's own voice coming back in; without ears, the voice service's; and a typed line.)
+      const theySpokeAt = Math.max(ears ? lastEars.at : serviceHeardAt, textSentAt);
+      const due = initiative.due(now, { quietMs, theySpokeAt, itSpokeAt: replyStartedAt, talked: cohostLines.length > 0 || !!lastSaid });
+      if (!due) return;
+      const ask = (text: string, what: string, thread?: Thread) => {
+        cueAskedAt = now;
+        initiative.started(now, thread);
+        log({ type: 'initiative', kind: thread ?? 'more', quietMs: Math.round(quietMs) });
+        log({ type: 'trace', what: `nobody has spoken for ${(quietMs / 1000).toFixed(1)} s with no game being played: ${what}` });
+        cohost?.note(text, true);
+      };
+      if (due === 'more') return ask(STAY_ON_IT, 'asked to stay on what they were talking about, with a line of its own');
+      // Someone in the chat who left something open last time is asked after first (the desk words that itself).
+      if (initiative.lastThread() !== 'chat' && desk?.idle(now)) {
+        cueAskedAt = now;
+        initiative.started(now, 'chat');
+        log({ type: 'initiative', kind: 'chat', quietMs: Math.round(quietMs) });
+        return;
+      }
+      // What there is to make a new thread of. Each is taken only once its kind has been dealt.
+      const unread = chatUnread && now - chatUnread.at < CHAT_LINE_KEEPS_MS ? chatUnread : null;
+      const bit = sessionBit && now - sessionBit.at >= BIT_AGES_MS && sessionBit.back < BIT_COMES_BACK ? sessionBit : null;
+      const { kind, cue } = initiative.thread({
+        theirs: () => desk?.toAskAfter(now) ?? null,
+        ...(topics.length ? { topic: () => topics.splice(Math.floor(Math.random() * topics.length), 1)[0] ?? null } : {}),
+        ...(unread
+          ? {
+              chat: () => {
+                chatUnread = null;
+                return unread;
+              },
+            }
+          : {}),
+        bit: () => {
+          if (!bit) return null;
+          bit.back += 1;
+          return bit.text;
+        },
+        // (A joke from another day is for people who were there, and this is talk, not a Short.)
+        oldBit: () => desk?.bitFromBefore(now) ?? null,
+      });
+      ask(cue, `asked to bring something up itself (${kind})`, kind);
+    };
     // The studio went away while this was being set up (a phone that locked): nothing is opened for nobody.
     if (ended) return;
     const board = game?.state();
@@ -1395,23 +2255,29 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
             // Without ears of the producer's own, the service's account of the sentence is all there is.
             if (!ears) lastSaid = { text: event.text, at: Date.now(), nudged: lastSaid?.text === event.text ? lastSaid.nudged : false };
             // Grok/OpenAI emit the complete transcription here. Gemini streams partial words until you-stop.
-            if (!ears && model !== 'gemini') game?.onSpokenTurn?.('creator', event.text, creatorStartedAt);
-            game?.onCreatorSaid(event.text, creatorStartedAt);
+            const heard = hisWords(event.text);
+            if (!ears && model !== 'gemini') game?.onSpokenTurn?.('creator', heard, creatorStartedAt);
+            const moved = tookMove(heard, (game) => game.onCreatorSaid(heard, creatorStartedAt));
+            // (With ears of the producer's own, the question is noted from their account: see heardLocally.)
+            if (!ears && model !== 'gemini') {
+              askedIt(heard, moved);
+              theyAnswered(heard, moved, creatorStartedAt);
+            }
           }
           else if (event.type === 'you-stop' && !ears && model === 'gemini') {
-            game?.onSpokenTurn?.('creator', serviceSaid, creatorStartedAt);
+            game?.onSpokenTurn?.('creator', hisWords(serviceSaid), creatorStartedAt);
+            askedIt(hisWords(serviceSaid), creatorMovedAt >= creatorStartedAt);
+            theyAnswered(hisWords(serviceSaid), creatorMovedAt >= creatorStartedAt, creatorStartedAt);
           }
           else if (event.type === 'ready' && game) {
             game.start();
             ticker = setInterval(() => game?.tick(), TICK_MS);
           }
-          // With no game on, a quiet stretch is when something it remembers about someone in the chat
-          // can cross its mind (see MemoryDesk.idle).
-          else if (event.type === 'ready' && !game && !ticker) {
-            ticker = setInterval(() => {
-              if (!cohost || cohost.floorBusy() || Date.now() < audibleUntil) return;
-              if (Date.now() - Math.max(cohost.quietSince(), micLoudAt, audibleUntil) > QUIET_BEFORE_PIPING_UP_MS) desk?.idle();
-            }, 2000);
+          // With no game on, and once a game is over, a quiet stretch is when the cohost brings
+          // something up itself (see openTalk). Looked at once a second: its waits are in seconds.
+          if (event.type === 'ready' && !talkTicker) {
+            talkTicker = setInterval(openTalk, 1000);
+            talkTicker.unref?.();
           }
         },
         onUsage: (usage) => {
@@ -1498,6 +2364,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
             if (afterMs <= 0 || wait <= 0) showHeld();
             else heldTimer = setTimeout(showHeld, Math.min(wait, HOLD_FOR_LINE_MS));
           }),
+        // All of the line being spoken has been written: a move in its last sentence is read now, and
+        // not when the turn ends (see spokenMoves). Behind the reader like the words themselves, so it
+        // reads the line as far as it has been passed on, and never ahead of it.
+        onWritten: () => afterReader(() => spokenMoves(false, true)),
         onToolCall: (name, args) => {
           if (!game) return { ok: false, reason: 'No game is running.' };
           // What the creator did is on the board at once. What the cohost did waits for its line.
@@ -1547,6 +2417,18 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       {
         tools: game?.tools, voice, instantPlayback: url.searchParams.get('playback') === 'instant', game: voiceGame,
         creatorTalking: () => Date.now() - micLoudAt < 600, creatorSaidSince, holdsFloor: () => game?.expectsCohostMove?.() === true,
+        // What the microphone knows sooner than the ears or the voice service: how long they have been
+        // quiet, and when their voice was last on it.
+        creatorQuietMs: () => Date.now() - micLoudAt,
+        // (Their own voice only: a voice that hears the room does not answer its own line coming back
+        // in through a phone's speaker, and a cue is not made to wait for that. See ANSWER_SECOND_MS.)
+        creatorLastVoiceAt: () => theirVoiceAt,
+        // A move the game took from the last thing they said (the stretch of speech now or last on the
+        // microphone, or a typed line), that the cohost has not begun to answer. (Eight seconds on, the
+        // game has asked for the answer itself or moved on.)
+        moveJustMade: () => creatorMovedAt > replyStartedAt && creatorMovedAt >= speechStartedAt - 200 && Date.now() - creatorMovedAt < 8000,
+        // A sentence its writer wants said, held up to the board first (see Game.vetLine).
+        vet: (sentence) => game?.vetLine?.(sentence) ?? null,
         // In an auction played by saying the bids, the one move made by a call is keeping or giving an item that is someone's to decide.
         toolsNow: () => {
           const board = game?.state();
@@ -1594,13 +2476,23 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     if (command.type !== 'frame' && command.type !== 'playback-gaps') log({ from: 'creator', ...command });
     if (command.type === 'text' || command.type === 'game') recording.note({ from: 'creator', ...command });
     if (command.type === 'text' && typeof command.text === 'string' && command.text.trim()) {
-      const text = command.text.trim().slice(0, 2000);
+      const text = hisWords(command.text.trim().slice(0, 2000));
       // The game goes first, so anything it has to tell the cohost about this line travels with the line.
-      game?.onSpokenTurn?.('creator', text, Date.now());
-      game?.onCreatorSaid(text, Date.now());
+      const moved = tookMove(text, (game) => {
+        game.onSpokenTurn?.('creator', text, Date.now());
+        game.onCreatorSaid(text, Date.now());
+      });
+      const answered = gameAnswered; // by the game itself, with words handed to the voice (see giving)
       tookAShot(text, true);
-      // (A typed bare bid gets the same instant bare answer a spoken one does.)
-      if (!quickRaise(text)) cohost?.sendText(text);
+      askedIt(text, moved || answered);
+      theyAnswered(text, moved || answered, Date.now());
+      // (A typed line gets what a spoken one does: where the game stands for a cohost that only reads,
+      // and the same instant answer to a bare bid or to a line the game has fixed words for.)
+      if (!answered) whereItStands();
+      if (!answered && quickAnswer(text) !== 'said') {
+        textSentAt = Date.now();
+        cohost?.sendText(text);
+      }
     } else if (command.type === 'interrupted' && Number.isFinite(command.playedMs)) {
       const heardMs = Math.max(0, command.playedMs);
       const reply = Number.isInteger(command.reply) ? command.reply! : currentReply;

@@ -1,6 +1,8 @@
 import { LIVE_SAMPLE_RATE, type Persona } from '@yapped/shared';
 import { buildSystemPrompt, rehearsal } from '../cohost/persona.js';
 import { env } from '../env.js';
+import { lineAim } from '../game/player.js';
+import { cohostGivesUp, numbersIn, readCohostBid, readSpokenMove } from '../game/spoken.js';
 import { UserError } from '../http-util.js';
 import { claudeClient, claudeCost } from '../llm/claude.js';
 import type { LiveCohost, LiveCohostHandlers, LiveCohostOptions } from './grok-voice.js';
@@ -22,6 +24,13 @@ import type { LiveCohost, LiveCohostHandlers, LiveCohostOptions } from './grok-v
  * The first three real games (the same evening): from the creator's last word to its first sound,
  * 2.2 s with Haiku and 3.3 s with Sonnet against Gemini Live's 1.5 s; $1.27 and $3.42 an hour against
  * $7.22. The creator liked Gemini Live best, then Sonnet, then Haiku.
+ *
+ * Because every word passes through here before it is a sound, what a voice model can only be asked
+ * for is done in code (2026-11-25, from three real games held against the most-watched two-host game
+ * Shorts): how many sentences of a reply are said, the creator's name called again too soon, a sentence
+ * leaning on a phrase it has worn out, a line that hands the turn back, a sentence that contradicts the
+ * board. And its first sound waits for its own last line to have been heard and for the creator's
+ * voice to stop: 16 of the 22 times it was cut off in those games, it was by its own next reply.
  */
 
 export type ChainWriter = 'sonnet' | 'haiku' | 'sol';
@@ -30,13 +39,24 @@ export type ChainWriter = 'sonnet' | 'haiku' | 'sol';
  * Who writes. The prices are dollars a million tokens, in and out (what is read from the cache costs a
  * twentieth of `inUsd` on both services). `most` is how many sentences of a reply are said: usually,
  * and when the producer has said to let it run.
+ *
+ * One is the usual since 2026-11-25. Between bids the hosts of the reference Shorts say one short
+ * sentence in 66% of their lines (median 7 words, 13 at the 90th percentile); on the chain one sentence
+ * was 4 to 8% of lines and three or more 20 to 51%. A second is let through in code (see `room` in
+ * reply()), and a first sentence of a few words ("No.") is not counted.
+ *
+ * `aheadMs` is how long before the end of its own line the answer to what came in during the line
+ * starts being written, so that its first sound is ready as the line ends: a little under what each
+ * writer and the voice took to a first sound in scripted games (2026-11-24: Haiku 0.83 s, Sol 1.35 s,
+ * Sonnet 1.62 s).
  */
-const WRITERS: Record<ChainWriter, { model: string; by: 'claude' | 'openai'; inUsd: number; outUsd: number; most: [usual: number, long: number] }> = {
+const WRITERS: Record<ChainWriter, { model: string; by: 'claude' | 'openai'; inUsd: number; outUsd: number; most: [usual: number, long: number]; aheadMs: number }> = {
   // (Sonnet's lines ran to a median of nine words in its first real game, against five in the Shorts this is measured against.)
-  sonnet: { model: 'claude-sonnet-5-5', by: 'claude', inUsd: 2, outUsd: 10, most: [2, 3] },
+  sonnet: { model: 'claude-sonnet-5-5', by: 'claude', inUsd: 2, outUsd: 10, most: [1, 3], aheadMs: 1500 },
   // (Haiku wrote a line of 46 words in its first game, and was talking for 58% of its first real one.)
-  haiku: { model: 'claude-haiku-5-5', by: 'claude', inUsd: 0.1, outUsd: 0.5, most: [2, 3] },
-  sol: { model: 'gpt-6.2-sol', by: 'openai', inUsd: 2, outUsd: 10, most: [2, 3] },
+  haiku: { model: 'claude-haiku-5-5', by: 'claude', inUsd: 0.1, outUsd: 0.5, most: [1, 3], aheadMs: 800 },
+  // (Sol was already at three words a line in a scripted game: for it the cap is a ceiling it rarely meets.)
+  sol: { model: 'gpt-6.2-sol', by: 'openai', inUsd: 2, outUsd: 10, most: [1, 3], aheadMs: 1300 },
 };
 /** The creator's first choice of voice for the cohost (2026-11-24). A persona's own `chainVoice`, or ELEVENLABS_VOICE, comes first. */
 const DEFAULT_VOICE = 'QCOsaFukRxK1IUh7WVlM';
@@ -49,29 +69,123 @@ const TURNS_KEPT = 120;
 const TURNS_DROPPED = 40;
 /** A sentence that looks finished is taken as finished when nothing more is written for this long: a one-sentence reply does not wait for the writer to say it is done. */
 const SENTENCE_SETTLES_MS = 140;
+/** A sentence held back to see what follows it (a small word before a question, a phrase it has worn out) is said after all when nothing follows for this long. */
+const SPARE_WAITS_MS = 250;
+/** How often a second sentence is let through when nothing else calls for one: about one reply in four. */
+const SECOND_SENTENCE_CHANCE = 0.25;
+/**
+ * A first sentence of this many words or fewer is not counted as the one sentence: "No." before the
+ * reason, and the echo before the jab. (Counted, it would cut one of the best lines in the real
+ * sessions, Sonnet's "A hot tub? That's just soup.", down to its first three words.)
+ */
+const OPENER_WORDS = 3;
+/** A line that is not let run takes no new sentence once it has this many words: seven is ordinary in the reference Shorts and thirteen is the 90th percentile. */
+const WORDS_BEFORE_CUT = 12;
+/** When their line was five words or fewer and no move or question, a reply of one to three words is dealt this often. */
+const SHORT_REPLY_CHANCE = 1 / 3;
+const SHORT_LINE_WORDS = 5;
+/** Their name called out is not called out again for this long (Haiku's first real game: the name in 35 lines of 50). */
+const NAME_AGAIN_MS = 90_000;
+/** Its next reply does not sound until its last one has been heard, and this much more. It waits no longer for that than the second figure. */
+const AFTER_ITS_LINE_MS = 150;
+const ITS_LINE_AT_MOST_MS = 20_000;
+/**
+ * A reply that is not a move does not start under the creator's voice: its first sound waits for this
+ * much quiet at the microphone (the ears' own half second), looked at this often, and for no longer
+ * than the last figure. In three real games its first sound fell inside their speech on 16 to 22% of
+ * lines, against 6% on Gemini Live: they start again 1.0 to 1.9 s after their own pause when nothing comes.
+ */
+const QUIET_BEFORE_SOUND_MS = 450;
+const QUIET_POLL_MS = 40;
+const QUIET_WAIT_MS = 2500;
+/**
+ * The silent voice, for test games: about this long a character, the first of it this long after it
+ * is asked for (ElevenLabs measured 221 ms), in pieces of this much sound this far apart (a real
+ * line arrives four to five times faster than it plays).
+ */
+const SILENT_MS_PER_CHAR = 65;
+const SILENT_FIRST_SOUND_MS = 200;
+const SILENT_PIECE_MS = 100;
+const SILENT_PIECE_EVERY_MS = 20;
 
-export const chainReady = (writer: ChainWriter = 'sonnet') =>
-  !!env('ELEVENLABS_API_KEY') && (WRITERS[writer].by === 'openai' ? !!env('OPENAI_API_KEY') : !!(env('ANTHROPIC_API_KEY') || env('ANTHROPIC_AUTH_TOKEN')));
+/**
+ * Whether the voice is the silent one: no request to ElevenLabs, and silence the length the words
+ * would take in its place, so a test game costs nothing to voice and many can run at once. Set
+ * YAPPED_CHAIN_VOICE=silent where the engine runs, or pass `silentVoice` when opening it.
+ */
+export const silentVoice = (options: { silentVoice?: boolean } = {}) => options.silentVoice === true || env('YAPPED_CHAIN_VOICE') === 'silent';
 
-export const SPOKEN_BY_A_VOICE = `HOW YOUR WORDS BECOME SOUND
+/** Whether there are the keys for it: a writer's always, and a voice's unless the voice is the silent one. */
+export const chainReady = (writer: ChainWriter = 'sonnet', options: { silentVoice?: boolean } = {}) =>
+  (silentVoice(options) || !!env('ELEVENLABS_API_KEY')) && (WRITERS[writer].by === 'openai' ? !!env('OPENAI_API_KEY') : !!(env('ANTHROPIC_API_KEY') || env('ANTHROPIC_AUTH_TOKEN')));
+
+const HOW_WORDS_BECOME_SOUND = `HOW YOUR WORDS BECOME SOUND
 Whatever you write is said out loud by a voice the moment you write it, so write only the words you say: no stage directions, no asterisks, no emoji, no quotation marks round your own line, no "Gremlin:" in front of it.
 The voice can act. Now and then, where a person really would, put ONE of these in square brackets where it happens: [laughs] [chuckles] [sighs] [gasps] [groans] [whispers] [sarcastically] [excited] [annoyed] [deadpan]. Most lines have none. Never two in a line, and never one to decorate a line that is not felt.
 You are not hearing the creator's voice: their words reach you written down by a transcriber. It mishears now and then, and it cannot tell you their tone. If a line of theirs makes no sense, say "Huh?" or "What?" the way anyone would.
-A line that starts with PRODUCER: is the producer in your ear, not the creator. Nobody else hears it. Never answer it out loud and never repeat it.
+A line that starts with PRODUCER: is the producer in your ear, not the creator. Nobody else hears it. Never answer it out loud and never repeat it.`;
 
-HOW MUCH YOU SAY
-One or two short sentences, and most of your lines are under twelve words. Three sentences only when the producer says to let it run. A size the producer gives you is a limit, not a suggestion: "three to six words" is at most six words.
-A number said out loud is a bid. Say one only as your own bid. Never say their price or yours in passing ("you paid eight for that"), and never start a line with a number unless you are bidding it.
-Their name is for the moments that matter: about one line in eight. A name on every line is a tic.
-A thing you have said twice is spent. Make the point a new way or make a new point.
+/**
+ * How much it says, whatever the game. "One sentence" took the place of "a full sentence is the
+ * exception" on 2026-11-25: that had been written because Sonnet ran to nine words a line, and what
+ * the reference hosts say between bids is one plain sentence (66% of lines, median 7 words), not
+ * fragments. The cap that keeps the length from creeping back is in code (see `room` in reply()).
+ * The name: about once a Short in the references, where "about one line in eight" stood here before.
+ * (The words to avoid at the end of a line, and the small words it opens on, are in code below and
+ * not here: a word named in what it is told gets said. That is why the one-or-two-word sentence is
+ * described with "no" and "oh" and not with "okay", which it opens on too often as it is.)
+ */
+const HOW_MUCH_YOU_SAY = `HOW MUCH YOU SAY
+One sentence. A second about one line in four, when they asked you something or you are giving a reason. Three only when the producer says to let it run. Seven words is ordinary, thirteen is long. A size the producer gives you is a limit, not a suggestion: "three to six words" is at most six words.
+When a line answers them it may start with its own one-or-two-word sentence (the flat no, the oh): that is the fastest thing you can say.
+Never close a line by telling them what to do next or wishing them luck. Say your thing and stop.
+Their name is for three moments, at most twice a game: when a decision is theirs, when you give them real credit, or on the last line.
+A thing you have said twice is spent. Make the point a new way or make a new point.`;
 
-HOW TWO PEOPLE PLAY THIS ON CAMERA
-Watch two friends do it and most of what they say is tiny: "Six." "Seven." "Take it." "Oh, come on." "No it's not!" A full sentence is the exception, and it earns its place.
+/**
+ * How the game in play sounds between two people. One block a game (2026-11-25): the auction's
+ * thirteen lines used to go to every game and to open talk, Who Am I included.
+ *
+ * The auction, from fifteen Makeshift auction Shorts and the first chain games held against them.
+ * A sum said in passing is 3.5 times a Short there, and the engine's reader takes it as talk in the
+ * shapes named here, so the old ban on any number but a bid is gone. A bid weighed out loud is the
+ * one line that may answer a bid with neither a number nor a give-up, and only when the game asks
+ * for it. The example of what it was up to no longer has a price in it: a number it says is read
+ * as a bid.
+ *
+ * A secret deck (the mystery draft) differs in two places: there is talk before the first number on
+ * 59 of 61 items in The Last Picks, against one in eight in the build-off, and after a sale nobody
+ * gives a verdict on the thing, because nobody knows what it is good for.
+ */
+const auctionPlay = (secret: boolean) => `HOW TWO PEOPLE PLAY THIS ON CAMERA
+Watch two friends do it: the bids are tiny ("Six." "Seven." "Take it.") and the talk between them is one plain sentence at a time, often starting with "I".
+A number at the start of a line, or after "I'll go", is a bid: say one that way only to bid. A sum in passing comes after "have", "got", "paid", "spent" or "gone to".
 When you raise in the middle of a bidding war, it is the number and nothing else, most of the time.
-A line that answers their bid has one of two things in it: a higher number, or the words that give the thing up ("take it", "keep it", "it's yours", "I'm out"). "Take it. Enjoy your movies." A line with neither leaves the item hanging and the game waiting.
-When a thing is read out you mostly go straight to the number; they do, seven times in eight. Now and then your opinion rides in with the bid: "Great course. I'll go two."
-When an item has gone, one short line that gives something away: what you were up to ("I was trying to get you to eight."), how it feels ("I wanted that."), or what you make of what they just bought. If they say something back, answer that, in a few words.
-You disagree out loud and you laugh out loud. "Mushroom Gorge blows." "No it does not!"`;
+A line that answers their bid has one of two things in it: a higher number, or the words that give the thing up ("take it", "keep it", "it's yours", "I'm out"). "Take it. Enjoy your movies." A line with neither leaves the item hanging and the game waiting, unless the producer has asked you to think out loud first.
+${secret ? 'When a thing is read out, more often than not you say one line about it before any number.' : 'Now and then a word about the thing rides in front of your number.'}
+When an item has gone, one short line that gives something away: what you were up to ("I never wanted it. I wanted you to pay.")${secret ? ' or how it feels ("I wanted that.")' : ', how it feels ("I wanted that."), or what you make of what they just bought'}. If they say something back, answer that, in a few words.
+You disagree out loud, flatly, in three words, and you laugh out loud.`;
+
+/**
+ * Who Am I. Whisper wrote their "Am I" as "and my" or "My" six times in five sessions ("and my door."
+ * for Thor). The answers of the reference players are one word at the median, and its own questions
+ * are handed to it by the game.
+ */
+const WHO_AM_I_PLAY = `HOW TWO PEOPLE PLAY THIS ON CAMERA
+Their words reach you written down, and the transcriber mishears names: "and my" at the start of a line is "am I". When they have the card, most of your lines are one word. When you have it, your line is the question you are handed.`;
+
+/**
+ * What a writer is told on top of the character: how its words become sound, how much to say, and how
+ * the game in play sounds. `game` is the format the session passes to its voice ("blind-auction",
+ * "mystery-draft" for a secret deck, "who-am-i" or "who-am-i-turns"); open talk and the other games
+ * get no third block.
+ */
+export function spokenByAVoice(game?: string): string {
+  const play = game === 'blind-auction' ? auctionPlay(false) : game === 'mystery-draft' ? auctionPlay(true) : game?.startsWith('who-am-i') ? WHO_AM_I_PLAY : '';
+  return [HOW_WORDS_BECOME_SOUND, HOW_MUCH_YOU_SAY, play].filter(Boolean).join('\n\n');
+}
+/** The build-off's, for a script that tries writers on an auction (scripts/model-bakeoff.ts). */
+export const SPOKEN_BY_A_VOICE = spokenByAVoice('blind-auction');
 
 /** A sentence's worth of what is being written, as soon as there is one: the voice starts on it while the rest is still coming. */
 export function takeSentences(buffer: string, over: boolean): { sentences: string[]; rest: string } {
@@ -104,39 +218,94 @@ export const withoutTags = (line: string) => line.replace(/\s*(?:\[[^\]]*\]|\*[^
 
 const SMALL = new Set(['the', 'a', 'an', 'of', 'to', 'for', 'and', 'or', 'but', 'is', 'it', 'its', "it's", 'i', "i'm", 'you', "you're", 'your', 'my', 'me', 'that', "that's", 'this', 'in', 'on', 'at', 'with', 'not', 'no', 'so', 'do', 'got', 'get', 'have', 'what', 'are', 'was', 'be', 'just']);
 
+/** The threes of words in a row in a line that could be a habit: at least two of the three are not small words. */
+function runsOfThree(line: string): Set<string> {
+  const words = line.toLowerCase().replace(/[^a-z0-9' -]/g, ' ').split(/\s+/).filter(Boolean);
+  const runs = new Set<string>();
+  for (let i = 0; i + 3 <= words.length; i++) {
+    const three = words.slice(i, i + 3);
+    if (three.filter((word) => !SMALL.has(word)).length >= 2) runs.add(three.join(' '));
+  }
+  return runs;
+}
+
+/**
+ * Whether a sentence leans on three words in a row that two of its last eight lines already had.
+ * A note about a habit can only ask ("ten years of food" was in 9 of Haiku's 11 lines in one stretch
+ * of its first real game), so such a sentence is not said: see `spare` in reply().
+ */
+export function wornOut(sentence: string, lines: string[]): boolean {
+  const mine = runsOfThree(withoutTags(sentence));
+  if (!mine.size) return false;
+  const before = lines.slice(-8).map((line) => runsOfThree(withoutTags(line)));
+  return [...mine].some((run) => before.filter((had) => had.has(run)).length >= 2);
+}
+
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** A sentence without the creator's name where it is only called out: "Take it, Joel." "Joel, come on." A name that is part of what is said ("Joel's bunker") stays. */
+export function withoutVocative(sentence: string, name: string): string {
+  if (!name.trim()) return sentence;
+  const who = escaped(name.trim());
+  return sentence
+    .replace(new RegExp(`,\\s*${who}(?=\\s*(?:[.!?…,]|$))`, 'gi'), '')
+    .replace(new RegExp(`^((?:\\s*\\[[^\\]]*\\])*\\s*)${who},\\s*(\\S)`, 'i'), (_, lead: string, first: string) => `${lead}${first.toUpperCase()}`);
+}
+
+/**
+ * Sentences that are filtered before they reach the voice. The words are here and not in what the
+ * writer is told: a word named to it gets said.
+ *
+ * A small word alone before its own question in Who Am I ("Interesting. Am I a human?"): 21 of its 40
+ * questions in real games opened on one, where 91% of the reference players' start on the question.
+ */
+const ONLY_FILLER = /^(?:okay|ok|alright|all right|interesting|got it|cool|good to know|right|hm+)[.!,…]*$/i;
+/** A question about the card on its own head: its move, in Who Am I. */
+const ASKS_ABOUT_ITSELF = /^(?:am|do|did|does|can|could|would|was|were|is|are|have|has|will|should)\s+(?:i|my|mine)\b[^?]*\?$/i;
+/**
+ * A sentence that only hands the turn back, wishes them luck or hurries them. Sonnet closed 5 of 41
+ * lines of its first real game that way ("Beat it or don't." "Your move."), and the creator's rule is
+ * that it never tells them to hurry, guess, decide or move on: pace is the edit's job.
+ */
+const HANDS_BACK =
+  /^(?:(?:so|okay|ok|well|now|alright|all right|there|come on)[, ]+)*(?:(?:it(?:'s| is) )?your (?:move|turn|go)|good luck(?: with (?:that|it))?|beat (?:it|that)(?: or don'?t)?|go on,? (?:ask|guess|bid)|next question|ask away|hurry up|any day now|tick tock|we don'?t have all day|(?:the )?clock(?:'s| is) ticking)(?:, [\w' -]{1,20})?[.!?…]*$/i;
+export const handsBack = (sentence: string) => HANDS_BACK.test(withoutTags(sentence));
+/** The small words it opens line after line on, by family (Sonnet's first real game). */
+const OPENS_ON: RegExp[] = [/^ha(?:ha)*h?(?![a-z'])/i, /^(?:okay|ok)(?![a-z'])/i, /^ugh+(?![a-z'])/i];
+/** Words that open a line before a comma and are nobody's name. */
+const NOT_A_NAME = new Set(['okay', 'ok', 'fine', 'wait', 'well', 'look', 'listen', 'yeah', 'yes', 'yep', 'no', 'nah', 'nope', 'oh', 'ha', 'haha', 'ugh', 'so', 'man', 'bro', 'dude', 'sure', 'right', 'alright', 'hey', 'wow', 'see', 'honestly', 'seriously', 'still', 'now', 'then', 'also', 'but', 'and', 'please', 'sorry', 'thanks', 'dang', 'damn', 'whatever', 'anyway', 'maybe', 'actually', 'come', 'god', 'buddy', 'pal']);
+
 /**
  * What it has started doing in every line, to be told once before its next: the creator's name said
- * line after line, and a phrase it keeps coming back to. (Haiku's first real game: "Joel" in 35 lines of
- * 50, and "ten years of food" ten times.) Its last ten lines are what is looked at.
+ * line after line, a phrase it keeps coming back to, and the same small word opening its lines.
+ * (Haiku's first real game: "Joel" in 35 lines of 50, and "ten years of food" ten times.) Its last ten
+ * lines are what is looked at. With `phrases` false the three-word test is left out: in Who Am I its
+ * questions are built alike on purpose ("Am I from space?" "Am I from a film?"), and the test would
+ * tell it that "am I from" is spent.
  */
-export function habits(lines: string[]): string {
+export function habits(lines: string[], phrases = true): string {
   const recent = lines.slice(-10).map((line) => withoutTags(line));
   const out: string[] = [];
-  // A name called out: after a comma, or opening the line before one.
+  // A name called out: after a comma, or opening the line before one. (Not the small words a line
+  // opens on: "Okay, fine." twice would be told to it as the name "Okay".)
   const names = new Map<string, number>();
   for (const line of recent.slice(-4)) {
     for (const match of line.matchAll(/(?:,\s+([A-Z][a-z]+)\b(?=[.?!,]|$))|(?:^([A-Z][a-z]+),)/g)) {
       const name = match[1] ?? match[2]!;
-      names.set(name, (names.get(name) ?? 0) + 1);
+      if (!NOT_A_NAME.has(name.toLowerCase())) names.set(name, (names.get(name) ?? 0) + 1);
     }
   }
   const called = [...names].find(([, count]) => count >= 2)?.[0];
   if (called) out.push(`You have said "${called}" in most of your last few lines. Not in this one.`);
   // Three words in a row that have come up in three of its lines.
   const seen = new Map<string, number>();
-  for (const line of recent) {
-    const words = line.toLowerCase().replace(/[^a-z0-9' -]/g, ' ').split(/\s+/).filter(Boolean);
-    const mine = new Set<string>();
-    for (let i = 0; i + 3 <= words.length; i++) {
-      const three = words.slice(i, i + 3);
-      if (three.filter((word) => !SMALL.has(word)).length >= 2) mine.add(three.join(' '));
-    }
-    for (const phrase of mine) seen.set(phrase, (seen.get(phrase) ?? 0) + 1);
-  }
+  for (const line of phrases ? recent : []) for (const phrase of runsOfThree(line)) seen.set(phrase, (seen.get(phrase) ?? 0) + 1);
   const worn = [...seen].filter(([, count]) => count >= 3).sort((a, b) => b[1] - a[1]).map(([phrase]) => phrase);
   // (Overlapping threes of one phrase, "ten years of" and "years of food", are one habit.)
   const spent = worn.filter((phrase, i) => !worn.slice(0, i).some((other) => other.split(' ').filter((word) => phrase.split(' ').includes(word)).length >= 2)).slice(0, 2);
   if (spent.length) out.push(`You keep saying ${spent.map((phrase) => `"${phrase}"`).join(' and ')}. That is spent: not again in this game.`);
+  // The same small word opening two of its last four lines. (The word is not named back to it.)
+  if (OPENS_ON.some((opener) => recent.slice(-4).filter((line) => opener.test(line)).length >= 2)) out.push('You have opened your last few lines on the same small word. Not this one.');
   return out.join(' ');
 }
 
@@ -156,16 +325,109 @@ interface Written {
   raw?: unknown;
 }
 type CohostToolSpec = { name: string; description: string; parameters: Record<string, unknown> };
+export type ChainTurn = Turn;
+export type ChainWritten = Written;
+/** A writer: shown the conversation, it writes the next turn, handing over its words as they come and stopping when told to. */
+export type ChainWrite = (shown: ChainTurn[], withTools: boolean, stop: AbortSignal, onText: (delta: string) => void) => Promise<ChainWritten>;
 
-export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup: string, handlers: LiveCohostHandlers, options: LiveCohostOptions = {}): LiveCohost {
+/**
+ * What this voice takes beyond what every voice is given: two things the session can tell it that are
+ * not in the shared options, and the seams its tests use.
+ */
+export interface ChainOptions extends LiveCohostOptions {
+  /** The creator's name, so it can be taken out of a line that calls it again too soon. Read from the show's setup when this is missing. */
+  creatorName?: string;
+  /** Until when the studio goes on playing what it has been sent (epoch ms). Later than this file's own reckoning when a line waited behind the reader. */
+  soundingUntil?(): number;
+  /** For tests: the writer, in place of Claude or OpenAI. */
+  write?: ChainWrite;
+  /** For tests: the dice, 0 to 1. */
+  dice?(): number;
+  /** For tests that are not about timing: how many times sooner than a voice's the silent voice's sound arrives. */
+  silentRush?: number;
+  /** For tests: what a free reply is about, when subjects are dealt (see `dealsSubjects`). */
+  aim?(): string;
+}
+
+/** What fetch fails with when it is told to stop: the silent voice fails the same way, so a line cut off in a test goes where one cut off in a game goes. */
+const stopped = () => new DOMException('This operation was aborted', 'AbortError');
+
+/**
+ * One sentence from the silent voice: silence the length the words would take, arriving the way a
+ * voice's sound does (a first piece after a moment, the rest faster than it plays), and nothing sent
+ * anywhere. Timing, cut-offs, the recording and what is counted as used all behave as with a voice.
+ * (`rush` is for unit tests that are not about timing: the same sound, arriving that many times sooner.)
+ */
+export async function silence(text: string, stop: AbortSignal, onAudio: (pcm: Buffer) => void, rush = 1): Promise<void> {
+  const pause = (ms: number) =>
+    new Promise<void>((resolve, reject) => {
+      if (stop.aborted) return reject(stopped());
+      const onStop = () => {
+        clearTimeout(timer);
+        reject(stopped());
+      };
+      const timer = setTimeout(() => {
+        stop.removeEventListener('abort', onStop);
+        resolve();
+      }, ms);
+      stop.addEventListener('abort', onStop, { once: true });
+    });
+  // Whole samples only: two bytes each.
+  let left = Math.round((Math.max(1, withoutTags(text).length) * SILENT_MS_PER_CHAR * BYTES_PER_MS) / 2) * 2;
+  const piece = SILENT_PIECE_MS * BYTES_PER_MS * rush;
+  await pause(SILENT_FIRST_SOUND_MS / rush);
+  while (left > 0) {
+    const size = Math.min(piece, left);
+    onAudio(Buffer.alloc(size));
+    left -= size;
+    if (left > 0) await pause(SILENT_PIECE_EVERY_MS);
+  }
+}
+
+export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup: string, handlers: LiveCohostHandlers, options: ChainOptions = {}): LiveCohost {
+  const silent = silentVoice(options);
   const ttsKey = env('ELEVENLABS_API_KEY');
-  if (!ttsKey) throw new UserError('This voice needs an ELEVENLABS_API_KEY. Add it to the .env file and restart the engine.');
+  if (!ttsKey && !silent) throw new UserError('This voice needs an ELEVENLABS_API_KEY. Add it to the .env file and restart the engine.');
   const who = WRITERS[writer];
-  if (who.by === 'openai' && !env('OPENAI_API_KEY')) throw new UserError('This voice needs an OPENAI_API_KEY. Add it to the .env file and restart the engine.');
+  if (who.by === 'openai' && !options.write && !env('OPENAI_API_KEY')) throw new UserError('This voice needs an OPENAI_API_KEY. Add it to the .env file and restart the engine.');
   const voice = options.voice ?? env('ELEVENLABS_VOICE') ?? (persona as { chainVoice?: string }).chainVoice ?? DEFAULT_VOICE;
-  const client = who.by === 'claude' ? claudeClient({ maxRetries: 1, timeout: 30_000 }) : null;
-  const system = `${buildSystemPrompt(persona, showSetup, 'voice', options.game)}\n\n${SPOKEN_BY_A_VOICE}`;
+  const client = who.by === 'claude' && !options.write ? claudeClient({ maxRetries: 1, timeout: 30_000 }) : null;
+  const system = `${buildSystemPrompt(persona, showSetup, 'voice', options.game)}\n\n${spokenByAVoice(options.game)}`;
   const tools: CohostToolSpec[] = options.tools ?? [];
+  const whoAmI = options.game?.startsWith('who-am-i') ?? false;
+  const auction = options.game === 'blind-auction' || options.game === 'mystery-draft';
+  const dice = options.dice ?? Math.random;
+  // (The session puts the name into the show's setup in these words; a name passed outright comes first.)
+  const creatorName = (options.creatorName ?? /The creator's name is ([^.\n]{1,24})\./.exec(showSetup)?.[1] ?? '').trim();
+  const namesThem = creatorName ? new RegExp(`\\b${escaped(creatorName)}\\b`, 'i') : null;
+  /**
+   * Whether a free reply (one that answers the creator with no cue in front of it) is dealt what it is
+   * about, the way a cue used to be. Off unless YAPPED_CHAIN_SUBJECT=on. The lines a friend would say
+   * are made from what they said one line before: 19% of free replies against 7% of cue-led lines in
+   * fifteen real sessions, and Sonnet's free lines were already the best of the three voices (51%
+   * against Gemini's 13%). A dealt subject says "not a word about them" on half of them, so it is kept
+   * for trying in a scripted game, not played by default.
+   */
+  const dealsSubjects = env('YAPPED_CHAIN_SUBJECT') === 'on';
+  /**
+   * What the session knows about the game and the room, asked so that a failure in the answer is an
+   * answer of "no": several of these are asked from inside a timer, where a failure has nothing to
+   * catch it and takes the engine down.
+   */
+  const asked = <T>(what: (() => T) | undefined, otherwise: T): T => {
+    try {
+      return what ? what() : otherwise;
+    } catch (err) {
+      handlers.onTrace?.(`chain: asking the session something failed (${err instanceof Error ? err.message : err})`);
+      return otherwise;
+    }
+  };
+  /** Whether the game expects its next line to be a move (the answer to a bid). */
+  const moveExpected = () => asked(options.holdsFloor, false) === true;
+  /** How long the creator's microphone has carried no voice. The microphone's own count when the session gives it; else none while they talk. */
+  const theirQuietMs = () => asked<number | undefined>(options.creatorQuietMs, undefined) ?? (asked<boolean>(options.creatorTalking, false) ? 0 : Number.POSITIVE_INFINITY);
+  /** Until when its last line is being heard: by this file's own count, or the studio's when the session passes it. */
+  const itsLineEnds = () => Math.max(playbackEndsAt, asked<number>(options.soundingUntil, 0) || 0);
 
   let closed = false;
   // The conversation so far, as the writer is shown it. A few of the cohost's own lines are planted
@@ -176,10 +438,15 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
   ]);
   /** What it has said out loud in this session, for catching its habits. */
   const lines: string[] = [];
-  /** What the producer has told it and it has not been shown yet. Named ones replace each other. */
-  let notes: { text: string; name?: string; passing: boolean }[] = [];
+  /**
+   * What the producer has told it and it has not been shown yet. Named ones replace each other. `asks`:
+   * it was sent to get a line. `after`: it is for the line after the fixed words it came with (see sayNow).
+   */
+  let notes: { text: string; name?: string; passing: boolean; asks: boolean; after?: boolean }[] = [];
   /** What the creator has said and it has not been shown yet. */
   let said: string[] = [];
+  /** When it last said the creator's name. */
+  let nameSaidAt = 0;
 
   let creatorSpeaking = false;
   let creatorStartedAt = 0;
@@ -191,9 +458,19 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
   let lastDoneAt = Date.now();
   let playbackEndsAt = 0;
 
+  /** A reply: `fixed` when its words were handed to it, `own` the turns of its own it has put into the conversation. */
+  type Reply = { id: number; stop: AbortController; started: boolean; text: string; audioBytes: number; startedAt: number; done: boolean; fixed: boolean; own: Turn[] };
   /** The reply being written and said. Only one at a time; a newer one stops it. */
-  let current: { id: number; stop: AbortController; started: boolean; text: string; audioBytes: number; startedAt: number; done: boolean } | null = null;
+  let current: Reply | null = null;
+  /**
+   * The last reply any sound of which went out: the one the studio is playing, or has just played. A
+   * line arrives four or five times faster than it plays, so it is finished here (and `current` is
+   * empty, or already the next reply) long before it has been heard.
+   */
+  let sounded: Reply | null = null;
+  /** Something has come in that is to be answered once the line now being said is over, and the timer that waits for that. */
   let wantAnother = false;
+  let later: ReturnType<typeof setTimeout> | undefined;
 
   const fail = (message: string) => {
     if (!closed) handlers.onEvent({ type: 'error', message });
@@ -217,6 +494,7 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
 
   /** One sentence, said: its sound as it arrives, in the session's own format. */
   async function speak(text: string, before: string, stop: AbortSignal, onAudio: (pcm: Buffer) => void): Promise<void> {
+    if (silent) return silence(text, stop, onAudio, options.silentRush);
     const ask = () =>
       fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}/stream?output_format=pcm_${LIVE_SAMPLE_RATE}`, {
         method: 'POST',
@@ -251,7 +529,10 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       turn.role === 'tool'
         ? { role: 'user', content: turn.results.map((result) => ({ type: 'tool_result', tool_use_id: result.id, content: result.content })) }
         : turn.role === 'assistant'
-          ? { role: 'assistant', content: turn.raw ?? (turn.content || '(nothing)') }
+          ? // (Its own account of a turn only when there is something in it: an empty one is refused, and
+            // so is every request after it. A turn with nothing in it is no longer kept at all, see
+            // `keep` in reply(); the stand-in is the last line of defence, and say() never voices it.)
+            { role: 'assistant', content: Array.isArray(turn.raw) && turn.raw.length ? turn.raw : turn.content || '(nothing)' }
           : { role: 'user', content: turn.content },
     );
     const stream = client!.messages.stream(
@@ -280,9 +561,11 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     const messages: Record<string, unknown>[] = [{ role: 'system', content: system }];
     for (const turn of shown) {
       if (turn.role === 'tool') for (const result of turn.results) messages.push({ role: 'tool', tool_call_id: result.id, content: result.content });
-      else if (turn.role === 'assistant')
-        messages.push({ role: 'assistant', content: turn.content || null, ...(turn.calls?.length ? { tool_calls: turn.calls.map((call) => ({ id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.input) } })) } : {}) });
-      else messages.push({ role: 'user', content: turn.content });
+      else if (turn.role === 'assistant') {
+        // (A turn with neither words nor a move in it is not shown: it would be refused.)
+        if (turn.content || turn.calls?.length)
+          messages.push({ role: 'assistant', content: turn.content || null, ...(turn.calls?.length ? { tool_calls: turn.calls.map((call) => ({ id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.input) } })) } : {}) });
+      } else messages.push({ role: 'user', content: turn.content });
     }
     const res = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
@@ -343,69 +626,160 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     return { text, calls, usd, counted: { model: who.model, ...usage } };
   }
 
-  /** Put what is waiting in front of it. Returns what to add for this one answer only, and whether the producer said to let it run. */
-  function gather(): { passing: string; long: boolean } {
-    const kept = notes.filter((note) => !note.passing).map((note) => `PRODUCER: ${note.text}`);
-    const passing = notes.filter((note) => note.passing).map((note) => `PRODUCER: ${note.text}`);
-    const long = notes.some((note) => /let it run/i.test(note.text));
-    notes = [];
+  /**
+   * Put what is waiting in front of it. Returns what to add for this one answer only, and what the
+   * reply is made from: whether the producer said to let it run or asked for two sentences, whether
+   * a cue asked for it, whether nothing rides on it but where the item stands, and the creator's last
+   * sentence. Before fixed words, a note meant for the line after them stays where it is.
+   */
+  function gather(fixed: boolean): { passing: string[]; long: boolean; two: boolean; cued: boolean; bare: boolean; theirs: string } {
+    const mine = fixed ? notes.filter((note) => !note.after) : notes;
+    notes = fixed ? notes.filter((note) => note.after) : [];
+    const kept = mine.filter((note) => !note.passing).map((note) => `PRODUCER: ${note.text}`);
+    const passing = mine.filter((note) => note.passing).map((note) => `PRODUCER: ${note.text}`);
+    const long = mine.some((note) => /let it run/i.test(note.text));
+    const two = mine.some((note) => /\btwo (?:or three )?(?:short )?sentences\b/i.test(note.text));
+    const cued = mine.some((note) => note.asks);
+    const bare = mine.every((note) => !note.asks && /^Where it stands\b/.test(note.text));
+    const theirs = said.at(-1) ?? '';
     // In the order it happened as nearly as can be told: what the producer made of their words rides
     // with the words (a bid's standing, a boast to hold on to), so the words come first.
     const shown = [...said, ...kept];
     said = [];
     if (shown.length) turns.push({ role: 'user', content: shown.join('\n') });
     // What it has fallen into saying, for this answer only.
-    const tics = habits(lines);
+    const tics = fixed ? '' : habits(lines, !whoAmI);
     if (tics) passing.push(`PRODUCER: ${tics}`);
-    return { passing: passing.join('\n'), long };
+    return { passing, long, two, cued, bare, theirs };
+  }
+
+  /** Take back what a reply put into the conversation and never said. If it made a move on the way, the move stands. */
+  function unsay(reply: Reply) {
+    const last = turns[turns.length - 1];
+    if (last?.role === 'assistant' && !last.calls?.length && reply.own.includes(last)) turns.pop();
+  }
+
+  /**
+   * The floor, before the first sound of a reply goes out. `own`: it waits for its own last line to
+   * have been heard. A line is fetched in a fifth of the time it takes to play, and the next reply
+   * used to start then: the studio stopped the old line for the new one, which is how it cut itself
+   * off 16 times in three games (2026-11-25T03-13-11 t=188.7: a ten-second line cut after 1.3 s by its
+   * own next one). `theirs`: it waits for the creator's voice to stop. Sound that has already been
+   * fetched stays where it is meanwhile, and the reply has not started, so new words from them still
+   * have it written again.
+   */
+  async function floor(reply: Reply, own: boolean, theirs: boolean): Promise<void> {
+    const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const gone = () => reply.stop.signal.aborted || closed;
+    const from = Date.now();
+    // (Never for longer than the longest line there could be: a reply that waited for ever would hold up every one after it.)
+    while (own && !gone() && Date.now() - from < ITS_LINE_AT_MOST_MS) {
+      const left = itsLineEnds() + AFTER_ITS_LINE_MS - Date.now();
+      if (left <= 0) break;
+      await wait(Math.min(left, QUIET_POLL_MS));
+    }
+    const lineOver = Date.now();
+    while (theirs && !gone() && theirQuietMs() < QUIET_BEFORE_SOUND_MS && Date.now() - lineOver < QUIET_WAIT_MS) await wait(QUIET_POLL_MS);
+    if (!gone() && Date.now() - from >= 2 * QUIET_POLL_MS) handlers.onTrace?.(`chain: its first sound waited ${lineOver - from} ms for its last line to be over and ${Date.now() - lineOver} ms for their voice to stop`);
   }
 
   async function reply(overTalk: boolean, fixed?: string): Promise<void> {
     const stop = new AbortController();
-    const mine = { id: ++replyNumber, stop, started: false, text: '', audioBytes: 0, startedAt: 0, done: false };
+    const mine: Reply = { id: ++replyNumber, stop, started: false, text: '', audioBytes: 0, startedAt: 0, done: false, fixed: !!fixed, own: [] };
     current = mine;
     const askedAt = waitingSince;
     const began = Date.now();
-    const { passing, long } = gather();
-    const most = who.most[long ? 1 : 0];
+    const front = gather(!!fixed);
+    const { passing, long } = front;
+    // Whose floor its first sound waits for. Words it was handed, and a line it cuts in with, wait for
+    // nobody. A move it is expected to make (the answer to a bid) waits for its own last line and not
+    // for their voice: such a line is not held back for theirs anywhere else either.
+    const waitsForItsLine = !fixed && !overTalk;
+    const waitsForThem = waitsForItsLine && !moveExpected();
+    // A free reply answers what they said and nothing else: no cue asked for it, and nothing rides on
+    // it but where the item stands.
+    const theirWords = front.theirs.split(/\s+/).filter(Boolean).length;
+    const theyAsked = /\?["')\]]*\s*$/.test(front.theirs);
+    const theyMoved = !!front.theirs && (asked<boolean | undefined>(options.moveJustMade, undefined) ?? (readSpokenMove(front.theirs) !== null || numbersIn(front.theirs).length > 0));
+    const free = !fixed && !front.cued && front.bare && !!front.theirs && !theyAsked && !theyMoved && !moveExpected();
+    // Short begets short: to five words or fewer of theirs, a word or two back about one time in three.
+    // (Only 7% of Sonnet's lines were three words or fewer, against a third of the reference hosts'.
+    // Not in Who Am I, where the size of an answer is dealt by the game.)
+    const short = free && !whoAmI && theirWords <= SHORT_LINE_WORDS && dice() < SHORT_REPLY_CHANCE;
+    if (short) passing.push('PRODUCER: This line: one to three words and nothing more.');
+    else if (free && !whoAmI && dealsSubjects && options.game) passing.push(`PRODUCER: ${(options.aim ?? lineAim)()}`);
+    // (What rides on one answer is never sent as a cue, so it is written down here for whoever reads the log.)
+    if (!fixed && passing.length) handlers.onTrace?.(`chain: with this answer only: ${passing.join(' | ').slice(0, 400)}`);
+    // How many sentences of it are said. One, as a rule. Up to three when the producer says to let it
+    // run. A second when the producer asked for two, when they asked something, and otherwise about
+    // one reply in four.
+    const room = long ? who.most[1] : !fixed && !short && (front.two || theyAsked || dice() < SECOND_SENTENCE_CHANCE) ? Math.max(2, who.most[0]) : who.most[0];
     if (turns.length > TURNS_KEPT) {
       // Never from the middle of a move: a call's result is not shown without the call.
       let drop = TURNS_DROPPED;
       while (drop < turns.length && turns[drop]!.role !== 'user') drop += 1;
       turns.splice(0, drop);
     }
-    if (!fixed && turns[turns.length - 1]?.role !== 'user' && !passing) turns.push({ role: 'user', content: 'PRODUCER: Go on.' });
+    if (!fixed && turns[turns.length - 1]?.role !== 'user' && !passing.length) turns.push({ role: 'user', content: 'PRODUCER: Go on.' });
 
     // Sentences go to the voice as they are finished, and are heard in the order they were written.
     let line: Promise<void> = Promise.resolve();
     const fetches: Promise<void>[] = [];
     let wroteAt = 0; // when the first word of it was written
-    let sentencesSaid = 0;
-    let cutShort = false; // it wrote more than is said
+    let sentenceAt = 0; // when the first sentence of it went to the voice
+    let voiced = 0; // sentences of this reply handed to the voice
+    let counted = 0; // and how many of them count against `room`
+    let wordsSaid = 0;
+    let changed = false; // what is said is not what it wrote: a sentence was left out, or a name taken out of one
     let kept: string[] = []; // what of this round's writing goes to the voice
     let spoken = '';
     let chars = 0;
-    const say = (written: string) => {
-      if (sentencesSaid >= most) return void (cutShort = true);
-      sentencesSaid += 1;
-      kept.push(written);
-      // A direction written the way a script has it (*scoffs*) is one to the voice, not a word to say.
-      const sentence = written.replace(/\*([^*]{1,30})\*/g, '[$1]');
-      const clean = withoutTags(sentence);
-      if (!clean) return;
+    /** The words a move it has made still has to be heard with (see `mustSay`). */
+    let owed: string[] = [];
+    /** The true state of the game, when a sentence of this round contradicted it: the round is over, and the line is written again from this. */
+    let refused: string | null = null;
+    let quit: AbortController | null = null; // stops the writer of this round, and nothing else
+    /**
+     * One sentence held back until it is known what follows it. A small word alone before its own
+     * question is dropped if the question comes; a sentence built on a phrase it has worn out is
+     * dropped if anything else comes. Either is said after all when it is all there is: a line they
+     * have heard before is better than no answer.
+     */
+    let spare: { sentence: string; clean: string; filler: boolean } | null = null;
+    let spareTimer: ReturnType<typeof setTimeout> | undefined;
+
+    /** Hand one sentence to the voice, as it is. */
+    const voice = (sentence: string, clean: string, counts: boolean) => {
+      voiced += 1;
+      if (counts) counted += 1;
+      if (!sentenceAt) sentenceAt = Date.now();
+      kept.push(sentence);
       const before = spoken;
       spoken = `${spoken} ${clean}`.trim();
+      wordsSaid += clean.split(/\s+/).length;
       chars += sentence.length;
+      if (namesThem?.test(clean)) nameSaidAt = Date.now();
+      if (owed.some((word) => clean.toLowerCase().includes(word.toLowerCase()))) owed = [];
       const sound: Buffer[] = [];
       let live = false; // this sentence's turn to be heard has come
+      let texted = false; // its words have gone out
       const out = (pcm: Buffer) => {
         if (stop.signal.aborted || closed) return;
         if (!mine.started) {
           mine.started = true;
           mine.startedAt = Date.now();
-          handlers.onTrace?.(`chain: first sound ${Date.now() - began} ms after it was asked, first word at ${wroteAt - began} ms (${writer})`);
+          sounded = mine;
+          handlers.onTrace?.(`chain: first sound ${Date.now() - began} ms after it was asked, first word at ${wroteAt - began} ms, first sentence at ${sentenceAt - began} ms (${writer})`);
           handlers.onEvent({ type: 'cohost-start', reply: mine.id, latencyMs: askedAt === null ? null : Date.now() - askedAt, ...(overTalk ? { overTalk: true } : {}) });
           waitingSince = null;
+        }
+        // Its words go out as its voice starts: the caption, the game and the record all read them.
+        // (After the start of the reply and never before it: sent ahead of a first sentence's sound,
+        // they were filed under the reply before, and a move in them went on the board early.)
+        if (!texted) {
+          texted = true;
+          mine.text = `${mine.text} ${clean}`.trim();
+          handlers.onEvent({ type: 'cohost-text', delta: mine.text === clean ? clean : ` ${clean}` });
         }
         mine.audioBytes += pcm.length;
         // Sound arrives faster than it plays, so it goes on playing after the reply is "done".
@@ -421,9 +795,9 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       fetches.push(fetched);
       line = line.then(async () => {
         if (stop.signal.aborted) return;
-        // Its words go out as its voice starts: the caption, the game and the record all read them.
-        mine.text = `${mine.text} ${clean}`.trim();
-        handlers.onEvent({ type: 'cohost-text', delta: mine.text === clean ? clean : ` ${clean}` });
+        // The first sound of a reply waits for the floor (see floor). What has been fetched meanwhile is kept.
+        if (!mine.started && (waitsForItsLine || waitsForThem)) await floor(mine, waitsForItsLine, waitsForThem);
+        if (stop.signal.aborted) return;
         live = true;
         for (const pcm of sound.splice(0)) out(pcm);
         await fetched;
@@ -434,19 +808,116 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       line.catch(() => undefined);
     };
 
+    /** A sentence it wrote that is not said, and why, for whoever reads the log. */
+    const leaveOut = (clean: string, why: string) => {
+      changed = true;
+      handlers.onTrace?.(`chain: left out "${clean.slice(0, 60)}" (${why})`);
+    };
+    /** What was held back is said after all, or dropped because what followed makes it worthless. */
+    const settleSpare = (drop: boolean) => {
+      clearTimeout(spareTimer);
+      const held = spare;
+      spare = null;
+      if (!held) return;
+      if (drop) leaveOut(held.clean, held.filler ? 'a small word before its question' : 'a phrase it has worn out');
+      else voice(held.sentence, held.clean, !(voiced === 0 && held.clean.split(/\s+/).length <= OPENER_WORDS));
+    };
+    const holdSpare = (sentence: string, clean: string, filler: boolean) => {
+      spare = { sentence, clean, filler };
+      clearTimeout(spareTimer);
+      spareTimer = setTimeout(() => {
+        if (!stop.signal.aborted && refused === null) settleSpare(false);
+      }, SPARE_WAITS_MS);
+    };
+
+    /** A sentence from the writer: said, held back or left out. */
+    const say = (written: string) => {
+      if (refused !== null) return;
+      // (The stand-in for a turn with nothing in it, should a writer ever copy it, is not a line.)
+      if (/^\(\s*nothing\s*\)[.!]*$/i.test(written.trim())) return void (changed = true);
+      // A direction written the way a script has it (*scoffs*) is one to the voice, not a word to say.
+      let sentence = written.replace(/\*([^*]{1,30})\*/g, '[$1]');
+      let clean = withoutTags(sentence);
+      if (!clean) return void (changed = true);
+      // What is always said, however much has been: a bid or a give-up in an auction, its own question
+      // in Who Am I, and the words a move it made by a call still has to be heard with. (A reaction
+      // before the move used up the count, and the move was written and never said.)
+      const move = auction && (readCohostBid(clean) !== null || cohostGivesUp(clean));
+      const must = move || (whoAmI && ASKS_ABOUT_ITSELF.test(clean)) || owed.some((word) => clean.toLowerCase().includes(word.toLowerCase()));
+      if (!must && (counted >= room || (!long && wordsSaid >= WORDS_BEFORE_CUT))) return leaveOut(clean, counted >= room ? `more than the ${room === 1 ? 'one sentence' : `${room} sentences`} this line has` : `the line is past ${WORDS_BEFORE_CUT} words`);
+      // The creator is never told to hurry, to move or to guess, and a line does not end on a wish.
+      if (!must && HANDS_BACK.test(clean)) return leaveOut(clean, 'it hands them the turn');
+      // Their name, called out again too soon, comes out of the sentence.
+      const calledAgain = !!namesThem && Date.now() - nameSaidAt < NAME_AGAIN_MS;
+      if (calledAgain) {
+        const without = withoutVocative(sentence, creatorName);
+        if (without !== sentence) {
+          handlers.onTrace?.(`chain: took their name out of "${clean.slice(0, 60)}"`);
+          sentence = without;
+          clean = withoutTags(sentence);
+          changed = true;
+          if (!clean) return;
+        }
+      }
+      // A sentence that contradicts the board is not said: the line is written once more from the true state.
+      const state = asked<string | null>(() => options.vet?.(clean) ?? null, null);
+      if (state) {
+        leaveOut(clean, 'wrong about the board');
+        refused = state;
+        clearTimeout(spareTimer);
+        spare = null;
+        quit?.abort();
+        return;
+      }
+      // What was held back: a small word goes if this is its question, a worn phrase goes if this is anything.
+      if (spare) settleSpare(spare.filler ? ASKS_ABOUT_ITSELF.test(clean) : true);
+      if (!must) {
+        if (whoAmI && !voiced && ONLY_FILLER.test(clean)) return holdSpare(sentence, clean, true);
+        // (Not in Who Am I: its questions are built alike on purpose.)
+        const worn = !whoAmI && (wornOut(clean, lines) || (calledAgain && new RegExp(`^${escaped(creatorName)}[.!?…]*$`, 'i').test(clean)));
+        if (worn) return voiced ? leaveOut(clean, 'a phrase it has worn out') : holdSpare(sentence, clean, false);
+      }
+      // A first sentence of a few words is not counted: the flat no before the reason, their own price
+      // thrown back before the jab. A move is.
+      voice(sentence, clean, move || !(voiced === 0 && clean.split(/\s+/).length <= OPENER_WORDS));
+    };
+
     let settle: ReturnType<typeof setTimeout> | undefined;
+    /**
+     * Keep a line of its own in the conversation. Never an empty one: a turn with nothing in it is
+     * refused by the service, and every reply after it fails. (Traced on 2026-11-25, not yet seen: told
+     * to wait silently after a move, a writer answers with nothing.)
+     */
+    const keep = (turn: Turn & { role: 'assistant' }) => {
+      if (!turn.content.trim() && !turn.calls?.length) return;
+      turns.push(turn);
+      mine.own.push(turn);
+    };
     try {
       if (fixed) {
         // Words it was handed, with no writer in between: said as they are, and kept as its own line.
         wroteAt = began;
-        say(fixed);
-        turns.push({ role: 'assistant', content: fixed });
+        const clean = withoutTags(fixed);
+        if (clean) voice(fixed, clean, true);
+        keep({ role: 'assistant', content: fixed });
       }
+      let again = ''; // the state a refused line is written again from
+      let called = false; // it has made a move by a call in this reply
       for (let round = 0; round < (fixed ? 0 : 4); round++) {
-        const shown: Turn[] = passing ? [...turns, { role: 'user', content: passing }] : turns;
+        const riding = again ? [...passing, `PRODUCER: ${again}`] : passing;
+        const shown: Turn[] = riding.length ? [...turns, { role: 'user', content: riding.join('\n') }] : turns;
         let buffer = '';
         kept = [];
+        changed = false;
+        refused = null;
+        // (The writer of one round can be stopped without stopping the reply: see `refused`.)
+        const writing = new AbortController();
+        const stopRound = () => writing.abort();
+        stop.signal.addEventListener('abort', stopRound, { once: true });
+        if (stop.signal.aborted) writing.abort();
+        quit = writing;
         const onText = (delta: string) => {
+          if (refused !== null) return;
           if (!wroteAt) wroteAt = Date.now();
           clearTimeout(settle);
           buffer += delta;
@@ -458,47 +929,81 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
           // Sonnet). So a sentence that looks over, with nothing more written for a moment, is said.
           if (looksFinished(buffer))
             settle = setTimeout(() => {
-              if (stop.signal.aborted || !buffer.trim()) return;
+              if (stop.signal.aborted || refused !== null || !buffer.trim()) return;
               const whole = buffer.trim();
               buffer = '';
               say(whole);
             }, SENTENCE_SETTLES_MS);
         };
-        const withTools = tools.length > 0 && (round > 0 || (options.toolsNow?.() ?? true));
-        const write = () => (who.by === 'openai' ? openaiWrites : claudeWrites)(shown, withTools, stop.signal, onText);
+        // (While a move made by a call is in the conversation it is shown, the tools go with it: Claude
+        // refuses a conversation with a call in it and no tools to match. Not checked against the
+        // service; if it is wrong, the cost is the slower first word that tools bring.)
+        const withTools = tools.length > 0 && (called || turns.some((turn) => turn.role === 'tool') || (options.toolsNow?.() ?? true));
+        const write = () => (options.write ?? (who.by === 'openai' ? openaiWrites : claudeWrites))(shown, withTools, writing.signal, onText);
         // A connection that drops before a word is written is tried once more: one "fetch failed"
         // ended a whole test game on GPT-6.2 Sol. Once words are out, there is no taking them back.
-        const written = await write().catch(async (err) => {
-          if (stop.signal.aborted || closed || buffer || sentencesSaid) throw err;
-          handlers.onTrace?.(`chain: the writer did not answer (${err instanceof Error ? err.message : err}); asking once more`);
-          await new Promise((resolve) => setTimeout(resolve, 250));
-          return write();
-        });
+        const written = await write()
+          .catch(async (err) => {
+            // (Stopped on purpose, because a sentence of it was wrong about the board.)
+            if (refused !== null && !stop.signal.aborted && !closed) return null;
+            if (stop.signal.aborted || closed || buffer || voiced || spare) throw err;
+            handlers.onTrace?.(`chain: the writer did not answer (${err instanceof Error ? err.message : err}); asking once more`);
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            return write();
+          })
+          .finally(() => stop.signal.removeEventListener('abort', stopRound));
         clearTimeout(settle);
         for (const sentence of takeSentences(buffer, true).sentences) say(sentence);
+        // (Read through a function: say() sets it, and the compiler takes it for still unset here.)
+        const wrong = ((): string | null => refused)();
+        if (wrong === null) settleSpare(false);
         // Counted as the voice services are: what the writing cost, turned into the tokens that would
         // cost the same at this writer's price for reading.
-        handlers.onUsage?.({ input_tokens: Math.round((written.usd / who.inUsd) * 1e6), output_tokens: 0, chain: { ...written.counted, usd: written.usd } });
+        if (written) handlers.onUsage?.({ input_tokens: Math.round((written.usd / who.inUsd) * 1e6), output_tokens: 0, chain: { ...written.counted, usd: written.usd } });
+        if (wrong !== null) {
+          // What it had said of this round stands. The sentence that was wrong about the board was never
+          // said, and neither was anything after it: a move it made with that sentence is not made.
+          keep({ role: 'assistant', content: kept.join(' ') });
+          if (again) {
+            handlers.onTrace?.('chain: written again, and still wrong about the board: saying nothing');
+            break;
+          }
+          handlers.onTrace?.(`chain: a sentence of it was wrong about the board, so the line is written once more (${wrong.slice(0, 80)})`);
+          again = wrong;
+          continue;
+        }
+        if (!written) break; // (a round has no account from its writer only when it was refused, which is dealt with above)
         // What was written and not said was never said: the conversation keeps only what went to the voice.
-        const short = cutShort && !written.calls.length;
-        turns.push({ role: 'assistant', content: short ? kept.join(' ') : written.text, ...(written.calls.length ? { calls: written.calls } : {}), ...(short ? {} : { raw: written.raw }) });
+        if (written.calls.length) keep({ role: 'assistant', content: written.text, calls: written.calls, raw: written.raw });
+        else if (changed || !written.text.trim()) keep({ role: 'assistant', content: kept.join(' ') });
+        else keep({ role: 'assistant', content: written.text, raw: written.raw });
         if (!written.calls.length) break;
+        called = true;
+        let settled = true; // every move of this round wants no more words
         turns.push({
           role: 'tool',
           results: written.calls.map((call) => {
             const raw = handlers.onToolCall?.(call.name, call.input) ?? { ok: false, reason: 'No such action.' };
-            const { mustSay, sayIt, quiet: _quiet, ...result } = (typeof raw === 'object' && raw !== null ? raw : { result: raw }) as { mustSay?: string[]; sayIt?: string; quiet?: boolean };
+            const { mustSay, sayIt, quiet, ...result } = (typeof raw === 'object' && raw !== null ? raw : { result: raw }) as { mustSay?: string[]; sayIt?: string; quiet?: boolean };
             // A move made without a word is invisible on a call: it is told what still has to be heard.
-            const owed = mustSay?.length && !mustSay.some((word) => spoken.toLowerCase().includes(word.toLowerCase())) ? { say_now: sayIt ?? `Say it out loud now, once, your way: ${mustSay[0]}.` } : {};
-            return { id: call.id, content: JSON.stringify({ ...result, ...owed }) };
+            const unsaid = !!mustSay?.length && !mustSay.some((word) => spoken.toLowerCase().includes(word.toLowerCase()));
+            if (unsaid) owed = mustSay!;
+            if (unsaid || quiet !== true) settled = false;
+            return { id: call.id, content: JSON.stringify({ ...result, ...(unsaid ? { say_now: sayIt ?? `Say it out loud now, once, your way: ${mustSay![0]}.` } : {}) }) };
           }),
         });
+        // A result that asks for quiet, with nothing left to be heard, ends the reply there. Given one
+        // more round a writer answers "wait silently" with a line nobody asked for, or with nothing.
+        if (settled) break;
+        // The line that goes with a move is counted afresh: the reaction before the move does not use it up.
+        counted = 0;
+        wordsSaid = 0;
       }
       await line;
-      if (spoken) lines.push(spoken);
       if (chars) handlers.onUsage?.({ input_tokens: 0, output_tokens: Math.round(((chars * TTS_USD_PER_CHAR) / who.outUsd) * 1e6), chain: { voice: TTS_MODEL, chars } });
     } catch (err) {
       clearTimeout(settle);
+      clearTimeout(spareTimer);
       if (!stop.signal.aborted && !closed) {
         handlers.onTrace?.(`chain: the reply failed: ${err instanceof Error ? err.message : err}`);
         // Half a turn must not be left behind: a conversation that ends on a call with no result is refused.
@@ -508,39 +1013,76 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     } finally {
       mine.done = true;
       lastDoneAt = Date.now();
-      if (mine.started && !stop.signal.aborted) handlers.onEvent({ type: 'cohost-done' });
+      // What of it was heard is a line it has said, whether or not it got to the end of it.
+      if (mine.text) lines.push(mine.text);
+      if (lines.length > 40) lines.splice(0, lines.length - 40);
+      // (A reply the creator talked over is over too: the session is waiting to be told so, to write
+      // down what of it was heard. Stopped part way, it used to end without a word, and its text ran
+      // on into the next reply's.)
+      if (mine.started && !closed) handlers.onEvent({ type: 'cohost-done' });
       if (current === mine) current = null;
-      if (wantAnother && !closed) {
-        wantAnother = false;
-        if (said.length || notes.length) void reply(false);
-      }
+      // What came in while it was being said is answered when it has been heard.
+      if (wantAnother && !closed && !current) answerWhatCameIn();
     }
+  }
+
+  /**
+   * While its own last line is still being heard, what comes in is not answered yet: one reply to all
+   * of it starts being written a little before the line ends (see `aheadMs`), and sounds when the
+   * line is over (see floor). Until 2026-11-25 the reply was written and said the moment the line's
+   * sound had all arrived, seconds before it had been heard, and every sentence of the creator's in
+   * that time got a reply of its own (three to one sentence at 2026-11-25T03-13-11 t=188.6 to 192.9).
+   * Returns false when the line is over, or as good as: the reply is written now.
+   */
+  function waitForItsLine(): boolean {
+    clearTimeout(later);
+    const wait = itsLineEnds() - who.aheadMs - Date.now();
+    if (wait <= 0 || options.instantPlayback) return false;
+    wantAnother = true;
+    later = setTimeout(answerWhatCameIn, wait);
+    return true;
+  }
+  function answerWhatCameIn() {
+    clearTimeout(later);
+    // (A reply that is under way picks this up when it ends.)
+    if (closed || !wantAnother || (current && !current.done)) return;
+    // (The line may have been stopped and started again by the studio since: looked at afresh. A line
+    // it is to cut in with waits for nothing.)
+    if (!overTalkNext && waitForItsLine()) return;
+    wantAnother = false;
+    if (!said.length && !notes.some((note) => note.asks)) return;
+    void reply(overTalkNext);
+    overTalkNext = false;
   }
 
   /** Ask for a reply: now, or after the one being written if that has already started to be heard. */
   function respond(overTalk = false) {
     if (closed) return;
     if (current && !current.done) {
-      // Not a word of it is out yet: it is written again with what has just come in, so there is one
-      // answer to everything and not two in a row.
-      if (!current.started) {
-        current.stop.abort();
-        // What it had written was never said. If it made a move on the way, the move stands in the conversation.
-        const last = turns[turns.length - 1];
-        if (last?.role === 'assistant' && !last.calls?.length) turns.pop();
-        current = null;
-      } else {
+      // A line that has begun is its answer, and words it was handed are said as they are: what has
+      // come in since is answered after it.
+      if (current.started || current.fixed) {
         wantAnother = true;
         return;
       }
+      // Not a word of it is out yet: it is written again with what has just come in, so there is one
+      // answer to everything and not two in a row.
+      current.stop.abort();
+      unsay(current);
+      current = null;
     }
+    // (A line it cuts in with waits for nothing.)
+    if (!overTalk && !overTalkNext && waitForItsLine()) return;
+    clearTimeout(later);
     void reply(overTalk || overTalkNext);
     overTalkNext = false;
   }
 
   // Nothing to connect to: it is ready as soon as whoever opened it has taken hold of it.
   setTimeout(() => {
-    if (!closed) handlers.onEvent({ type: 'ready', voice });
+    if (closed) return;
+    if (silent) handlers.onTrace?.('chain: the voice is the silent one, so nothing is asked of ElevenLabs and every line is silence of the length its words would take');
+    handlers.onEvent({ type: 'ready', voice });
   }, 0);
 
   return {
@@ -548,28 +1090,48 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       // The producer's ears hear the microphone; what they write down arrives through heard().
     },
     heard(text, answer = true) {
-      if (closed || !text.trim()) return;
-      said.push(text.trim());
-      handlers.onSent?.('asked', text.trim());
-      if (answer) respond();
+      const theirs = text.trim();
+      if (closed || !theirs) return;
+      said.push(theirs);
+      handlers.onSent?.('asked', theirs);
+      if (!answer) return;
+      // A word or two under its own line, that is no move and no question, is not answered: it is
+      // shown to it with their next sentence. Seven in a hundred of the lines the ears wrote down in
+      // the chain's real games were the ears hearing nothing ("you", "Thank you."), most of them under
+      // its own voice, and Haiku answered five of its nine.
+      const underItsLine = (!!current && current.started && !current.done) || Date.now() < playbackEndsAt;
+      if (underItsLine && theirs.split(/\s+/).length <= 2 && !theirs.endsWith('?')) {
+        // (With no word from the session on whether the game took a move from it: any number, and any
+        // short word in Who Am I, where "Yes." is the move.)
+        const move = asked<boolean | undefined>(options.moveJustMade, undefined) ?? (whoAmI || readSpokenMove(theirs) !== null || numbersIn(theirs).length > 0);
+        if (!move) return void handlers.onTrace?.(`chain: "${theirs.slice(0, 30)}" came under its own line and is not answered`);
+      }
+      respond();
     },
     unheard(text) {
       this.heard?.(text, true);
       return true;
     },
-    sayNow(line, after) {
+    sayNow(line, after, then) {
       if (closed || !line.trim()) return false;
       if (current && !current.done) {
         // In the middle of a line of its own: that line is its answer.
         if (current.started) return false;
         current.stop.abort();
-        const last = turns[turns.length - 1];
-        if (last?.role === 'assistant' && !last.calls?.length) turns.pop();
+        unsay(current);
         current = null;
       }
       if (after?.trim()) {
         said.push(after.trim());
         handlers.onSent?.('asked', after.trim());
+      }
+      // What its writer is to make of this comes after the fixed words in the conversation, and the
+      // writer's line follows them: asked for now, written while they are being said, and heard when
+      // they have been (see floor).
+      if (then?.trim()) {
+        notes.push({ text: then.trim(), passing: false, asks: true, after: true });
+        handlers.onSent?.('asked', `PRODUCER: ${then.trim()}`);
+        wantAnother = true;
       }
       void reply(false, line.trim());
       return true;
@@ -585,7 +1147,7 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       const name = typeof passes === 'string' ? passes : undefined;
       if (name) notes = notes.filter((note) => note.name !== name);
       if (!text) return;
-      notes.push({ text, ...(name ? { name } : {}), passing: passes === true });
+      notes.push({ text, ...(name ? { name } : {}), passing: passes === true, asks: answer });
       if (answer) handlers.onSent?.('asked', `PRODUCER: ${text}`);
       if (!answer) return;
       if (delayMs <= 0) return respond();
@@ -598,32 +1160,55 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       }, delayMs);
     },
     remember(text) {
-      notes.push({ text, passing: false });
+      notes.push({ text, passing: false, asks: false });
     },
     interject(text) {
       if (closed) return;
-      notes.push({ text, passing: false });
+      notes.push({ text, passing: false, asks: true });
       overTalkNext = true;
       respond(true);
     },
     creatorTalkingFor: () => (creatorSpeaking ? Date.now() - creatorStartedAt : 0),
     interrupted(playedMs) {
-      const cut = current;
+      // The reply the studio was playing is the one whose sound went out last. It has usually all
+      // arrived by then and is no longer the one being written: looked for there, a line cut after four
+      // seconds was written down as one of which nothing had been heard.
+      const cut = sounded;
       playbackEndsAt = Date.now();
       // Whatever of it is still being written or fetched is never heard.
       if (cut && !cut.done) cut.stop.abort();
-      const last = [...turns].reverse().find((turn) => turn.role === 'assistant');
-      const text = cut?.text ?? (last?.role === 'assistant' ? last.content : '');
+      const text = cut?.text ?? '';
       const totalMs = (cut?.audioBytes ?? 0) / BYTES_PER_MS;
-      if (!text || (totalMs && playedMs >= totalMs - 250 && cut?.done)) return;
-      const upTo = Math.floor(text.length * Math.max(0, Math.min(1, totalMs ? playedMs / totalMs : 0)));
-      const heardPart = text.slice(0, text.lastIndexOf(' ', upTo) + 1).trim();
-      notes.push({
-        text: heardPart
-          ? `The creator cut you off. The only part of your last reply anyone heard was: "${heardPart}" The rest was never said, so do not refer back to it.`
-          : 'The creator cut you off before any of your last reply was heard. It was never said, so do not refer back to it.',
-        passing: false,
-      });
+      if (text && !(playedMs >= totalMs - 250 && cut?.done)) {
+        const upTo = Math.floor(text.length * Math.max(0, Math.min(1, totalMs ? playedMs / totalMs : 0)));
+        const heardPart = text.slice(0, text.lastIndexOf(' ', upTo) + 1).trim();
+        notes.push({
+          text: heardPart
+            ? `The creator cut you off. The only part of your last reply anyone heard was: "${heardPart}" The rest was never said, so do not refer back to it.`
+            : 'The creator cut you off before any of your last reply was heard. It was never said, so do not refer back to it.',
+          passing: false,
+          asks: false,
+        });
+        // A reply written behind that line and not yet begun took the whole line as said: it is written
+        // again, with this in front of it. (Its sound waits for their voice to stop either way.)
+        const next = current;
+        if (next && next !== cut && !next.done && !next.started && !next.fixed) {
+          next.stop.abort();
+          unsay(next);
+          current = null;
+          void reply(false);
+        }
+      }
+      // The line is over now: what was waiting for the end of it waits no longer.
+      if (wantAnother && !(current && !current.done)) answerWhatCameIn();
+    },
+    heldBack(again) {
+      // Waiting to start again: a second and a half is the longest it waits. Started again: its whole
+      // length from now. Either way its next reply does not sound until this one has been heard.
+      if (options.instantPlayback) return;
+      if (again && sounded) sounded.startedAt = Date.now();
+      playbackEndsAt = again && sounded ? sounded.startedAt + sounded.audioBytes / BYTES_PER_MS : Math.max(playbackEndsAt, Date.now() + 1500);
+      if (wantAnother && !(current && !current.done)) answerWhatCameIn();
     },
     floorBusy: () => creatorSpeaking || (!!current && !current.done) || holding > 0 || Date.now() < playbackEndsAt,
     quietSince: () => Math.max(creatorStoppedAt, lastDoneAt, playbackEndsAt),
@@ -631,6 +1216,7 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       if (closed) return;
       closed = true;
       clearInterval(watch);
+      clearTimeout(later);
       current?.stop.abort();
     },
   };

@@ -63,8 +63,11 @@ test('in a draft, a full board is done and the other player gets what is left fo
   for (let i = 0; i < 2; i++) {
     game.onAction({ kind: 'bid', amount: 1 });
     game.onAction({ kind: 'sold' });
-    wait(20_000);
+    wait(20_000); // the cohost's line about a sale to them is held for them to speak first...
+    wait(20_000); // ...and then the reader goes on
   }
+  // (What is left is handed out one thing at a time, by name, and then the reader closes the game.)
+  for (let i = 0; i < 6 && state().phase !== 'finished'; i++) wait(20_000);
   assert.equal(state().players.creator.lineup.length, 2);
   assert.equal(state().phase, 'finished', 'with one board full there is nothing left to bid on');
   assert.equal(state().players.cohost.lineup.length, 2, 'the cohost is handed enough to fill its board, and no more');
@@ -101,6 +104,8 @@ test('in a draft, a broke player takes what the other decides to keep or dump on
 test('when the creator is broke, the cohost decides with keep_it and give_it', () => {
   const { game, state, wait, move } = play<AuctionState>(draft({ slots: 3, items: things(6) }));
   game.onAction({ kind: 'bid', amount: 20 });
+  wait(4100); // a bid the cohost cannot beat: it says so first, and the thing goes a beat later
+  assert.equal(state().players.creator.budget, 0);
   wait(20_000);
   assert.equal(state().chooser, 'cohost');
   assert.equal(move('creator_chose', { choice: 'keep' }).ok, true);
@@ -140,6 +145,7 @@ test('the old lineup style is unchanged: slots are only a guide', () => {
   for (let i = 0; i < 3; i++) {
     game.onAction({ kind: 'bid', amount: 1 });
     game.onAction({ kind: 'sold' });
+    wait(20_000); // (held for them to speak first, then the reader goes on)
     wait(20_000);
   }
   assert.equal(state().players.creator.lineup.length, 3);

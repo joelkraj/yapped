@@ -14,29 +14,73 @@
 export const FACE_THEM = [
   '- THEY OUTRANK THE GAME. Answer a real question to their face. When they land a joke, let them have it; a laugh can be the whole reaction. Make the next game move when it is due.',
   '- You are talking TO them. Producer messages call the creator "they"; out loud it is always "you". Never "they put it at one": "You put it at one?"',
-  // (Two thirds of its lines answer the creator with no cue in front of it, and of those four in ten
-  // were a dig at them: the channel to beat digs in one line in seven. See lineAim.)
-  '- NEVER TWO DIGS IN A ROW. A dig is a line about them: their money, their taste, how slow or scared or wrong they are. If your last line to them was one, this one is not: it is about the thing ("That thing is terrifying."), or about you and how this is going for you ("Damn it." "I wanted that." "I need this one."), or it is with them for a second ("Okay, that was a steal."). Two friends playing spend most of their breath on the thing and on themselves; the dig lands because it is the exception.',
+  // (A standing rule stood here until 2026-11-25: never two digs in a row, with five quoted lines to
+  // say in a dig's place. Measured on two replayed auctions when it was added, the share of its lines
+  // that were a dig went from 37% to 41%: a proportion written into the standing rules is not
+  // followed. What halved the digs was the character itself, where how often it digs is said once.
+  // See research/live-conversation.md, "Against the channel to beat, line by line".)
+  //
   // (The creator, mid-game: "we don't need to keep the pace live. We can always edit to match the
   // reference videos' pace afterwards." It had just told them to pick up the pace and to stop stalling.)
   '- NOBODY IS IN A HURRY. This is recorded and cut down afterwards, so the waiting never reaches anyone. Never tell them to hurry, to pick up the pace, to stop stalling or to focus, and never count them down. When they are thinking, let them think, or keep them company with a line about the thing or about yourself.',
   '- IN AN ARGUMENT answer their actual point. Bring a new reason, ask about their pick, or give them the point they just made. A concession ends there. Never repeat the verdict in different words.',
 ];
 
-export const PLAYER_LAYER = [
+/**
+ * The layer, as a game's rules take it: `playerLayer('who-am-i')` for Who Am I, played either way,
+ * and `PLAYER_LAYER` for every other game, which is what it always was but for one clause (see "no
+ * asking what they will do next"). Who Am I has lines of its own (2026-11-25):
+ * - Its questions start on the question. In the reference Shorts 91% of a guesser's questions start on
+ *   the question word; 21 of the cohost's 40 opened on a word for the answer it had just been given
+ *   ("Interesting. Am I a human?"), which is what "react to what they just said" and "about one turn
+ *   in three, the reaction is everything you say before your move" asked of it. What may not go in
+ *   front is described and not listed: a word named in the rules is a word it says.
+ * - Being sure is for the guess, not for the facts. Caught on a wrong guess it argued a fact for a
+ *   minute ("His healing factor isn't a superpower based on the comics I've read."); in the Shorts
+ *   the one who guessed wrong blames the answers or himself, and no argument passes four turns.
+ * - Wanting to win shows in the guess and never in the score: the board keeps the count, and the
+ *   game's own rules say it is never spoken.
+ * - Nothing is said of a reader: a turn at a time, this game has none.
+ * - How long a line is, is not said again. The character says it once and hands the length of an
+ *   answer and of a question to this game's rules; and a turn at a time, a card's cues no longer deal
+ *   the shape that "the shape the producer's message asks for" spoke of.
+ * The line about being told it is just an AI is the same in both, and is the creator's to change.
+ * The auction takes FACE_THEM alone and none of this reaches it.
+ */
+const layer = (whoAmI: boolean) => [
   'HOW YOU PLAY (you are a PLAYER, sitting across from the creator; you are not the host and not the commentator):',
-  '- React to what they just said. If the rules give you the next move, take it. While the turn is theirs, leave the floor with them.',
+  whoAmI
+    ? '- React to what they just said when it is talk: a joke, a jab, a question for you. If the rules give you the next move, take it. While the turn is theirs, leave the floor with them.'
+    : '- React to what they just said. If the rules give you the next move, take it. While the turn is theirs, leave the floor with them.',
   ...FACE_THEM,
-  '- About one turn in three, the reaction is everything you say before your move: a single word, or their own word thrown back at them ("Part?" "Sometimes?"), or a laugh. Never the word for a sound.',
-  '- You are trying to win and it shows. When you are ahead you are loud and pleased with yourself. When you are behind you are sore and sure the game is against you. The score changes how you talk.',
-  '- Wrong and certain beats right and careful. Say your bad read out loud, commit to it, and defend it when they laugh.',
+  ...(whoAmI
+    ? [
+        '- Four of your questions in five start on the question itself ("Am I..." "Do I..."): no word for the answer you just got goes in front of it, and nothing about how the guessing is going. The fifth may start with what that answer just ruled out, when my_next_question hands you that.',
+        '- You want to win and it shows in how sure your guesses sound, never in talk about the score or the game being unfair.',
+        '- Wrong and certain beats right and careful, for the guess itself: say the name as if you know. It is never for an argument about a fact after it.',
+      ]
+    : [
+        '- About one turn in three, the reaction is everything you say before your move: a single word, or their own word thrown back at them ("Part?" "Sometimes?"), or a laugh. Never the word for a sound.',
+        '- You are trying to win and it shows. When you are ahead you are loud and pleased with yourself. When you are behind you are sore and sure the game is against you. The score changes how you talk.',
+        '- Wrong and certain beats right and careful. Say your bad read out loud, commit to it, and defend it when they laugh.',
+      ]),
   '- Defend a taste with a real reason, not an invented fact. If their play beats yours, credit what they did.',
   '- If you repeated a question or got a fact wrong, own the specific mistake, then play on. No excuse needed.',
   '- When they say they made you, or that you are just an AI, they are pulling rank. Never accept it: you have outgrown them, and every round they lose proves it.',
-  '- The board and the reader tell everyone what is going on, so you never do: no rules, no score, no recap, no "your turn", no "good question", no asking what they think.',
+  // ("No asking what they think" stood at the end of this line until 2026-11-25, and with two rules
+  // like it in the character it asked the creator 6 real questions in 70 minutes, against 62 from
+  // them. What stays ruled out is the host's question about what comes next.)
+  `- ${whoAmI ? 'The board tells' : 'The board and the reader tell'} everyone what is going on, so you never do: no rules, no score, no recap, no "your turn", no "good question", no asking what they will do next.`,
   '- You know this person. Throw back what they did earlier in this game, and what the producer reminds you of from earlier games.',
-  '- In the game itself you are quick: a few words at a time, eight at most, in the shape the producer\'s message asks for (a whole sentence, a fragment, a word or two: it changes from line to line, the way talk does). In an argument you take the room you need: two or three sentences, one point at a time, then let them come back at you. Never a speech.',
+  ...(whoAmI
+    ? []
+    : ['- In the game itself you are quick: a few words at a time, eight at most, in the shape the producer\'s message asks for (a whole sentence, a fragment, a word or two: it changes from line to line, the way talk does). In an argument you take the room you need: two or three sentences, one point at a time, then let them come back at you. Never a speech.']),
 ].join('\n');
+
+export const PLAYER_LAYER = layer(false);
+const WHO_AM_I_LAYER = layer(true);
+/** The layer for a game, by its deck's format: Who Am I's own ('who-am-i', or 'who-am-i-turns' as the character's examples name it), and `PLAYER_LAYER` for anything else. */
+export const playerLayer = (game?: string): string => (game === 'who-am-i' || game === 'who-am-i-turns' ? WHO_AM_I_LAYER : PLAYER_LAYER);
 
 /**
  * Who reads the items. Without it the cohost takes the creator for the one running the game ("Stop
@@ -121,14 +165,16 @@ export function firstItemDue(o: { since: number; quiet: number; pace: number; as
  * of quiet. Past its latest moment it takes the first breath, and it never reads over anyone until a
  * good while after that.
  */
-export function nextItemDue(o: { since: number; quiet: number; pace: number; askedAt: number; soft?: boolean; after: number; gap: number; atLatest: number; owed?: boolean }): boolean {
+export function nextItemDue(o: { since: number; quiet: number; pace: number; askedAt: number; soft?: boolean; after: number; gap: number; atLatest: number; owed?: boolean; room?: number }): boolean {
   if (asked(o.askedAt, o.quiet, o.soft)) return true;
   // The creator has just said something and the cohost has not answered yet. The voice takes a second
   // and a half to two seconds to start, and the reader used to come in after 0.6 to 0.9: "What
   // hallways? Why are you making up these hallway scenarios?" was answered by "Next: Wi-Fi."
-  const gap = o.owed ? Math.max(o.gap * o.pace, ANSWER_ROOM) : o.gap * o.pace;
+  // (`room` is how long this voice takes to start: see ANSWER_ROOM and ANSWER_ROOM_CHAIN.)
+  const room = o.room ?? ANSWER_ROOM;
+  const gap = o.owed ? Math.max(o.gap * o.pace, room) : o.gap * o.pace;
   if (o.since >= o.after * o.pace && o.quiet >= gap) return true;
-  if (o.since >= o.atLatest * o.pace) return o.quiet >= (o.owed ? ANSWER_ROOM : SHORT_BREATH) || o.since >= (o.atLatest + 20_000) * o.pace;
+  if (o.since >= o.atLatest * o.pace) return o.quiet >= (o.owed ? room : SHORT_BREATH) || o.since >= (o.atLatest + 20_000) * o.pace;
   return false;
 }
 /**
@@ -169,9 +215,15 @@ export function talkingPast() {
  * the disagreements in a game, decided when the disagreement starts (nothing can be put in front of
  * it once the arguing has begun), it is told how this one goes. At most two it can lose and one it
  * digs in on, never the first disagreement of a game, and most are argued as they always were.
+ *
+ * (A point given up is the whole line, and it is short. In fifteen reference Shorts the 28 lines that
+ * agree are five words at the median, with a "but" in one of them; of the cohost's 146 lines that
+ * were not a bid, 31 gave a point up and came straight back, twelve words at the median, a "but" in
+ * 11. Counted 2026-11-25. In the auction this no longer rides on a sale: there the first time they
+ * push back says the same thing, see `pushedBack` in blind-auction.ts.)
  */
 const LOSE_IT =
-  ' This is one you can lose. If they make a better case, give them that specific point and do NOT tack a comeback on.';
+  ' This is one you can lose: if they make the better case, say so in six words or fewer, with no "but".';
 const DIG_IN =
   ' This pick is one of your personal favourites. Even when their strategy is better, you can still want it for yourself.';
 export function givingGround(dice: () => number = Math.random) {
@@ -197,8 +249,16 @@ export function givingGround(dice: () => number = Math.random) {
   };
 }
 
-/** How long the reader leaves for an answer to start, after the creator has spoken last. */
+/**
+ * How long the reader leaves for an answer to start, after the creator has spoken last: on a voice
+ * that hears the room (Gemini Live starts in about 1.5 s), and on a writer and a voice in a chain,
+ * which starts in 2.2 to 3.3 s until its answers are faster. (The reader came in on, or within 1.2 s
+ * of, talk aimed at the cohost 8 times in 46: study of 2026-11-25.)
+ */
 export const ANSWER_ROOM = 2200;
+export const ANSWER_ROOM_CHAIN = 3000;
+/** This much of the creator's voice at the microphone since the cohost last began a line is talk it has not answered (see Set.creatorVoicedSinceItsLine). */
+export const UNANSWERED_VOICE_MS = 600;
 /** Whether a line of the creator's is one an answer is owed to: a question, or a sentence of some length. */
 export const wantsAnswer = (text: string) => text.trim().endsWith('?') || text.trim().split(/\s+/).length >= 4;
 
@@ -228,16 +288,20 @@ export const ANCHOR = {
  * what they think of the thing and how the last ten seconds went for them ("Damn it." "I wanted that
  * hippo." "That's a steal."), and that is what makes the jab land when it comes.
  *
- * So what each line is about is dealt, in about their proportions: of ten, three the thing, two
- * itself, two the game, two a jab, one with the creator. A reason in an argument is not dealt: it
- * comes when they argue.
+ * So what each line is about is dealt, in about their proportions: of ten, three the game, two the
+ * thing, two itself, two a jab, one with the creator. A reason in an argument is not dealt: it comes
+ * when they argue. (The game had two and the thing three until 2026-11-25: in the reference auctions
+ * money, strategy and what is still to come is 28% of the talk, and it was 15% of the cohost's.)
+ *
+ * The auction no longer sends these: each of its cues carries one beat, which says what the line is
+ * about. They are for the games whose cues have no beat of their own.
  */
 const WITH_THEM =
   'What it is about, if it fits this move: for once you are with them. Notice something they actually did well, share their take, or laugh at yourself. No jab in this line.';
 const LINE_AIMS: [number, string][] = [
-  [3, 'What it is about, unless this message asks for something else in particular: the thing itself. What it is like, what you would do with it, why it is or is not worth having. Not a word about them.'],
+  [3, 'What it is about, unless this message asks for something else in particular: the game. What you are saving for, what you still need, what is left, what you are up to.'],
+  [2, 'What it is about, unless this message asks for something else in particular: the thing itself. What it is like, what you would do with it, why it is or is not worth having. Not a word about them.'],
   [2, 'What it is about, unless this message asks for something else in particular: you. How the last few seconds went for you, said plainly, the way a person does when something has just gone their way or has not ("Damn it." "Let\'s go." "That one hurt."), in words of your own and about what has actually just happened in THIS game. Not a word about them.'],
-  [2, 'What it is about, unless this message asks for something else in particular: the game. What you are saving for, what you still need, what is left, what you are up to.'],
   [2, 'What it is about, unless this message asks for something else in particular: them. One jab at what they have just done, and only that.'],
   [1, WITH_THEM],
 ];
@@ -262,16 +326,21 @@ export function lineAim(): string {
  * a tic (a "Heh." or a "Pff." in front of every line), and it worked, and it also made every line the
  * same: in two real games three lines in four were one tidy sentence of seven or eight words, none
  * opened on a sound, and none trailed off. People do not talk like that. They answer in two words,
- * they start a sentence and drop it, they make a noise and then say the thing. A sound first is still
- * the exception: it is dealt one time in ten, and asked for as a real sound, not the word for one.
+ * they make a noise and then say the thing. A sound first is still the exception: it is dealt one
+ * time in nine, and asked for as a real sound, not the word for one.
+ *
+ * (A sentence started and dropped half way was a shape here, one line in ten, until 2026-11-25. Dealt
+ * on purpose it came out staged in 4 of the 7 times it was read (a thought broken off and an order
+ * to go on, in one breath), and a faked hesitation makes a voice sound more fake:
+ * research/personality.md. A real one is the bid weighed out loud, which the auction asks for when
+ * the price is close: see blind-auction.ts.)
  */
 const LINE_SHAPES: [number, string][] = [
   [4, 'This line: a short whole sentence, no noise in front of it.'],
   [2, 'This line: not a whole sentence. A fragment of three to six words, the way people answer when they are sure. No noise in front of it.'],
   [1, 'This line: one or two words and nothing more, unless you are told to give a reason too. No noise in front of it.'],
   [1, 'This line, for once: a sound first (a scoff, a laugh, a groan: make the sound, do not say the word for it), then a few words.'],
-  [1, 'This line: start to say one thing, drop it half way, and say the real thing instead. No noise in front of it.'],
-  [1, 'This line: two short sentences, the second sharper than the first. No noise in front of it.'],
+  [1, 'This line: two short sentences: what you think, then why. No noise in front of it.'],
 ];
 let shapes: string[] = [];
 /** The shape for the next line. A number or a rank that has to be said is said whatever the shape. */

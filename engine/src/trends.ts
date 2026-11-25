@@ -128,6 +128,16 @@ export async function currentTrends(now = Date.now(), look: typeof findTrends = 
   return have && age < STALE_AFTER_MS ? have : { at: new Date(now).toISOString(), trends: [] };
 }
 
+/**
+ * This week's topics as they are on file, with nothing looked up: for a live session, where the cohost
+ * may bring one up when the talk has gone quiet (see cohost/initiative.ts). A session never pays for a
+ * search of its own, so what the planner last found is what there is, and after a week it is nothing.
+ */
+export async function keptTrends(now = Date.now()): Promise<Trend[]> {
+  const have = await kept();
+  return have && Array.isArray(have.trends) && now - Date.parse(have.at) < STALE_AFTER_MS ? have.trends : [];
+}
+
 /** The topics as the planner reads them. */
 export const trendLines = (trends: Trend[]) => trends.map((t, i) => `${i + 1}. ${t.topic}. ${t.what}${t.argued ? ` Split on: ${t.argued}` : ''} Names: ${t.things.join(', ')}.`).join('\n');
 

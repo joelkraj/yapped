@@ -1,0 +1,247 @@
+{
+ "version": 1,
+ "lines": {
+  "034d3c6d7f5af7ce24a9": {
+   "question": false,
+   "bluff": false,
+   "agree": false,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "8daacb0f04f3097981d7": {
+   "question": false,
+   "bluff": true,
+   "agree": false,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "5d3ec3125956aa27fba1": {
+   "question": false,
+   "bluff": false,
+   "agree": false,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "e5c17b31ea9a34a897c9": {
+   "question": false,
+   "bluff": false,
+   "agree": false,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "7ede42830a4e074a4b09": {
+   "question": false,
+   "bluff": false,
+   "agree": true,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "807bac81573c6892cabd": {
+   "question": false,
+   "bluff": false,
+   "agree": false,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "no",
+   "hunch": "no"
+  },
+  "a4a8ced95ab5413f219d": {
+   "question": false,
+   "bluff": false,
+   "agree": true,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "6986c9c5e5bdba44ef94": {
+   "question": false,
+   "bluff": false,
+   "agree": false,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "79d263eb1ee6ea903057": {
+   "question": false,
+   "bluff": false,
+   "agree": false,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "d8622e9851e3e5c1ddbe": {
+   "question": false,
+   "bluff": false,
+   "agree": false,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "no",
+   "hunch": "no"
+  },
+  "e750598d925e3bdd2779": {
+   "question": false,
+   "bluff": false,
+   "agree": false,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "c1d0b1750fcc58de9133": {
+   "question": false,
+   "bluff": false,
+   "agree": false,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "238a42af4f8d21e90f5b": {
+   "question": false,
+   "bluff": false,
+   "agree": false,
+   "crow": true,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "3669d78026f590ac4d79": {
+   "question": false,
+   "bluff": false,
+   "agree": false,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "6b317beb914c89853298": {
+   "question": false,
+   "bluff": false,
+   "agree": false,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "79155c9e5b56ba191fb5": {
+   "question": false,
+   "bluff": false,
+   "agree": false,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "d01bd604d0a57e8145fd": {
+   "question": false,
+   "bluff": false,
+   "agree": false,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "bff7366a0de8e9ad74f7": {
+   "question": false,
+   "bluff": false,
+   "agree": true,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "6a05b8e70617059ba88a": {
+   "question": false,
+   "bluff": false,
+   "agree": false,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "5b51997c17cfe0705301": {
+   "question": false,
+   "bluff": false,
+   "agree": false,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "d6a3e813ed445e1d2cd9": {
+   "question": false,
+   "bluff": false,
+   "agree": false,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  },
+  "f2e1ffe420663d90f7eb": {
+   "question": false,
+   "bluff": false,
+   "agree": true,
+   "crow": false,
+   "regret": false,
+   "own": false,
+   "weighs": false,
+   "answers": "none",
+   "hunch": "no"
+  }
+ }
+}

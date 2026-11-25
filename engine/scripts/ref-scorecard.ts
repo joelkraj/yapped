@@ -1,142 +1,106 @@
 /**
- * How close a recorded auction is to the Shorts it is measured against, from its live log: the
- * numbers counted in fifteen Makeshift Project auctions (research/reference-scripts.md), beside this
- * game's.
+ * How close a recorded game is to the Shorts it is measured against, from its live log: the numbers
+ * counted in the reference Shorts, beside this game's. A table for each of the three games: the $20
+ * build-off (the Makeshift Project's auctions), the mystery draft (The Last Picks' muted draft) and
+ * Who Am I (the card-on-the-head Shorts of Full Squad and Barely Friends). Which one a log is, it says
+ * itself. The rows and where each reference number came from are in scorecard-rows.ts.
  *
- *   npx tsx scripts/ref-scorecard.ts <live log .jsonl> [more logs ...] [--json]
+ *   npx tsx scripts/ref-scorecard.ts <live log .jsonl> [more logs ...] [--json] [--lines] [--name Joel]
  *
  * Their Shorts are edited and these games are not, so the time an item takes flatters them; the rest
- * (how a bid is said, how a thing is given up, who speaks after a sale) the edit does not change.
+ * (how a bid is said, how a thing is given up, who speaks after a sale, what share of the talk is a
+ * question or a boast) the edit does not change. --name is the creator's name, for the row that
+ * counts how often it is said. --json prints the same tables as one object, a list of columns for
+ * each game played.
+ *
+ * Some rows need a judgement no script can make (a real question to him, bluff talk, crowing, regret,
+ * its own life or taste, a bid weighed out loud, an answer on the point, a hunch about the category).
+ * They are blank unless the small model is asked, one line at a time:
+ *
+ *   npx tsx --env-file=<the repo's .env> scripts/ref-scorecard.ts <logs ...> --judge [--cache <folder>] [--limit 250]
+ *
+ * That is a paid call a line (about forty lines a game), made once: the answers are kept beside the
+ * log as <log>.judged.json, or in --cache, and a second run asks nothing. --lines prints each judged
+ * line with its marks and each line that shares four words with its cue, to read the work against the game.
+ *
+ * The games played before any of the reference work (2026-11-25) are judged already, in
+ * scripts/scorecard-baseline: the four build-offs of 2026-11-24 and 25 and the mystery draft of
+ * 2026-11-21T06-18-50. Pass that folder as --cache with those logs (and --limit 0, which asks nothing
+ * whatever is missing) to print their tables for nothing. That is the "before" every later game is
+ * set against.
  */
-import { median, readGame, share, wordsIn, type Board, type GameLog, type Line } from './game-log.js';
+import { readGame, type GameLog } from './game-log.js';
+import { judgeGame, type Ask, type Judged, type Labels } from './line-judge.js';
+import { MODE_NAMES, modeOf, recitedLines, score, THEIRS, type Mode, type Rows } from './scorecard-rows.js';
 
-/** What the reference hosts do: each of two hosts, counted 2026-11-25 over 73 items, 156 bids, 33 give-ups, 41 sales. */
-const THEIRS: Record<string, number | string> = {
-  'words a line': 5,
-  'lines of 3 words or fewer %': 33,
-  'bids of 3 words or fewer %': 49,
-  'bids said "I\'ll go" %': 39,
-  'give-ups that are "take it/him" %': 90,
-  'its openers at $1 %': 44,
-  'items it speaks on before a bid %': 12,
-  'bids an item': 3,
-  price: 5,
-  'a bid answered in ms': 1000,
-  'turns after a sale': 2,
-  'words after a sale': 15,
-  'winner speaks first after a sale %': 88,
-  'its questions a minute': 1.6,
-  'its share of the talk %': 50,
-  'words in its verdict': 6,
+const args = process.argv.slice(2);
+/** The word after a switch that takes one (--name Joel), or undefined. */
+const option = (name: string): string | undefined => {
+  const at = args.indexOf(`--${name}`);
+  return at > -1 ? args[at + 1] : undefined;
+};
+const TAKES_A_WORD = ['name', 'cache', 'limit'];
+const files = args.filter((arg, i) => !arg.startsWith('--') && !TAKES_A_WORD.some((name) => args[i - 1] === `--${name}`));
+if (!files.length) throw new Error('Which game? ref-scorecard.ts <live log .jsonl> [more logs ...] [--judge] [--lines] [--json]');
+const judging = args.includes('--judge');
+
+/**
+ * The small model the engine itself judges a line with (src/game/think.ts). It is loaded at the first
+ * line that has to be asked: a log whose answers are all kept needs neither the engine nor its keys.
+ * (Thirty seconds, where a game gives it four: nothing waits on this, and the service now and then
+ * takes fifteen over a line.)
+ */
+let helper: Promise<Ask> | null = null;
+const smallModel: Ask = async (system, user) => {
+  helper ??= import('../src/game/think.js').then(({ think }): Ask => (s, u) => think(s, u, 30_000));
+  return (await helper)(system, user);
 };
 
-const NUMBER = /\b(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b/i;
-const near = (lines: Line[], who: Line['who'], t: number, within = 4) =>
-  lines.filter((line) => line.who === who && Math.abs(line.t - t) <= within).sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
-
-function score(game: GameLog): Record<string, number | string> {
-  const cohost = game.lines.filter((line) => line.who === 'cohost');
-  const creator = game.lines.filter((line) => line.who === 'creator');
-  const counts = cohost.map((line) => wordsIn(line.text));
-  // One entry per item: its boards from the reveal to the next reveal.
-  const items = new Map<number, Board[]>();
-  for (const board of game.boards) if (board.itemNumber) items.set(board.itemNumber, [...(items.get(board.itemNumber) ?? []), board]);
-  const bidLines: Line[] = [];
-  const giveUps: Line[] = [];
-  const openers: number[] = [];
-  const bidsAnItem: number[] = [];
-  const prices: number[] = [];
-  const answers: number[] = [];
-  let spokeBefore = 0;
-  let letThemOpen = 0;
-  const afterTurns: number[] = [];
-  const afterWords: number[] = [];
-  let winnerFirst = 0;
-  let salesWithTalk = 0;
-  const numbers = [...items.keys()].sort((a, b) => a - b);
-  for (const number of numbers) {
-    const boards = items.get(number)!;
-    const from = boards[0]!.t;
-    const next = items.get(number + 1)?.[0]?.t ?? game.boards.find((board) => board.phase === 'finished')?.t ?? game.seconds;
-    let last = '';
-    let bids = 0;
-    let theirs: number | null = null;
-    let firstBidAt: number | null = null;
-    let firstBy: string | null = null;
-    for (const board of boards) {
-      const bid = board.highBid ? `${board.highBid.by}${board.highBid.amount}` : '';
-      if (bid && bid !== last) {
-        bids += 1;
-        last = bid;
-        firstBidAt ??= board.t;
-        firstBy ??= board.highBid!.by;
-        if (board.highBid!.by === 'cohost') {
-          const said = near(game.lines, 'cohost', board.t);
-          if (said && NUMBER.test(said.text)) bidLines.push(said);
-          if (bids === 1) openers.push(board.highBid!.amount);
-          if (theirs !== null) answers.push(Math.round((board.t - theirs) * 1000));
-          theirs = null;
-        } else theirs = board.t;
-      }
-    }
-    const sold = boards.find((board) => board.phase === 'sold' && board.lastResult);
-    if (sold?.lastResult?.price) {
-      // (A bid that ended the item at once, because the other could not answer it, is on the board only as the sale.)
-      bidsAnItem.push(Math.max(1, bids));
-      prices.push(sold.lastResult.price);
-      // It gave the thing up: the line it said as the item went to the creator.
-      if (sold.lastResult.winner === 'creator') {
-        const said = game.lines.filter((line) => line.who === 'cohost' && line.t >= sold.t - 5 && line.t <= sold.t + 1.5).pop();
-        if (said && !NUMBER.test(said.text.replace(/\bone\b/i, ''))) giveUps.push(said);
-      }
-      // What is said between the sale and the next thing being read.
-      const tail = game.lines.filter((line) => line.who !== 'reader' && line.t > sold.t + 0.2 && line.t < next);
-      const turns = tail.filter((line, i) => i === 0 || tail[i - 1]!.who !== line.who);
-      afterTurns.push(turns.length);
-      afterWords.push(tail.reduce((sum, line) => sum + wordsIn(line.text), 0));
-      if (turns.length) {
-        salesWithTalk += 1;
-        if (turns[0]!.who === sold.lastResult.winner) winnerFirst += 1;
-      }
-    }
-    if (firstBy === 'creator' && firstBidAt !== null) {
-      letThemOpen += 1;
-      if (game.lines.some((line) => line.who === 'cohost' && line.t >= from && line.t < firstBidAt! - 0.3)) spokeBefore += 1;
-    }
+const MARKS: (keyof Labels)[] = ['question', 'bluff', 'agree', 'crow', 'regret', 'own', 'weighs'];
+/** For reading the scorecard's work against the game: each judged line with its marks, and each line that came out of its cue. */
+function printLines(game: GameLog, judged: Judged | undefined) {
+  console.log(`\n${game.file}`);
+  for (const line of game.lines) {
+    const labels = judged?.get(line);
+    if (!labels) continue;
+    const marks = [...MARKS.filter((key) => labels[key] === true), ...(labels.answers === 'none' ? [] : [`answers:${labels.answers}`]), ...(labels.hunch === 'no' ? [] : [`hunch:${labels.hunch}`])];
+    console.log(`${line.t.toFixed(1).padStart(7)}  ${marks.join(' ').padEnd(28)} ${line.text}`);
   }
-  const finished = game.boards.find((board) => board.phase === 'finished');
-  const verdict = finished ? cohost.find((line) => line.t > finished.t) : undefined;
-  const theirWords = creator.reduce((sum, line) => sum + wordsIn(line.text), 0);
-  const itsWords = counts.reduce((sum, count) => sum + count, 0);
-  const one = (value: number) => Math.round(value * 10) / 10;
-  return {
-    game: `${game.model}${game.real ? '' : ' (scripted)'}`,
-    'words a line': median(counts),
-    'lines of 3 words or fewer %': share(counts.filter((count) => count <= 3).length, counts.length),
-    'bids of 3 words or fewer %': share(bidLines.filter((line) => wordsIn(line.text) <= 3).length, bidLines.length),
-    'bids said "I\'ll go" %': share(bidLines.filter((line) => /\bi'?ll (?:go|bid)\b/i.test(line.text)).length, bidLines.length),
-    'give-ups that are "take it/him" %': share(giveUps.filter((line) => /\b(?:take|have|keep) (?:it|him|her|them|that)\b/i.test(line.text)).length, giveUps.length),
-    'its openers at $1 %': share(openers.filter((amount) => amount === 1).length, openers.length),
-    'items it speaks on before a bid %': share(spokeBefore, letThemOpen),
-    'bids an item': median(bidsAnItem),
-    price: median(prices),
-    'a bid answered in ms': median(answers),
-    'turns after a sale': median(afterTurns),
-    'words after a sale': median(afterWords),
-    'winner speaks first after a sale %': share(winnerFirst, salesWithTalk),
-    'its questions a minute': one(cohost.filter((line) => /\?/.test(line.text)).length / Math.max(0.1, game.seconds / 60)),
-    'its share of the talk %': share(itsWords, itsWords + theirWords),
-    'words in its verdict': verdict ? wordsIn(verdict.text) : '',
-    '$ an hour': game.usage ? Math.round((game.usage.cost.usd / game.usage.sessionSec) * 3600 * 100) / 100 : '',
-  };
+  for (const { line, run } of recitedLines(game)) console.log(`${line.t.toFixed(1).padStart(7)}  from its cue: "${run}"`.padEnd(38) + ` ${line.text}`);
 }
 
-const files = process.argv.slice(2).filter((arg) => !arg.startsWith('--'));
-const rows = [{ game: 'the reference Shorts', ...THEIRS, '$ an hour': '' }, ...files.map((file) => score(readGame(file)))];
-if (process.argv.includes('--json')) console.log(JSON.stringify(rows, null, 1));
+const games = files.map((file) => readGame(file));
+const columns = new Map<Mode, Rows[]>();
+const notes: string[] = [];
+for (const game of games) {
+  const mode = modeOf(game);
+  if (!mode) {
+    notes.push(`${game.file}: a game of ${game.format}, which the scorecard does not measure.`);
+    continue;
+  }
+  let judged: Judged | undefined;
+  if (judging && mode !== 'who') {
+    const done = await judgeGame(game, mode, smallModel, { cacheDir: option('cache'), limit: Number(option('limit') ?? 250) });
+    judged = done.judged;
+    notes.push(`${game.file}: ${done.judged.size} lines judged (${done.kept} from the file kept for it, ${done.asked} calls made now${done.unanswered ? `, ${done.unanswered} lines with no answer` : ''}${done.skipped ? `, ${done.skipped} over the limit and left` : ''}).`);
+  }
+  if (args.includes('--lines')) printLines(game, judged);
+  // (Only one creator plays here, and no log before 2026-11-25 says his name: the session can, in a 'names' event.)
+  const rows = score(game, judged, option('name') ?? game.creatorName ?? 'Joel');
+  // A column is headed by its voice and, where the log still has the engine's name for it, the day and time it began (UTC), so two games on one voice can be told apart.
+  const began = /\d{4}-(\d{2}-\d{2})T(\d{2})-(\d{2})-\d{2}-\d{3}Z/.exec(game.file);
+  columns.set(mode, [...(columns.get(mode) ?? []), { ...rows, game: `${rows.game}${began ? ` ${began[1]} ${began[2]}:${began[3]}` : ''}` }]);
+}
+
+if (args.includes('--json')) console.log(JSON.stringify(Object.fromEntries([...columns].map(([mode, rows]) => [mode, [{ game: 'the reference Shorts', ...THEIRS[mode], '$ an hour': '' }, ...rows]])), null, 1));
 else {
-  // One measure a row, one game a column: there are too many measures to read across.
-  const table: Record<string, Record<string, number | string>> = {};
-  for (const measure of Object.keys(rows[1] ?? rows[0]!).filter((key) => key !== 'game')) table[measure] = Object.fromEntries(rows.map((row, i) => [`${i ? i + '. ' : ''}${row.game}`, (row as Record<string, number | string>)[measure] ?? '']));
-  console.table(table);
+  for (const [mode, played] of columns) {
+    const rows: Rows[] = [{ game: 'the reference Shorts', ...THEIRS[mode], '$ an hour': '' }, ...played];
+    // One measure a row, one game a column: there are too many measures to read across.
+    const table: Record<string, Record<string, number | string>> = {};
+    for (const measure of Object.keys(rows[0]!).filter((key) => key !== 'game')) table[measure] = Object.fromEntries(rows.map((row, i) => [`${i ? i + '. ' : ''}${row.game}`, row[measure] ?? '']));
+    console.log(`\n${MODE_NAMES[mode]}${judging || mode === 'who' ? '' : ' (the rows that need a judgement are blank: run with --judge)'}`);
+    console.table(table);
+  }
+  for (const note of notes) console.log(note);
 }

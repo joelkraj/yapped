@@ -28,9 +28,12 @@ export const isChain = (model: string) => model.startsWith('chain-');
 export function openCohost(model: string, persona: Persona, showSetup: string, handlers: LiveCohostHandlers, options: LiveCohostOptions = {}): LiveCohost {
   const info = liveModels().find((m) => m.id === model);
   if (!info) throw new UserError(`Unknown voice model "${model}".`);
-  if (!info.ready) throw new UserError(`${info.label} needs ${info.needs}. Add it to the .env file and restart the engine.`);
+  const writer = model === 'chain-haiku' ? 'haiku' : model === 'chain-sol' ? 'sol' : 'sonnet';
+  // (A chain asked for its silent voice, for a test game, needs no key for a voice: see chain-voice.ts.)
+  const ready = isChain(model) ? chainReady(writer, options) : info.ready;
+  if (!ready) throw new UserError(`${info.label} needs ${info.needs}. Add it to the .env file and restart the engine.`);
   // The voice names belong to each service, so a voice picked for one is not passed to another.
-  if (isChain(model)) return openChainCohost(model === 'chain-haiku' ? 'haiku' : model === 'chain-sol' ? 'sol' : 'sonnet', persona, showSetup, handlers, { ...options, voice: undefined });
+  if (isChain(model)) return openChainCohost(writer, persona, showSetup, handlers, { ...options, voice: undefined });
   if (model === 'gemini') return openGeminiCohost(persona, showSetup, handlers, { ...options, voice: undefined });
   if (model === 'openai') return openLiveCohost(persona, showSetup, handlers, { ...options, voice: undefined, provider: 'openai' });
   return openLiveCohost(persona, showSetup, handlers, options);

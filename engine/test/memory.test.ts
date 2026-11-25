@@ -32,8 +32,13 @@ test('what was just said brings back the memory about it, and small talk brings 
   assert.equal(recall('wait can Thanos fly though', table, new Set(['thanos']), now), null);
 });
 
-test('a memory is whispered as something remembered, with how long ago', () => {
-  assert.match(whisper(table[0]!, now), /^Something you remember from 6 days ago: You insisted Thanos can fly/);
+test('a memory is whispered as something remembered, with how long ago, and as a gist that is never said back', () => {
+  assert.match(whisper(table[0]!, now), /^Something you remember from 6 days ago, as a gist: You insisted Thanos can fly/);
+  // Handed over as a sentence it was said as that sentence (2026-11-21T06-14-38 t=129.9: the note read back nearly whole).
+  for (const row of table.slice(0, 4)) assert.match(whisper(row, now), /Use it in passing, only if it fits what was just said, once: never in these words, and never retell it\. Do not say you were reminded\.$/);
+  // In a game, for the people who will watch the Short: a passing word, not the story told again.
+  assert.match(whisper(table[1]!, now, true), /never seen you two before: a passing word that makes sense to them without the story, or nothing\./);
+  assert.doesNotMatch(whisper(table[1]!, now, true), /say in the same line what happened/);
 });
 
 test('the desk whispers once, not too soon and not too often', async () => {
@@ -311,4 +316,222 @@ test('what they committed themselves to earlier is thrown back when it comes up 
   assert.equal(notes.length, 2);
   desk.onTable(['A hot tub'], start + 40 * 60_000);
   assert.equal(notes.length, 2);
+});
+
+test('in a game with a card on a head, nothing it remembers that names a card of the deck reaches it until that card is turned over', async () => {
+  const start = Date.parse('2026-11-25T12:00:00Z');
+  const rows = [
+    row('ironman', 'In an earlier game of Who Am I Joel gave up on Iron Man after nine questions.'),
+    row('thor', 'Joel took eleven questions to work out he was Thor, and blamed your hints.'),
+    row('both', 'Joel guessed Black Widow when he was Thor, and you laughed at him.'),
+    row('luck', 'Joel beat you 3-0 at Guess Your Marvel Character and you called every win luck.'),
+    ...Array.from({ length: 8 }, (_, i) => row(`filler-${i}`, `Joel played a game with you and the game was a close game number ${i}.`)),
+  ];
+  fs.mkdirSync(path.join(process.env.YAPPED_PROJECTS!, '_memory'), { recursive: true });
+  fs.writeFileSync(path.join(process.env.YAPPED_PROJECTS!, '_memory', 'heron.table.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const notes: string[] = [];
+  const desk = new MemoryDesk('heron', { creator: 'Joel', cohost: 'Heron' }, (text) => notes.push(text), () => undefined, start, true);
+  const deck = ['Iron Man', 'Thor', 'Black Widow'];
+  let cardOn = false;
+  desk.keepSecret((text) => deck.filter((name) => text.toLowerCase().includes(name.toLowerCase())), () => cardOn);
+  // What opens the session sits in front of it through every card: the score may, a card's name may not.
+  const opening = await desk.opening('Guess your Marvel character', start);
+  assert.match(opening, /called every win luck/);
+  assert.doesNotMatch(opening, /Iron Man|Thor|Black Widow/);
+  // Iron Man is on a head (2026-11-21: it was on the cohost's own, and a memory naming him went out).
+  cardOn = true;
+  desk.onTable([], start + 30_000);
+  desk.creatorSaid('do you remember last time, when I gave up on Iron Man?', start + 40_000);
+  desk.creatorSaid('remember how long Thor took me last time?', start + 70_000);
+  assert.equal(notes.length, 0);
+  // Turned over, he is on the table for both of them, and what it remembers about him can be said.
+  cardOn = false;
+  desk.onTable(['Iron Man'], start + 100_000);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0]!, /gave up on Iron Man/);
+  // Between cards, what names a card still to come waits: it would ride in as that card is dealt.
+  desk.creatorSaid('remember how long Thor took me last time?', start + 130_000);
+  assert.equal(notes.length, 1);
+  // Thor has been played now. The memory that also names Black Widow, who has not, still waits.
+  desk.onTable(['Thor'], start + 160_000);
+  assert.equal(notes.length, 2);
+  assert.match(notes[1]!, /eleven questions/);
+  assert.doesNotMatch(notes[1]!, /Black Widow/);
+});
+
+test('what they bring in from their own day is kept as it is said, left open, and asked after once in a later session', async () => {
+  const start = Date.parse('2026-11-25T20:00:00Z');
+  const dir = path.join(process.env.YAPPED_PROJECTS!, '_memory');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'finch.table.jsonl'), table.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const notes: string[] = [];
+  const logged: Record<string, unknown>[] = [];
+  const desk = new MemoryDesk('finch', { creator: 'Joel', cohost: 'Finch' }, (text) => notes.push(text), (entry) => logged.push(entry), start, true);
+  await desk.opening('', start);
+  // (2026-11-21T01-07-14: this was judged a shot and roasted. It is a way in.)
+  const kept = desk.lifeSaid("I'm having french fries right now.  You can't eat. How does that feel?", start + 60_000);
+  assert.ok(kept, 'the line is kept');
+  assert.equal(kept.kind, 'about-creator');
+  assert.equal(kept.open, true);
+  assert.match(kept.text, /^Joel brought this up about their own day while you two were playing: "I'm having french fries right now\. You can't eat\./);
+  assert.equal(logged.at(-1)!.type, 'memory-life');
+  // Too short to mean anything, and only a couple from one session: the judge that spots these misfires.
+  assert.equal(desk.lifeSaid('My son.', start + 70_000), null);
+  assert.ok(desk.lifeSaid('No, that is my son in the background', start + 80_000), 'a second one is kept');
+  assert.equal(desk.lifeSaid('He has a football game on Saturday morning', start + 90_000), null);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const saved = await loadMemories('finch');
+  assert.equal(saved.filter((r) => r.open).length, 2);
+
+  // Two days on, the session is told to ask after the latest one, once.
+  const next = start + 2 * 86_400_000 + 3_600_000;
+  const later = new MemoryDesk('finch', { creator: 'Joel', cohost: 'Finch' }, () => undefined, () => undefined, next, true);
+  const opening = await later.opening('', next);
+  assert.match(opening, /- \(2 days ago\) Joel brought this up about their own day while you two were playing: "No, that is my son in the background" \(It was left there\. Ask them about it once, in a few words of your own, when there is a gap\.\)/);
+  assert.doesNotMatch(opening, /french fries/);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  // Asked once, then closed: the session after gets the one before it, and a week on nothing is asked after.
+  const third = new MemoryDesk('finch', { creator: 'Joel', cohost: 'Finch' }, () => undefined, () => undefined, next + 3_600_000, true);
+  const again = await third.opening('', next + 3_600_000);
+  assert.match(again, /french fries.*\(It was left there\./);
+  assert.doesNotMatch(again, /my son in the background" \(It was left there/);
+  fs.writeFileSync(path.join(dir, 'wren.table.jsonl'), JSON.stringify(row('old', 'Joel brought this up about their own day while you two were playing: "I have a cold today, sorry"', { kind: 'about-creator', open: true, at: '2026-11-10T12:00:00Z' })) + '\n');
+  const stale = new MemoryDesk('wren', { creator: 'Joel', cohost: 'Wren' }, () => undefined, () => undefined, start, true);
+  assert.equal(await stale.opening('', start), '');
+
+  // In open talk, where what they say can bring a memory back unasked: not the thing they said a moment ago.
+  fs.writeFileSync(path.join(dir, 'robin.table.jsonl'), table.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const talk = new MemoryDesk('robin', { creator: 'Joel', cohost: 'Robin' }, (text) => notes.push(text), () => undefined, start, false);
+  await talk.opening('', start);
+  assert.match(talk.lifeSaid('I am making lasagna for the whole family tonight', start + 60_000)!.text, /while you two were talking: "I am making lasagna/);
+  talk.creatorSaid('honestly the lasagna is the best thing I make for the family', start + 120_000);
+  assert.deepEqual(notes.filter((note) => /lasagna/.test(note)), []);
+});
+
+test('asked outright it gets the memory as a gist, and only the part they asked for is to be said', async () => {
+  const start = Date.parse('2026-11-25T20:00:00Z');
+  fs.writeFileSync(path.join(process.env.YAPPED_PROJECTS!, '_memory', 'lark.table.jsonl'), table.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const notes: string[] = [];
+  const desk = new MemoryDesk('lark', { creator: 'Joel', cohost: 'Lark' }, (text) => notes.push(text), () => undefined, start, true);
+  await desk.opening('', start);
+  // (2026-11-21T06-14-38 t=129.9: handed "use it in your very next line", it read the whole note out.)
+  desk.creatorSaid('do you remember what I paid for anchovies?', start + 10_000);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0]!, /\(from 2 weeks ago\), as a gist: Joel paid nine dollars for anchovies/);
+  assert.match(notes[0]!, /Answer them from it in your very next line, as if you knew all along: only the part they asked for, never in these words, and never retell it\./);
+  assert.doesNotMatch(notes[0]!, /say in the same line what happened/);
+});
+
+test('a game on a deck opens with one running joke that was made on that deck, the least used first', async () => {
+  const start = Date.parse('2026-11-25T20:00:00Z');
+  const dir = path.join(process.env.YAPPED_PROJECTS!, '_memory');
+  const rows = [
+    row('bit-pizza', 'You call Joel the Anchovy King whenever he overpays.', { kind: 'running-bit', deck: 'Pizza auction', uses: 2 }),
+    row('bit-pizza-2', 'The two of you call a bad topping a crime scene.', { kind: 'running-bit', deck: 'Pizza auction' }),
+    // From before a running joke carried its deck: it is taken to be from the deck its session's other rows are from.
+    row('bit-bunker', 'You both call the flamethrower the toaster.', { kind: 'running-bit', sessionId: 's-bunker' }),
+    row('bunker-game', 'Joel beat you with a doctor and ten years of food.', { sessionId: 's-bunker', game: 'blind-auction', deck: 'Build your doomsday bunker' }),
+    row('bit-nowhere', 'You both do the goose voice when someone loses.', { kind: 'running-bit' }),
+  ];
+  const deskFor = (persona: string, inGame: boolean) => {
+    fs.writeFileSync(path.join(dir, `${persona}.table.jsonl`), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    return new MemoryDesk(persona, { creator: 'Joel', cohost: 'Gremlin' }, () => undefined, () => undefined, start, inGame);
+  };
+  const pizza = await deskFor('bits-pizza', true).opening('What goes on a pizza', start, 'Pizza auction');
+  assert.match(pizza, /crime scene/, 'the one brought up least');
+  assert.doesNotMatch(pizza, /Anchovy King|toaster|goose voice/);
+  assert.match(pizza, /Each is a gist\. Use one in passing, only when it fits: never in these words, and never retell it\./);
+  assert.match(pizza, /never seen you two before/);
+  const bunker = await deskFor('bits-bunker', true).opening('', start, 'build your doomsday bunker');
+  assert.match(bunker, /the flamethrower the toaster/);
+  assert.doesNotMatch(bunker, /Anchovy King|crime scene|goose voice/);
+  // A game on another deck, or one the session did not name, gets none: a joke from another day is for people who were there.
+  assert.equal(await deskFor('bits-other', true).opening('', start, 'Guess your Marvel character'), '');
+  assert.equal(await deskFor('bits-none', true).opening('', start), '');
+  // With no game on it is the latest one, as before.
+  assert.match(await deskFor('bits-talk', false).opening('', start), /goose voice/);
+});
+
+test('a running joke learned in a game carries the deck it was made on; a fact about the creator does not', () => {
+  const rows: Memory[] = [];
+  mergeMemories(
+    rows,
+    [
+      { kind: 'running-bit', text: 'The two of you call the flamethrower the toaster.' },
+      { kind: 'about-creator', text: 'Joel hates anchovies on anything at all.' },
+    ],
+    '2026-11-25T20:00:00Z',
+    { sessionId: 's9', game: 'blind-auction', deck: 'Build your doomsday bunker' },
+  );
+  assert.equal(rows[0]!.deck, 'Build your doomsday bunker');
+  assert.equal(rows[0]!.game, 'blind-auction');
+  assert.equal(rows[1]!.deck, undefined);
+});
+
+test('their answer to a real question of the cohost is kept as said, and something of theirs can be asked after in a quiet moment', async () => {
+  const start = Date.parse('2026-11-25T20:00:00Z');
+  const dir = path.join(process.env.YAPPED_PROJECTS!, '_memory');
+  const rows = [
+    row('pigeons', 'Joel is scared of pigeons and denies it.', { kind: 'about-creator', uses: 2 }),
+    row('app', 'Joel builds an app called LimeFire and gets defensive when you judge it.', { kind: 'about-creator' }),
+    row('fries', 'Joel brought this up about their own day while you two were playing: "I am having fries right now"', { kind: 'about-creator', open: true, asSaid: true, at: new Date(start - 2 * 86_400_000 - 3_600_000).toISOString() }),
+    row('bit', 'You call Joel the Anchovy King whenever he overpays.', { kind: 'running-bit', uses: 1 }),
+    row('bit-2', 'The two of you call a bad pick a crime scene.', { kind: 'running-bit' }),
+    row('luck', 'Joel beat you 3-0 at Guess Your Marvel Character and you called every win luck.'),
+  ];
+  fs.writeFileSync(path.join(dir, 'wagtail.table.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const logged: Record<string, unknown>[] = [];
+  const notes: string[] = [];
+  const desk = new MemoryDesk('wagtail', { creator: 'Joel', cohost: 'Wagtail' }, (text) => notes.push(text), (entry) => logged.push(entry), start, false);
+  await new Promise((resolve) => setTimeout(resolve, 50)); // the table loads
+
+  const kept = desk.answered('What did you  have for lunch, you animal?', 'I had a burrito the size of my "head".', start + 60_000);
+  assert.equal(kept?.text, `You asked Joel "What did you have for lunch, you animal?" and they said: "I had a burrito the size of my 'head'."`);
+  assert.equal(kept?.kind, 'about-creator');
+  assert.equal(kept?.asSaid, true);
+  assert.equal(kept?.open, undefined);
+  assert.equal(logged.at(-1)!.type, 'memory-answer');
+  // The same line judged a moment later as something from their own day is that row, left open: not a second one.
+  const same = desk.lifeSaid('I had a burrito the size of my "head".', start + 61_000);
+  assert.equal(same?.id, kept?.id);
+  assert.equal(same?.open, true);
+  // A word or two is not an answer worth knowing tomorrow, and a few a session is enough.
+  assert.equal(desk.answered('Why would you pay six for that?', 'Yeah.', start + 70_000), null);
+  assert.notEqual(desk.answered('Have you ever even owned a dog?', 'Two of them, growing up.', start + 80_000), null);
+  assert.notEqual(desk.answered('Would you really live on a boat?', 'For about a week, sure.', start + 90_000), null);
+  assert.equal(desk.answered('What are you even powering down there?', 'My fridge, obviously, and the lights.', start + 100_000), null);
+  // Said a moment ago: not whispered back in this session.
+  desk.creatorSaid('that burrito was honestly the best lunch I have had', start + 150_000);
+  assert.deepEqual(notes.filter((note) => /burrito/.test(note)), []);
+
+  // A quiet moment: what they left open on another day comes first, and is closed by the asking.
+  assert.deepEqual(desk.toAskAfter(start + 200_000), { text: rows[2]!.text, ago: '2 days ago', open: true });
+  // Then a thing it knows about them, the one it has brought up least. Each once a session.
+  assert.equal(desk.toAskAfter(start + 300_000)?.text, rows[1]!.text);
+  assert.deepEqual(desk.toAskAfter(start + 400_000), { text: rows[0]!.text, ago: '2 weeks ago', open: false });
+  // (Not what they answered a moment ago in this same session.)
+  assert.equal(desk.toAskAfter(start + 500_000), null);
+  // And a joke the two of them have from another day, the least used first.
+  assert.equal(desk.bitFromBefore(start + 600_000)?.text, rows[4]!.text);
+  assert.equal(desk.bitFromBefore(start + 700_000)?.text, rows[3]!.text);
+  assert.equal(desk.bitFromBefore(start + 800_000), null);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const saved = await loadMemories('wagtail');
+  assert.equal(saved.find((r) => r.id === 'fries')!.open, false);
+  assert.equal(saved.find((r) => r.id === 'app')!.uses, 1);
+  assert.equal(saved.filter((r) => /^You asked Joel/.test(r.text)).length, 3);
+});
+
+test('a line of theirs kept as it was said fades unless it comes up, where a lasting fact about them stays', () => {
+  const at = Date.parse('2026-11-25T12:00:00Z');
+  const days = (n: number) => new Date(at - n * 86_400_000).toISOString();
+  const rows: Memory[] = [
+    row('fact', 'Joel hates anchovies.', { kind: 'about-creator', at: days(400) }),
+    row('said-old', 'You asked Joel "Would you live on a boat?" and they said: "For a week, sure."', { kind: 'about-creator', asSaid: true, at: days(70) }),
+    row('said-used', 'You asked Joel "Have you ever owned a dog?" and they said: "Two of them."', { kind: 'about-creator', asSaid: true, at: days(70), lastUsedAt: days(5), uses: 1 }),
+    row('said-new', 'Joel brought this up about their own day while you two were talking: "I am making lasagna"', { kind: 'about-creator', asSaid: true, open: true, at: days(10) }),
+  ];
+  assert.deepEqual(tidy(rows, at).map((r) => r.id), ['fact', 'said-used', 'said-new']);
+  // Over the ceiling, the lasting fact is what is kept.
+  assert.deepEqual(tidy(rows, at, 1).map((r) => r.id), ['fact']);
 });

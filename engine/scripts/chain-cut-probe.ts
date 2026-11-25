@@ -4,6 +4,10 @@
  * fetched, as the voice starts). Each time the engine has to still be standing afterwards.
  *
  *   npx tsx --env-file=<the .env with the keys> scripts/chain-cut-probe.ts [sonnet|haiku]
+ *
+ * The same case runs with no service at all in test/chain-voice.test.ts (a scripted writer and the
+ * silent voice, which fails when stopped the way a request does). With YAPPED_CHAIN_VOICE=silent
+ * this script asks only the writer.
  */
 import { getPersona } from '../src/cohost/persona.js';
 import { openChainCohost, type ChainWriter } from '../src/live/chain-voice.js';

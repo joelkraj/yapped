@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Deck, WhoAmIDeck, WhoAmIState } from '@yapped/shared';
 import { createGame, type Set } from '../src/game/game.js';
-import { createWhoAmI, namesCard } from '../src/game/who-am-i.js';
+import { ASKS_ABOUT_SELF, GUESSES_SELF, PICKER, createWhoAmI, heardAmI, namesCard, readAnswer } from '../src/game/who-am-i.js';
 import { buildSystemPrompt } from '../src/cohost/persona.js';
 
 const deck: Deck = {
@@ -74,6 +74,34 @@ test('a name matches whatever the spacing, and only as whole words', () => {
   assert.ok(!namesCard('Am I an author?', deck.items[0]!), '"Thor" is not found inside another word');
 });
 
+test('the transcriber\'s "and my" at the start of a sentence is put back to "Am I", and nowhere else', () => {
+  // (Six times in five sessions: "and my door." for a guess at Thor.)
+  assert.equal(heardAmI('and my thor?'), 'Am I thor?');
+  assert.equal(heardAmI('Okay. And my a guy?'), 'Okay. Am I a guy?');
+  assert.equal(heardAmI('Am my from space? and my strong?'), 'Am I from space? Am I strong?');
+  for (const line of ['Me and my brother saw that one.', 'Am I a guy?', 'My card is hard.', 'You and my card do not get along.']) assert.equal(heardAmI(line), line);
+  // Put back, the line names the card and asks about it.
+  assert.ok(namesCard(heardAmI('and my thor?'), deck.items[0]!), 'the guess is heard');
+  assert.ok(ASKS_ABOUT_SELF.test(heardAmI('And my a guy?')), 'the question is heard');
+});
+
+test('a guess at its own card is heard as a question, as a flat statement, and through the same mishearing', () => {
+  for (const line of ['Am I Thor?', "I'm Thor.", 'I am Thor, obviously.', "It's Thor, isn't it.", 'I must be Thor.', "I've got to be Thor.", 'I gotta be Thor.', 'My guess: Thor.', 'And my Thor?', 'Hm. Am my Thor?']) assert.ok(GUESSES_SELF.test(line), line);
+  for (const line of ['Thor would never do that.', 'You and my card do not get along.', 'Do I fly?']) assert.ok(!GUESSES_SELF.test(line), line);
+});
+
+test('not knowing is not a no', () => {
+  for (const line of ['No idea.', 'Not sure.', 'No clue, honestly.', 'Not a clue.']) assert.equal(readAnswer(line), null, line);
+  for (const line of ['No.', 'Nope.', 'Not really.', 'No, you do not.']) assert.equal(readAnswer(line), 'no', line);
+});
+
+test('the picker is under one order: guess at two names left, in words a twelve-year-old would use', () => {
+  const told = PICKER('hero', ['Thor', 'Hulk']);
+  assert.match(told, /Guess when the answers leave two names or fewer\. With three or more left, ask the question that splits them\. A guess must fit every answer so far\./);
+  assert.match(told, /Use words a twelve-year-old would: strong, not superhuman strength; a robot arm, not a mechanical body part\./);
+  assert.doesNotMatch(told, /Guess early|a confident wrong guess is fine/);
+});
+
 test('the reader opens the round and the creator is never shown their own card', () => {
   const { state, read, secret, cues } = play();
   assert.equal(state().phase, 'asking');
@@ -137,7 +165,7 @@ test('the cohost reports the creator\'s guess, right or wrong, and the producer 
   assert.equal(state().phase, 'asking');
   const yes = move('creator_guessed', { name: secret().creator });
   assert.match(yes.result!, /They are right/);
-  assert.match(yes.result!, /give them that point/i);
+  assert.match(yes.result!, /One loud word first, the instant they finish: yes or yeah\. They got it: they are [\w -]+, and the round is theirs\./);
   assert.doesNotMatch(yes.result!, /sore line|your excuse|rub it in/i);
   assert.equal(state().score.creator, 1);
   // A second report of the same guess, after the producer has already counted it, changes nothing.
@@ -262,10 +290,12 @@ test('the producer leaves the creator to think, and is quick only when the cohos
   quiet.ms = 16_500;
   wait(300);
   assert.equal(cues.length, before + 1);
-  assert.match(cues.at(-1)!.text, /Needle them/);
-  // Its needle is not a new question, so its question still stands and it is not told to ask another.
+  // Company, not a hurry-up: the creator is never told to get on with it.
+  assert.match(cues.at(-1)!.text, /the time is theirs\. Keep them company/);
+  assert.doesNotMatch(cues.at(-1)!.text, /Needle|Any day now|just guess/);
+  // Its line of company is not a new question, so its question still stands and it is not told to ask another.
   quiet.ms = 0;
-  lines.push('Any day now.');
+  lines.push('I bet mine is a good one.');
   wait(300);
   quiet.ms = 9000;
   wait(300);
@@ -476,8 +506,13 @@ test('a question that asks for a clue gets none, and a name the creator said is 
   await settle();
   creatorSays('What letter do I start with?');
   const refused = move('my_next_question', { their_answer: 'none' }).result!;
-  assert.match(refused, /not a yes-or-no question/);
+  assert.match(refused, /asks for the name or a letter of it, the one thing you refuse/);
   assert.doesNotMatch(refused, /Your question this turn/);
+  // A question that is only not yes-or-no in form is answered like any other, not thrown out.
+  creatorSays('What colour am I?');
+  const answered = move('my_next_question', { their_answer: 'none' }).result!;
+  assert.doesNotMatch(answered, /refuse|yes-or-no question/);
+  assert.match(answered, /First answer theirs, truthfully/);
 
   const other = deck.items.map((item) => item.name).find((name) => name !== secret().creator && name !== secret().cohost)!;
   creatorSays(`${other}?`);

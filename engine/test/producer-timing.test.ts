@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AuctionState, Deck, RankingState } from '@yapped/shared';
 import { createGame, type Set } from '../src/game/game.js';
-import { ANCHOR, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, givingGround, nextIsLastWord, nextItemDue } from '../src/game/player.js';
+import { ANCHOR, ANSWER_ROOM_CHAIN, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, givingGround, nextIsLastWord, nextItemDue } from '../src/game/player.js';
 
 // The games read the clock, so the tests own it: time only moves when a test says so.
 const realNow = Date.now;
@@ -194,7 +194,7 @@ test('the cohost is always asked about an item the moment it is read, whoever go
     announce: () => undefined,
     read: () => 0,
     sound: () => undefined,
-    cue: (text, respond) => void (/just read out the next one|next item on the block/.test(text) && asked.push(respond === true)),
+    cue: (text, respond) => void (/just read out the next one|^Next: /.test(text) && asked.push(respond === true)),
     publish: () => undefined,
     recentLines: () => ['Ready to lose?'],
     interject: () => undefined,
@@ -210,6 +210,15 @@ test('the cohost is always asked about an item the moment it is read, whoever go
     game.tick();
   }
   assert.deepEqual(asked, [true, true]);
+  // And so is a live voice that bids by saying so, whatever the dice say, ten items running.
+  for (let i = 0; i < 10; i++) {
+    const game = createGame(auction, set, 'Gremlin', [], { moveFirst: true, spokenMoves: true });
+    game.start();
+    ahead += 3000;
+    game.tick();
+  }
+  assert.equal(asked.length, 12);
+  assert.ok(asked.every(Boolean));
 });
 
 test('a move whose line has started stands, and a give-up said out loud without the move is one', () => {
@@ -296,10 +305,9 @@ test('how to take an argument is for the answer about to be given, not for the n
   game.tick();
   game.onCreatorSaid("No, there's no way you can beat me. You're just an AI.", Date.now());
   assert.equal(asides.length, 1);
-  assert.match(asides[0]!, /They just came back at your point/);
-  assert.match(asides[0]!, /a joke, a real argument, or both/);
-  assert.match(asides[0]!, /no counter, subject change or last word is required/);
-  assert.ok(!cues.some((cue) => /came back at your point/.test(cue)));
+  // (One plain line or the point given up: it used to be handed five sentences on how to argue.)
+  assert.equal(asides[0], 'They pushed back: "No, there\'s no way you can beat me. You\'re just an AI.". One plain line back, five words or so. Or, if they are right, say so in six words or fewer with no "but" in the line.');
+  assert.ok(!cues.some((cue) => /pushed back/.test(cue)));
 });
 
 test('what winds an argument down, and what is just part of it', () => {
@@ -330,11 +338,11 @@ test('a taken-back bid is not asked for twice, and the order to answer a bid is 
   game.tick();
   // Said out loud, the bid's order to answer rides along under a name...
   game.onCreatorSaid('I bid three.', Date.now());
-  assert.match(asides.at(-1)![0], /creator's bid of \$3/);
+  assert.match(asides.at(-1)![0], /^Their \$3 on Item [A-D] is the high bid\./);
   assert.equal(asides.at(-1)![1], 'bid');
   // ...a newer bid replaces it (same name)...
   game.onCreatorSaid('Five.', Date.now());
-  assert.match(asides.at(-1)![0], /creator's bid of \$5/);
+  assert.match(asides.at(-1)![0], /^Their \$5 on Item [A-D] is the high bid\./);
   // ...and the cohost's own bid takes it back: nothing left telling it to bid.
   game.onCohostMove('place_bid', { amount: 6 });
   assert.deepEqual(asides.at(-1), ['', 'bid']);
@@ -419,30 +427,39 @@ test('the reader leaves room for an answer when the creator spoke last', () => {
   assert.ok(nextItemDue({ ...at, quiet: 1000 }));
   assert.ok(!nextItemDue({ ...at, quiet: 1000, owed: true }));
   assert.ok(nextItemDue({ ...at, quiet: 2300, owed: true }));
+  // How much room depends on the voice: a writer and a voice in a chain take 2.2 to 3.3 s to start, so three seconds.
+  assert.ok(!nextItemDue({ ...at, quiet: 2300, owed: true, room: ANSWER_ROOM_CHAIN }));
+  assert.ok(nextItemDue({ ...at, quiet: 3100, owed: true, room: ANSWER_ROOM_CHAIN }));
+  assert.ok(nextItemDue({ ...at, quiet: 1000, room: ANSWER_ROOM_CHAIN }), 'and only when an answer is owed');
 });
 
 test('the shape of a line is dealt, so a game has fragments, a sound now and then, and no shape twice running by rule', () => {
   const dealt = Array.from({ length: 40 }, () => `${ANCHOR}`);
   const count = (pattern: RegExp) => dealt.filter((line) => pattern.test(line)).length;
-  // Packs of ten: four whole sentences, two fragments and one each of the rest in every pack. (Forty
-  // in a row is three whole packs and the ends of two more, since other tests have drawn from it.)
+  // Packs of nine: four whole sentences, two fragments and one each of the rest in every pack. (Forty
+  // in a row is three or four whole packs and the ends of two more, since other tests have drawn from it.)
   const within = (n: number, low: number, high: number, what: string) => assert.ok(n >= low && n <= high, `${what}: ${n}`);
-  within(count(/a short whole sentence, no noise/), 12, 20, 'whole sentences');
-  within(count(/not a whole sentence\. A fragment/), 6, 10, 'fragments');
-  within(count(/one or two words and nothing more/), 3, 5, 'a word or two');
-  within(count(/for once: a sound first/), 3, 5, 'a sound first');
-  within(count(/drop it half way/), 3, 5, 'a dropped start');
-  within(count(/two short sentences/), 3, 5, 'two sentences');
+  within(count(/a short whole sentence, no noise/), 14, 21, 'whole sentences');
+  within(count(/not a whole sentence\. A fragment/), 6, 11, 'fragments');
+  within(count(/one or two words and nothing more/), 3, 6, 'a word or two');
+  within(count(/for once: a sound first/), 3, 6, 'a sound first');
+  within(count(/two short sentences: what you think, then why\./), 3, 6, 'two sentences');
+  // A sentence started and dropped half way is no longer dealt: asked for on purpose it came out
+  // staged in 4 of the 7 times it was read, and a faked hesitation makes a voice sound more fake.
+  // The real one is a bid weighed out loud, which the auction asks for.
+  assert.equal(count(/drop it half way|second sharper than the first/), 0);
   // Not every line the same any more: under half are the tidy whole sentence.
   assert.ok(count(/a short whole sentence, no noise/) <= 20);
   // What never changes rides on every one of them.
   assert.ok(dealt.every((line) => /^Talk like a friend on a call, in plain words\./.test(line) && !/never apologise|never just go along/i.test(line)));
-  // What each line is about is dealt as well: mostly the thing, itself and the game; a jab two times
+  // What each line is about is dealt as well: mostly the game, the thing and itself; a jab two times
   // in ten; and one in ten it is with them, on a line that does not end by telling it never to go along.
+  // (The game three in ten and the thing two, since 2026-11-25: money, strategy and what is still to
+  // come is 28% of the reference hosts' talk, and was 15% of the cohost's.)
   const about = (pattern: RegExp) => dealt.filter((line) => pattern.test(line)).length;
-  within(about(/: the thing itself\./), 9, 15, 'about the thing');
+  within(about(/: the game\./), 9, 15, 'about the game');
+  within(about(/: the thing itself\./), 6, 10, 'about the thing');
   within(about(/: you\. How the last few seconds went for you/), 6, 10, 'about itself');
-  within(about(/: the game\./), 6, 10, 'about the game');
   within(about(/: them\. One jab/), 6, 10, 'a jab');
   within(about(/for once you are with them/), 3, 5, 'with them');
   assert.ok(dealt.filter((line) => /for once you are with them/.test(line)).every((line) => /No jab/.test(line)));
@@ -456,7 +473,8 @@ test('now and then it can lose an argument or dig in: never the first of a game,
   };
   const plan = givingGround(rolls([0.1, 0.1, 0.1, 0.9, 0.9, 0.5]));
   assert.equal(plan.next(), ''); // the first disagreement is argued as it always was
-  assert.match(plan.next(), /This is one you can lose\..*do NOT tack a comeback on/);
+  // (A point given up is the whole line: six words, and no "but".)
+  assert.equal(plan.next(), ' This is one you can lose: if they make the better case, say so in six words or fewer, with no "but".');
   assert.match(plan.next(), /This is one you can lose/);
   assert.equal(plan.next(), ''); // it has lost two: no more
   assert.match(plan.next(), /personal favourites/);

@@ -8,6 +8,20 @@ import { createWhoAmI } from './who-am-i.js';
 import { createWhoAmITurns } from './who-am-i-turns.js';
 import { createTopTen } from './top-ten.js';
 
+/** When a cue that asks the cohost for a line may go (see Set.cue). */
+export interface CueWhen {
+  /** Asked at the moment the cue finally leaves: a cue that is no longer true is dropped unsent. Called once. */
+  stillTrue?: () => boolean;
+  /** The line is only a reaction to what the creator just did: not asked for once the cohost has answered them in words of its own. */
+  ifSilent?: boolean;
+  /**
+   * A line the cohost starts by itself (a gap in the game that is its to fill): sent only when the
+   * microphone has been quiet 4 s (or this many ms), the ears are not on a line, and on a live voice
+   * never while the game waits on the creator's move; dropped when it cannot go.
+   */
+  unasked?: boolean | number;
+}
+
 /**
  * What the producer can do on the set while it runs a game. The game never
  * touches the voice service or the studio directly, so the same game runs
@@ -30,7 +44,7 @@ export interface Set {
    * is only a reaction to what the creator just did: it is not asked for when the cohost has already
    * answered them in words of its own.
    */
-  cue(text: string, respond?: boolean, delayMs?: number, when?: { stillTrue?: () => boolean; ifSilent?: boolean }): void;
+  cue(text: string, respond?: boolean, delayMs?: number, when?: CueWhen): void;
   /**
    * On a cohost whose voice can be handed words (`GameOptions.chain`): say exactly this, now, with no
    * writer in between. `then` is put in front of its writer for the line after. False when it cannot
@@ -166,6 +180,12 @@ export interface Game {
    * the hold ends early at four seconds of quiet.
    */
   pause?(ms: number): void;
+  /**
+   * The quick model has called a line of the creator's a boast about how this game will go, or a
+   * finished funny line. Return true for a boast the game will hand back itself when it fails: the
+   * session then tells the cohost nothing about it.
+   */
+  onJudged?(said: string, as: 'boast' | 'punchline', at: number): boolean | void;
 }
 
 /** How this session wants a game played. */

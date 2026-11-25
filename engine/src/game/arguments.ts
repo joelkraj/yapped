@@ -229,6 +229,40 @@ export function argueFrom(m: Material | null, name: string, side: Side, brief = 
   );
 }
 
+/**
+ * What `onlyFor` says with every set of notes, said once: for a game's rules. (2026-11-25, over 210
+ * scripted auctions: a sale cue was 555 words to get one short reaction, and 68% of it was the same
+ * in every sale cue. This paragraph was part of that.)
+ */
+export const NOTES_RULE =
+  '- A note the producer hands you for when they push back about a thing is a fact on a card, and it is only for an argument about that thing. Said as it is written it sounds read out: put it your own way, starting from yourself or from them, and make up nothing about the thing.';
+
+/**
+ * The one note a sale cue carries, for the side the cohost is now on, where the game's rules already
+ * hold NOTES_RULE. The rest of the notes are for the first time they push back. A plain fact comes
+ * before a scene: a scene is a what-if, and one note alone should be something true.
+ */
+export function firstNote(m: Material | null, side: Side): string {
+  if (!m) return '';
+  const notes = side === 'for' ? m.for : [m.flaw, ...m.against].filter((text): text is string => !!text);
+  const note = notes.find((text) => !text.startsWith(WHAT_IF)) ?? notes[0];
+  return note ? ` If they push back: ${note}.` : '';
+}
+
+/**
+ * Every note for the side the cohost is on, for the moment they do push back, where the game's rules
+ * already hold NOTES_RULE. This is where the notes go on a voice that can be handed something with
+ * the creator's sentence: in front of it for the one answer they are for, and not in the sale cue,
+ * where they sat through a line about the price first. (No order to admit a catch and come straight
+ * back, and nothing to press them on: what it does with a point is said where the pushback is put to
+ * it, and an argument after a sale is a line each. 2026-11-25.)
+ */
+export function notesFor(m: Material | null, side: Side): string {
+  if (!m) return '';
+  const notes = side === 'for' ? m.for : [m.flaw, ...m.against].filter((text): text is string => !!text);
+  return notes.length ? ` True things ${side === 'for' ? 'in its favour' : 'against it'}, to put your own way: ${notes.join(' | ')}.` : '';
+}
+
 /** The notes for a cohost that has committed before the creator, and does not yet know which side it will be on. */
 export function argueAhead(m: Material | null, name: string, lower: boolean, higher: boolean): string {
   if (!m || (!lower && !higher)) return '';

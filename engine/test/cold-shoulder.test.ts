@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BEAT_MS, createColdShoulder, isDig, LONG_SILENCE_MS } from '../src/cohost/dig.js';
+import { BEAT_MS, caughtAt, caughtCue, createColdShoulder, isDig, LONG_SILENCE_MS, PILED_ON, REVERSAL_CHANCE, SHOT_REVERSED, SHOT_TAKEN, shotNote } from '../src/cohost/dig.js';
 import { news } from '../src/game/deck-writer.js';
 import { parseTrends, trendFor, trendNotes } from '../src/trends.js';
 
@@ -14,16 +14,16 @@ test('a shot at the cohost itself is told from talk about the game', () => {
 test('one shot gets a beat; a second in a row gets the long silence, once', () => {
   const shoulder = createColdShoulder();
   const t = 1_000_000;
-  assert.equal(shoulder.heard('Nice pick.', t), 0);
-  assert.equal(shoulder.heard("You're trash.", t), BEAT_MS);
+  assert.equal(shoulder.heard('Nice pick.', t), null);
+  assert.deepEqual(shoulder.heard("You're trash.", t), { beat: BEAT_MS, piledOn: false, sure: true });
   // The same sentence heard again a moment later (as it ends, by the service) is the same shot.
-  assert.equal(shoulder.heard("You're trash.", t + 900), 0);
-  assert.equal(shoulder.heard('Shut up.', t + 12_000), LONG_SILENCE_MS);
+  assert.equal(shoulder.heard("You're trash.", t + 900), null);
+  assert.deepEqual(shoulder.heard('Shut up.', t + 12_000), { beat: LONG_SILENCE_MS, piledOn: true, sure: true });
   // Still piling on: back to a beat, the long silence is not a habit.
-  assert.equal(shoulder.heard('You suck.', t + 30_000), BEAT_MS);
+  assert.equal(shoulder.heard('You suck.', t + 30_000)?.beat, BEAT_MS);
   // Much later, alone: a beat.
-  assert.equal(shoulder.heard('Nobody asked you.', t + 600_000), BEAT_MS);
-  assert.equal(shoulder.heard("You're just a program.", t + 610_000), LONG_SILENCE_MS);
+  assert.equal(shoulder.heard('Nobody asked you.', t + 600_000)?.beat, BEAT_MS);
+  assert.equal(shoulder.heard("You're just a program.", t + 610_000)?.beat, LONG_SILENCE_MS);
 });
 
 test("this week's topics are read from the search model's reply, and what is not a game is dropped", () => {
@@ -74,13 +74,61 @@ test('a laugh the voice writes down as a stage direction is not passed on as wor
   assert.equal(whole(['Five. I need that one.']), 'Five. I need that one.');
 });
 
-test('a shot only the quick model saw gets a beat, and the long silence only after one there was no doubt about', () => {
+test('a shot only the quick model saw holds nothing, and is piling on only after one there was no doubt about', () => {
   const shoulder = createColdShoulder();
   const t = 5_000_000;
-  assert.equal(shoulder.shot(t, false), BEAT_MS);
-  assert.equal(shoulder.shot(t + 10_000, false), BEAT_MS); // two doubtful ones in a row are not piling on
-  assert.equal(shoulder.heard("You're trash.", t + 60_000), BEAT_MS);
-  assert.equal(shoulder.shot(t + 70_000, false), LONG_SILENCE_MS); // after a sure one, it is
+  // (Until 2026-11-25 it got the beat too: 1.3 s of nothing on lines that were mostly not insults.)
+  assert.deepEqual(shoulder.shot(t, false), { beat: 0, piledOn: false, sure: false });
+  assert.equal(shoulder.shot(t + 900, false), null); // the same sentence, heard twice
+  assert.deepEqual(shoulder.shot(t + 10_000, false), { beat: 0, piledOn: false, sure: false }); // two doubtful ones in a row are not piling on
+  assert.deepEqual(shoulder.heard("You're trash.", t + 60_000), { beat: BEAT_MS, piledOn: false, sure: true }); // nor do they make a sure one the second
+  assert.deepEqual(shoulder.shot(t + 70_000, false), { beat: 0, piledOn: true, sure: false }); // after a sure one, it is: the flat word, and still no silence
+  // The long silence is still there for a second one the patterns are sure of.
+  assert.deepEqual(shoulder.heard('Shut up.', t + 80_000), { beat: LONG_SILENCE_MS, piledOn: true, sure: true });
+});
+
+test('which word in its ear a shot gets: the flat one for piling on, the reversal only for a sure shot with no move to carry', () => {
+  const sure = { beat: BEAT_MS, piledOn: false, sure: true };
+  const judged = { beat: 0, piledOn: false, sure: false };
+  assert.deepEqual(shotNote(sure, true, 0.1), { note: SHOT_REVERSED, reversed: true });
+  assert.deepEqual(shotNote(sure, true, REVERSAL_CHANCE), { note: SHOT_TAKEN, reversed: false });
+  // Not when its next line has a bid in it, or it has had its one for the session.
+  assert.deepEqual(shotNote(sure, false, 0), { note: SHOT_TAKEN, reversed: false });
+  // Never on the quick model's word alone: on a fair complaint it would be sulking at being corrected.
+  assert.deepEqual(shotNote(judged, true, 0), { note: SHOT_TAKEN, reversed: false });
+  assert.deepEqual(shotNote({ beat: LONG_SILENCE_MS, piledOn: true, sure: true }, true, 0), { note: PILED_ON, reversed: false });
+  assert.deepEqual(shotNote({ beat: 0, piledOn: true, sure: false }, true, 0), { note: PILED_ON, reversed: false });
+});
+
+test('pointing at something the cohost got wrong is caught, not a shot, and the slip is known from the words', () => {
+  // The lines it defended or roasted in the real sessions (study of 2026-11-25).
+  for (const [line, slip] of [
+    ['You already asked that.', 'repeat'],
+    ['No, we need to fix your memory here.', 'repeat'],
+    ["That's not what I said. I said four.", 'misheard'],
+    ['I said four.', 'misheard'],
+    ['No, I said four, not five.', 'misheard'],
+    ["I think you're lost you don't know how this game works", 'lost'],
+    ["I think you're a little busted today.", 'lost'],
+    ['You got stuck there for a minute.', 'lost'],
+    ["You're bidding against yourself, dude.", 'own-bid'],
+    ['You already have the high bid.', 'own-bid'],
+    ['What was that noise?', 'noise'],
+    ['Hello? Are you there?', 'quiet'],
+    ['Why did you go quiet?', 'quiet'],
+  ] as const) {
+    assert.equal(caughtAt(line), slip, line);
+    assert.equal(isDig(line), false, line);
+  }
+  // A bid, the score, an argument and plain talk are none of these.
+  for (const line of ['I bid four.', 'Four.', 'You lost that one.', 'You just said it was useless.', 'Were you there when it came out?', 'That thing makes a funny sound.', 'Say something nice about my lineup.', "You're trash at this.", 'I think I overpaid.', 'You got the bid, fine.'])
+    assert.equal(caughtAt(line), null, line);
+  // What it is told: own it, where the game truly stands, and the second time that it is a joke by now.
+  const once = caughtCue('You hold the bid on a generator, at $6.', false);
+  assert.match(once, /^They have caught you getting something wrong\. Own it in one short line/);
+  assert.match(once, /No defence and no comeback\. You hold the bid on a generator, at \$6\.$/);
+  assert.match(caughtCue('', true), /no comeback\. That is twice: it is a running joke between you now/);
+  assert.doesNotMatch(caughtCue('', false), /twice|undefined|  /);
 });
 
 test('a recorded laugh is never the one before, not too often, and cut short with a fade', async () => {
@@ -108,7 +156,8 @@ test('a recorded laugh is never the one before, not too often, and cut short wit
   assert.equal(verdictOf('FUNNY'), 'funny');
   assert.equal(verdictOf(' shot.'), 'shot');
   assert.equal(verdictOf('SHOT', 'I think I overpaid, but water is the only thing you need.'), 'no');
-  assert.equal(verdictOf('SHOT', 'you already asked me that'), 'no');
+  // (Never a shot, and since 2026-11-25 something more: a slip of the cohost's that they caught.)
+  assert.equal(verdictOf('SHOT', 'you already asked me that'), 'caught');
   assert.equal(verdictOf('SHOT', 'you rank everything by how loud you sound'), 'shot');
   assert.equal(verdictOf('FUNNY', 'You going to rob a baby now?'), 'funny');
   assert.equal(verdictOf('No'), 'no');
@@ -135,13 +184,30 @@ test('a direct personal dig is still recognized', () => {
 });
 
 test("a boast of the creator's is held, and not every sentence is one", async () => {
-  const { createBoasts, isBoast } = await import('../src/cohost/chemistry.js');
+  const { boastWords, createBoasts, isBoast } = await import('../src/cohost/chemistry.js');
   for (const line of ["I guarantee it's gonna be better than lasagna.", "This next one is mine.", "You're not getting him, trust me.", "I'm gonna cook you this round.", 'Easy win.  Watch this.']) assert.equal(isBoast(line), true, line);
   for (const line of ['Four dollars.', "I'm putting that at three.", 'Do you guarantee that?', 'He is the best one on the board.']) assert.equal(isBoast(line), false, line);
+  // The plain ones he made in real games, which the patterns used to let by (the first was judged a shot at the cohost).
+  for (const line of ['What are you talking about? I always beat you at this game. You have not won a single round.', "I always win. You haven't beat me in forever.", 'I win. I win. I completely demolish you.', 'Okay buddy, I win.', "I bet you can't beat that.", 'I swear this one is going number one.'])
+    assert.equal(isBoast(line), true, line);
+  // A promise about procedure is not one (2026-11-25: "Yeah, I promise. Set aside." was held as a boast),
+  // nor a denial about what already happened, nor a game that is only wondered about or already settled.
+  for (const line of ['Yeah, I promise. Set aside.', 'I swear I said four.', "I promise I didn't look.", 'I bet.', 'I bet you did.', 'If I win this one we are even.', 'Do I win if I get the doctor?', 'I think I win.', 'Okay, I win that one.'])
+    assert.equal(isBoast(line), false, line);
+  // Their words come back as the sentence that staked something, eight words of it at the most.
+  assert.equal(boastWords('What are you talking about? I always beat you at this game. You have not won a single round.'), 'I always beat you at this game');
+  assert.equal(boastWords("I guarantee it's gonna be better than lasagna, and you know it."), "I guarantee it's gonna be better than lasagna");
+  assert.equal(boastWords('Come on. My bunker is the one that survives.'), 'My bunker is the one that survives');
   const boasts = createBoasts();
-  assert.match(boasts.heard("I guarantee it's better than lasagna.", 0), /better than lasagna/);
-  assert.equal(boasts.heard('This one is mine.', 5000), '', 'two in a row is a tic');
-  assert.notEqual(boasts.heard('This one is mine.', 60_000), '');
+  const held = boasts.heard("I guarantee it's better than lasagna.");
+  assert.match(held, /"I guarantee it's better than lasagna"\. Say nothing about it now/);
+  // One a game: collecting on every one is a tic, and the one that is held has to be the one collected.
+  assert.equal(boasts.heard('This one is mine.'), '');
+  assert.equal(boasts.heard('My bunker wins this easily, no question.', true), '');
+  // What only the quick model called a boast is held on its word.
+  const judged = createBoasts();
+  assert.equal(judged.heard('My bunker wins this easily, no question.'), '');
+  assert.match(judged.heard('My bunker wins this easily, no question.', true), /"My bunker wins this easily, no question"/);
 });
 
 test('what was looked up goes with the items it is about', async () => {

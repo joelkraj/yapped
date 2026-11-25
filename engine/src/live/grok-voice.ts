@@ -112,7 +112,7 @@ export interface LiveCohostHandlers {
    */
   onMoveUnsaid?(): string | null;
   /** Everything sent to the voice service as text, in full, for the session log: cues with the notes that rode on them, and the results of moves. */
-  onSent?(kind: 'asked' | 'result', text: string): void;
+  onSent?(kind: 'asked' | 'result' | 'note', text: string): void;
   /**
    * The cohost's line commits to its move `afterMs` into the line: that is where the voice reaches the
    * number (the words are known before the voice gets there), or 0 for a move that needs no number.
@@ -163,6 +163,10 @@ export interface LiveCohostOptions {
   vet?(sentence: string): string | null;
   /** For tests: make no sound. A line takes as long as its words would, and nothing is sent to the voice service. */
   silentVoice?: boolean;
+  /** The creator's name, so a line that calls them by it again too soon can be told from one that does not. */
+  creatorName?: string;
+  /** Until when the studio goes on playing what the cohost has been sent (epoch ms): later than the cohost's own reckoning when a line waited behind the reader. */
+  soundingUntil?(): number;
 }
 
 const BYTES_PER_MS = (LIVE_SAMPLE_RATE * 2) / 1000;

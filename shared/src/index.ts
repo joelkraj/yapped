@@ -461,6 +461,8 @@ export interface AuctionDeck {
   news?: string;
   /** What the lineup is for, in a phrase: "the strongest Marvel team". */
   goal: string;
+  /** What is being built, in the words the reader uses to open the game ("doomsday bunker"). Taken from the title when left out. */
+  noun?: string;
   budget: number;
   /** About how many items make a lineup. It is a guide for the players, not a limit. */
   slots: number;

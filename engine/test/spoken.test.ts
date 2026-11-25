@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cohostGivesUp, numberInWords, readCohostBid, readSpokenMove, wrongHandoverPrice } from '../src/game/spoken.js';
+import { cohostGivesUp, numberInWords, readCohostBid, readSpokenMove, weighsABid, wrongHandoverPrice } from '../src/game/spoken.js';
 
 const bid = (amount: number) => ({ kind: 'bid', amount, sure: true });
 
@@ -197,4 +197,194 @@ test('asking for the thing at a price is a bid', () => {
   assert.deepEqual(readSpokenMove('You can have it for two.'), { kind: 'let-go' });
   assert.equal(readSpokenMove('Give it to him for two.'), null);
   assert.equal(readSpokenMove("You're saying two?"), null);
+});
+
+// Money said in passing. In fifteen reference auction Shorts a sum is said outside a bid about 3.5 times
+// each ("I have $7 left." "I would've went up to like nine for that!"); the cohost was told never to say
+// a number but its bid, because a number it says is read as a bid and the board has to match what was
+// heard. These are the 54 sentences of the audit of 2026-11-25: what it has left, what they spent, what
+// it would have paid, a bid weighed out loud, and the real bids and give-ups that must still read. A
+// third entry is how a sentence still reads when it is talk that starts on its number: the cohost's
+// rule is that a sum in passing never does, so those are left as the bids they sound like.
+const MONEY_TABLE: [sentence: string, is: string, stillReads?: string][] = [
+  // what it has left
+  ["I've got seven left.", 'talk'],
+  ['I have seven dollars left.', 'talk'],
+  ['I got seven left.', 'talk'],
+  ['Seven left.', 'talk'],
+  ['Seven left, so no.', 'talk'],
+  ['Seven dollars left, and it is mine.', 'talk'],
+  ['I only have four.', 'talk'],
+  ["I'm down to four.", 'talk'],
+  ['Down to my last three bucks.', 'talk'],
+  ["Six is all I've got.", 'talk'],
+  ["I can't beat that.", 'talk'],
+  ["I've got six.", 'talk'],
+  ['Four, and that is all I have.', 'talk', 'bid 4'],
+  ["Seven dollars, that's all I've got.", 'talk', 'bid 7'],
+  ["I'm at seven left.", 'talk'],
+  ['You have four dollars left, pal.', 'talk'],
+  ["You're out of money.", 'talk'],
+  // what they spent
+  ['You paid eight for that.', 'talk'],
+  ['You already spent eight on rice.', 'talk'],
+  ['You spent six on a dog.', 'talk'],
+  // (The second sentence gives the thing up, and that is what it is.)
+  ['Eight for that? Take it.', 'give-up'],
+  ['Six bucks for a dog.', 'talk', 'bid 6'],
+  ['Six for a dog.', 'talk'],
+  ['Six dollars on a dog and nothing to feed him.', 'talk', 'bid 6'],
+  // what it would have paid
+  ["I would've gone to nine.", 'talk'],
+  ['I would have gone to nine for that.', 'talk'],
+  ["I'd have paid nine.", 'talk'],
+  ['I was going to nine on that.', 'talk'],
+  ['Nine was my limit.', 'talk'],
+  ['I was trying to get you to go eight.', 'talk'],
+  ['I was trying to get you to eight.', 'talk'],
+  // weighing a bid out loud
+  ["If I go eight that's my whole board.", 'talk'],
+  ['If I go eight I am broke.', 'talk'],
+  ['Do I go five here.', 'talk'],
+  ['Should I go five?', 'talk'],
+  ['Is it worth six.', 'talk'],
+  ["I don't know if I can spend four.", 'talk'],
+  ["I'd go six, maybe.", 'talk'],
+  ['Six is a lot for that.', 'talk'],
+  ['Twenty bucks and nothing to show for it.', 'talk', 'bid 20'],
+  // real bids, which must still read as bids
+  ['Six.', 'bid 6'],
+  ["I'll go six.", 'bid 6'],
+  ['Six bucks.', 'bid 6'],
+  ['Six, try me.', 'bid 6'],
+  ["Nine, I'm not dying of smallpox.", 'bid 9'],
+  ['Two dollars and I am cooking.', 'bid 2'],
+  ["I'm going six.", 'bid 6'],
+  ['Make it seven.', 'bid 7'],
+  ['Five? Six.', 'bid 6'],
+  ["Seven, and that's my last dollar.", 'bid 7'],
+  // giving up, with and without the price
+  ['Take it.', 'give-up'],
+  ['Take it for five.', 'give-up'],
+  ['You can have it for four.', 'give-up'],
+  ["Take it for five. I don't need it.", 'give-up'],
+];
+/** A line read the way the engine reads the cohost's: a sentence at a time, each a bid, a give-up or talk. */
+const readAsCohost = (line: string): string => {
+  const each = line.split(/(?<=[.!?])\s+/).map((part) => {
+    const amount = readCohostBid(part);
+    return amount !== null ? `bid ${amount}` : cohostGivesUp(part) ? 'give-up' : 'talk';
+  });
+  const moves = [...new Set(each.filter((one) => one !== 'talk'))];
+  return moves.length ? moves.join(' + ') : 'talk';
+};
+
+test('money said in passing is talk, sentence shape by sentence shape, and every real bid and give-up still reads', () => {
+  assert.equal(MONEY_TABLE.length, 54);
+  const misread: string[] = [];
+  for (const [sentence, is, stillReads] of MONEY_TABLE) {
+    const got = readAsCohost(sentence);
+    if (got === is) continue;
+    misread.push(sentence);
+    // The only ones let through: talk that starts on its number, read as the bid it sounds like.
+    assert.equal(got, stillReads, `"${sentence}" read as ${got}, and is ${is}`);
+    assert.match(sentence, /^(?:one|two|three|four|five|six|seven|eight|nine|ten|twenty)\b/i, sentence);
+  }
+  assert.ok(misread.length <= 5, `${misread.length} misread: ${misread.join(' | ')}`);
+});
+
+test('the sums the cues now ask for read as talk, and a bid with a sum riding on it is still the bid', () => {
+  // As a live voice service writes them down, with digits.
+  for (const line of ['I have $7 left.', "I've got $5.", 'You paid $8 for that.', 'I would have gone to $9.', '$4 left.', 'You have $4 left, pal.']) assert.equal(readAsCohost(line), 'talk', line);
+  // What the producer's money clauses, the weighing and the looking back come out as.
+  for (const line of ["I'm down to five.", 'I only have five left.', "You've got four left.", "You're down to four.", 'I spent nine on that.', 'I had nine on that.', 'You would have to go six.', 'Do I really go six for that.', 'Is it worth five to me.', "I've got four left, so no.", 'Seven left and one more thing to buy.', 'Wait, should I go six here.', 'So if I go seven I have three left.']) {
+    assert.equal(readAsCohost(line), 'talk', line);
+  }
+  // A bid is a bid whatever rides on it: the number first, or after "I'll go".
+  const bids: [string, number][] = [
+    ['Four, just making you pay.', 4],
+    ["Six, you're only running me up.", 6],
+    ["I'll go four, only to make you pay.", 4],
+    ["Six, and I've got ten left.", 6],
+    ["I'll go six, I've got ten left.", 6],
+    ["If I have to, I'll go eight.", 8],
+    ['One dollar.', 1],
+    ['A dollar.', 1],
+    ["I'll go three bucks.", 3],
+  ];
+  for (const [line, amount] of bids) assert.equal(readCohostBid(line), amount, line);
+  // And giving up with the price in it, the way the cue now names it.
+  for (const line of ['Take it for three.', 'Take it for five, I am saving up.', 'Take him for six.']) assert.equal(readAsCohost(line), 'give-up', line);
+});
+
+test('the lines a sale asks the cohost for read as talk: what it cannot afford, what it would have gone to, what it is stuck with', () => {
+  // (2026-11-25: asked to say it cannot beat a bid, "start with I and put your money after have or
+  // got", and how high it would have gone, "the number comes after gone to". Neither may move the board.)
+  const lines = [
+    'I only have twenty.',
+    "I've only got four.",
+    "I can't beat that, I've got four.",
+    "I've got four. Can't beat it.",
+    'I have four, you win.',
+    "I've got twenty too.",
+    "I'd have gone to nine.",
+    'I would have gone to nine for that.',
+    "I would've gone to nine, easy.",
+    'I never wanted it.',
+    'I was only making you pay.',
+    'I got stuck with it.',
+    'I paid too much.',
+    'You ran me up.',
+  ];
+  for (const line of lines) {
+    assert.equal(readCohostBid(line), null, line);
+    assert.equal(cohostGivesUp(line), false, line);
+  }
+});
+
+test('a bid weighed out loud, and what is said while they think, read as talk; the answer that follows is still the bid', () => {
+  // (2026-11-25: asked to think out loud when the price is close, in a line that starts "Do I", "Is it"
+  // or "If I"; and, while they think about its bid, to say what it would cost them now, starting with
+  // "You". Neither may move the board. "If I go eight that's my whole board." used to read as eight.)
+  const weighed = [
+    'Do I go eight for this?',
+    'Do I really go thirteen for a generator.',
+    'Do I have eight to spend on this.',
+    'Is it worth eight?',
+    'Is it worth eight dollars to me.',
+    'Is it eight or nothing.',
+    'If I go eight I am broke.',
+    "If I go eight, that's my whole board.",
+    'Hold on. If I pay eight, what is left?',
+    'Should I go nine here?',
+    "I don't know if it's worth eight.",
+    'What else is still coming?',
+  ];
+  for (const line of weighed) {
+    assert.equal(readCohostBid(line), null, line);
+    assert.equal(cohostGivesUp(line), false, line);
+  }
+  for (const line of ['Do I go eight for this?', 'Is it worth eight dollars to me.', 'If I go eight I am broke.', 'Should I go nine here?']) assert.equal(weighsABid(line), true, line);
+  for (const line of ['Eight.', "I'll go eight.", 'You scared?', 'What else is still coming?', 'Take it.', "If I have to, I'll go eight."]) assert.equal(weighsABid(line), false, line);
+  // The weighing that ends in the bid itself is the bid, and so is the answer asked for next.
+  assert.equal(readCohostBid("If I have to, I'll go eight."), 8);
+  assert.equal(readCohostBid('Thirteen.'), 13);
+  // What it would cost them now, and the other things said while they think.
+  const company = [
+    "You'd need seven now.",
+    'You need seven to take it.',
+    'You would have to go seven.',
+    "You're looking at seven, minimum.",
+    'It costs you seven now.',
+    'You could buy two generators with that.',
+    'What are you thinking?',
+    'I want this one bad.',
+    'I am putting it by the door.',
+    "I'll pay you a dollar to take it.",
+    'A dollar says you take it.',
+  ];
+  for (const line of company) {
+    assert.equal(readCohostBid(line), null, line);
+    assert.equal(cohostGivesUp(line), false, line);
+  }
 });

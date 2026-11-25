@@ -13,7 +13,16 @@ const MODEL = env('YAPPED_GEMINI_LIVE_MODEL') ?? 'gemini-3.8-live';
 const CONTEXT_TOKENS = Math.max(0, Number(env('YAPPED_LIVE_CONTEXT_TOKENS') ?? 16000) || 0);
 const URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 const BYTES_PER_MS = (LIVE_SAMPLE_RATE * 2) / 1000;
-const REPLY_GIVE_UP_MS = 8000;
+/** How long a reply that was asked for may send nothing at all before it is given up on. (8 s until 2026-11-25: never reached in three real sessions, where the slowest first sound after a cue was 2.7 s.) */
+const REPLY_GIVE_UP_MS = 5000;
+/**
+ * How long after the creator's last sound the service is taken to be about to answer them by itself.
+ * Its first sound comes 1.24 to 1.76 s after theirs (median 1.46 s on bare bids). A cue sent inside
+ * that second restarts the answer: 2.35 s at the median over 8 such turns against 1.59 s over the 21
+ * with none, and the worst (3.3, 4.2 and 6.8 s) were cues that cut the answer off and were swallowed
+ * (session of 2026-11-25T03-26-18). So a cue waits this second out: see `ask`.
+ */
+const ANSWER_SECOND_MS = 1900;
 const VAD = env('YAPPED_GEMINI_VAD') ?? 'firm';
 /** After a move made in silence, how long the line that goes with it has to arrive before it is asked for. */
 const LINE_DUE_MS = 3500;
@@ -244,7 +253,11 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
     handlers.onTrace?.('a reply had a voice and no words (their own line said back, or a stray sound): not played');
     const now = Date.now();
     const said = options.creatorSaidSince?.(Date.now() - 10_000).trim() ?? '';
-    const answerOwed = expectsSpokenAnswer(said) || !!toolCall?.waited || !!owed;
+    // An answer is owed to a question, and to a move: the game is waiting on the cohost's (it has a bid
+    // to answer), or has just taken one from what they said. "I'm gonna pass" got a reply with a voice
+    // and no words, which was not played, and then 10.9 s of nothing (2026-11-21T06-24-47 t=158.2): a
+    // pass is not a question, so nobody asked again.
+    const answerOwed = expectsSpokenAnswer(said) || !!toolCall?.waited || !!owed || options.holdsFloor?.() === true || options.moveJustMade?.() === true;
     // A funny remark may already have selected one of the persona's recorded laughs. The raw Gemini
     // sound remains suppressed; the socket may substitute a complete start/audio/done reply of its own.
     const reply = replyNumber + 1;
@@ -257,16 +270,19 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
     // Once: if the next one is wordless too, asking a third time will not help.
     if (now - wordlessAt < 10_000) return;
     wordlessAt = now;
-    // A laugh, breath or empty turn after a plain remark is not the creator being ignored. Game moves
-    // keep their own chase-up path below; this open-mic recovery is only for a question awaiting words.
+    // A laugh, breath or empty turn after a plain remark is not the creator being ignored. Moves made
+    // by a call keep their own chase-up path below; this recovery is for a question or a move awaiting words.
     if (!answerOwed) {
-      handlers.onTrace?.(`the unheard line was not a question; not asking for a second reply${said ? ` ("${said.slice(0, 80)}")` : ''}`);
+      handlers.onTrace?.(`the unheard line was not a question or a move; not asking for a second reply${said ? ` ("${said.slice(0, 80)}")` : ''}`);
       return;
     }
     ask(
       said
         ? `PRODUCER: They just said to you: "${said.slice(0, 200)}". You gave them nothing back, and they are waiting. Answer it now, to their face, in one short sentence.`
-        : 'PRODUCER: You gave them nothing back just then. If they said something to you, answer it now, to their face, in one short sentence. If not, say nothing.',
+        : // (With a move owed and no account of their words, it is not offered silence: asked for that, it gives another turn with no words in it.)
+          options.holdsFloor?.() === true || options.moveJustMade?.() === true
+          ? chaseUp({ mustSay: [], failed: false, quiet: false, waited: false, claims: [] })
+          : 'PRODUCER: You gave them nothing back just then. If they said something to you, answer it now, to their face, in one short sentence. If not, say nothing.',
     );
   };
   let nudgedAt = 0; // when the service was last told that a turn with no sound in it was over
@@ -365,6 +381,22 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   // cohost then says the same line again from the top. So a cue that comes in mid-reply waits here
   // until the reply has finished, unless it is meant to cut in.
   const waiting: string[] = [];
+  /**
+   * Cues that only ask for a reaction to what the creator has just done (see `note`), while they wait:
+   * each with when the creator's voice was last on the microphone as it came in. Once the service has
+   * answered them in words of its own, such a cue is not asked: its line would be a second answer.
+   * What it says happened is kept for the next thing the cohost is asked (and dropped if it speaks
+   * again unasked before that), unless it was only worth having for that answer (`passes`), when it
+   * is dropped at once.
+   */
+  const reactions = new Map<string, { since: number; passes: boolean }>();
+  let answerTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The second in which the service answers them by itself is up: what waited for it is asked, unless that answer has begun (it then goes when the answer ends, or not at all: see reactions). */
+  const askHeld = () => {
+    answerTimer = undefined;
+    if (closed || !waiting.length || speaking || responding || lead.length) return;
+    ask(waiting.pop()!);
+  };
   const ask = (text: string, cutIn = false) => {
     const stuck = responding && !speaking && Date.now() - lastHeardAt > REPLY_GIVE_UP_MS;
     if (!cutIn && (speaking || (responding && !stuck))) {
@@ -372,7 +404,29 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       handlers.onTrace?.('cue held until the reply finishes');
       return;
     }
-    const withNotes = [...heldNotes, ...waiting.splice(0), text].join('\n');
+    // Nor is a cue sent in the second the service is about to answer the creator by itself (see
+    // ANSWER_SECOND_MS): they have spoken since its last turn ended, and a moment ago. It waits for that
+    // answer to end like any cue that arrives during a reply, and is asked when the second is up if no
+    // answer has begun. (The cue itself already waited for them to stop talking: see Set.cue.)
+    const theirVoice = options.creatorLastVoiceAt?.() ?? 0;
+    if (!cutIn && !stuck && theirVoice > lastDoneAt && Date.now() - theirVoice < ANSWER_SECOND_MS) {
+      waiting.push(text);
+      handlers.onTrace?.(`cue held: their voice was on the microphone ${Date.now() - theirVoice} ms ago, and the service is about to answer it`);
+      clearTimeout(answerTimer);
+      answerTimer = setTimeout(askHeld, theirVoice + ANSWER_SECOND_MS - Date.now() + 20);
+      answerTimer.unref?.();
+      return;
+    }
+    // (The same when the opening sound of a reply has arrived and its words have not: that reply has
+    // begun as far as the service is concerned. It ends like any other, or on its breath: see dropLead.)
+    if (!cutIn && !stuck && lead.length) {
+      waiting.push(text);
+      handlers.onTrace?.('cue held: a reply of the service\'s own is arriving');
+      return;
+    }
+    const queued = waiting.splice(0);
+    for (const cue of [...queued, text]) reactions.delete(cue); // asked now: it is no longer waiting on anything
+    const withNotes = [...heldNotes, ...queued, text].join('\n');
     heldNotes = [];
     responding = true;
     askedAt = lastHeardAt = Date.now();
@@ -857,6 +911,12 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         }
       }
       if (owed && speaking && (owed.mustSay.length ? owed.mustSay.some((word) => makes(replyText, word, !!content.turnComplete)) : !!replyText.trim())) moveSaid();
+      // All of the line has been written, and the turn is not over until its voice has all arrived. A
+      // sentence that ends what is written so far is not taken for finished ("Five." may yet be "Five...
+      // for that?"), so a bid of one sentence reached the board when the turn ended: 0.5 to 1.2 s after
+      // the voice had said it (2026-11-25T03-26-18 t=29.4: "Five." 1.24 s after their "$4.", on the
+      // board 1.2 s after that). Nothing more is coming now, and whoever reads the line is told so.
+      if (content.generationComplete && !content.turnComplete && speaking && !laughingInstead) handlers.onWritten?.();
       if (content.turnComplete) {
         handlers.onTrace?.('turnComplete');
         // A whole turn of voice with no word written for it was never let out.
@@ -969,6 +1029,24 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           cutAt = null;
         }
         if (spoke && replyText.trim()) lastLine = { text: replyText, at: Date.now() };
+        // It has answered the creator in words of its own: a cue that only asked for a reaction to what
+        // they did, and came in after they did it, is not asked on top of that (see reactions). What it
+        // says happened is kept for the next thing the cohost is asked, marked as dealt with.
+        const answered = spoke && !!replyText.trim();
+        for (const [cue, { since, passes }] of reactions) {
+          const at = waiting.indexOf(cue);
+          if (at === -1) reactions.delete(cue);
+          else if (answered && replyStartedAt >= since) {
+            waiting.splice(at, 1);
+            reactions.delete(cue);
+            if (!passes) {
+              // (For the next thing it is asked and no longer: if it speaks again unasked first, this is old news.)
+              heldNotes.push(`PRODUCER: This was for a moment you have since answered in words of your own. Keep what it tells you, and react to it no further: ${cue.replace(/^PRODUCER:\s*/, '')}`);
+              passing.add(heldNotes.at(-1)!);
+            }
+            handlers.onTrace?.(`it answered them in its own words, so the reaction it was to be asked for is ${passes ? 'dropped' : 'only noted'}: ${cue.replace(/\s+/g, ' ').slice(0, 120)}`);
+          }
+        }
         if (soundAt) {
           const loud = Math.round(replyLoud);
           handlers.onTrace?.(
@@ -1019,7 +1097,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         add();
       }, 250);
     },
-    note(text, respond = false, delayMs = 0, passes: boolean | string = false) {
+    note(text, respond = false, delayMs = 0, passes: boolean | string = false, ifSilent = false) {
       if (!ready || closed) return;
       if (!respond) {
         const note = `PRODUCER: ${text}`;
@@ -1041,14 +1119,26 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         if (passes === true) passing.add(note);
         return;
       }
-      if (delayMs <= 0) return ask(`PRODUCER: ${text}`);
+      const cue = `PRODUCER: ${text}`;
+      /**
+       * `ifSilent`: the line asked for is only a reaction to what the creator has just done (the sale
+       * after their pass). If the cue has to wait, and the service answers them in words of its own
+       * meanwhile, it is not asked (see reactions): 4.2 s and 6.8 s of nothing came of asking a sale
+       * cue on top of an answer already on its way (2026-11-21T06-24-47 t=139.2, 2026-11-25T03-26-18 t=231.0).
+       * With `passes` as well, a cue that is not asked is not kept either.
+       */
+      const asked = () => {
+        if (ifSilent) reactions.set(cue, { since: options.creatorLastVoiceAt?.() ?? 0, passes: passes === true });
+        ask(cue);
+      };
+      if (delayMs <= 0) return asked();
       holding += 1;
       setTimeout(() => {
         holding -= 1;
         if (closed) return;
         // If the creator started talking during the pause, the note waits for the reply to them.
-        if (creatorSpeaking) heldNotes.push(`PRODUCER: ${text}`);
-        else ask(`PRODUCER: ${text}`);
+        if (creatorSpeaking) heldNotes.push(cue);
+        else asked();
       }, delayMs);
     },
     interject(text) {
@@ -1210,6 +1300,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
     close() {
       if (closed) return;
       closed = true;
+      clearTimeout(answerTimer);
       ws.close(1000);
     },
   };

@@ -28,11 +28,55 @@ const AT_YOU = [
 /** Said with a laugh in it, or about the game: not a shot. */
 const NOT_A_SHOT = /\b(just kidding|i'm kidding|im kidding|jk|no offen[cs]e|love you|my guy|my dog)\b/;
 
+const plainWords = (said: string) => said.toLowerCase().replace(/[’`]/g, "'").replace(/[^a-z0-9' ]/g, ' ').replace(/\s+/g, ' ').trim();
+
 export function isDig(said: string): boolean {
-  const text = said.toLowerCase().replace(/[’`]/g, "'").replace(/[^a-z0-9' ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const text = plainWords(said);
   if (!text || NOT_A_SHOT.test(text)) return false;
   return AT_YOU.some((pattern) => pattern.test(text));
 }
+
+/**
+ * Caught is not a shot. When the creator points at something the cohost got wrong (a question it had
+ * already asked, a number it misheard, being lost in the game), that is a fair complaint, and the
+ * hosts this is measured against own a slip in a word and make it the bit. Caught about 24 times in 15
+ * sessions, the cohost owned it 4 times and defended, denied or roasted the other 20 (study of
+ * 2026-11-25: "No, we need to fix your memory here." "My hardware is perfectly fine."), because such a
+ * line was judged a shot and got the note below that asks for something meaner.
+ *
+ * These are the ways of saying it that leave no doubt, by what was caught. They are known from the
+ * words alone, so on a voice that is shown their sentence the word in its ear goes with the sentence;
+ * everything else is the quick model's to call (CAUGHT in HEARD_JUDGE, laughs.ts). The kind is kept so
+ * that a second catch of the same kind in a session can be told from a first.
+ */
+export type Caught = 'repeat' | 'misheard' | 'lost' | 'own-bid' | 'noise' | 'quiet';
+const CAUGHT: [Caught, RegExp][] = [
+  ['repeat', /\byou already (?:asked|said) (?:me )?(?:that|this|it)\b|\b(?:already asked|asked (?:me )?that (?:already|before|twice)|same question (?:again|twice))\b|\byou(?:'ve| have) (?:asked|said) (?:me )?(?:that|this) (?:already|before|twice)\b|\b(?:fix|check) your memory\b/],
+  // (Not "I bid four": that is a bid. "I said four" is what is said to someone who heard five.)
+  ['misheard', /\b(?:that's|that is|thats) not what i (?:said|bid|asked)\b|\bi (?:did not|didn't|never) (?:say|bid|ask) that\b|^(?:no |nope |wait |bro |dude )*i said \w+(?: \w+)?(?: not \w+(?: \w+)?)?$|\byou (?:misheard|heard (?:me|that) wrong)\b/],
+  ['own-bid', /\b(?:bidding|bid) against yourself\b|\byou already (?:have|hold|got) the (?:high |top |highest )?bid\b|\b(?:that's|that is|it's|it is) your own bid\b|\byou(?:'re| are) already the (?:high|top|highest) bidder\b/],
+  // ("You lost" is the score, not this.)
+  ['lost', /\byou(?:'re| are) (?:so |totally |completely |a little |a bit |kind of |kinda )?(?:lost|confused|busted|glitching|bugging|stuck)\b|\byou (?:got|were|seem) (?:stuck|lost|confused)\b|\byou (?:don't|do not|dont) know how (?:this|the) game works\b|\bare you (?:even )?(?:paying attention|listening|following|keeping up)\b/],
+  ['noise', /\bwhat (?:was|is) that (?:noise|sound)\b|\bwhy (?:are|did) you (?:making|make) (?:that|a|those) (?:\w+ )?(?:noise|sound)s?\b|\byou (?:just )?made a (?:\w+ )?(?:noise|sound)\b/],
+  // (Only as the whole of what was said: "were you there when it came out" is talk.)
+  ['quiet', /^(?:hello |hey |yo |gremlin |uh |um )*(?:are )?you (?:still )?there$|\bwhy (?:are you|did you go|have you gone) (?:so )?quiet\b|\byou went (?:so )?quiet\b|^(?:come on |hello |hey |gremlin |bro |dude )*say something$/],
+];
+/** Which slip of the cohost's a line points at in so many words, or null when it points at none. */
+export function caughtAt(said: string): Caught | null {
+  const text = plainWords(said);
+  if (!text) return null;
+  return CAUGHT.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
+}
+
+/**
+ * What the cohost is told when it has been caught: own it, and where the game truly stands in one
+ * clause (33 of its lines in those sessions were wrong about the game, which is what it was being
+ * caught at). The second time for the same kind of slip, it is a joke the two of them have by now.
+ */
+export const caughtCue = (state: string, twice: boolean) =>
+  `They have caught you getting something wrong. Own it in one short line, laughing at yourself, and carry on. No defence and no comeback.${state.trim() ? ` ${state.trim()}` : ''}${
+    twice ? ' That is twice: it is a running joke between you now, and you can name it as one.' : ''
+  }`;
 
 // Most shots do not use the words above ("just stick to reading the price tags", "you rank everything
 // by how loud you sound"), so a sentence the patterns pass is put to the quick model, which answers in
@@ -47,36 +91,49 @@ const LONG_AGAIN_AFTER_MS = 4 * 60_000;
 /** The same sentence is heard more than once (as it is said, when it ends, by the service): one shot. */
 const SAME_SHOT_MS = 5000;
 
+/** A shot that was taken: how it was recognised, and what it gets. */
+export interface Shot {
+  /** How long the answer to it is held back, in ms. 0 for one only the quick model saw. */
+  beat: number;
+  /** They came straight back with it after one there was no doubt about. */
+  piledOn: boolean;
+  /** The patterns matched: there is no doubt about it. */
+  sure: boolean;
+}
+
 /**
- * Keeps count of the shots taken, and says how long the answer to each is held back: a beat for one,
- * a long silence for a second one in a row, and 0 for a sentence that is not a shot or was counted already.
+ * Keeps count of the shots taken, and says what each gets: a beat of nothing for one, a long silence
+ * for a second one in a row. Null for a sentence that is not a shot or was counted already.
+ *
+ * Only a shot the patterns are sure of is answered with silence. The quick model's shots were about a
+ * third insults (11 of 32 in 15 sessions; the rest were fair complaints, boasts and plain talk), and
+ * each held the answer 1.3 s all the same: on a line that was an argument, that was dead air (study of
+ * 2026-11-25). One of those still gets the word in the cohost's ear, and holds nothing.
  */
 export function createColdShoulder() {
-  let lastAt = -Infinity;
   let lastLongAt = -Infinity;
   let lastSureAt = -Infinity;
   let lastUnsureAt = -Infinity;
   return {
-    heard(said: string, now: number): number {
-      return isDig(said) ? this.shot(now) : 0;
+    heard(said: string, now: number): Shot | null {
+      return isDig(said) ? this.shot(now) : null;
     },
-    /** A shot was taken, however it was recognised: how long the answer to it is held back. */
-    shot(now: number, sure = true): number {
-      if (now - lastAt < SAME_SHOT_MS || now - lastUnsureAt < SAME_SHOT_MS) return 0;
-      // The quick model calls some plain disagreements shots. One it is not sure of gets the beat, and
-      // only counts as piling on when it follows a shot there was no doubt about.
-      if (!sure && now - lastSureAt >= PILING_ON_MS) {
+    /** A shot was taken, however it was recognised. */
+    shot(now: number, sure = true): Shot | null {
+      if (now - lastSureAt < SAME_SHOT_MS || now - lastUnsureAt < SAME_SHOT_MS) return null;
+      // The quick model calls some plain disagreements shots. One it alone saw holds nothing, never
+      // starts the count, and is only taken for piling on when it follows a shot there was no doubt about.
+      if (!sure) {
         lastUnsureAt = now;
-        return BEAT_MS;
+        return { beat: 0, piledOn: now - lastSureAt < PILING_ON_MS, sure: false };
       }
-      if (sure) lastSureAt = now;
-      const pilingOn = now - lastAt < PILING_ON_MS;
-      lastAt = now;
+      const pilingOn = now - lastSureAt < PILING_ON_MS;
+      lastSureAt = now;
       if (pilingOn && now - lastLongAt > LONG_AGAIN_AFTER_MS) {
         lastLongAt = now;
-        return LONG_SILENCE_MS;
+        return { beat: LONG_SILENCE_MS, piledOn: true, sure: true };
       }
-      return BEAT_MS;
+      return { beat: BEAT_MS, piledOn: false, sure: true };
     },
   };
 }
@@ -98,3 +155,15 @@ export const SHOT_REVERSED =
 export const REVERSAL_CHANCE = 0.25;
 export const PILED_ON =
   'They came straight back with a second shot at you. This one you do not roast: a flat, quiet word or two, or their own words handed back as a question, and on with the game. If you already answered it, leave it.';
+
+/**
+ * Which of the three a shot gets. The reversal only for a shot there is no doubt about (played on a
+ * fair complaint the quick model took for an insult, the hurt little line is the cohost sulking at
+ * being corrected), only when `mayReverse` (its line has no move to carry, which the reversal forbids,
+ * and it has not had one this session: a second is a routine), and then by the dice.
+ */
+export function shotNote(shot: Shot, mayReverse: boolean, roll = Math.random()): { note: string; reversed: boolean } {
+  if (shot.piledOn) return { note: PILED_ON, reversed: false };
+  const reversed = shot.sure && mayReverse && roll < REVERSAL_CHANCE;
+  return { note: reversed ? SHOT_REVERSED : SHOT_TAKEN, reversed };
+}
