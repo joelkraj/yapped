@@ -23,8 +23,26 @@ export interface Set {
   read(text: string): number;
   /** Play a sound effect in the studio. */
   sound(name: 'sale' | 'lock' | 'win' | 'reveal'): void;
-  /** Tell the cohost something privately. With `respond`, cue it to speak. */
-  cue(text: string, respond?: boolean, delayMs?: number): void;
+  /**
+   * Tell the cohost something privately. With `respond`, cue it to speak. `when` narrows a cue that asks
+   * for a line. `stillTrue` is asked at the moment the cue finally leaves (it may have waited out the
+   * creator's sentence), and a cue that is no longer true is dropped unsent. `ifSilent` marks a line that
+   * is only a reaction to what the creator just did: it is not asked for when the cohost has already
+   * answered them in words of its own.
+   */
+  cue(text: string, respond?: boolean, delayMs?: number, when?: { stillTrue?: () => boolean; ifSilent?: boolean }): void;
+  /**
+   * On a cohost whose voice can be handed words (`GameOptions.chain`): say exactly this, now, with no
+   * writer in between. `then` is put in front of its writer for the line after. False when it cannot
+   * (a voice that writes its own words, or one in the middle of a line), and missing on such a set.
+   */
+  say?(line: string, then?: string): boolean;
+  /** How long the creator's microphone has carried no voice, in ms. The microphone knows sooner than the ears or the voice service. */
+  micQuietFor?(): number;
+  /** The creator's voiced time at the microphone, in ms, since the cohost last started a reply: talk it has not answered yet. */
+  creatorVoicedSinceItsLine?(): number;
+  /** Whether the producer's ears are in the middle of a line of the creator's: a voice heard and not yet written down. */
+  earsBusy?(): boolean;
   /** Give the cohost context for an ongoing conversation without asking it to take a turn. */
   inform?(text: string): void;
   /**
@@ -59,6 +77,8 @@ export interface Set {
    * with it. Resolves to its reply, or null if there is none. Missing on a set with no model.
    */
   think?(system: string, user: string): Promise<string | null>;
+  /** The same, asked of the careful model: for a judgement made once a game that the rest of it hangs on. */
+  thinkWell?(system: string, user: string): Promise<string | null>;
 }
 
 /**
@@ -121,6 +141,31 @@ export interface Game {
    * contested item is a volley of bare numbers half a second apart, and no writer answers that fast.
    */
   quickRaise?(): { over: number; to: number } | null;
+  /**
+   * Whether the cohost would give the item up at once to the creator's standing bid, with the two words
+   * and nothing else. For a cohost whose voice can be handed words, like `quickRaise`.
+   */
+  quickGiveUp?(): boolean;
+  /**
+   * For a cohost whose voice can be handed words: the fixed words to say at once in answer to what the
+   * creator just said (its next question, the loud yes to a right guess), or null when its writer should
+   * answer. `then` goes in front of the writer for the line after.
+   */
+  quickLine?(heard: string): { line: string; then?: string } | null;
+  /**
+   * A sentence the cohost's writer is about to have said contradicts the board (it gives up a thing it
+   * holds the bid on, or says as a bid a number that does not beat the standing one). Returns the true
+   * state, as a note to write the line again from; null when the sentence is fine.
+   */
+  vetLine?(sentence: string): string | null;
+  /** The true state of play in one clause ("you hold the bid at $6 on the generator"), for when the cohost has lost track or is asked. '' when there is nothing to say. */
+  whereItStands?(): string;
+  /**
+   * Hold the game still for up to `ms`: the creator has brought their own life in, and the game waits.
+   * Nothing is read, dealt or cued meanwhile (the backstops that end an item or a card still run), and
+   * the hold ends early at four seconds of quiet.
+   */
+  pause?(ms: number): void;
 }
 
 /** How this session wants a game played. */
@@ -155,6 +200,15 @@ export interface GameOptions {
    * each head at once, taking a question each). Both are kept, to see which the viewers watch more of.
    */
   whoStyle?: 'turns' | 'together';
+  /** The creator's name as the reader says it ("Joel, you got the generator."), or '' when the channel has none set. */
+  creatorName?: string;
+  /**
+   * The cohost is a writer and a voice in a chain, not a voice that hears the room: every word it says
+   * passes through the engine first, a note reaches its writer silently with the creator's next
+   * sentence, and its voice can be handed fixed words (`Set.say`). A live voice (Gemini Live) can only
+   * be told something by being asked for a line.
+   */
+  chain?: boolean;
 }
 
 export function createGame(deck: Deck, set: Set, cohostName: string, remembered: string[] = [], options: GameOptions = {}): Game {

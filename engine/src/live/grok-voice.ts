@@ -29,7 +29,7 @@ export interface LiveCohost {
    * instead, it is kept until it is delivered, and takes the place of the last note with that name; with
    * no text it only removes that one.
    */
-  note(text: string, respond?: boolean, delayMs?: number, passes?: boolean | string): void;
+  note(text: string, respond?: boolean, delayMs?: number, passes?: boolean | string, ifSilent?: boolean): void;
   /**
    * Put something the cohost remembers into its mind, without making it speak. Unlike a note, it must
    * not wait for the producer's next cue: in open conversation there may never be one.
@@ -55,9 +55,10 @@ export interface LiveCohost {
   /**
    * For a cohost whose voice can be handed words: say exactly this, now, with no writer in between,
    * as its answer to `after` (the creator's words, if it has not been shown them). Returns false when
-   * it cannot (it is in the middle of a line of its own).
+   * it cannot (it is in the middle of a line of its own). `then` is kept in front of its writer, which
+   * writes the line after this one.
    */
-  sayNow?(line: string, after?: string): boolean;
+  sayNow?(line: string, after?: string, then?: string): boolean;
   /**
    * The producer's ears have heard the creator finish a move, and their microphone has gone quiet: stop
    * waiting to be sure they have stopped. Returns false when nothing was sent (the cohost has the floor,
@@ -120,6 +121,8 @@ export interface LiveCohostHandlers {
   onLineCommits?(afterMs: number): void;
   /** The cohost has now said the line for a move that was taken back: make the move. */
   onMoveSaid?(): { ok: boolean; reason?: string } | null;
+  /** The whole of the reply now being spoken has been written (its voice may still be on the way): a move in its last sentence can be read now. */
+  onWritten?(): void;
 }
 
 export interface LiveCohostOptions {
@@ -146,6 +149,20 @@ export interface LiveCohostOptions {
   toolsNow?(): boolean;
   /** The creator's standing bid, or the sale just settled by a silent handover tool. */
   handoverPrice?(): { item: number; price: number; sold: boolean } | null;
+  /** How long the creator's microphone has carried no voice, in ms. */
+  creatorQuietMs?(): number;
+  /** When the creator's microphone last carried a voice (epoch ms). */
+  creatorLastVoiceAt?(): number;
+  /** Whether the game took a move from the creator's last line: an answer to it is owed. */
+  moveJustMade?(): boolean;
+  /**
+   * For a cohost whose words pass through the engine: a sentence its writer wants said, checked against
+   * the board before it reaches the voice. Returns the true state when the sentence contradicts it (the
+   * line is then written again from that), else null.
+   */
+  vet?(sentence: string): string | null;
+  /** For tests: make no sound. A line takes as long as its words would, and nothing is sent to the voice service. */
+  silentVoice?: boolean;
 }
 
 const BYTES_PER_MS = (LIVE_SAMPLE_RATE * 2) / 1000;
