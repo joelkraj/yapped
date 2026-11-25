@@ -173,7 +173,7 @@ export function readSpokenMove(said: string): SpokenMove {
   // A pass said in a sentence of its own beats a number that only might be a bid: "I'll pass. You can
   // have Wi-Fi for five." names the price being conceded, and the item sat unsold for 35 seconds.
   // (The service wrote the same breath as "Yeah, you can I'll pass.": the pass closes its sentence.)
-  const passes = sentences.some((sentence) => /(?:^|\s)(?:i(?:'ll| will) pass|i(?:'m| am) (?:gonna|going to) pass|i fold)[.!]*$/.test(sentence.trim()) || /^(?:(?:yeah|no|nah|okay|ok|fine|well|so|then|ugh)\s+)*(?:i pass|i(?:'m| am) out)[.!]*$/.test(sentence.trim()));
+  const passes = sentences.some((sentence) => /(?:^|\s)(?:i(?:'ll| will) pass|i(?:'m| am) (?:gonna|going to) pass|i fold)[.!]*$/.test(sentence.trim()) || /^(?:(?:yeah|no|nah|okay|ok|fine|well|so|then|ugh|alright|all right)[,\s]+)*(?:i pass|i(?:'m| am) out)[.!]*$/.test(sentence.trim()));
   if (passes && !best?.clear) return { kind: 'let-go' };
   if (best) {
     const sentence = sentenceAt(text, best.at);
@@ -188,6 +188,9 @@ export function readSpokenMove(said: string): SpokenMove {
     // (As the ears wrote one breath of it, with no stops: "Let it pass I let it go you just take it".
     // It went unread, the item sat for 35 seconds, and the two of them argued over who had it.)
     if (/\b(?:i(?:'ll| will)? let it go|let it pass|you (?:just |can |could )?(?:take|have) it)\b/.test(one)) return true;
+    // Naming the thing and not "it": "You can have ten years of food." (It went unread after "Alright,
+    // I pass.", which did too, and the cohost bid against nobody for forty seconds.)
+    if (/^(?:(?:okay|ok|fine|alright|all right|nah|no|yeah|well|so|then|ugh)[,\s]+)*you can (?:have|take|keep) (?!a look|a guess|a seat|your time|my word)\S/.test(one)) return true;
     return LET_GO_PATTERN.test(one) || (/\bpass\b/.test(one) && one.split(/\s+/).length <= 4);
   });
   if (gives) return { kind: 'let-go' };

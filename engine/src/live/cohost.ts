@@ -16,8 +16,9 @@ export function liveModels(): LiveModelInfo[] {
     { id: 'openai', label: 'OpenAI gpt-realtime-2.1', ready: !!env('OPENAI_API_KEY'), needs: 'OPENAI_API_KEY' },
     { id: 'gemini', label: 'Gemini 3.8 Live (Google)', ready: !!geminiKey(), needs: 'GEMINI_API_KEY' },
     // Not one voice model but three in a row: this computer's ears, Claude for the words, ElevenLabs for the voice.
-    { id: 'chain-sonnet', label: 'Claude Sonnet 5.5 + ElevenLabs v4 Turbo', ready: chainReady(), needs: 'ELEVENLABS_API_KEY and ANTHROPIC_API_KEY' },
-    { id: 'chain-haiku', label: 'Claude Haiku 5.5 + ElevenLabs v4 Turbo', ready: chainReady(), needs: 'ELEVENLABS_API_KEY and ANTHROPIC_API_KEY' },
+    { id: 'chain-sonnet', label: 'Claude Sonnet 5.5 + ElevenLabs v4 Turbo', ready: chainReady('sonnet'), needs: 'ELEVENLABS_API_KEY and ANTHROPIC_API_KEY' },
+    { id: 'chain-haiku', label: 'Claude Haiku 5.5 + ElevenLabs v4 Turbo', ready: chainReady('haiku'), needs: 'ELEVENLABS_API_KEY and ANTHROPIC_API_KEY' },
+    { id: 'chain-sol', label: 'GPT-6.2 Sol + ElevenLabs v4 Turbo', ready: chainReady('sol'), needs: 'ELEVENLABS_API_KEY and OPENAI_API_KEY' },
   ];
 }
 
@@ -29,7 +30,7 @@ export function openCohost(model: string, persona: Persona, showSetup: string, h
   if (!info) throw new UserError(`Unknown voice model "${model}".`);
   if (!info.ready) throw new UserError(`${info.label} needs ${info.needs}. Add it to the .env file and restart the engine.`);
   // The voice names belong to each service, so a voice picked for one is not passed to another.
-  if (isChain(model)) return openChainCohost(model === 'chain-haiku' ? 'haiku' : 'sonnet', persona, showSetup, handlers, { ...options, voice: undefined });
+  if (isChain(model)) return openChainCohost(model === 'chain-haiku' ? 'haiku' : model === 'chain-sol' ? 'sol' : 'sonnet', persona, showSetup, handlers, { ...options, voice: undefined });
   if (model === 'gemini') return openGeminiCohost(persona, showSetup, handlers, { ...options, voice: undefined });
   if (model === 'openai') return openLiveCohost(persona, showSetup, handlers, { ...options, voice: undefined, provider: 'openai' });
   return openLiveCohost(persona, showSetup, handlers, options);

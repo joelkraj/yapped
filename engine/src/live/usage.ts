@@ -56,6 +56,7 @@ const RATES: Record<string, Rates> = {
   // The chain reports what it spent as tokens at these prices: Claude's reading with the cache counted, and the voice's characters (see chain-voice.ts).
   'chain-sonnet': { inMin: 0, outMin: 0, inTok: 0, outTok: 0, inText: 2, outText: 10 },
   'chain-haiku': { inMin: 0, outMin: 0, inTok: 0, outTok: 0, inText: 0.1, outText: 0.5 },
+  'chain-sol': { inMin: 0, outMin: 0, inTok: 0, outTok: 0, inText: 2, outText: 10 },
 };
 
 function rates(model: string): Rates {

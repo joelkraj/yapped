@@ -38,3 +38,25 @@ test('the creator giving an item up is read from one unbroken breath of it', asy
   assert.equal(readSpokenMove('Should I let it go?'), null);
   assert.equal(readSpokenMove('I was just trying to bid you up.'), null);
 });
+
+test('a pass that names the thing, or opens on "alright", is a pass', async () => {
+  const { readSpokenMove } = await import('../src/game/spoken.js');
+  assert.deepEqual(readSpokenMove('Alright, I pass. You can have ten years of food.'), { kind: 'let-go' });
+  assert.deepEqual(readSpokenMove('Alright, I pass.'), { kind: 'let-go' });
+  assert.deepEqual(readSpokenMove('You can have the generator.'), { kind: 'let-go' });
+  assert.equal(readSpokenMove('Can you have a look at this?'), null);
+});
+
+test('its habits are caught from its own last lines', async () => {
+  const { habits, looksFinished } = await import('../src/live/chain-voice.js');
+  // Haiku's first real game: the name in nearly every line, and one phrase ten times.
+  const said = ['Five. Food is food, Joel.', 'Ten years of food, Joel. That is the whole bunker.', "Five? Six, Joel. You are not getting ten years of food for five.", "Eight. Ten years of food, you can't eat a vending machine.", 'Ten years, Joel. Nobody is living that long on cans.'];
+  const told = habits(said);
+  assert.match(told, /You have said "Joel" in most of your last few lines/);
+  assert.match(told, /You keep saying "ten years of"/);
+  assert.equal(habits(['Three. I need the lights.', 'Take it. Enjoy your little lights.', 'Ugh. I wanted that one.']), '');
+  // A sentence that looks over is said without waiting for the next to begin.
+  assert.equal(looksFinished('Take it.'), true);
+  assert.equal(looksFinished('Take it. And'), false);
+  assert.equal(looksFinished('[laughs]'), false);
+});

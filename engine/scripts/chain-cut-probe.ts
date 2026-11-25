@@ -8,7 +8,7 @@
 import { getPersona } from '../src/cohost/persona.js';
 import { openChainCohost, type ChainWriter } from '../src/live/chain-voice.js';
 
-const writer = (process.argv[2] === 'sonnet' ? 'sonnet' : 'haiku') as ChainWriter;
+const writer = (['sonnet', 'sol'].includes(process.argv[2] ?? '') ? process.argv[2] : 'haiku') as ChainWriter;
 const persona = await getPersona('gremlin');
 let unhandled = 0;
 process.on('unhandledRejection', (reason) => {

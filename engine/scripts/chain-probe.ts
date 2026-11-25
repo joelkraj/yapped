@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { getPersona } from '../src/cohost/persona.js';
 import { openChainCohost, type ChainWriter } from '../src/live/chain-voice.js';
 
-const writer = (process.argv[2] === 'haiku' ? 'haiku' : 'sonnet') as ChainWriter;
+const writer = (['haiku', 'sol'].includes(process.argv[2] ?? '') ? process.argv[2] : 'sonnet') as ChainWriter;
 const out = process.argv[3];
 const persona = await getPersona('gremlin');
 const setup = 'Tonight: Build your doomsday bunker. Each of you has $20 to buy 4 things. You bid by saying a number, and give a thing up by saying so.';
