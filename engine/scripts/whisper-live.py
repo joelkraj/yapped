@@ -10,6 +10,8 @@ JSON at a time:
   {"text": "do you remember what grade", "final": false, "by": "small.en"}   while someone is talking
   {"text": "do you remember what grade I got", "final": false, "pause": true, "by": "medium"}   at a pause
   {"text": "do you remember what grade I got", "final": true, "reused": true, "ms": 0}   when they stop
+  {"text": "", "final": true, "nothing": true, "by": "medium"}   when they stop, and what was said for the line was no words
+  {"error": "CUDA failed with error out of memory", "by": "medium"}   a reading that could not be made
 
 Every reading also says where its time went (see `timing` below) and how sure the model was of it.
 
@@ -22,7 +24,8 @@ Two models listen when the graphics card has room for both. The small one (--fas
 is 'off') makes every reading that has to be quick: the sentence so far while they talk, and a line of
 1.6 s or less at its pause. The main one reads a longer line at its pause. The reading at the pause is
 the final reading too when nothing but quiet follows and its model was sure of it; a line it was unsure
-of is read once more when it is over, by the main model. In his real sessions the main model alone took
+of is read once more when it is over, by the main model (not when the main model made it and the quiet
+that ends the line was already queued: see pause_final). In his real sessions the main model alone took
 380 to 640 ms a reading (104 ms on an idle card), every line was read twice, and a line was final 1.1 s
 after his last sound when it was short and 1.7 s when it was long (three sessions, 2026-11-25). The
 small model takes 47 ms on a short line. 'tiny' read his "$1." as "Wonderland" and is never loaded.
@@ -197,6 +200,16 @@ def main() -> None:
     # "Six."), which costs that line nothing at the pause, where its bid is taken, and only the speed
     # of its final.
     SURE = -0.6
+    # Whether the pause just read had the quiet that ends its line already queued behind it (see the
+    # reading at the pause).
+    pause_final = False
+    # A reading the main model cannot make (the card out of room) loses that reading and not the ears:
+    # it used to end this script, and on the chain nothing else hears him (2026-11-25). This many in a
+    # row and the ears end themselves instead, for the engine to open them again (see keepEars in
+    # engine/src/live/ears.ts): a new process gets this one's room on the card back, or falls back to
+    # the processor. The number is a guess, about two seconds of his talk; nothing measured it.
+    GIVE_UP_AFTER = 5
+    failed = 0
 
     def made() -> dict:
         return {"by": read_by, "logprob": round(read_logprob, 2)}
@@ -226,7 +239,7 @@ def main() -> None:
         # to the main model on his 80 longer lines it replaced two mumbled answers with words of its
         # own ("Do I?", "I don't know."), so a long line and the sentence so far are read without it
         # (2026-11-25).
-        nonlocal last_decode_at, fast, read_by, read_logprob
+        nonlocal last_decode_at, fast, read_by, read_logprob, failed
         last_decode_at = time.time()
         audio = audio[-RATE * 20 :]
         # The cap goes by how much sound there is: nobody says more than ten word-pieces a second, and a
@@ -260,7 +273,16 @@ def main() -> None:
                 fast = None
                 say(no_fast=str(err)[:120] or "it stopped")
         read_by = name
-        return read(model)
+        try:
+            text = read(model)
+        except Exception as err:
+            failed += 1
+            say(error=str(err)[:120] or "it stopped", by=name)
+            if failed >= GIVE_UP_AFTER:
+                sys.exit(3)
+            return ""
+        failed = 0
+        return text
 
     # The sound still waiting counts too: the pause's reading is made with frames left behind it, and a
     # stream that ends there (a test, a replay) is owed the final reading of its last line.
@@ -301,7 +323,7 @@ def main() -> None:
                     break
                 if quiet_frames >= 5:  # half a second of quiet: they have stopped (it was 0.7, and every move waited for it)
                     began = time.time()
-                    if pause_text and pause_made["logprob"] >= SURE and len(utterance) - pause_len <= FRAME * 4:
+                    if pause_text and (pause_made["logprob"] >= SURE or pause_final) and len(utterance) - pause_len <= FRAME * 4:
                         # Nothing but quiet since the pause was read, by a model sure of it: those words are the line.
                         say(text=pause_text, final=True, reused=True, **pause_made, **timing(began, utterance))
                     else:
@@ -309,6 +331,11 @@ def main() -> None:
                         text = transcribe(utterance, False, len(utterance) <= RATE * 1.9) if len(utterance) > RATE * 0.4 else ""
                         if text:
                             say(text=text, final=True, **made(), **timing(began, utterance))
+                        elif last_text:
+                            # Words were said for this line (small.en wrote a sigh as "Sigh.", a laugh as
+                            # "Haha") and the main model hears none in it: an empty final says so, so the
+                            # session does not wait on one that never comes (2026-11-25).
+                            say(text="", final=True, nothing=True, by=read_by, **timing(began, utterance))
                     talking, loud_frames, lead, read_now = False, 0, np.zeros(0, dtype=np.float32), False
                     pause_text = ""
         if warm_now and not read_now:
@@ -333,6 +360,11 @@ def main() -> None:
                     # Sent even when it reads the same as before: what matters is that it is the end of what they said.
                     last_text = text
                     pause_text, pause_len, pause_made = text, len(utterance), made()
+                    # Behind, with the quiet that ends the line already here, a main-model reading is
+                    # the final one sure or not: reading it again is the same model on the same words
+                    # with 0.3 s more quiet, one whole reading later (2026-11-25). The small model's
+                    # unsure reading is still read again, by the other model.
+                    pause_final = len(ahead) == 3 and read_by == name
                     say(text=text, final=False, pause=True, **made(), **timing(began, utterance))
         read_now = False
         # While they are still talking: read the sentence so far, about twice a second. Not in the

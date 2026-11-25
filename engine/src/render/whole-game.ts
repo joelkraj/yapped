@@ -360,6 +360,35 @@ async function chooseColour(units: Unit[], events: SessionEvent[], names: { crea
 
 /** The name of the game and what is at stake, as the cohost says it over the first card (see deal() in who-am-i-turns.ts). */
 const TITLE_LINE = /^guess your\b|fewest questions wins|last one to get it loses/i;
+/** Sentences this close together are one breath: one line of the cohost's, said in pieces. */
+const ONE_BREATH_SEC = 1;
+/**
+ * A card's Short shorter than this is no Short. (2026-11-25: it was 12 s when a card ran from two
+ * seconds before it went on to nine after its solve. The stretch starts and ends tighter now, and a
+ * card solved on the first question, the best a "fewest questions wins" game makes, runs about 8 to 11.)
+ */
+const CARD_SHORTEST_SEC = 8;
+
+/**
+ * The title line the first card's Short starts on, or none. It is said in the cohost's first breath
+ * once the card is on (just before it, in older sessions). None when his first question came before it:
+ * on Gemini Live the reply is held under his voice and a chain voice waits for his, so the title can
+ * land after he has asked, and the Short starting on it cut his question and kept the answer to it. A
+ * later line that says the rule again is a taunt and not the title (2026-11-25).
+ */
+function titleLine(units: Unit[], dealtSec: number): Unit | undefined {
+  const isTitle = (unit: Unit) => unit.speaker !== 'creator' && TITLE_LINE.test(unit.text.trim());
+  const early = units.find((unit) => isTitle(unit) && unit.startSec >= dealtSec - 4 && unit.startSec < dealtSec - 0.5);
+  if (early) return early;
+  let before: Unit | undefined;
+  for (const unit of units) {
+    if (unit.startSec < dealtSec - 0.5) continue;
+    if (unit.speaker === 'creator' || unit.startSec >= dealtSec + 12 || (before && unit.startSec - before.endSec > ONE_BREATH_SEC)) return undefined;
+    if (isTitle(unit)) return unit;
+    before = unit;
+  }
+  return undefined;
+}
 
 /** One card of Who Am I played a turn at a time, as a Short: whose card, which, and the stretch of the session it runs over. */
 export interface CardShort {
@@ -373,7 +402,8 @@ export interface CardShort {
 /**
  * Where each card's Short of Who Am I starts and ends, by the game's own record (rank 48, 2026-11-25).
  * The first card's starts on the title line ("Guess your Marvel character. Fewest questions wins."), the
- * first words of ten of the eleven card-on-the-head Shorts measured; a later card's where it goes on,
+ * first words of ten of the eleven card-on-the-head Shorts measured, unless he asked first (see
+ * titleLine); a later card's, and a first card with no title to start on, where it goes on,
  * since nothing is read out between cards. Each ends within CARD_ENDS_WITHIN_SEC of its reveal as it
  * will play (those Shorts end 3 to 6 s after the last solve), and never runs into the next card. The
  * edit takes out every pause over about a second (see cutsFromSpeech), which is the rest of what those
@@ -390,7 +420,7 @@ export function cardShorts(units: Unit[], events: SessionEvent[], durationSec: n
     const startSec = Math.max(0, open.from);
     const endSec = Math.min(durationSec, until);
     const inside = units.map((unit, i) => ({ unit, i })).filter(({ unit }) => unit.startSec >= startSec && unit.startSec < endSec).map(({ i }) => i);
-    if (inside.length >= 4 && endSec - startSec >= 12) out.push({ guesser: open.guesser, card: open.card, startSec, endSec, units: inside });
+    if (inside.length >= 4 && endSec - startSec >= CARD_SHORTEST_SEC) out.push({ guesser: open.guesser, card: open.card, startSec, endSec, units: inside });
     open = null;
   };
   for (const [i, event] of game.entries()) {
@@ -399,7 +429,7 @@ export function cardShorts(units: Unit[], events: SessionEvent[], durationSec: n
     if (event.phase === 'asking' && card && (!open || open.card !== card || open.guesser !== event.guesser)) {
       close(event.t - 0.5);
       // (The title is asked for with the first card, so it is said just after the card goes on.)
-      const title = titled ? undefined : units.find((unit) => unit.speaker !== 'creator' && TITLE_LINE.test(unit.text.trim()) && unit.startSec >= event.t - 4 && unit.startSec < event.t + 12);
+      const title = titled ? undefined : titleLine(units, event.t);
       titled = true;
       open = { guesser: event.guesser!, card, from: title ? title.startSec - 0.3 : event.t - 0.5 };
     } else if (open && (event.phase === 'solved' || event.phase === 'finished')) {

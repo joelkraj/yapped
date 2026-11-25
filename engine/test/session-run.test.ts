@@ -75,7 +75,7 @@ async function session(
   t: TestContext,
   query: Record<string, string>,
   script: Script | null,
-  opts: { chain?: boolean; verdict?: (said: string) => string | null; readerMs?: number; hears?: boolean; extras?: (calls: unknown[][]) => Partial<import('../src/live/chain-voice.js').ChainExtras> } = {},
+  opts: { chain?: boolean; verdict?: (said: string) => string | null; readerMs?: number; hears?: boolean; noEars?: boolean; extras?: (calls: unknown[][]) => Partial<import('../src/live/chain-voice.js').ChainExtras> } = {},
 ) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START });
   const studio = new Studio();
@@ -127,6 +127,8 @@ async function session(
       get: () => (opts.readerMs ? Buffer.alloc(Math.round((LIVE_SAMPLE_RATE * opts.readerMs) / 1000) * 2) : null),
     }),
     openEars: async (onHeard, _trace, given = {}) => {
+      // (A computer with no transcriber has no ears of the producer's own.)
+      if (opts.noEars) return null;
       earsHeard = onHeard;
       earsOptions = given;
       return { hear: () => undefined, close: () => undefined };
@@ -656,5 +658,142 @@ test('a bid said over its own line, plainly theirs and with the studio holding t
     assert.equal(run.calls.filter((call) => call[0] === 'unheard').length, 1);
   } finally {
     run.close();
+  }
+});
+
+// ---- The session review of 2026-11-25: Gemini's pieces of a sentence, a transcriber's scrap and the
+// open-talk clock, and its slang in a stream with no game on.
+
+/** Gemini writes their sentence down a piece at a time, each piece the sentence so far (see gemini-live.ts). */
+const pieces = (run: { handlers: () => LiveCohostHandlers }, ...texts: string[]) => {
+  run.handlers().onEvent({ type: 'you-start' });
+  for (const text of texts) run.handlers().onEvent({ type: 'you-text', text });
+};
+
+test('on Gemini a piece of their sentence is never judged as the whole of it: with ears, their final reading is (review of 2026-11-25)', async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding' } };
+  const judged: string[] = [];
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, script, { verdict: (said) => (judged.push(said), said === 'My son just walked' ? 'LIFE' : 'NO') });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    await run.pass(3000);
+    // "I said that" is how "I said that was the best pick tonight." begins, and "Say something" how
+    // "Say something nice about my bunker." does: neither caught it out.
+    pieces(run, 'I said that', 'I said that was the best pick tonight.');
+    pieces(run, 'Say something', 'Say something nice about my bunker.');
+    await run.pass(1500);
+    assert.deepEqual(run.named('caught'), []);
+    assert.deepEqual(run.asked(), []);
+    // Four words of a sentence are not put to the quick judge, and a word on them does not hold the game.
+    pieces(run, 'My son just walked', 'My son just walked past, anyway.');
+    await run.pass(100);
+    assert.deepEqual(judged, []);
+    assert.deepEqual(script.paused, []);
+    // Their final reading is the whole sentence, and that is judged, once.
+    run.studio.speak(400);
+    await run.pass(300);
+    run.ears().final('My son just walked past, anyway.');
+    await run.pass(100);
+    assert.deepEqual(judged, ['My son just walked past, anyway.']);
+  } finally {
+    run.close();
+  }
+});
+
+test("on Gemini with no ears of the producer's own, their sentence is judged once, whole, when they stop (review of 2026-11-25)", async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding' } };
+  const judged: string[] = [];
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, script, { noEars: true, verdict: (said) => (judged.push(said), said === 'My son just walked' ? 'LIFE' : 'NO') });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    await run.pass(3000);
+    pieces(run, 'My son just walked', 'My son just walked past, anyway.');
+    await run.pass(100);
+    assert.deepEqual(judged, []);
+    run.handlers().onEvent({ type: 'you-stop' });
+    await run.pass(100);
+    assert.deepEqual(judged, ['My son just walked past, anyway.']);
+    assert.deepEqual(script.paused, []);
+    // A catch in so many words is still known from the words, from the whole of them.
+    await run.pass(6000);
+    pieces(run, 'You already', 'You already asked that.');
+    assert.deepEqual(run.named('caught'), []);
+    run.handlers().onEvent({ type: 'you-stop' });
+    assert.equal(run.named('caught').length, 1);
+  } finally {
+    run.close();
+  }
+});
+
+test("with no game on, a transcriber's scrap of a noise is not their answer: the open-talk clock stays quiet (review of 2026-11-25)", async (t) => {
+  const run = await session(t, { model: 'gemini' }, null);
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    await run.pass(11_000);
+    assert.equal(run.asked().length, 1);
+    await run.pass(10_000);
+    // Nobody is there. A chair scrapes, loud on the microphone, and Whisper writes its "You.".
+    run.studio.speak(300);
+    await run.pass(200);
+    run.ears().final('You.');
+    await run.pass(15_000);
+    assert.equal(run.asked().length, 1, 'one line, and then quiet');
+    // A line of theirs is an answer.
+    run.studio.speak(1500);
+    await run.pass(200);
+    run.ears().final('Not much, just working on the app today.');
+    await run.pass(15_000);
+    assert.equal(run.asked().length, 2);
+  } finally {
+    run.close();
+  }
+});
+
+test('its slang is counted by the stretch: a game, and with none as long as one of his games, and a voice that keeps what it is told is told once a stretch (review of 2026-11-25)', async (t) => {
+  let reply = 0;
+  const lines = (run: { handlers: () => LiveCohostHandlers }, ...texts: string[]) => {
+    for (const text of texts) {
+      run.handlers().onEvent({ type: 'cohost-start', reply: ++reply, latencyMs: 0 });
+      run.handlers().onEvent({ type: 'cohost-text', delta: text });
+      run.handlers().onEvent({ type: 'cohost-done' });
+    }
+  };
+  const plainTalk = (n: number) => Array.from({ length: n }, (_, i) => `Plain talk, number ${reply + i}.`);
+  const run = await session(t, { model: 'gemini' }, null);
+  const kept = () => run.calls.filter((call) => call[0] === 'remember' && /online words/.test(String(call[1]))).map((call) => String(call[1]));
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    lines(run, 'Bro, that is wild.', 'Dude, no way you finished it.');
+    assert.equal(kept().length, 1);
+    // No game is on: it is not told about a game, nor that it has had them for good.
+    assert.doesNotMatch(kept()[0]!, /game|rest of it/);
+    lines(run, 'Bro, you have to try it.');
+    assert.equal(kept().length, 1, 'told once for the stretch, not once more for every such line');
+    // A stretch as long as one of his games later, the count starts again.
+    lines(run, ...plainTalk(40));
+    lines(run, 'Bro, what.');
+    assert.equal(kept().length, 1);
+    lines(run, 'Dude, no.');
+    assert.equal(kept().length, 2);
+  } finally {
+    run.close();
+  }
+  // In a game the game is the stretch, however long it runs, and once it is over the count starts again.
+  t.mock.timers.reset();
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding' } };
+  const game = await session(t, { deck: 'draft-bunker', model: 'gemini' }, script);
+  const keptInGame = () => game.calls.filter((call) => call[0] === 'remember' && /online words/.test(String(call[1]))).map((call) => String(call[1]));
+  try {
+    game.handlers().onEvent({ type: 'ready', voice: 'test' });
+    lines(game, 'Bro, seven.', ...plainTalk(50), 'Dude, eight.');
+    assert.equal(game.named('slang').length, 1);
+    assert.match(game.named('slang')[0]!, /for this game\. None for the rest of it\.$/);
+    script.board = { format: 'blind-auction', phase: 'finished' };
+    lines(game, "Let's go!");
+    assert.deepEqual(keptInGame(), []);
+    lines(game, 'Bro, I won that.');
+    assert.equal(keptInGame().length, 1);
+  } finally {
+    game.close();
   }
 });

@@ -461,7 +461,8 @@ test('the producer says so when they talk about the thing on the table and no mo
       ahead += 4000;
       quiet = 1500;
       game.tick();
-      assert.deepEqual(shown, [`Gremlin holds ${item} at $5. Bid higher, or say "pass".`]);
+      // (Where it stands, and nothing telling them to decide: 2026-11-25.)
+      assert.deepEqual(shown, [`Gremlin holds ${item} at $5.`]);
       game.tick();
       assert.equal(shown.length, 1); // once for that bid
     } finally {

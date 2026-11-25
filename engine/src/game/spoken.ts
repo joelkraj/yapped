@@ -132,7 +132,9 @@ const FOREIGN: Record<string, string> = {
  * what anyone says when asked what they are thinking. (None of these has met the ears' spellings yet.)
  */
 const ZERO_ALONE = /^(?:(?:okay|ok|fine|all right|alright|yeah|yes|um+|uh+|well|so|then|and)[\s.]+)*\$?(?:zero|0)(?:\s+(?:dollars?|bucks?))?[.!]*$/;
-const ZERO_BID = /\b(?:bid|go|say|open(?: it)?(?: at| with)?|start(?: it)?(?: off)?(?: at| with)?|i'm at|i am at)\s+\$?(?:zero|0)\b/;
+// (The zero ends what is said, or only money, the thing or a shrug comes after it: "I'd say zero people
+// want that." opened a thing at zero, and it could go to them for nothing. 2026-11-25.)
+const ZERO_BID = /\b(?:bid|go|say|open(?: it)?(?: at| with)?|start(?: it)?(?: off)?(?: at| with)?|i'm at|i am at)\s+\$?(?:zero|0)(?:\s+(?:dollars?|bucks?))?(?:\s+(?:for|on)\s+(?:it|him|her|them|that|this)(?:\s+(?:one|thing))?)?(?:\s+(?:then|i guess|for now))?[.!]*$/;
 const FOR_NOTHING =
   /\b(?:i'll|i will|i'd|i would|i'm gonna|i am gonna|i'm going to|i am going to|let me|i)\s+(?:just\s+)?(?:take|have|grab|get)\s+(?:it|him|her|them|that|this|that thing|this thing)\s+for\s+(?:nothing|free|zero)\b|^(?:(?:okay|ok|fine|yeah|well|so|then)[\s.]+)*(?:mine\s+)?for\s+(?:nothing|free|zero)[.!]*$/;
 const opensAtZero = (sentence: string) => {
@@ -241,14 +243,26 @@ const HANDOVER_QUOTE = new RegExp(
   'g',
 );
 
-function handoverPrices(sentence: string): number[] {
+/**
+ * ...and, where "You got it." gives a thing up (a draft whose category is a secret), the same words
+ * with the price in them: "You got it for five." It was read as neither a bid nor a give-up, and the
+ * creator heard the thing given up while the board did not move (2026-11-25). Only there, as "You got
+ * it." is: in a build-off they are as often praise.
+ */
+const GOT_IT_QUOTE = new RegExp(
+  String.raw`(?:^|[,;:${String.fromCharCode(0x2014)}]\s*)(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just|man|bro)[, ]+)*you got (?:it|him|her|that|this|them)(?: one)?\s+(?:for|at)\s+(?:just |only )?\$?(${NUMBER})\b(?!\s+(?:years?|days?|minutes?|seconds?|if|unless)\b)`,
+  'g',
+);
+
+function handoverPrices(sentence: string, gotIt = false): number[] {
   const text = sentence.toLowerCase().replace(/’/g, "'").trim();
   if (text.endsWith('?') || NOT_GIVING.test(text) || /\b(?:if|unless) you\b/.test(text)) return [];
-  return Array.from(text.matchAll(HANDOVER_QUOTE), (match) => toNumber(match[1]!)!);
+  return [...text.matchAll(HANDOVER_QUOTE), ...(gotIt ? text.matchAll(GOT_IT_QUOTE) : [])].map((match) => toNumber(match[1]!)!);
 }
 
-export function wrongHandoverPrice(line: string, standing: number): boolean {
-  return line.split(/(?<=[.!?])\s*/).some((sentence) => handoverPrices(sentence).some((price) => price !== standing));
+/** A give-up of the cohost's at a price that is not the standing one. With `gotIt`, as for cohostGivesUp. */
+export function wrongHandoverPrice(line: string, standing: number, gotIt = false): boolean {
+  return line.split(/(?<=[.!?])\s*/).some((sentence) => handoverPrices(sentence, gotIt).some((price) => price !== standing));
 }
 
 /**
@@ -379,9 +393,14 @@ export function saysYouGotIt(said: string): boolean {
  */
 export function cohostGivesUp(sentence: string, gotIt = false): boolean {
   const text = sentence.toLowerCase().trim();
-  if (!text || text.endsWith('?') || NOT_GIVING.test(text)) return false;
-  if (gotIt && YOU_GOT_IT.test(text)) return true;
-  if (handoverPrices(text).length) return true;
+  if (!text || text.endsWith('?')) return false;
+  // (The doubt that rides on "You got it" is its own: "You got it, I wouldn't give a dollar for that."
+  // gives the thing up, and was read as the opposite for its "wouldn't give". Only the words up to the
+  // give-up are looked at for that. 2026-11-25.)
+  const gave = gotIt ? YOU_GOT_IT.exec(text) : null;
+  if (gave && !NOT_GIVING.test(text.slice(0, gave.index + gave[0].length))) return true;
+  if (NOT_GIVING.test(text)) return false;
+  if (handoverPrices(text, gotIt).length) return true;
   // Naming the thing and not "it", as a writer with a free hand does: "You can have the tub." "Keep the
   // cinema." "I'm out on the tub." "Enjoy your movies." (Each went unread in a test game on GPT-6.2 Sol,
   // and five seconds later it had to be asked again and gave the item up a second time.)

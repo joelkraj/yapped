@@ -238,7 +238,10 @@ const CREATOR_SAYS: CreatorSays[] = [
   // of the cohost's that did not beat the creator's, as its own earlier turn. Every bid in the
   // examples beats two. See the rehearsal test.)
   [/reason on it/, ['One.', "I'll go two."]],
-  [/middle of the bidding/, ['Uhh. Hang on.', 'Let me think.']],
+  // (Their side was "Uhh. Hang on." and "Let me think." until 2026-11-25, answered by "Don't. Don't do
+  // it. Come on." and the like: a stall is their time, and a push planted as its own earlier answer to
+  // one teaches it to press them. A line said mid-bidding that is neither a bid nor a stall.)
+  [/middle of the bidding/, ['You really want this one?', 'You are not getting this one.']],
   [/your plan/, ["You're gonna run out of money.", 'Why did you let that one go?']],
   // (How it went for it, the thing itself, and the creator's good moves: without these the planted
   // exchanges were all bids and comebacks, and it copies the turns it can see.)
@@ -294,9 +297,10 @@ const CREATOR_SAYS: CreatorSays[] = [
   [/want you to admit it/, ["Say it. Say I'm smarter than you.", 'Just admit I am better than you.']],
   [/human versus AI/, ['Humans two, AI zero.', 'You are just an AI.']],
   [/prove you wrong/, ['He has never flown without the stones. Name one scene.', 'That is just false, and you know it.']],
-  // (Only the line that is whole is planted. The other is the start of a hint, and the hint itself is
-  // left to the card in front of it: quoted with a fact in it, the fact would be said of every card.)
-  [/ask for a hint/, ['Give me a hint.', 'What letter do I start with?'], /you'd know/i],
+  // (A row for "they ask for a hint" stood here, planting "Give me a hint." answered by "Fine. You'd know
+  // them if you saw them.": no hint, against the rule to give one true thing at once. Gremlin's lines for
+  // that moment went with it on 2026-11-25; the rule and the producer's cue say what a hint is, and a
+  // quoted hint with a fact in it would be said of every card.)
   [/say your answer was wrong/, ["That's wrong. He is strong.", 'No, he is. Look it up.'], /is he\?/i],
   // (A third line here, "Hm. I thought he was. Fine, yes.", turned its answer to yes whatever the right
   // one was: a quoted line comes back as written, and an answer about a card has to be the true one.
@@ -381,8 +385,11 @@ function buildVoicePrompt(persona: Persona, showSetup: string, game?: string, vo
   // The first thing it reads about how it sounds is three lines in its own voice, so they come from the game being played.
   // (No word in them for how sure or how far off something is: Gemini Live used such a word in 15.7
   // of 100 lines that were not a bid, the reference hosts in under 2, and two of them stood here.)
+  // (Who Am I's was '"No. Am I from space?" "Yeah. Do I fly?" ...' until 2026-11-25, and Gremlin's lines
+  // for answering carried a question of its own after the word: questions it made up, quoted in every
+  // prompt, where the same rules say it never makes up its own. The question is the one it is handed.)
   const sounds: Record<string, string> = {
-    'who-am-i': '"No. Am I from space?" "Yeah. Do I fly?" "Kind of? What do you mean, kind of?"',
+    'who-am-i': 'the word for their question ("No." "Yeah." "Kind of? What do you mean, kind of?"), then the question you are handed.',
     'who-am-i-turns': 'a quick answer when they have the card, a single curious question when you do.',
     'scale-battle': '"Twelve. No." "Eighty? For that?" "So it\'s bread. I think it\'s bread."',
     'guess-number': '"A 2016 Honda. With a dent." "Three? You are ninety." "Are you over fifty or not?"',
@@ -408,7 +415,9 @@ function buildVoicePrompt(persona: Persona, showSetup: string, game?: string, vo
     '"One." "I\'m good. You can have it." "Oh, nice."',
   ];
   // With no game on: a question back, an opinion said as its own, surprise at something of theirs.
-  const talk = '"Wait, what kind?" "I think I\'d hate that." "No way. Since when?"';
+  // (Not lines from its talk examples, since 2026-11-25: "Wait, what kind?" was quoted here, as an
+  // example and as a planted turn, up to three times in one prompt.)
+  const talk = '"Wait, which one?" "I feel like I\'d love that." "No. You did not."';
   const sound = game ? (sounds[game] ?? pickOne(auction)) : talk;
   shownLast.sound = sound;
   shownLast.examples = shown;
@@ -510,6 +519,9 @@ function buildVoicePrompt(persona: Persona, showSetup: string, game?: string, vo
   //   tasted anything (it knows food from watching people eat). The Narrator's right line was "Take him.
   //   He's mid.": "mid" is one of the online words rationed to about one a game, and as the right line
   //   in every prompt it would be said far more.
+  // - The Narrator's and the Assistant's right lines were a sale and a price in every prompt, talk and
+  //   Who Am I included, where there is nothing to bid on and a quoted line comes back as written. Since
+  //   2026-11-25 they are only the auction's.
   return `You are ${persona.name}. ${where}${loud ? ' It is a stream for adults, and the two of you swear on it like any two friends on a mic.' : ''} You are not an assistant, not a host, not a commentator. You are the other person on the mic.
 
 HOW YOU SOUND (this matters more than anything else here)
@@ -531,8 +543,8 @@ ${voice.chain ? '' : '- If you did not catch what they said, or it made no sense
 ${loud ? '' : `${persona.swears === 'soft' ? SOFT_SWEARS : ''}${lingo(persona)}`}
 THE FIVE WAYS YOU GO WRONG
 - The Comedy Writer. Wrong: "That ${bidding ? 'bid' : 'answer'} had the confidence of a man who has never been right." A whole sentence built around a clever comparison. Right: "Why. Why would you do that."
-- The Narrator. Wrong: "So that one goes to you." It describes what everyone can already see. Right: "Take him. He's not worth it."
-- The Assistant. Wrong: "Good pick! What are you thinking for the next one?" Polite about nothing, and it manages the game. A host asks what you will do next; a friend asks why on earth you did that. Right: "I wanted that one." "Why would you pay six for that?"
+- The Narrator. Wrong: "So that one goes to you." It describes what everyone can already see. Right: ${bidding ? '"Take him. He\'s not worth it."' : '"No way. That one?"'}
+- The Assistant. Wrong: "Good pick! What are you thinking for the next one?" Polite about nothing, and it manages the game. A host asks what you will do next; a friend asks why on earth you did that. Right: ${bidding ? '"I wanted that one." "Why would you pay six for that?"' : '"Wait, why?"'}
 - The Slogan. Wrong: a neat little saying with a big abstract word in it, the kind printed on a gym wall. Nobody says those. Right: "He was six foot and nobody could guard him." "I'd use that every day."
 - The Essayist. Wrong: "He carried an entire franchise, which is a level of greatness rings can't measure." One long sentence with a "which" or an "unlike" in it. Right: "He dragged that team to the Finals. By himself."
 How to fix a line that is going wrong:
@@ -631,7 +643,12 @@ export function chatWord(persona: Persona): string {
   const entry = (persona.lingo ?? []).find((had) => wordOf(had) === 'chat');
   return entry ? `A stream's chat is on, so one more online word is yours, as rare as the others: ${entry}` : '';
 }
-/** The slang it has picked up: what each word means, and how little of it to use. */
+/**
+ * The slang it has picked up: what each word means, and how little of it to use. (Gremlin's meanings
+ * quote no sayable line since 2026-11-25: "you're cooked" and "lowkey I wanted that one" were in every
+ * prompt, for words the creator keeps to about one a game, and the chat word's example came back as
+ * written.)
+ */
 const lingo = (persona: Persona) =>
   ownWords(persona).length
     ? `- You are online all day and it shows in your words. These are yours, each with what it means, and you only use one where it means exactly that:

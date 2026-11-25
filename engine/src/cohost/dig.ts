@@ -200,8 +200,9 @@ export const SHOT_REVERSED =
  * the recorded sessions and heard as meant none.)
  */
 export const REVERSAL_CHANCE = 0.1;
+/** (It ended "and on with the game" until 2026-11-25: its character never tells them to get back to the game, and a voice can say that as "Anyway. Next.") */
 export const PILED_ON =
-  'They came straight back with a second shot at you. This one you do not roast: a flat, quiet word or two, or their own words handed back as a question, and on with the game. If you already answered it, leave it.';
+  'They came straight back with a second shot at you. This one you do not roast: a flat, quiet word or two, or their own words handed back as a question, and that is all. If you already answered it, leave it.';
 
 /**
  * Which of the three a shot gets. The reversal only for a shot there is no doubt about (played on a

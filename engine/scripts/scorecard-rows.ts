@@ -396,6 +396,8 @@ interface Item {
   next: number;
   /** Whether it was put up for bidding at all (the last things of a game can go straight to one of them). */
   auctioned: boolean;
+  /** Whether it was put to one of them to keep or dump instead, the other being out of money (blind-auction.ts offer()). */
+  offered: boolean;
   bids: { t: number; by: 'creator' | 'cohost'; amount: number }[];
   /** How it ended: null when nobody would bid and it was set aside. */
   sold: { t: number; winner: 'creator' | 'cohost'; price: number } | null;
@@ -434,6 +436,7 @@ function itemsOf(game: GameLog): Item[] {
         from: boards[0]!.t,
         next: groups.get(number + 1)?.[0]?.t ?? Math.max(over, boards[0]!.t),
         auctioned: boards.some((board) => board.phase === 'bidding'),
+        offered: boards.some((board) => board.phase === 'choosing'),
         bids,
         sold: done?.lastResult?.winner ? { t: done.t, winner: done.lastResult.winner, price: done.lastResult.price } : null,
         settled: done?.t ?? boards.find((board, i) => i > 0 && board.phase === 'sold' && boards.slice(0, i).some((one) => one.phase === 'bidding'))?.t ?? groups.get(number + 1)?.[0]?.t ?? over,
@@ -667,10 +670,12 @@ function scoreDraft(game: GameLog, mode: 'auction' | 'mystery', judged: Judged |
   // The reveal of a secret category, found by the word in the reader's line (blind-auction.ts revealLine).
   const category = reader.find((line) => /\bcategory\b/i.test(line.text));
   // What was handed over without an auction, and whether the reader said each one's name doing it:
-  // before the category, where there is one (the read-back after it names everything again).
+  // before the category, where there is one (the read-back after it names everything again). A thing
+  // put to one of them to keep or dump was named as it went up, and the cohost or he chose: it was
+  // never handed out (2026-11-25: it read as a leftover the reader never named).
   const leftovers = finalLineups(game)
     .map((held) => held.item)
-    .filter((held) => !items.some((item) => same(item.name, held) && item.sold && item.auctioned && bidCount(item) > 0));
+    .filter((held) => !items.some((item) => same(item.name, held) && ((item.sold && item.auctioned && bidCount(item) > 0) || item.offered)));
   const handedIn = new Map<string, Line>();
   for (const held of leftovers) {
     const item = items.find((one) => same(one.name, held));
@@ -678,7 +683,11 @@ function scoreDraft(game: GameLog, mode: 'auction' | 'mystery', judged: Judged |
     if (line) handedIn.set(held, line);
   }
   const finished = game.boards.find((board) => board.phase === 'finished');
-  const verdict = finished ? cohost.find((line) => line.t > finished.t) : undefined;
+  // The game's last beat is what its Short ends on, not the talk after it (see gameEndsAt). In the
+  // ending that asks for no line (rank 26) there is no verdict, and its last line is its last hand-out's.
+  const ends = gameEndsAt(game);
+  const itsInGame = cohost.filter((line) => line.from < ends);
+  const verdict = finished ? itsInGame.find((line) => line.t > finished.t) : undefined;
   const passing = talk.filter((line) => !bidLines.has(line) && saysASum(line.text));
   const said = [...bidLines];
   const gaveUp = mode === 'auction' ? /\b(?:take|have|keep) (?:it|him|her|them|that)\b/i : /\byou got (?:it|him|her|them|that)\b/i;
@@ -707,7 +716,7 @@ function scoreDraft(game: GameLog, mode: 'auction' | 'mystery', judged: Judged |
     'winner speaks first after a sale %': share(winnerFirst, salesHeard),
     'he speaks first after his wins %': pct(heFirst, hisWinsHeard),
     'leftovers read out by name %': pct(handedIn.size, leftovers.length),
-    ...(mode === 'auction' ? { ...handOutRows(game, handedIn), ...buildOffRows(game, items) } : mysteryRows(game, category, afterCategory)),
+    ...(mode === 'auction' ? { ...handOutRows(game, handedIn), ...buildOffRows(game, items) } : mysteryRows(game, category, afterCategory, ends)),
     ...guessRows(game, category),
     'lines that rush him': cohost.filter((line) => rushesHim(line.text)).length,
     'cues that name a thing before it is read': namedEarly(game).length,
@@ -718,7 +727,7 @@ function scoreDraft(game: GameLog, mode: 'auction' | 'mystery', judged: Judged |
     'contested items it weighs a bid on %': judged?.size ? pct(weighed, contested) : '',
     'lines with his name': name ? cohost.filter((line) => new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(line.text)).length : '',
     'words in its verdict': verdict ? wordsIn(verdict.text) : '',
-    'words in its last line': cohost.length ? wordsIn(cohost.at(-1)!.text) : '',
+    'words in its last line': itsInGame.length ? wordsIn(itsInGame.at(-1)!.text) : '',
     // From the end of the reader's line to its first sound (0 when it was already talking as the line ended).
     'the category line to its first words, s': category && afterCategory ? tenth(Math.max(0, afterCategory.from - (category.to ?? category.t))) : '',
     '$ an hour': game.usage ? Math.round((game.usage.cost.usd / game.usage.sessionSec) * 3600 * 100) / 100 : '',
@@ -752,6 +761,54 @@ const boardAt = (game: GameLog, t: number): Board | undefined => {
 
 /** The first line of the cohost's to begin after `from` and before `until`. */
 const firstOfItsAfter = (game: GameLog, from: number, until: number) => game.lines.find((line) => line.who === 'cohost' && line.from >= from && line.from < until);
+
+/** How long a line sounds, reckoned from its words, where the log does not say. */
+const spokenFor = (line: Line) => 0.3 + wordsIn(line.text) * 0.35;
+/** A line's last sound: where the log has it, and a cohost line's (which it does not) reckoned from its words. */
+const lastSoundOf = (line: Line) => line.to ?? line.from + spokenFor(line);
+
+/** What gameEndsAt keeps after the reader's last line, as the Short will play it (the numbers of src/render/whole-game.ts). */
+const ENDS_WITHIN_SEC = 8;
+const PAUSE_KEPT_SEC = 1.1;
+const MOMENT_OVER_SEC = 6;
+/**
+ * Where its Short ends the game, by the same sums as shortSpan and lastWithin in
+ * src/render/whole-game.ts (rank 48; kept apart here, since that module brings the whole renderer with
+ * it): from the reader's last line once the game is over (its closing line, or the last thing read
+ * back), what is said within about eight seconds as the Short will play it, a pause counting a second
+ * at most; a silence of six seconds is the moment over. A line begun in that time is the game's however
+ * long it runs (the rows that read it are there to catch a long one). The moment returned is where the
+ * next conversation begins, and the rows about the game's last beat read only lines begun before it.
+ * (Until 2026-11-25 they read the whole session: the chat after the game, or the thread the cohost
+ * starts of its own once it is over, rank 23. That clock waits for eight seconds of quiet, so a silence
+ * here always ends the game before it.) Infinity for a game that never finished.
+ */
+function gameEndsAt(game: GameLog): number {
+  const finished = game.boards.find((board) => board.phase === 'finished');
+  if (!finished) return Infinity;
+  const closing = game.lines.filter((line) => line.who === 'reader' && line.t >= finished.t - 1).pop();
+  const fromSec = closing ? lastSoundOf(closing) : finished.t;
+  // His line in a real session logged without the ears' timing (before 2026-11-25) is in the log when it
+  // was written down, about 0.8 s after he stopped (see heardSpan in game-log.ts): its sound is reckoned
+  // back from there by its words. Taken at that moment, a long line of his read as a silence before it.
+  const heardLate = game.real && !game.timed;
+  const voiced = game.lines
+    .filter((line) => line.who !== 'reader')
+    .map((line) => (heardLate && line.who === 'creator' && line.to === undefined ? { from: line.t - 0.8 - spokenFor(line), to: line.t - 0.8 } : { from: line.from, to: lastSoundOf(line) }))
+    .sort((a, b) => a.from - b.from);
+  // (A line under the reader's last one is the game's, and the quiet is counted from its end.)
+  let edge = voiced.reduce((end, one) => (one.from < fromSec ? Math.max(end, one.to) : end), fromSec);
+  let played = 0;
+  for (const one of voiced.filter((each) => each.from >= fromSec)) {
+    const pause = Math.max(0, one.from - edge);
+    if (pause >= MOMENT_OVER_SEC) return one.from;
+    played += Math.min(pause, PAUSE_KEPT_SEC);
+    if (played >= ENDS_WITHIN_SEC) return one.from;
+    played += one.to - one.from;
+    edge = Math.max(edge, one.to);
+  }
+  return Infinity;
+}
 
 /**
  * The build-off's leftovers, handed out one at a time at the end (rank 26): of the ones the reader
@@ -871,9 +928,10 @@ function readerAnswerRows(game: GameLog, items: Item[]): Rows {
 /**
  * The end of a mystery draft (rank 14): its first words on the reveal, the read-back of both lineups
  * (each reader line after the category, a thing or its price), its reaction to each, and how much it
- * says once the reader is done. And its talk about the category before it (rank 15), by its words.
+ * says once the reader is done, up to where the game ends (`ends`, see gameEndsAt). And its talk about
+ * the category before it (rank 15), by its words.
  */
-function mysteryRows(game: GameLog, category: Line | undefined, afterCategory: Line | undefined): Rows {
+function mysteryRows(game: GameLog, category: Line | undefined, afterCategory: Line | undefined, ends: number): Rows {
   const cohost = game.lines.filter((line) => line.who === 'cohost');
   const back = category ? game.lines.filter((line) => line.who === 'reader' && line.t > category.t + 0.1) : [];
   const held = finalLineups(game);
@@ -912,7 +970,7 @@ function mysteryRows(game: GameLog, category: Line | undefined, afterCategory: L
     'read-back lines it reacts to %': pct(reactions.filter(Boolean).length, back.length),
     'words in a read-back reaction': mid(reactions.flatMap((reaction) => (reaction ? [wordsIn(reaction.text)] : []))),
     'read-back lines two running with no word from it': back.length ? twoRunning : '',
-    'its lines after the last read-back line': last ? cohost.filter((line) => line.from > last.t).length : '',
+    'its lines after the last read-back line': last ? cohost.filter((line) => line.from > last.t && line.from < ends).length : '',
   };
 }
 
@@ -1151,7 +1209,7 @@ export function sessionRows(game: GameLog): Rows {
     const [from, to] = [heardUntil, line.from];
     const noGame = Math.max(0, Math.min(to, firstBoard) - from) + Math.max(0, to - Math.max(from, gameOver));
     if (Number.isFinite(from) && noGame > 10) silences += 1;
-    heardUntil = Math.max(heardUntil, line.to ?? line.from + 0.3 + wordsIn(line.text) * 0.35);
+    heardUntil = Math.max(heardUntil, lastSoundOf(line));
   }
   const kinds = new Map<string, number>();
   for (const one of game.initiatives) kinds.set(one.kind, (kinds.get(one.kind) ?? 0) + 1);

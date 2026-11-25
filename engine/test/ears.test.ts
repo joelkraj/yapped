@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
-import { earsArguments, readEarsLine, whoAmIHotwords } from '../src/live/ears.js';
+import { earsArguments, keepEars, readEarsLine, whoAmIHotwords } from '../src/live/ears.js';
 
 // ---------------------------------------------------------------------------------------------
 // The engine's side: what the transcriber is started with, and what is made of each line it prints.
@@ -107,6 +110,8 @@ interface Said {
   audio?: number;
   quiet?: number;
   warm?: number;
+  error?: string;
+  nothing?: boolean;
 }
 
 const sound = (seconds: number, loud: boolean): Buffer => {
@@ -119,6 +124,11 @@ const quiet = (seconds: number) => sound(seconds, false);
 
 /** Run the transcriber on sound written to it: a buffer is written at once, a number is a wait in ms. */
 function listen(steps: (Buffer | number)[], args: string[] = [], env: Record<string, string> = {}): Promise<Said[]> {
+  return run(steps, args, env).then(({ said, code, errors }) => (code === 0 ? said : Promise.reject(new Error(`the ears stopped with ${code}: ${errors.slice(-600)}`))));
+}
+
+/** The same, for a run that is meant to end the ears: what they said, and how they ended. */
+function run(steps: (Buffer | number)[], args: string[] = [], env: Record<string, string> = {}): Promise<{ said: Said[]; code: number | null; errors: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(PYTHON, [SCRIPT, String(LIVE_SAMPLE_RATE), 'auto', ...args], { windowsHide: true, env: { ...process.env, ...env, PYTHONPATH: FAKES, PYTHONDONTWRITEBYTECODE: '1' } });
     const said: Said[] = [];
@@ -144,8 +154,16 @@ function listen(steps: (Buffer | number)[], args: string[] = [], env: Record<str
     });
     child.stderr.on('data', (data: Buffer) => (errors += data.toString()));
     child.on('error', reject);
-    child.on('exit', (code) => (code === 0 ? resolve(said) : reject(new Error(`the ears stopped with ${code}: ${errors.slice(-600)}`))));
+    child.on('exit', (code) => resolve({ said, code, errors }));
   });
+}
+
+/** Wait until `check` holds, and fail with `what` (and the ears' notes) if it has not in 20 s. */
+async function until(check: () => boolean, what: () => string): Promise<void> {
+  for (const end = Date.now() + 20_000; !check(); ) {
+    if (Date.now() > end) throw new Error(`timed out: ${what()}`);
+    await new Promise((done) => setTimeout(done, 50));
+  }
 }
 
 const heard = (said: Said[]) => said.filter((line) => typeof line.text === 'string');
@@ -254,9 +272,13 @@ test('a pause reading its model was unsure of is still said, and the line is rea
       ['medium 1.2s cap24', true, false, false, 'medium', -0.2],
     ],
   );
-  // The same for a long line the main model was unsure of at its pause.
-  const mumbled = await listen([Buffer.concat([quiet(0.5), voice(2.5), quiet(1)])], [], { FAKE_UNSURE: 'medium' });
-  assert.deepEqual(heard(mumbled).map((line) => [line.text, line.final, line.reused === true]), [
+  // The same for a long line the main model was unsure of at its pause, with the ears keeping up: the
+  // rest of the quiet comes after the pause is read. (With it already queued there, the pause's reading
+  // is the final one: see "a long line whose end is already queued", 2026-11-25.)
+  const mumbled = await listen([Buffer.concat([quiet(0.5), voice(2.5), quiet(0.2)]), 300, quiet(0.8)], [], { FAKE_UNSURE: 'medium' });
+  // (Only the pause and the final: the 2.5 s can reach the script in pieces, and a reading in passing
+  // then comes between them in about one run of eight, as it did with this line written all at once.)
+  assert.deepEqual(heard(mumbled).filter((line) => line.pause || line.final).map((line) => [line.text, line.final, line.reused === true]), [
     ['medium 2.8s cap40', false, false],
     ['medium 3.1s cap43', true, false],
   ]);
@@ -286,4 +308,101 @@ test('what the session expects goes with the reading of a short line, and with n
   for (let i = 0; i < 25; i++) talk.push(voice(0.1), 100);
   const said = heard(await listen([...talk, quiet(1)], [hint]));
   assert.ok(said.length >= 3 && said.every((line) => !line.text?.endsWith(' hot')), 'a long line or a reading in passing was given the hint');
+});
+
+// ---------------------------------------------------------------------------------------------
+// What the review of 2026-11-25 found, kept as the tests that showed it.
+// ---------------------------------------------------------------------------------------------
+
+test('a reading the card cannot make loses that reading, not the ears', ears, async () => {
+  // The card fills mid-session: the small model fails at his line's pause and the main model, tried at
+  // once on the same full card, fails too. That second failure used to end the script, and on the
+  // chain nothing else hears him.
+  const said = await listen([Buffer.concat([quiet(0.5), voice(0.6), quiet(1.5), voice(0.6), quiet(1)])], [], { FAKE_BREAKS: 'small.en:2,medium:2-2' });
+  assert.equal(said.filter((line) => line.no_fast && !line.ready).length, 1);
+  assert.deepEqual(said.filter((line) => line.error).map((line) => [line.error, line.by]), [['CUDA failed with error out of memory', 'medium']]);
+  assert.deepEqual(finals(said).map((line) => [line.text, line.reused === true]), [
+    ['medium 1.2s cap24', false],
+    ['medium 0.9s cap21', true],
+  ]);
+  // The same with the reading nobody uses, made as he starts to talk.
+  const talk: (Buffer | number)[] = [quiet(0.5)];
+  for (let i = 0; i < 6; i++) talk.push(voice(0.1), 100);
+  const warmed = await listen([...talk, quiet(1)], [], { FAKE_BREAKS: 'small.en:2,medium:2-2' });
+  assert.equal(warmed.find((line) => line.warm !== undefined)?.by, 'medium');
+  assert.equal(warmed.filter((line) => line.error).length, 1);
+  assert.equal(finals(warmed).length, 1);
+});
+
+test('a main model that keeps failing ends the ears, for the engine to open them again', ears, async () => {
+  const line = Buffer.concat([voice(0.6), quiet(1)]);
+  const { said, code } = await run([Buffer.concat([quiet(0.5), line, line, line, line])], ['--fast=off'], { FAKE_BREAKS: 'medium:2' });
+  assert.equal(code, 3);
+  assert.equal(said.filter((one) => one.error).length, 5);
+  assert.deepEqual(heard(said), []);
+});
+
+test('ears that die in the middle of a session are opened again', ears, async () => {
+  // A crash in the card's own code takes the process with it, past any try. The ears used to stay
+  // shut for the rest of the session.
+  const mark = path.join(os.tmpdir(), `yapped-ears-died-${process.pid}-${Date.now()}`);
+  const said: string[] = [];
+  const notes: string[] = [];
+  const opened = keepEars(PYTHON, [SCRIPT, String(LIVE_SAMPLE_RATE), 'auto', '--fast=off'], (text, final) => void (final && said.push(text)), (what) => void notes.push(what), {
+    ...process.env,
+    PYTHONPATH: FAKES,
+    PYTHONDONTWRITEBYTECODE: '1',
+    FAKE_DIES: 'medium:2',
+    FAKE_DIES_ONCE: mark,
+  });
+  assert.ok(opened);
+  const readies = () => notes.filter((what) => what.startsWith('ears ready')).length;
+  try {
+    const line = Buffer.concat([quiet(0.5), voice(0.6), quiet(1)]);
+    await until(() => readies() === 1, () => notes.join(' | '));
+    opened.hear(line); // its pause is the reading that takes the process down
+    await until(() => readies() === 2, () => notes.join(' | '));
+    opened.hear(line);
+    await until(() => said.length === 1, () => notes.join(' | '));
+    assert.deepEqual(said, ['medium 0.9s cap21']);
+    assert.equal(notes.filter((what) => /^ears stopped/.test(what)).length, 1);
+  } finally {
+    opened.close();
+    fs.rmSync(mark, { force: true });
+  }
+});
+
+test('a sound the small model wrote down and the main model hears nothing in is closed with an empty final', ears, async () => {
+  // A sigh: small.en wrote "Sigh." unsure at the pause, medium read nothing when it was over, and no
+  // final came to say the pause's words were not his.
+  const said = await listen([Buffer.concat([quiet(0.5), voice(0.6), quiet(1)])], [], { FAKE_UNSURE: 'small.en', FAKE_HEARS_NOTHING: 'medium' });
+  assert.deepEqual(
+    heard(said).map((line) => [line.text, line.final, line.pause === true, line.nothing === true]),
+    [
+      ['small.en 0.9s cap21', false, true, false],
+      ['', true, false, true],
+    ],
+  );
+});
+
+test('the closing line of a sound that was nothing, and a reading that failed, are read', () => {
+  assert.deepEqual(readEarsLine('{"text": "", "final": true, "nothing": true, "by": "medium", "ms": 310, "audio": 1200, "quiet": 500, "behind": 0}'), {
+    kind: 'heard',
+    text: '',
+    final: true,
+    timing: { ms: 310, audio: 1200, quiet: 500, behind: 0, by: 'medium', nothing: true },
+  });
+  const failed = readEarsLine('{"error": "CUDA failed with error out of memory", "by": "medium"}');
+  assert.equal(failed?.kind, 'trace');
+  assert.match(failed?.kind === 'trace' ? failed.trace : '', /a reading by medium failed \(CUDA failed with error out of memory\)/);
+});
+
+test('a long line whose end is already queued at its pause is read once, sure of it or not', ears, async () => {
+  // Behind: the quiet that ends the line is here when its pause is reached. The main model read it
+  // unsure at the pause and then read the same words again, with 0.3 s more quiet, at once.
+  const said = await listen([Buffer.concat([quiet(0.5), voice(2.5), quiet(1)])], [], { FAKE_UNSURE: 'small.en,medium' });
+  assert.deepEqual(heard(said).filter((line) => line.pause || line.final).map((line) => [line.text, line.final, line.reused === true]), [
+    ['medium 2.8s cap40', false, false],
+    ['medium 2.8s cap40', true, true],
+  ]);
 });

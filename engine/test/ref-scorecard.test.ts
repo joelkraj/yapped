@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { readGame } from '../scripts/game-log.js';
 import { cacheFileFor, judgeGame, readLabels, type Ask } from '../scripts/line-judge.js';
 import { answerGaps, modeOf, movement, namedEarly, recitedLines, score, SESSION, sessionRows, targetOf, THEIRS, verdictOf } from '../scripts/scorecard-rows.js';
@@ -824,4 +826,177 @@ test('a run that asks nothing leaves the kept answers as they were, and a new an
   const third = await judgeGame(longer, 'auction', standIn().ask, { cacheDir });
   assert.equal(third.asked, 1);
   assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).lines.older);
+});
+
+/**
+ * A bunker build-off (a draft) where he walks away from one thing and spends everything on two others,
+ * so the game puts the next two to the cohost to keep or dump (blind-auction.ts offer()): the reader
+ * names each as its board goes up ("The next thing is ..."), at the same moment. The one he walked away
+ * from is handed out by name at the end. Then "That's the auction.", its claim (or, in the ending that
+ * asks for nothing, no line at all), and the talk that goes on once the game is over (2026-11-25).
+ */
+function keepOrDump(claim = true): string {
+  replies = 0;
+  const draft = { style: 'draft' };
+  return log([
+    { t: 0, type: 'model', model: 'chain-test' },
+    board(0, 'intro', 0, undefined, draft),
+    reads(10, 'The first thing going in your bunker is a generator.'),
+    board(10, 'bidding', 1, 'A generator', draft),
+    ...hears(11, 11.5, 'Ten.'),
+    board(12.3, 'bidding', 1, 'A generator', { ...draft, highBid: { by: 'creator', amount: 10 } }),
+    ...says(13, 'Take it.'),
+    board(13.5, 'sold', 1, 'A generator', { ...draft, lastResult: { item: 'A generator', winner: 'creator', price: 10 } }),
+    reads(20, 'The next thing is a tent.'),
+    board(20, 'bidding', 2, 'A tent', draft),
+    ...hears(21, 21.4, 'Next.'),
+    board(22.5, 'sold', 2, 'A tent', draft),
+    reads(30, 'The next thing is a doctor.'),
+    board(30, 'bidding', 3, 'A doctor', draft),
+    ...hears(31, 31.5, 'Ten.'),
+    board(32.3, 'bidding', 3, 'A doctor', { ...draft, highBid: { by: 'creator', amount: 10 } }),
+    ...says(33, 'Take it.'),
+    board(33.5, 'sold', 3, 'A doctor', { ...draft, lastResult: { item: 'A doctor', winner: 'creator', price: 10 } }),
+    // He is out of money with slots still open: the cohost keeps or dumps what comes up next.
+    reads(40, 'The next thing is a radio.'),
+    board(40, 'choosing', 4, 'A radio', { ...draft, chooser: 'cohost' }),
+    ...says(42, 'Mine.'),
+    board(42.6, 'sold', 4, 'A radio', { ...draft, lastResult: { item: 'A radio', winner: 'cohost', price: 0 } }),
+    reads(50, 'The next thing is a lamp.'),
+    board(50, 'choosing', 5, 'A lamp', { ...draft, chooser: 'cohost' }),
+    ...says(52, 'Enjoy the lamp.'),
+    board(52.6, 'sold', 5, 'A lamp', { ...draft, lastResult: { item: 'A lamp', winner: 'creator', price: 0 } }),
+    // The thing he walked away from, handed out by name under the last item's number.
+    reads(60, 'A tent goes to Gremlin.'),
+    board(60, 'sold', 5, 'A tent', { ...draft, handOut: true, lastResult: { item: 'A tent', winner: 'cohost', price: 0 } }),
+    ...says(62, 'A tent. Fine.'),
+    reads(68, "That's the auction."),
+    board(68, 'finished', 5, undefined, {
+      ...draft,
+      lineups: {
+        creator: [{ item: 'A generator', price: 10 }, { item: 'A doctor', price: 10 }, { item: 'A lamp', price: 0 }],
+        cohost: [{ item: 'A radio', price: 0 }, { item: 'A tent', price: 0 }],
+      },
+    }),
+    ...(claim ? says(70, 'I won.') : []),
+    // The game is over. After a quiet he brings something else up, and it answers with a story of its own.
+    ...hears(80, 82, 'Anyway, what did you get up to today?'),
+    ...says(83, 'Honestly I spent the whole afternoon arguing with a toaster about whether bread has feelings.'),
+    { t: 95, type: 'usage', sessionSec: 95, spokeSec: 10, cost: { usd: 0.01 } },
+  ]);
+}
+
+test('a thing put to the cohost to keep or dump was named as it went up: it is no leftover, and a real one still counts', () => {
+  const rows = score(readGame(keepOrDump()), undefined, 'Joel');
+  // The radio and the lamp were offered, not handed out; the tent was handed out, by name, and it had a line on it.
+  assert.equal(rows['leftovers read out by name %'], 100);
+  assert.equal(rows['hand-outs it has a line on %'], 100);
+  assert.equal(rows['words in its line on a hand-out'], 3);
+});
+
+test("the build-off's end rows read the game's last beat, not the talk that goes on after it", () => {
+  const rows = score(readGame(keepOrDump()), undefined, 'Joel');
+  assert.equal(rows['words in its last line'], 2);
+  assert.equal(rows['words in its verdict'], 2);
+  // The ending that asks for nothing (rank 26): no verdict, and its last line is its word on the last thing handed out.
+  const quiet = score(readGame(keepOrDump(false)), undefined, 'Joel');
+  assert.equal(quiet['words in its verdict'], '');
+  assert.equal(quiet['words in its last line'], 3);
+});
+
+test("in a real session logged without the ears' timing, his long line after the game is no silence before it", () => {
+  replies = 0;
+  // (Before 2026-11-25 the ears logged no timing: his line is in the log when it was written down, once he had stopped.)
+  const heard = (t: number, text: string) => ({ t, type: 'ears-heard', text });
+  const rows = score(
+    readGame(
+      log([
+        { t: 0, type: 'model', model: 'gemini' },
+        board(0, 'intro', 0, undefined),
+        reads(10, 'The first thing going in your bunker is a generator.'),
+        board(10, 'bidding', 1, 'A generator'),
+        heard(12, 'Two.'),
+        board(12.2, 'bidding', 1, 'A generator', { highBid: { by: 'creator', amount: 2 } }),
+        ...says(13, 'Three.'),
+        board(13.5, 'bidding', 1, 'A generator', { highBid: { by: 'cohost', amount: 3 } }),
+        heard(15, 'Four.'),
+        board(15.2, 'bidding', 1, 'A generator', { highBid: { by: 'creator', amount: 4 } }),
+        ...says(16, 'Take it.'),
+        board(16.5, 'sold', 1, 'A generator', { lastResult: { item: 'A generator', winner: 'creator', price: 4 } }),
+        heard(18.5, 'Nice.'),
+        reads(30, 'The next thing is a doctor.'),
+        board(30, 'bidding', 2, 'A doctor'),
+        ...says(31, "I'll go one."),
+        board(31.5, 'bidding', 2, 'A doctor', { highBid: { by: 'cohost', amount: 1 } }),
+        heard(34, 'You can have him.'),
+        board(34.2, 'sold', 2, 'A doctor', { lastResult: { item: 'A doctor', winner: 'cohost', price: 1 } }),
+        reads(68, "That's the auction."),
+        board(68, 'finished', 2, undefined, { lineups: { creator: [{ item: 'A generator', price: 4 }], cohost: [{ item: 'A doctor', price: 1 }] } }),
+        // He talks from about the end of the closing line; the ears write it down at 77, once he has stopped.
+        heard(77, 'Okay so honestly I think my generator is the best thing anybody bought in this whole game today.'),
+        ...says(77.5, 'I won, easy.'),
+        heard(95, 'Anyway, what did you eat today?'),
+        ...says(96, 'Nothing, I am a puppet made of foam.'),
+      ]),
+    ),
+    undefined,
+    'Joel',
+  );
+  assert.equal(rows['words in its verdict'], 3);
+  assert.equal(rows['words in its last line'], 3);
+});
+
+test("the mystery draft's end rows read the game's last beat, not the talk that goes on after it", () => {
+  replies = 0;
+  const secret = { secret: true, title: 'Mystery $20 draft', style: 'draft' };
+  const game = readGame(
+    log([
+      { t: 0, type: 'model', model: 'chain-test' },
+      board(0, 'intro', 0, undefined, secret),
+      reads(10, 'First up is a tent.'),
+      board(10, 'bidding', 1, 'A tent', secret),
+      ...says(11, 'Zero.'),
+      board(11.8, 'bidding', 1, 'A tent', { ...secret, highBid: { by: 'cohost', amount: 0 } }),
+      ...hears(13, 13.5, 'You got it.'),
+      board(14.3, 'sold', 1, 'A tent', { ...secret, lastResult: { item: 'A tent', winner: 'cohost', price: 0 } }),
+      reads(20, 'Next up is a sports car.'),
+      board(20, 'bidding', 2, 'A sports car', secret),
+      ...hears(21, 21.4, 'Six.'),
+      board(22.2, 'bidding', 2, 'A sports car', { ...secret, highBid: { by: 'creator', amount: 6 } }),
+      ...says(23, 'You got it.'),
+      board(23.4, 'sold', 2, 'A sports car', { ...secret, lastResult: { item: 'A sports car', winner: 'creator', price: 6 } }),
+      // The game shows 'finished' from the category line on (blind-auction.ts blindStep), and the read-back follows.
+      reads(30, 'The category was: things for a road trip.', 3000),
+      board(30, 'finished', 2, undefined, { ...secret, ending: 'reveal', lineups: { creator: [{ item: 'A sports car', price: 6 }], cohost: [{ item: 'A tent', price: 0 }] } }),
+      ...says(34, 'The car. Obviously.'),
+      reads(37, 'Joel, you got a sports car.'),
+      reads(40, 'Gremlin, you got a tent.'),
+      ...says(41.5, 'Fine, you win.'),
+      // The talk goes on after the game (9 to 84 s of it in the real sessions).
+      ...hears(55, 57, 'So what did you do today?'),
+      ...says(58, 'Nothing much, I was reorganising my entire collection of rubber ducks by colour.'),
+      ...hears(62, 63, 'Rubber ducks?'),
+      ...says(64, 'Forty-two of them, and every single one has a name.'),
+    ]),
+  );
+  const rows = score(game, undefined, 'Joel');
+  assert.equal(rows['words in its last line'], 3);
+  assert.equal(rows['its lines after the last read-back line'], 1);
+});
+
+test('a blind transcript takes out whatever name the log gives, as it is written', () => {
+  const script = fileURLToPath(new URL('../scripts/as-transcript.ts', import.meta.url));
+  for (const name of ['Joel :)', 'J.R.']) {
+    replies = 0;
+    const file = log([
+      { t: 0, type: 'model', model: 'chain-test' },
+      { t: 0.1, type: 'names', creator: name, cohost: 'Gremlin' },
+      board(0.2, 'intro', 0, undefined),
+      ...says(1, `Nice try, ${name} you are cooked.`),
+      ...hears(3, 4, 'Says you, Gremlin.'),
+    ]);
+    const run = spawnSync(process.execPath, ['--import', 'tsx', script, file, '--blind', 'X'], { encoding: 'utf8', windowsHide: true });
+    assert.equal(run.status, 0, `${name}: ${run.stderr}`);
+    assert.ok(run.stdout.includes('Nice try, [name] you are cooked.') && run.stdout.includes('Says you, [name].'), `${name}: ${run.stdout}`);
+  }
 });

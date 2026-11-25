@@ -48,6 +48,8 @@ export interface EarsTiming {
   by?: string;
   logprob?: number;
   reused?: boolean;
+  /** An empty final: what was said for the line while they spoke turned out to be no words (2026-11-25). */
+  nothing?: boolean;
 }
 
 /** What a session can tell its ears before they open. */
@@ -115,7 +117,7 @@ export type EarsLine =
   | { kind: 'heard'; text: string; final: boolean; timing: EarsTiming };
 
 export function readEarsLine(line: string): EarsLine | null {
-  let said: { ready?: boolean; device?: string; model?: string; fast?: string; no_fast?: string; text?: string; final?: boolean; ms?: number; audio?: number; quiet?: number; behind?: number; pause?: boolean; by?: string; logprob?: number; reused?: boolean; warm?: number };
+  let said: { ready?: boolean; device?: string; model?: string; fast?: string; no_fast?: string; text?: string; final?: boolean; ms?: number; audio?: number; quiet?: number; behind?: number; pause?: boolean; by?: string; logprob?: number; reused?: boolean; warm?: number; nothing?: boolean; error?: string };
   try {
     said = JSON.parse(line) as typeof said;
   } catch {
@@ -144,6 +146,12 @@ export function readEarsLine(line: string): EarsLine | null {
       },
     };
   }
+  // Words were said for this line (small.en wrote a sigh as "Sigh.") and the main model heard none in
+  // it: the session is given an empty final, so it does not wait on one that never comes (2026-11-25).
+  if (said.final === true && said.nothing === true) {
+    return { kind: 'heard', text: '', final: true, timing: { ms: said.ms ?? 0, audio: said.audio, quiet: said.quiet, behind: said.behind, ...(said.by ? { by: said.by } : {}), nothing: true } };
+  }
+  if (typeof said.error === 'string') return { kind: 'trace', trace: `ears: a reading by ${said.by ?? 'the model'} failed (${said.error}), that reading is lost` };
   // The small model failed in the middle of a session: the main one reads everything from here.
   if (typeof said.no_fast === 'string') return { kind: 'trace', trace: `ears: the quick model stopped (${said.no_fast}), every reading is the main model's now` };
   return null;
@@ -151,61 +159,93 @@ export function readEarsLine(line: string): EarsLine | null {
 
 /**
  * Start listening. `onHeard` gets the sentence so far while the creator talks (`final` false) and the
- * whole of it when they stop. `options` is what the session knows before it starts (the names in a
+ * whole of it when they stop: an empty one (`timing.nothing`) when what it was given while they spoke
+ * turned out to be no words. `options` is what the session knows before it starts (the names in a
  * Who Am I deck). Returns null when this computer cannot do it.
  */
 export async function openEars(onHeard: (text: string, final: boolean, ms: number, timing?: EarsTiming) => void, onTrace?: (what: string) => void, options: EarsOptions = {}): Promise<Ears | null> {
   if (env('YAPPED_EARS') === 'off' || !(await localWhisper())) return null;
-  let child: ChildProcessWithoutNullStreams;
-  try {
-    child = spawn(env('YAPPED_PYTHON') ?? 'python', [SCRIPT, ...earsArguments(env, options)], { windowsHide: true });
-  } catch {
-    return null;
-  }
+  return keepEars(env('YAPPED_PYTHON') ?? 'python', [SCRIPT, ...earsArguments(env, options)], onHeard, onTrace);
+}
+
+/**
+ * The transcriber's process for openEars, run as `command args`. Apart so a test can run it on the
+ * stand-in Whisper (`environment` is that test's), with no faster-whisper or .env needed (2026-11-25).
+ */
+export function keepEars(command: string, args: string[], onHeard: (text: string, final: boolean, ms: number, timing?: EarsTiming) => void, onTrace?: (what: string) => void, environment?: NodeJS.ProcessEnv): Ears | null {
   let open = true;
   let ready = false;
-  let rest = '';
-  child.stdout.on('data', (data: Buffer) => {
-    rest += data.toString();
-    const lines = rest.split(/\r?\n/);
-    rest = lines.pop() ?? '';
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      const said = readEarsLine(line);
-      if (!said) continue; // not a line of ours
-      if (said.kind === 'ready') ready = true;
-      try {
-        if (said.kind === 'heard') onHeard(said.text, said.final, said.timing.ms, said.timing);
-        else onTrace?.(said.trace);
-      } catch (error) {
-        // What the session does with a line must not stop the next one being read. It never did (the
-        // failure used to be swallowed along with the lines that were not the transcriber's), but now it is said.
+  let child: ChildProcessWithoutNullStreams | null = null;
+  // Ears that die in a session (a crash in the card's own code, or the script giving up on a card that
+  // will not read) are opened again, twice at most. They used to stay shut for the rest of it, and on
+  // the chain nothing else hears him (2026-11-25).
+  let reopens = 2;
+  const start = (): boolean => {
+    let one: ChildProcessWithoutNullStreams;
+    try {
+      one = spawn(command, args, { windowsHide: true, ...(environment ? { env: environment } : {}) });
+    } catch {
+      return false;
+    }
+    child = one;
+    ready = false;
+    let rest = '';
+    one.stdout.on('data', (data: Buffer) => {
+      rest += data.toString();
+      const lines = rest.split(/\r?\n/);
+      rest = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const said = readEarsLine(line);
+        if (!said) continue; // not a line of ours
+        if (said.kind === 'ready' && one === child) ready = true;
         try {
-          onTrace?.(`ears: a line was heard and not handled (${error instanceof Error ? error.message : String(error)})`);
-        } catch {
-          // Nothing more to be done about it here.
+          if (said.kind === 'heard') onHeard(said.text, said.final, said.timing.ms, said.timing);
+          else onTrace?.(said.trace);
+        } catch (error) {
+          // What the session does with a line must not stop the next one being read. It never did (the
+          // failure used to be swallowed along with the lines that were not the transcriber's), but now it is said.
+          try {
+            onTrace?.(`ears: a line was heard and not handled (${error instanceof Error ? error.message : String(error)})`);
+          } catch {
+            // Nothing more to be done about it here.
+          }
         }
       }
-    }
-  });
-  child.stderr.on('data', () => undefined);
-  child.on('error', () => (open = false));
-  child.on('exit', () => {
-    if (open) onTrace?.('ears stopped');
-    open = false;
-  });
-  // A broken pipe when the transcriber has gone must not take the session down with it.
-  child.stdin.on('error', () => (open = false));
+    });
+    one.stderr.on('data', () => undefined);
+    one.on('error', () => {
+      if (one === child) open = false;
+    });
+    one.on('exit', () => {
+      if (one !== child || !open) return;
+      if (reopens > 0 && start()) {
+        reopens -= 1;
+        onTrace?.('ears stopped, and were opened again');
+      } else {
+        open = false;
+        onTrace?.('ears stopped');
+      }
+    });
+    // A broken pipe when the transcriber has gone must not take the session down with it. (Nor shut
+    // the ears: the process is gone, and its exit opens them again.)
+    one.stdin.on('error', () => {
+      if (one === child) ready = false;
+    });
+    return true;
+  };
+  if (!start()) return null;
   return {
     hear(pcm) {
       // Nothing is kept for it while the model is still loading: by then it would be old news.
-      if (open && ready) child.stdin.write(pcm);
+      if (open && ready) child?.stdin.write(pcm);
     },
     close() {
       if (!open) return;
       open = false;
-      child.stdin.end();
-      setTimeout(() => child.kill(), 1500).unref();
+      const last = child;
+      last?.stdin.end();
+      setTimeout(() => last?.kill(), 1500).unref();
     },
   };
 }

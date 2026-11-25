@@ -213,6 +213,25 @@ test('with its own move due and no account of their words, it is asked for the m
   assert.match(asked()[0]!, /^PRODUCER: They are waiting on you\./);
 });
 
+test('a cue held behind a reply that turns out to be a voice with no words is what is asked, and nothing more on top of it (review of 2026-11-25)', async (t) => {
+  let now = 5_000_000;
+  t.mock.method(Date, 'now', () => now);
+  // They have just bid: the game waits on the cohost's answer, and has just taken their move.
+  const { cohost, receive, asked, traces } = await open(t, {}, { holdsFloor: () => true, moveJustMade: () => true, creatorSaidSince: () => 'Seven.' });
+  // Its answer's sound arrives, with no words written for it yet, and a cue comes in meanwhile: it waits behind that reply.
+  receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: LONG_VOICE.toString('base64') } }] } } });
+  cohost.note('They bid $7 on a generator. Answer it.', true);
+  assert.deepEqual(asked(), []);
+  // No words ever come for that voice: the turn is ended from here, and the cue goes.
+  now += 1000;
+  cohost.floorBusy();
+  assert.deepEqual(asked(), ['PRODUCER: They bid $7 on a generator. Answer it.']);
+  // Its answer to the cue is the one line: nothing was queued behind it.
+  receive({ serverContent: { modelTurn: { parts: [{ inlineData: { data: VOICE.toString('base64') } }] }, outputTranscription: { text: 'Eight.' }, turnComplete: true } });
+  assert.deepEqual(asked(), ['PRODUCER: They bid $7 on a generator. Answer it.']);
+  assert.equal(traces.filter((what) => what === 'a reply had a voice and no words: not played').length, 1);
+});
+
 test('the line is handed over for its move as soon as all of it is written, once, and only a line being spoken', async (t) => {
   let written = 0;
   const { receive, events } = await open(t, { onWritten: () => (written += 1) }, {});

@@ -13,7 +13,9 @@
  */
 export const FACE_THEM = [
   '- THEY OUTRANK THE GAME. Answer a real question to their face. When they land a joke, let them have it; a laugh can be the whole reaction. Make the next game move when it is due.',
-  '- You are talking TO them. Producer messages call the creator "they"; out loud it is always "you". Never "they put it at one": "You put it at one?"',
+  // ("Never "they put it at one": "You put it at one?"" until 2026-11-25: ranking words, quoted in every
+  // game that takes this, where there is nothing to put at one.)
+  '- You are talking TO them. Producer messages call the creator "they"; out loud it is always "you". Never "they said no": "You said no?"',
   // (A standing rule stood here until 2026-11-25: never two digs in a row, with five quoted lines to
   // say in a dig's place. Measured on two replayed auctions when it was added, the share of its lines
   // that were a dig went from 37% to 41%: a proportion written into the standing rules is not

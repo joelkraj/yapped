@@ -284,3 +284,77 @@ test("a Who Am I card's Short starts on the title line and ends within six secon
   assert.equal(units[hulk!.units[0]!]!.text, 'Am I green?');
   assert.ok(hulk!.endSec < 56 && !hulk!.units.some((i) => units[i]!.text === 'Good game.'));
 });
+
+test("the first card's Short starts with the card when he asks before the title, and a line that says the rule again later is no title", () => {
+  const firstCard = (lines: [Unit['speaker'], number, string, number?][]) => {
+    const events: Record<string, unknown>[] = [{ t: 0.5, type: 'game', format: 'who-am-i', style: 'turns', phase: 'intro', guesser: null }];
+    events.push({ t: 5, type: 'game', format: 'who-am-i', style: 'turns', phase: 'asking', guesser: 'creator', cards: { creator: 'Thor', cohost: null } });
+    const units: Unit[] = lines.map(([speaker, at, text, sec = 1]) => ({ speaker, startSec: at, endSec: at + sec, text }));
+    units.push({ speaker: 'creator', startSec: 17, endSec: 18, text: 'Am I Thor?' });
+    events.push({ t: 18.2, type: 'game', format: 'who-am-i', style: 'turns', phase: 'finished', guesser: 'creator', cards: { creator: 'Thor', cohost: null } });
+    units.push({ speaker: 'cohost', startSec: 19, endSec: 20, text: 'Yes! There it is.' }, { speaker: 'creator', startSec: 21, endSec: 21.7, text: "Let's go!" });
+    units.sort((a, b) => a.startSec - b.startSec);
+    const [card] = cardShorts(units, events as unknown as SessionEvent[], 40);
+    return card!.units.map((i) => units[i]!.text);
+  };
+  // He reads the screen and asks at once; the title it was cued for at the deal lands after his question.
+  const asked = firstCard([
+    ['creator', 6, 'Am I a guy?'],
+    ['cohost', 7.6, 'Guess your Marvel character.', 1.2],
+    ['cohost', 8.9, 'Fewest questions wins. Yeah.', 1.3],
+    ['creator', 11, 'Am I an Avenger?'],
+    ['cohost', 12.5, 'Yep.', 0.4],
+  ]);
+  assert.equal(asked[0], 'Am I a guy?', asked.join(' | '));
+  // Its first line once the card is on is not the title; a later one says the rule again.
+  const taunted = firstCard([
+    ['cohost', 6.2, 'Okay, your card is on.', 1.2],
+    ['cohost', 9.5, 'Fewest questions wins, by the way.', 1.5],
+    ['creator', 12, 'Am I an Avenger?'],
+    ['cohost', 13.5, 'Yep.', 0.4],
+  ]);
+  assert.equal(taunted[0], 'Okay, your card is on.', taunted.join(' | '));
+  // The title said in one breath after a word of its own is still where the Short starts.
+  const breath = firstCard([
+    ['cohost', 6.2, 'Okay!', 0.4],
+    ['cohost', 6.8, 'Guess your Marvel character.', 1.2],
+    ['cohost', 8.1, 'Fewest questions wins.', 1],
+    ['creator', 11, 'Am I an Avenger?'],
+    ['cohost', 12.5, 'Yep.', 0.4],
+  ]);
+  assert.equal(breath[0], 'Guess your Marvel character.', breath.join(' | '));
+});
+
+test('a card it gets on its first question is still a Short of its own', () => {
+  const events: Record<string, unknown>[] = [{ t: 0.5, type: 'game', format: 'who-am-i', style: 'turns', phase: 'intro', guesser: null }];
+  const units: Unit[] = [];
+  const say = (speaker: Unit['speaker'], at: number, text: string, sec = 1) => units.push({ speaker, startSec: at, endSec: at + sec, text });
+  // A first card, played out, so that the card below is not the first.
+  events.push({ t: 5, type: 'game', format: 'who-am-i', style: 'turns', phase: 'asking', guesser: 'creator', cards: { creator: 'Thor', cohost: null } });
+  say('cohost', 6, 'Guess your Marvel character.', 1.2);
+  for (let k = 0; k < 6; k++) {
+    say('creator', 9 + k * 4, 'Am I a guy?');
+    say('cohost', 11 + k * 4, 'Yeah.', 0.4);
+  }
+  events.push({ t: 34, type: 'game', format: 'who-am-i', style: 'turns', phase: 'solved', guesser: 'creator', cards: { creator: 'Thor', cohost: null } });
+  say('cohost', 35, 'Yes! Thor.', 1);
+  // Its card: it guesses right on its first question, the strongest Short a "fewest questions wins" game makes.
+  events.push({ t: 40, type: 'game', format: 'who-am-i', style: 'turns', phase: 'asking', guesser: 'cohost', cards: { creator: null, cohost: 'Hulk' } });
+  say('cohost', 41.5, 'Am I Hulk?', 0.8);
+  say('creator', 43, 'What? Yes!', 0.8);
+  events.push({ t: 43.9, type: 'game', format: 'who-am-i', style: 'turns', phase: 'solved', guesser: 'cohost', cards: { creator: null, cohost: 'Hulk' } });
+  say('cohost', 45, 'First try, baby.', 1);
+  say('creator', 46.5, 'No way.', 0.7);
+  // The next card goes on after three seconds and two and a half of quiet (NEXT_CARD_AFTER, NEXT_CARD_GAP).
+  events.push({ t: 51, type: 'game', format: 'who-am-i', style: 'turns', phase: 'asking', guesser: 'creator', cards: { creator: 'Iron Man', cohost: null } });
+  for (let k = 0; k < 6; k++) {
+    say('creator', 52 + k * 4, 'Do I fly?');
+    say('cohost', 54 + k * 4, 'Yes.', 0.4);
+  }
+  events.push({ t: 77, type: 'game', format: 'who-am-i', style: 'turns', phase: 'finished', guesser: 'creator', cards: { creator: 'Iron Man', cohost: null } });
+  units.sort((a, b) => a.startSec - b.startSec);
+  const cards = cardShorts(units, events as unknown as SessionEvent[], 90);
+  const hulk = cards.find((card) => card.card === 'Hulk');
+  assert.ok(hulk, cards.map((card) => `${card.card} ${(card.endSec - card.startSec).toFixed(1)}s`).join(', '));
+  assert.deepEqual(hulk.units.map((i) => units[i]!.text), ['Am I Hulk?', 'What? Yes!', 'First try, baby.', 'No way.']);
+});

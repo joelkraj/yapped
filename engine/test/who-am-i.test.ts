@@ -247,11 +247,15 @@ test('a guess the creator does not answer is never ruled on in silence: the scre
   wait(300);
   assert.equal(state().phase, 'asking');
   const before = cues.length;
-  quiet.ms = 6100;
+  // (After 15 s, and it says what was guessed: nothing on it tells them to answer, 2026-11-25.)
+  quiet.ms = 14_000;
+  wait(300);
+  assert.equal(cues.length, before);
+  quiet.ms = 15_100;
   wait(300);
   wait(30_000);
   assert.equal(state().phase, 'asking', 'the producer ruled on a guess nobody answered');
-  assert.equal(said.at(-1), "Please answer Gremlin's guess yes or no.");
+  assert.equal(said.at(-1), `Gremlin guessed ${secret().cohost}.`);
   // One silent note, and nothing that asks it to speak or gives the result away.
   assert.equal(cues.length, before + 1);
   assert.equal(cues.at(-1)!.respond, false);
@@ -403,6 +407,22 @@ test('the producer leaves the creator to think, and is quick only when the cohos
   wait(300);
   assert.equal(cues.length, before + 2);
   assert.match(cues.at(-1)!.text, /have not answered\. Answer it now, one word as the rules say, then call my_next_question and ask what it gives you\.$/);
+  // Thinking out loud, or asking for time, is theirs: nothing is sent, and "hold on" is not an
+  // argument (review of 2026-11-25). A hint asked for is chased as a hint, not as "one word".
+  for (const line of ['Hmm.', 'Hmm. Let me think.', 'Okay, let me think about this one.', 'Hold on, hold on, hold on.']) {
+    const sent = cues.length;
+    quiet.ms = 0;
+    creatorSays(line);
+    quiet.ms = 4200;
+    wait(300);
+    wait(300);
+    assert.equal(cues.length, sent, line);
+  }
+  quiet.ms = 0;
+  creatorSays('Can I get a hint?');
+  quiet.ms = 4200;
+  wait(300);
+  assert.equal(cues.at(-1)!.text, 'They asked for a hint and you have not given one. Call my_next_question now: what it gives you starts with their hint.');
 });
 
 test('with nobody asking, the cohost asks, and every round\'s cards reach it in a cue it must answer', () => {
@@ -844,7 +864,9 @@ test('the form of a move is dealt: now and then a round opens on a name, said fl
   wait(300);
   creatorSays('No, you walk. Am I old?');
   const aloud = move('my_next_question', { their_answer: 'no' });
-  assert.match(aloud.result!, /"Am I green\?" This once, say first what their last answer ruled out, in three or four words of your own: you are not Thor\./);
+  // (Their question is answered first, so what it ruled out comes between that and its own: one "first".)
+  assert.match(aloud.result!, /"Am I green\?" First answer theirs.* This once, between that and your question, say what their last answer ruled out, in three or four words of your own: you are not Thor\./);
+  assert.equal(aloud.result!.match(/\bfirst\b/gi)?.length, 1);
   // Saying what it is not is not a guess at it.
   lines.push("So I'm not Thor. Am I green?");
   wait(300);
@@ -972,7 +994,8 @@ test('the round settles with no number: the loud yes and a line by how it went, 
   wait(13_000);
   assert.equal(state().round, 2);
   const last = move('creator_guessed', { name: secret().creator }).result!;
-  assert.match(last, /That was the last round and the video ends on this reaction: nothing more about the game unless they speak to you\. For your eyes only, and only if they ask who won: they did, and the score is on the board\.$/);
+  // (They won the game: it says so in one line and means it, the creator's decision of 2026-11-25.)
+  assert.match(last, /That was the last round, and they won the game: after your reaction, one line that they beat you, and you mean it\. Nothing after it, and the score is on the board\.$/);
   assert.doesNotMatch(last, /gist/);
   assert.ok(game.memories().every((memory) => !/\d|one|two|three/.test(memory)), game.memories().join(' | '));
 });
@@ -987,4 +1010,46 @@ test('when they bring their own life in, the next round waits until they are don
   quiet.ms = 4100; // four seconds of quiet ends the hold
   wait(250);
   assert.equal(state().phase, 'asking');
+});
+
+// From the review of 2026-11-25: failed before its fix, and stays to keep it fixed.
+test('its question, said and not answered, is theirs: thinking out loud about it and then quiet close nothing and ask nothing new (chain and live)', () => {
+  for (const chain of [true, false]) {
+    const spoken: string[] = [];
+    const asides: string[] = [];
+    const voice = chain ? { say: (line: string) => (spoken.push(line), true), aside: (text: string, name?: string) => void (text && !name && asides.push(text)) } : {};
+    const { game, creatorSays, lines, quiet, cues, move } = play([], undefined, heroes(), { chain }, voice);
+    const log = () => game.logEntry() as { asking: string | null; learned: string[] };
+    quiet.ms = 1000;
+    creatorSays('Am I a guy?');
+    let own: string;
+    if (chain) {
+      game.quickLine!('Am I a guy?');
+      own = /word for word: "([^"]+)"/.exec(asides.at(-1)!)![1]!;
+    } else own = quoted(move('my_next_question', { their_answer: 'none' }).result!);
+    lines.push(`Yeah. ${own}`);
+    game.tick();
+    assert.equal(log().asking, own);
+    // They think about it out loud, and it answers that in a line of talk.
+    creatorSays('Hmm, let me think about that one.');
+    if (chain) assert.equal(game.quickLine!('Hmm, let me think about that one.'), null);
+    lines.push('Take your time.');
+    game.tick();
+    const before = { spoken: spoken.length, cues: cues.length };
+    quiet.ms = 8100;
+    game.tick();
+    game.tick();
+    assert.equal(spoken.length, before.spoken, `${chain}: ${spoken.at(-1)}`);
+    assert.equal(cues.length, before.cues, `${chain}: ${cues.at(-1)?.text}`);
+    assert.equal(log().asking, own);
+    assert.ok(!log().learned.some((fact) => /no clear answer/.test(fact)), log().learned.join(' | '));
+    if (!chain) {
+      // A call for its move, made by itself, waits for their answer.
+      assert.equal(move('my_next_question', { their_answer: 'none' }).result, 'They have heard the question. Wait silently for their answer.');
+      assert.equal(log().asking, own);
+      creatorSays('Yes. Do I fly?');
+      assert.match(move('my_next_question', { their_answer: 'yes' }).result!, /^Your question this turn|it is time to guess/);
+      assert.ok(log().learned.includes(`${own} yes`), log().learned.join(' | '));
+    }
+  }
 });

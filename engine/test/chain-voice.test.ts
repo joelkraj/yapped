@@ -371,6 +371,114 @@ test('the words a move has to be heard with are said, whatever was said before t
   game.cohost.close();
 });
 
+test('in the mystery draft its moves are read as the game reads them there, and said after a first line', async () => {
+  // (2026-11-25: the game reads a secret deck with its own reader, where "You got it." gives a thing up and
+  // "Zero." opens. Read here with the build-off's, they were cut by the one-sentence cap, and the item was
+  // left on their bid.)
+  for (const [written, cue] of [
+    ['Honestly no clue what a brass compass does for us. You got it.', ''],
+    ["What on earth is a lantern going to do for us. I'll go four, I don't know what it is.", ''],
+    ['A rubber duck with a crown, what is that even for. Zero.', 'A rubber duck with a crown is up. Before any number, one line of ten words or fewer: that you cannot see what it is for. Then say "Zero."'],
+  ]) {
+    const game = chain([written!], { game: 'mystery-draft' });
+    if (cue) game.cohost.note(cue, true);
+    else game.cohost.heard!('Three.');
+    await until(() => game.count('cohost-done') === 1);
+    assert.deepEqual(game.lines(), [written]);
+    game.cohost.close();
+  }
+  // In the build-off "You got it." gives nothing up, so it is talk there, and the cap holds.
+  const open = chain(['Honestly no clue what a brass compass does for us. You got it.'], { game: 'blind-auction' });
+  open.cohost.heard!('Three.');
+  await until(() => open.count('cohost-done') === 1);
+  assert.deepEqual(open.lines(), ['Honestly no clue what a brass compass does for us.']);
+  open.cohost.close();
+});
+
+test('in Who Am I the word that answers them is said however much came before it, and only the first such word', async () => {
+  // (2026-11-25: the game reads its answer from its line. Cut by the cap, the creator heard no answer and the game kept none.)
+  // Their question as the ears write it, with no question mark: one sentence of room.
+  const plain = chain(['You would love to be something that cuddly, mate. No.'], { game: 'who-am-i-turns' });
+  plain.cohost.heard!('And my an animal.');
+  await until(() => plain.count('cohost-done') === 1);
+  assert.deepEqual(plain.lines(), ['You would love to be something that cuddly, mate. No.']);
+  plain.cohost.close();
+  // Two sentences asked for, and a first one past twelve words.
+  const funny = chain(['Oh you would absolutely love to be a big fluffy animal with those ears of yours. No.'], { game: 'who-am-i-turns' });
+  funny.cohost.note('If this question is funny against their card, enjoy it first and then give the word, in two short sentences; otherwise the one word.', false, 0, true);
+  funny.cohost.heard!('Am I an animal?');
+  await until(() => funny.count('cohost-done') === 1);
+  assert.deepEqual(funny.lines(), ['Oh you would absolutely love to be a big fluffy animal with those ears of yours. No.']);
+  funny.cohost.close();
+  // A second word of the same answer is held to the count like anything else.
+  const twice = chain(['You would love that, mate. No. Nope.'], { game: 'who-am-i-turns' });
+  twice.cohost.heard!('And my an animal.');
+  await until(() => twice.count('cohost-done') === 1);
+  assert.deepEqual(twice.lines(), ['You would love that, mate. No.']);
+  twice.cohost.close();
+});
+
+test('a reply written again before a sound of it is heard is handed again what was for that answer only', async () => {
+  // (2026-11-25: written again because something came in while it waited at the floor, it lost where the
+  // game stands and, in Who Am I, the answer it was to give and the question it was handed.)
+  let quiet = 0;
+  const stands = chain(['They hold it, I do not.', 'Rewritten.'], { instantPlayback: false, creatorQuietMs: () => quiet });
+  stands.cohost.note('Where it stands, for your eyes only: they hold the bid on a generator, at $6.', false, 0, true);
+  stands.cohost.heard!('So who has the generator right now?');
+  await until(() => stands.shown.length === 1);
+  await pause(100);
+  assert.equal(stands.count('cohost-start'), 0);
+  stands.cohost.note('The reader has put up the next thing. One line about it.', true);
+  await until(() => stands.shown.length === 2);
+  quiet = 10_000;
+  assert.match(lastShown(stands.shown[1]!).at(-1)!, /PRODUCER: Where it stands, for your eyes only: they hold the bid on a generator/);
+  stands.cohost.close();
+  // An older word on where it stands is not handed back over a newer one.
+  quiet = 0;
+  const newer = chain(['They hold it.', 'Rewritten.'], { instantPlayback: false, creatorQuietMs: () => quiet });
+  newer.cohost.note('Where it stands, for your eyes only: they hold the bid on a generator, at $6.', false, 0, true);
+  newer.cohost.heard!('So who has the generator right now?');
+  await until(() => newer.shown.length === 1);
+  newer.cohost.note('Where it stands, for your eyes only: they hold the bid on a generator, at $7.', false, 0, true);
+  newer.cohost.heard!('Seven, by the way.');
+  await until(() => newer.shown.length === 2);
+  quiet = 10_000;
+  const now = lastShown(newer.shown[1]!).join('\n');
+  assert.match(now, /at \$7\./);
+  assert.doesNotMatch(now, /at \$6\./);
+  newer.cohost.close();
+  quiet = 0;
+  const who = chain(['Nope. Am I from a film?', 'Nope, and a hint already. Am I from a film?'], { game: 'who-am-i', instantPlayback: false, creatorQuietMs: () => quiet });
+  // (As the game hands it to a chain voice: Game.quickLine puts it aside, a note for this answer only.)
+  who.cohost.note('Answer with the one word and nothing else. Then ask this, word for word: "Am I from a film?" Then stop and wait for their answer.', false, 0, true);
+  who.cohost.heard!('Am I a superhero?');
+  await until(() => who.shown.length === 1);
+  await pause(100);
+  who.cohost.note('They asked for a hint. Give them one about their card.', true);
+  await until(() => who.shown.length === 2);
+  quiet = 10_000;
+  assert.match(lastShown(who.shown[1]!).join('\n'), /word for word: "Am I from a film\?"/);
+  await until(() => who.count('cohost-done') === 1);
+  assert.deepEqual(who.lines(), ['Nope, and a hint already. Am I from a film?']);
+  who.cohost.close();
+  // Written again because the line before it was cut off: the same.
+  quiet = 10_000;
+  const cut = chain(['First line here.', 'Second.', 'Rewritten.'], { instantPlayback: false, creatorQuietMs: () => quiet });
+  cut.cohost.heard!('Tell me about the generator, would you?');
+  await until(() => cut.count('cohost-done') === 1);
+  cut.cohost.note('Where it stands, for your eyes only: nothing yet.', false, 0, true);
+  cut.cohost.heard!('And the vending machine, what about that?');
+  await until(() => cut.shown.length === 2);
+  await pause(50);
+  assert.equal(cut.count('cohost-start'), 1, 'the second reply waits for the first line to be heard');
+  cut.cohost.interrupted(200);
+  await until(() => cut.shown.length === 3);
+  const riding = lastShown(cut.shown[2]!).join('\n');
+  assert.match(riding, /The creator cut you off/);
+  assert.match(riding, /Where it stands, for your eyes only: nothing yet\./);
+  cut.cohost.close();
+});
+
 test('words it is handed are said as they are, and what it is to make of them is written after them', async () => {
   const game = chain(['Took you long enough.'], { instantPlayback: false });
   assert.equal(game.cohost.sayNow!('Yes!', 'Am I Thor?', 'They got their card. One line about how long it took them.'), true);
@@ -906,6 +1014,42 @@ test('a small sound of its own still playing does not stop an answer being begun
   await until(() => game.count('cohost-start') === 1);
   assert.ok(game.starts()[0]! >= ends + 140, `began ${game.starts()[0]! - ends} ms after its sound ended`);
   game.cohost.close();
+});
+
+test('an answer begun at their pause and put off behind a small sound is taken back whole when it is dropped', async () => {
+  // (2026-11-25: Sonnet writes 1.5 s ahead of the end of a sound, and each one here ends 2.2 s after its
+  // chain opens, so the answer is not written yet when the line is dropped. The words at the pause and what came with them
+  // stayed queued, and were written later anyway.)
+  const sound = () => {
+    const ends = Date.now() + 2200;
+    return () => ends;
+  };
+  const other = chain(['Answer.'], { instantPlayback: false, soundingUntil: sound() });
+  const line = other.cohost.heardEarly('I want the hot tub', 'Where it stands, for your eyes only: nothing yet.');
+  assert.ok(line);
+  assert.equal(other.shown.length, 0);
+  assert.equal(line!.confirm('I won the hot tub, it was mine all along.'), false);
+  other.cohost.heard!('I won the hot tub, it was mine all along.');
+  await until(() => other.shown.length === 1);
+  const shown = lastShown(other.shown[0]!);
+  assert.equal(shown.some((turn) => /I want the hot tub/.test(turn)), false, 'the words at the pause are taken back');
+  assert.equal(shown.some((turn) => /nothing yet/.test(turn)), false, 'and what was for that answer alone');
+  other.cohost.close();
+  // Dropped with nothing after it: nothing is written, and the next pause can begin an answer at once.
+  const nothing = chain(['Half an answer.', 'x'], { instantPlayback: false, soundingUntil: sound() });
+  const half = nothing.cohost.heardEarly('I think the hot tub is');
+  assert.ok(half);
+  assert.equal(nothing.shown.length, 0);
+  half!.drop('they went on talking');
+  assert.ok(nothing.cohost.heardEarly('I think the hot tub is overrated.'), 'nothing is left waiting');
+  nothing.cohost.close();
+  const quiet = chain(['Half an answer.'], { instantPlayback: false, soundingUntil: sound() });
+  const typed = quiet.cohost.heardEarly('I think the hot tub is');
+  assert.equal(quiet.shown.length, 0);
+  typed!.drop('they typed a line');
+  await pause(1000);
+  assert.equal(quiet.shown.length, 0, 'nothing is written on dropped words');
+  quiet.cohost.close();
 });
 
 test('what came in with the final reading has the answer begun at their pause written again with it', async () => {

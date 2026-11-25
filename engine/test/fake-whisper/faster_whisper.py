@@ -10,7 +10,12 @@ computer does:
 
   FAKE_MISSING=small.en          that model is not on this computer: loading it raises
   FAKE_CARD_FREE_MB=300          what the graphics card says it has free (8000 unless set)
-  FAKE_BREAKS=small.en:2         that model raises from its second reading on (the card ran out of room)
+  FAKE_BREAKS=small.en:2         that model raises from its second reading on (the card ran out of room);
+                                 several models with commas, and "medium:2-3" for its 2nd and 3rd only
+  FAKE_DIES=medium:2             the whole process dies at that model's second reading, as a crash in the
+                                 card's own code does, which no try can catch
+  FAKE_DIES_ONCE=<file>          it dies only while that file is not there, and leaves it behind, so the
+                                 ears opened again after it go on
   FAKE_HEARS_NOTHING=small.en    that model reads everything as nothing
   FAKE_DEAF_UNDER=1.0            every model reads less than this many seconds of sound as nothing
   FAKE_UNSURE=small.en           that model says it is unsure of every reading (a log-probability of -1.2)
@@ -52,9 +57,18 @@ class WhisperModel:
 
     def transcribe(self, audio, **options):
         self.readings += 1
-        breaks = os.environ.get("FAKE_BREAKS", "")
-        if breaks and breaks.split(":")[0] == self.name and self.readings >= int(breaks.split(":")[1]):
-            raise RuntimeError("CUDA failed with error out of memory")
+        for breaks in filter(None, os.environ.get("FAKE_BREAKS", "").split(",")):
+            model, readings = breaks.split(":")
+            first, _, last = readings.partition("-")
+            if model == self.name and self.readings >= int(first) and (not last or self.readings <= int(last)):
+                raise RuntimeError("CUDA failed with error out of memory")
+        dies = os.environ.get("FAKE_DIES", "")
+        if dies and dies.split(":")[0] == self.name and self.readings == int(dies.split(":")[1]):
+            once = os.environ.get("FAKE_DIES_ONCE", "")
+            if not once or not os.path.exists(once):
+                if once:
+                    open(once, "w").close()
+                os._exit(3)
         time.sleep(float(os.environ.get("FAKE_MS", "0")) / 1000)
         if not audio.any() or self.name in os.environ.get("FAKE_HEARS_NOTHING", "").split(","):
             return [], None

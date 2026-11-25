@@ -299,9 +299,13 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
     // Over, as far as anyone can hear, with nothing said: a move whose line this was is taken back, and
     // whatever was waiting for the reply to end goes now.
     const asked = askedAt;
+    const cued = askedBefore;
     receive({ serverContent: { turnComplete: true } });
     // It was a voice with no words to it: nothing of it was played, and they are answered properly.
-    if (voiced) return wordless();
+    // (Unless the end of the turn just asked a cue that was waiting for it, as the turn's own end does
+    // not: a cue held behind this reply's opening sound went, and then this asked for a second line on
+    // top of it. Review of 2026-11-25.)
+    if (voiced) return askedBefore === cued ? wordless() : handlers.onTrace?.('a reply had a voice and no words: not played');
     // If nothing was waiting, nothing has told the service that its turn is over, and until something
     // does it is not listening: a remark of the creator's went unanswered and a rank had to be passed
     // on by the producer, five seconds into such a turn. One line of text ends the turn. It is not

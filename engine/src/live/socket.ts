@@ -315,6 +315,7 @@ export function createSlangCount(persona: { lingo?: string[]; swears?: boolean |
   /** How many lines may carry one before it is told it has had them. */
   const SPENT_AFTER = 2;
   let lines = 0;
+  const kinds = [persona.lingo?.length ? 'online words' : '', persona.swears === 'soft' ? 'stand-in swears' : ''].filter(Boolean).join(' and ');
   return {
     /**
      * A finished line: how many such lines there have been, this one included, once the note is due;
@@ -328,9 +329,24 @@ export function createSlangCount(persona: { lingo?: string[]; swears?: boolean |
       return lines >= SPENT_AFTER ? lines : 0;
     },
     /** What it is told once it has had them. */
-    spent: `You have had your ${[persona.lingo?.length ? 'online words' : '', persona.swears === 'soft' ? 'stand-in swears' : ''].filter(Boolean).join(' and ')} for this game. None for the rest of it.`,
+    spent: `You have had your ${kinds} for this game. None for the rest of it.`,
+    /**
+     * And with no game being played: a stretch of talk, which ends (see SLANG_STRETCH_LINES). Told "for
+     * this game" and "the rest of it" there, the second such line of a stream with no game on was its
+     * last (review of 2026-11-25).
+     */
+    forNow: `You have had your ${kinds} for now. Leave them out for a good while.`,
+    /** A new stretch: the count starts again. */
+    again: () => void (lines = 0),
   };
 }
+/**
+ * How long a stretch of talk with no game being played is, for the count above: as long as one of his
+ * games, by the cohost's lines (the two latest long games on Gemini Live had 40 and 46). The creator's
+ * rule is about once a game, and light on a stream as well; counted for the whole session, a stream with
+ * no game on had two and was then told it had had them for good (review of 2026-11-25).
+ */
+export const SLANG_STRETCH_LINES = 40;
 
 /**
  * The words for a raise that goes straight to the voice (see quickAnswer below), dealt in the shares
@@ -666,6 +682,14 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   let nameUses = 0; // how often the cohost has said the creator's name
   /** Two more habits of its talk, each caught by a list kept in code: its online words and stand-in swears (counted once the persona is known), and the words that only make a thing bigger. */
   let slang: ReturnType<typeof createSlangCount> | null = null;
+  /**
+   * The stretch the slang count is for: the game, while one is being played, and with none (or once it
+   * is over) SLANG_STRETCH_LINES of the cohost's lines. `from` is how many of its lines there were before
+   * the stretch began, `told` whether it has been told in a way that stays (see quietly): once a stretch,
+   * and not once more for every such line.
+   */
+  let slangStretch = { from: 0, playing: false, told: false };
+  let linesSaid = 0; // the cohost's lines with words in them, this session
   const plainWords = createPlainWords();
   /** And a third, read from the logs of earlier sessions on this deck as the session starts: three words in a row it has worn out there (see cohost/worn.ts). */
   let worn: ReturnType<typeof createWorn> | null = null;
@@ -857,11 +881,24 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         // this for its next line only: anything else it is told stays in its conversation for good,
         // and this would be there once for every such line. (The trace said "its one" until 2026-11-25:
         // the note now goes from the second such line, the creator's decision, so it has had its share.)
+        // (Counted by the stretch, and a note that stays is sent once in it: see slangStretch.)
+        linesSaid += 1;
+        const playing = !!game && (game.state() as { phase?: string }).phase !== 'finished';
+        if (playing) slangStretch.playing = true;
+        else if (slangStretch.playing || linesSaid - slangStretch.from > SLANG_STRETCH_LINES) {
+          slang?.again();
+          slangStretch = { from: linesSaid - 1, playing: false, told: false };
+        }
         const had = slang?.said(cohostSaid) ?? 0;
         if (had && slang) {
           log({ type: 'trace', what: `a line with an online word or a stand-in swear in it, ${had} so far: told it has had its share` });
-          if (chainVoice) cohost?.note(slang.spent, false, 0, true);
-          else quietly(slang.spent, 'slang');
+          const spent = playing ? slang.spent : slang.forNow;
+          const stays = !playing && !!cohost?.remember; // quietly() puts it in for good
+          if (chainVoice) cohost?.note(spent, false, 0, true);
+          else if (!stays || !slangStretch.told) {
+            slangStretch.told = stays;
+            quietly(spent, 'slang');
+          }
         }
         // And words that only make a thing bigger or surer (see hasBigWord).
         if (plainWords.said(cohostSaid)) {
@@ -1301,6 +1338,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   }
   /** The last sentence the producer's own ears finished, and the start time it was filed under. */
   let lastEars = { at: 0, startedAt: 0 };
+  /**
+   * When the ears last finished a line of theirs that is a line: not a transcriber's scrap (see
+   * onlyStockPhrase). What the open-talk clock takes for their answer: the "You." Whisper writes for a
+   * chair scraping in an empty room set it going again (review of 2026-11-25).
+   */
+  let earsLineAt = 0;
   /** When the ears last finished a sentence at all, taken for the creator's or not (see Set.earsBusy). */
   let earsFinalAt = 0;
   /** How loud the creator's own voice runs: learnt as they talk, and slow to forget. */
@@ -1796,6 +1839,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     }
     tookAShot(wholeJoke, true);
     lastEars = { at: now, startedAt };
+    if (!onlyStockPhrase(said)) earsLineAt = now;
     const local = { text: said, at: now, nudged: false, continued: false, wholeJoke };
     lastSaid = local;
     earsSaid.push({ text: said, at: now });
@@ -2416,9 +2460,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       // the others is 0 but the voice's own reckoning, which starts when it was opened, not when it was
       // ready: on a voice that reckons from nothing it was asked for a line a second after connecting.)
       const quietMs = now - Math.max(cohost.quietSince(), micLoudAt, audibleUntil, readerUntil, cueAskedAt, textSentAt, talkFrom);
-      // (What they said, by the best account there is: the producer's ears, which leave out the room and
-      // the cohost's own voice coming back in; without ears, the voice service's; and a typed line.)
-      const theySpokeAt = Math.max(ears ? lastEars.at : serviceHeardAt, textSentAt);
+      // (What they said, by the best account there is: the producer's ears, which leave out the room, the
+      // cohost's own voice coming back in and a transcriber's scrap; without ears, the voice service's;
+      // and a typed line.)
+      const theySpokeAt = Math.max(ears ? earsLineAt : serviceHeardAt, textSentAt);
       const due = initiative.due(now, { quietMs, theySpokeAt, itSpokeAt: replyStartedAt, talked: cohostLines.length > 0 || !!lastSaid });
       if (!due) return;
       const ask = (text: string, what: string, thread?: Thread) => {
@@ -2516,7 +2561,16 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
           else if (event.type === 'you-text') {
             serviceHeardAt = Date.now();
             serviceSaid = event.text;
-            tookAShot(event.text, true);
+            // Gemini writes their sentence down a piece at a time, each piece the sentence so far, and a
+            // piece judged as the whole was a catch ("I said that", of "I said that was the best pick
+            // tonight.") or their own day ("My son just walked"), which held the game and was kept to ask
+            // about next time; and the sentence itself then fell in the judged window. So a piece is read
+            // as a piece, and the whole is judged once: from the producer's ears (see heardLocally), or
+            // without them when they stop (below). Review of 2026-11-25.
+            if (model === 'gemini') {
+              latestHumanWords = event.text;
+              tookAShot(event.text);
+            } else tookAShot(event.text, true);
             // Without ears of the producer's own, the service's account of the sentence is all there is.
             if (!ears) lastSaid = { text: event.text, at: Date.now(), nudged: lastSaid?.text === event.text ? lastSaid.nudged : false };
             // Grok/OpenAI emit the complete transcription here. Gemini streams partial words until you-stop.
@@ -2531,6 +2585,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
             }
           }
           else if (event.type === 'you-stop' && !ears && model === 'gemini') {
+            // (Their whole sentence, judged once: see you-text above.)
+            tookAShot(hisWords(serviceSaid), true);
             game?.onSpokenTurn?.('creator', hisWords(serviceSaid), creatorStartedAt);
             askedIt(hisWords(serviceSaid), creatorMovedAt >= creatorStartedAt);
             theyAnswered(hisWords(serviceSaid), creatorMovedAt >= creatorStartedAt, creatorStartedAt);

@@ -425,6 +425,37 @@ test('with the category a secret, "You got it." gives a thing up, in the narrow 
   for (const line of ['You got it for two.', 'You got it wrong.', 'No way you got it.', 'You got it?', 'I got it.', 'You got it, three.']) assert.equal(saysYouGotIt(line), false, line);
 });
 
+// (2026-11-25, review A5.) Two give-ups the mystery draft deals words for went unread: the creator heard
+// the thing given up and the board did not move. "You got it" with the standing price in it, and "You
+// got it" with a doubt after it that has a "wouldn't give" in it.
+test('with the category a secret, "You got it for five." and "You got it" with a doubt that says "wouldn\'t give" give the thing up', () => {
+  for (const line of ['You got it for five.', 'Fine, you got it for five.', "You got it, I wouldn't give a dollar for that.", "You got it, I'm not giving more for a mystery."]) {
+    assert.equal(cohostGivesUp(line, true), true, line);
+    assert.equal(readCohostBid(line, true), null, line);
+  }
+  // The price in it is checked against the standing one, as "Take it for six." is.
+  assert.ok(wrongHandoverPrice('You got it for six.', 5, true));
+  assert.ok(!wrongHandoverPrice('You got it for five.', 5, true));
+  // Still not a question, the opposite, or the words with more hanging straight off them, and in a
+  // build-off "You got it" is not a give-up with a price either.
+  for (const line of ['You got it for five?', "I'm not letting go, you got it for five.", 'You got it for a steal.', 'You got it wrong, I would never give that up.']) assert.equal(cohostGivesUp(line, true), false, line);
+  assert.equal(cohostGivesUp('You got it for five.'), false, 'build-off');
+  assert.ok(!wrongHandoverPrice('You got it for six.', 5), 'build-off');
+  // The creator's own words are read as they were: their "You got it" is never one with a number in it.
+  assert.equal(saysYouGotIt('You got it for two.'), false);
+});
+
+// (2026-11-25, review A6.) "Say zero" with more said after the zero is talk, not an opening of zero:
+// "I'd say zero people want that." opened the thing at zero, and it could go to them for nothing.
+test('with the category a secret, zero opens only where the zero ends what is said, or only money or the thing follows it', () => {
+  const zero = { kind: 'bid', amount: 0, sure: true };
+  for (const line of ["I'd say zero people want that.", 'Say zero to me again.', "I'd go zero percent on that being food.", 'I bid zero chance this is camping.']) {
+    const move = readSpokenMove(line, { zeroOpens: true });
+    assert.ok(!(move?.kind === 'bid' && move.amount === 0), line);
+  }
+  for (const line of ["I'd say zero.", "I'll go zero dollars.", "I'll go zero for it.", "I'll go zero on that.", "I'll go zero, I guess.", 'Zero bucks.', 'I bid zero.']) assert.deepEqual(readSpokenMove(line, { zeroOpens: true }), zero, line);
+});
+
 test('"I\'m good" in front of a give-up still gives the thing up; alone it does not', () => {
   for (const line of ["I'm good, you can have it.", "I'm good, take it.", "I'm good, you can have the tub."]) assert.equal(cohostGivesUp(line), true, line);
   assert.equal(cohostGivesUp("I'm good."), false);

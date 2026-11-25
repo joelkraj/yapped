@@ -47,6 +47,10 @@ if (file.endsWith('.jsonl')) {
     }));
   names = (data.people ?? []).flatMap((person) => (person.name ? [person.name] : []));
 }
-const scrub = (text: string) => (blind ? names.reduce((line, name) => line.replace(new RegExp(`\\b${name}\\b`, 'gi'), '[name]'), text) : text);
+// A name is matched as it is written, with no letter or digit either side of it: the creator's is the
+// channel's own and may be anything ("Joel :)" threw, and "J.R.", with no word edge after its last
+// mark, stayed in a transcript meant to be blind). (2026-11-25)
+const asWritten = (name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'giu');
+const scrub = (text: string) => (blind ? names.reduce((line, name) => line.replace(asWritten(name), '[name]'), text) : text);
 const base = turns.find((turn) => turn.t >= from)?.t ?? 0;
 for (const turn of turns.filter((one) => one.t >= from && one.t <= to)) console.log(`${(turn.t - base).toFixed(1).padStart(6)}  ${turn.who.padEnd(8)} ${scrub(turn.text)}`);

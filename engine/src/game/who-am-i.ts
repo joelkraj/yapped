@@ -53,11 +53,12 @@ const NEEDLE_AGAIN_AFTER = 20_000;
 /** Nobody is asking anything (the round has just begun, or the last thing said was not a question). */
 const NOBODY_ASKING_AFTER = 8000;
 /**
- * The cohost has guessed a name: after this long the screen asks the creator for their answer. Silence
- * is not a ruling. (The producer ruled after 6 s of quiet until 2026-11-25, and their joke no to a
- * right guess was overruled in 0.0 s.)
+ * The cohost has guessed a name: after this long the screen says what it guessed. Silence is not a
+ * ruling. (The producer ruled after 6 s of quiet until 2026-11-25, and their joke no to a right guess
+ * was overruled in 0.0 s. And until the same day the screen asked them, after 6 s, to answer it: they
+ * may be holding back for the reveal, and nothing tells them to decide.)
  */
-const GUESS_ANSWER_AFTER = 6000;
+const GUESS_ANSWER_AFTER = 15_000;
 /** A guess handed to it and not yet said gets one reminder. */
 const QUEUED_GUESS_REMINDER_AFTER = 12_000;
 /** A ruling can begin over the tail of the spoken guess. */
@@ -145,6 +146,30 @@ export const ASKS_FOR_THE_NAME = /\b(?:letters?|spell|(?:start|begin|end)s? with
 const ARGUES = /\b(why|how (?:is|are|was|do|does|did|can|could|come|so)|explain|what do you mean|what are you talking|you said|you just said|that'?s (?:wrong|not true|not right|a lie|insane|crazy|ridiculous)|this is (?:insane|crazy|ridiculous)|no way|no he|no she|no they|are you sure|are you kidding|doesn'?t count|does that count|does it count|prove it|tell me|hold on|hang on|you'?re (?:wrong|lying)|liar|lying|cheat)/i;
 export const argues = (line: string) => ARGUES.test(line) && !ASKS_ABOUT_SELF.test(line);
 /**
+ * The creator asking for time: "Hold on.", "Hang on, let me think.", a "Why..." that trails off. That
+ * time is theirs. (2026-11-25: in both ways of playing "Hmm. Let me think." was chased four seconds
+ * later with an order to answer them, here with the next question after it, and "hold on" was taken
+ * for an argument. The game played a turn at a time shares these.)
+ */
+export const TAKING_TIME = /\b(?:hold on|hang on|wait(?: a (?:sec|second|minute))?|let me think|give me a (?:sec|second|minute))\b|\bwhy(?:\.{2,}|…)/gi;
+const ASKS_FOR_TIME = new RegExp(TAKING_TIME.source, 'i');
+// (Not "okay", "so" or "well" alone: those hand the turn over as often as they think. With a mutter or
+// a request for time they are only filling, as are the words around "let me think about this one".)
+const MUTTERS = /\b(?:h+m+|m{2,}|u+h+|u+m+|ugh)\b/gi;
+const FILLS = /\b(?:okay|ok|so|well|about|this|that|one|it|for|a|second|bit|me)\b/gi;
+/**
+ * A line of theirs that asks for time or mutters ("Hmm.", "Okay, let me think about this one.") and
+ * says nothing else: no question, no answer, no argument ("Wait, you said I was a guy." is one) and no
+ * talk ("Wait, I love that guy." is talk).
+ */
+export const thinksAloud = (line: string) => {
+  if (asksSomething(line) || answerAnywhere(line)) return false;
+  const rest = line.replace(TAKING_TIME, ' ');
+  if (argues(rest)) return false;
+  const hummed = rest.replace(MUTTERS, ' ');
+  return (ASKS_FOR_TIME.test(line) || hummed !== rest) && !/[a-z0-9]/i.test(hummed.replace(FILLS, ' '));
+};
+/**
  * The creator doing something human: a slip, a swear, changing their mind, or the humans-versus-AI bit.
  * In the recorded games these got "Okay." and the next question, and they are the best moments there are.
  */
@@ -163,6 +188,23 @@ export function sameQuestion(a: string, b: string): boolean {
   };
   const first = clue(a);
   return !!first && first === clue(b);
+}
+
+/** Words a voice puts in or swaps when it says a question its own way, and that change nothing it asks. */
+const SAID_ITS_WAY = new Set(['am', 'i', 'a', 'an', 'the', 'do', 'does', 'did', 'is', 'are', 'was', 'were', 'my', 'any', 'actually', 'like', 'really', 'um', 'uh', 'so', 'okay', 'ok', 'just', 'can', 'could']);
+/**
+ * Whether a question said out loud is the one it was handed, put its own way ("Am I, like, green?" for
+ * "Am I green?", "Can I fly?" for "Do I fly?"): the same words that carry the clue, none added and none
+ * dropped, so a "not" or a "bad" in front of it makes another question. Told to say a handed question
+ * its own way, the voice did, and the deck's table never heard the answer to it (review of 2026-11-25).
+ */
+export function rewordsQuestion(said: string, handed: string): boolean {
+  const clue = (line: string) => {
+    const start = line.search(ASKS_ABOUT_SELF);
+    return [...new Set(tokens(start < 0 ? line : line.slice(start)).filter((word) => !SAID_ITS_WAY.has(word)))].sort().join(' ');
+  };
+  const wanted = clue(handed);
+  return sameQuestion(said, handed) || (!!wanted && clue(said) === wanted);
 }
 
 /** What the question-picker is told. It plays the guesser and knows nothing about either card. */
@@ -321,11 +363,17 @@ export const HINT_AGAIN_AFTER = 30_000;
 export const COHOST_ASKS_HINT_AT = 7;
 export const COHOST_ASKS_HINT_AT_WRONG = 3;
 export const COHOST_ASKS_AGAIN_AFTER = 3;
-/** What the cohost is handed when it is the one to offer a hint, a bigger one each time. */
+/**
+ * What the cohost is handed when it is the one to offer a hint, a bigger one each time. (Until
+ * 2026-11-25 the first said to sound "fed up" and the third "as if you cannot believe you have to":
+ * impatience at how long they are taking, which comes out as "Come on, it's...", the hurry the creator
+ * ruled out. That it never tells them to hurry is in the rules, once: a word named in a cue is a word
+ * it says.)
+ */
 export const HANDED_HINTS = [
-  'They are stuck on this card and have not asked for help. Give them one real hint now, in one short line of your own: what kind of thing it is, or who it is usually seen with. No word from the name. You sound fed up and fond, the way you drag a friend over the line.',
+  'They are stuck on this card and have not asked for help. Give them one real hint now, in one short line of your own: what kind of thing it is, or who it is usually seen with. No word from the name. You sound fond, a friend helping them over the line.',
   'Still stuck. A bigger hint, one short line: the one thing it is best known for, without the name or any word in it.',
-  'Give them everything but the name, in one line, as if you cannot believe you have to.',
+  'Give them everything but the name, in one line.',
 ];
 /** And when they ask for one themselves. */
 export const ASKED_HINTS = [
@@ -566,6 +614,12 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
   let heard: Answer | null = null; // the creator's answer to it, as far as the producer could tell from their words
   /** The line of theirs that answer was read from: what they added to the word is a clue too (they added something to 9 of 37 answers, and the picker never saw it). */
   let heardText = '';
+  /**
+   * Their answer to its question read anywhere in their words, on a voice that reports what it heard
+   * (where `heard` is their first word only): what tells their thinking about it from an answer the
+   * first word missed, so that the one is left to them and the other is not waited on (review of 2026-11-25).
+   */
+  let inTheirWords: Answer | null = null;
   /** The picker's move for each answer, with the names it says are still possible after it. */
   let ready: Partial<Record<Answer, Move & { left?: string[] }>> | null = null;
   let planNumber = 0;
@@ -688,6 +742,7 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
     pendingSaid = said;
     heard = null;
     heardText = '';
+    inTheirWords = null;
     ready = null;
     const mine = ++planNumber;
     if (!set.think || tableHasNext(question)) return;
@@ -742,6 +797,7 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
     pendingSaid = false;
     heard = null;
     heardText = '';
+    inTheirWords = null;
   }
 
   /**
@@ -1048,6 +1104,7 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
     pendingSaid = false;
     heard = null;
     heardText = '';
+    inTheirWords = null;
     ready = null;
     planNumber += 1;
     sinceGuess = 0;
@@ -1146,8 +1203,12 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       beat = `The round was skipped. They were ${dealt.creator.name} and you were ${dealt.cohost.name}.`;
     }
     const ahead = score.cohost > score.creator ? 'cohost' : score.creator > score.cohost ? 'creator' : null;
+    // (A game it lost on the board is said in one line and meant: the creator's decision of 2026-11-25.
+    // Until then a loss was for its eyes only, unless they asked.)
     const ending = lastRound
-      ? `That was the last round and the video ends on this reaction: nothing more about the game unless they speak to you. For your eyes only, and only if they ask who won: ${ahead === 'cohost' ? 'you did' : ahead === 'creator' ? 'they did' : 'it is a tie'}, and the score is on the board.`
+      ? ahead === 'creator'
+        ? 'That was the last round, and they won the game: after your reaction, one line that they beat you, and you mean it. Nothing after it, and the score is on the board.'
+        : `That was the last round and the video ends on this reaction: nothing more about the game unless they speak to you. For your eyes only, and only if they ask who won: ${ahead === 'cohost' ? 'you did' : 'it is a tie'}, and the score is on the board.`
       : 'New cards come next by themselves. Both cards are out now, so you can say the names. If they talk about the round that just ended, talk with them.';
     // What it remembers of an earlier game comes with the first round settled, where there is room to bring
     // it up, and as a gist: handed over as a sentence it was read back whole ("Don't repeat that.").
@@ -1309,8 +1370,11 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       tookBack = theirs;
       return { ok: true, result: 'Not a turn: they have caught you out on a slip of yours. Own it in one short line, and no question from you yet.' };
     }
-    if (!guess && theirs && tookBack !== theirs && argues(theirs)) {
-      const told = `They are not taking a turn, they are arguing with you: "${theirs.slice(-140)}" This is the good part, and the game waits for it. Argue back: your real reason, in a sentence or two, and stand your ground unless they are actually right. If it is about their card (${dealt.creator.name}), make your case without saying the name. Do not ask your question yet.`;
+    // ("Hold on" asks for time and is no argument: see TAKING_TIME.)
+    if (!guess && theirs && tookBack !== theirs && argues(theirs.replace(TAKING_TIME, ' '))) {
+      // (One line, as FACE_THEM and the rules say: "a sentence or two" and "stand your ground" were
+      // here until 2026-11-25, against "answer their actual point in one line" in the same prompt.)
+      const told = `They are not taking a turn, they are arguing with you: "${theirs.slice(-140)}" The game waits for it. Answer their actual point in one line, or give it to them if they are right. If it is about their card (${dealt.creator.name}), make your case without saying the name. Do not ask your question yet.`;
       return { ok: true, result: told, sayIt: told };
     }
     if (!guess && theirs && !last.asked && momentIn(theirs) && !reacted.has(theirs)) {
@@ -1322,9 +1386,15 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       return { ok: true, result: told, sayIt: told };
     }
     if (guess) return { ok: true, result: 'Your guess is still waiting for their answer. Say nothing more until they give it.' };
-    // What the cohost says it heard wins; failing that, the creator's own first words.
+    // What the cohost says it heard wins; failing that, the creator's own first words, and then the rest of them.
     const hadQuestion = !!pendingQ;
-    const answer = (typeof said === 'string' ? readAnswer(said) : null) ?? heard;
+    const answer = (typeof said === 'string' ? readAnswer(said) : null) ?? heard ?? inTheirWords;
+    // Its question is said, nothing answers it, and they have made no move of their own: they are
+    // thinking, and the question is theirs in their own time. (It was closed unanswered and a new one
+    // handed over: review of 2026-11-25.)
+    if (pendingQ && pendingSaid && !answer && !answered && !(last.by === 'creator' && (last.asked || wantsHint(theirs)))) {
+      return { ok: true, result: 'They have heard the question. Wait silently for their answer.', quiet: true };
+    }
     closeQuestion(answer);
     // With no question waiting (the round has just begun, or a guess has just missed) there is one move for any answer.
     const next = ownMove(answer, hadQuestion);
@@ -1364,7 +1434,9 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
     const words = tokens(next.question);
     return {
       ok: true,
-      result: `Your question this turn (keep what it asks, say it your way, starting on the question itself): "${next.question}"${next.notName ? ` This once, say first what their last answer ruled out, in three or four words of your own: you are not ${next.notName}.` : ''}${theirsFirst}`,
+      // (With their move to answer first, two things were each said to come first. 2026-11-25: the
+      // order is the order it is said in, their answer, what it ruled out, then the question.)
+      result: `Your question this turn (keep what it asks, say it your way, starting on the question itself): "${next.question}"${theirsFirst}${next.notName ? ` This once, ${theirsFirst ? 'between that and your question, say' : 'say first'} what their last answer ruled out, in three or four words of your own: you are not ${next.notName}.` : ''}`,
       // If it has already asked something of its own in this breath, that stands: two questions in a turn is worse than one of its own.
       mustSay: [...new Set([...words.filter((word) => word.length > 3), words.at(-1) ?? '', ...SELF_STARTS])].filter(Boolean),
       // Kept as plain as a line in a script: a longer instruction here got read out loud, working and all.
@@ -1402,9 +1474,13 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       chain
         ? '- They ask; you answer in the word; then you ask the question you are handed, starting on the question itself. Then you STOP and wait for their answer, for as long as they take. Do not fill the silence, do not ask again, do not add a second question.'
         : '- They ask; you answer in the word; then you ask the question you are handed, starting on the question itself. It is handed to you by my_next_question: call it the instant they stop, before you say a word. Then you STOP and wait for their answer, for as long as they take. Do not fill the silence, do not ask again, do not add a second question.',
-      '- ONE question a turn. Never two, and never a question before you have answered theirs. If they have not answered your last question, do not ask a new one: ask for the answer.',
+      // ("If they have not answered your last question ... ask for the answer" until 2026-11-25: a licence
+      // to prod them, next to "wait for their answer, for as long as they take".)
+      '- ONE question a turn. Never two, and never a question before you have answered theirs. If they ask theirs without answering yours, answer theirs and leave yours with them: no new question until they answer it.',
       '- However they word it ("Am I...", "Is mine...", "Are you...", "Do you...", "Can you..."), a question from them is about the card on THEIR head, and your answer is the truth about that card. They often say "you" and mean the character on their own head. It is NEVER about your card: you do not know your card.',
-      '- When they are not asking but ARGUING (with your answer, about the last round, about anything), that is not a turn. Stay in the argument for as long as they do: talk back, give your reasons, ask them what they mean. No game question until it is settled. The cards and the game wait.',
+      // (One line, as FACE_THEM says. "Stay in the argument for as long as they do: talk back, give your
+      // reasons" was here until 2026-11-25, against it.)
+      '- When they are not asking but ARGUING (with your answer, about the last round, about anything), that is not a turn: answer their actual point in one line, or give it to them. No game question until it is settled. The cards and the game wait.',
       'YOUR ANSWERS:',
       // (The same answers as in the game played a turn at a time, where the evidence is: 192 answers in
       // the reference Shorts, 62% the bare word, 18% the fact added, 11% an honest hedge, 8% a laugh or a
@@ -1439,8 +1515,9 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
         ? []
         : [
             '- Guesses normally come from my_next_question. If a name comes to you by yourself, say it as a question and call guess_my_card with it.',
-            '- You are also the producer\'s ears. When they guess a name for THEIR card, call creator_guessed with the name they said, right or wrong. The producer tells you which.',
-            '- SPEAK FIRST, THEN MOVE: the words come out before the call, so there is no dead air.',
+            // ("SPEAK FIRST, THEN MOVE" was here until 2026-11-25, against "call my_next_question before
+            // you say a word" in the same rules: the one order for the call that has one is said here.)
+            '- You are also the producer\'s ears. When they guess a name for THEIR card, call creator_guessed with the name they said, right or wrong. The producer tells you which: call it first, then give your word in the same reply.',
           ]),
       'ALWAYS:',
       '- Between rounds you can talk as friends. If you settle a disagreement, leave it there.',
@@ -1539,6 +1616,7 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
           heardText = text;
           answeredAt = startedAt;
         }
+        inTheirWords ??= answerAnywhere(text);
       }
       // Their move on their own card: a question, a name, or a hint asked for. A line counts once, however
       // many times it is heard, and a hint is free (none of 26 in the reference Shorts is charged for).
@@ -1746,7 +1824,7 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       if (guess) {
         if (guess.voicedAt && !guess.reminded && !heldNo && quiet >= GUESS_ANSWER_AFTER * pace) {
           guess.reminded = true;
-          set.announce?.(`Please answer ${cohostName ? `${cohostName}'s` : 'the'} guess yes or no.`);
+          set.announce?.(`${cohostName || 'Your cohost'} guessed ${guess.name}.`);
           set.cue('The spoken guess is waiting for their yes-or-no. Leave them room. Do not answer it yourself and do not say whether it is right.');
         } else if (!guess.voicedAt && !held && now - guess.at >= QUEUED_GUESS_REMINDER_AFTER * pace) {
           guess.at = now;
@@ -1776,22 +1854,29 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
           const said = last.text.slice(0, 140);
           // (A slip of its own named in so many words has had the session's own cue to own it: one voice
           // for it, not two. See cohost/dig.ts.)
+          // (2026-11-25: them thinking out loud, "Hmm." or "Hold on, let me think.", is theirs, and nothing
+          // is sent; "hold on" is not an argument. An argument gets one line, as FACE_THEM says, and a hint
+          // asked for is a hint, not "one word as the rules say".)
           const owed = caughtAt(last.text)
             ? ''
             : moment
               ? `They said: "${said}" and you let it go by. That is the best part of the game: jump on it now, in character, and push it further, in a line. No question from you yet.`
-              : argues(last.text)
+              : thinksAloud(last.text)
+              ? ''
+              : argues(last.text.replace(TAKING_TIME, ' '))
                 ? tookBack === last.text
                   ? ''
                   : missed
                     ? `${takeThrownBack(last.text)}${chain ? '' : ' Then call my_next_question again for your next move.'}`
-                    : `They said: "${said}" and you have not answered. They are arguing with you. Argue back, with your real reason, in a sentence or two. Do not ask your question yet.`
+                    : `They said: "${said}" and you have not answered. They are arguing with you. Answer their actual point in one line, or give it to them if they are right. Do not ask your question yet.`
                 : chain
                   ? // (The move that rode with their sentence was lost with the line: it is handed over again, once.)
                     handedMove && !handedMove.again && pendingQ && !pendingSaid
                     ? ((handedMove.again = true), handedMove.note)
                     : `They said: "${said}" and you have not answered. Answer them now, in one short line that gives nothing about their card away.`
-                  : `They said: "${said}" and you have not answered. Answer it now${last.asked ? ', one word as the rules say' : ''}, then call my_next_question and ask what it gives you.`;
+                  : wantsHint(last.text)
+                    ? 'They asked for a hint and you have not given one. Call my_next_question now: what it gives you starts with their hint.'
+                    : `They said: "${said}" and you have not answered. Answer it now${last.asked ? ', one word as the rules say' : ''}, then call my_next_question and ask what it gives you.`;
           if (owed) set.cue(owed, true);
         }
       } else if (last.by === 'cohost' && hintStep < HANDED_HINTS.length && !hintsDeclined && stuck && quiet >= HINT_PAUSE * pace && !set.earsBusy?.() && (set.creatorVoicedSinceItsLine?.() ?? 0) < UNANSWERED_VOICE_MS && (hintStep === 0 || questions.creator >= hintMoves + HINT_AGAIN_QUESTIONS || now - hintAt >= HINT_AGAIN_AFTER * pace)) {
@@ -1811,6 +1896,10 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
       } else if (prodded === 0 && quiet >= NOBODY_ASKING_AFTER * pace) {
         // Nobody is asking: the round has only just begun, or the last thing said was not a question.
         prodded = 1;
+        // (Unless its own question is said and nothing of theirs has answered it: then they are thinking,
+        // and it is theirs in their own time. It was closed unanswered here and a new one asked, after a
+        // line of its own to their thinking out loud: review of 2026-11-25.)
+        if (pendingQ && pendingSaid && !heard && !inTheirWords) return;
         if (!chain) set.cue('Nobody is asking anything. Call my_next_question and ask what it gives you.', true);
         else if (pendingQ && !pendingSaid) deliver({ line: pendingQ });
         else {

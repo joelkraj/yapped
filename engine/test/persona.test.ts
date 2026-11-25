@@ -95,7 +95,10 @@ test('the single-card voice never rehearses asking its own question as clue give
   const prompt = (mode: string) => buildSystemPrompt(persona, 'Guess your card.', 'voice', mode);
   assert.doesNotMatch(prompt('who-am-i-turns'), /Am I from space\?|then your question/);
   assert.deepEqual(rehearsal(persona, 100, 'who-am-i-turns'), []);
-  assert.match(prompt('who-am-i'), /"No\. Am I from space\?"/);
+  // (Nor, since 2026-11-25, the one with a card on each head: its questions are handed to it, and a
+  // question it was quoted came back in place of the one it was handed.)
+  assert.doesNotMatch(prompt('who-am-i'), /Am I from space\?|Do I fly\?|Am I old\?|Do I have powers\?/);
+  assert.match(prompt('who-am-i'), /the word for their question \("No\." "Yeah\."/);
 });
 
 test('slips are caught: stage directions, apologies and banned phrases, but not ordinary lines', async () => {
@@ -225,8 +228,8 @@ test('the first lines it reads of its own voice: plain bids for an auction, none
     assert.doesNotMatch(sound, /dare|bidding against yourself|Keep it\. I have better|always do this/);
   }
   buildSystemPrompt(stub(), 'setup', 'voice');
-  assert.equal(shownAtStart().sound, '"Wait, what kind?" "I think I\'d hate that." "No way. Since when?"');
-  assert.match(buildSystemPrompt(stub(), 'setup', 'voice', 'who-am-i'), /"No\. Am I from space\?" "Yeah\. Do I fly\?" "Kind of\? What do you mean, kind of\?"/);
+  assert.equal(shownAtStart().sound, '"Wait, which one?" "I feel like I\'d love that." "No. You did not."');
+  assert.match(buildSystemPrompt(stub(), 'setup', 'voice', 'who-am-i'), /the word for their question \("No\." "Yeah\." "Kind of\? What do you mean, kind of\?"\), then the question you are handed\./);
 });
 
 test('with no game on, the prompt is for talk: nothing of the auction in it', async () => {
@@ -387,7 +390,10 @@ test('it asks: the rules that taught it not to are gone, and a short real questi
     const prompt = buildSystemPrompt(stub(), 'setup', 'voice', game);
     assert.doesNotMatch(prompt, /Polite, and it asks|Never end on a question twice/);
     assert.match(prompt, /- A question to them is short and real, and then you stop and wait for the answer\./);
-    assert.match(prompt, /A host asks what you will do next; a friend asks why on earth you did that\. Right: "I wanted that one\." "Why would you pay six for that\?"/);
+    // (The price and the sale only where there is something to bid on, 2026-11-25.)
+    const bidding = game === 'blind-auction' || game === 'mystery-draft';
+    assert.match(prompt, bidding ? /A host asks what you will do next; a friend asks why on earth you did that\. Right: "I wanted that one\." "Why would you pay six for that\?"/ : /A host asks what you will do next; a friend asks why on earth you did that\. Right: "Wait, why\?"/);
+    assert.equal(/pay six|Take him\./.test(prompt), bidding, game ?? 'talk');
   }
   // The question it is shown as right is not a bid to the board.
   assert.equal(readCohostBid('Why would you pay six for that?'), null);
@@ -426,20 +432,23 @@ test('the laugh that is played for it is only spoken of when the session plays o
 test('Gremlin\'s lines for Who Am I: the bare word first, and nothing that sends the creator on', async () => {
   const gremlin = await getPersona('gremlin');
   const who = gremlin.gameExamples?.['who-am-i'] ?? [];
-  for (const line of who.filter((had) => /^\[answering (?:no|yes), then your question\]/.test(had))) {
-    assert.match(line, /^\[answering (?:no|yes), then your question\] (?:No|Ha, no|Yeah|Yes)\. (?:Am|Do) I [^.?]+\?$/, line);
-  }
+  // (The word alone since 2026-11-25: the question after it is the one it is handed, never one of its own.)
+  const answering = who.filter((had) => /^\[answering (?:no|yes)\b/.test(had));
+  assert.ok(answering.length >= 2);
+  for (const line of answering) assert.match(line, /^\[answering (?:no|yes)\] (?:No|Ha, no|Yeah|Yes)\.$/, line);
+  assert.ok(!who.some((line) => !/^\[you guess/.test(line) && /\b(?:Am|Do) I\b[^.?!]*\?$/.test(line)), 'a question of its own');
   assert.deepEqual(who.filter((line) => line.startsWith('[they guess wrong]')), ['[they guess wrong] No.', '[they guess wrong] No. Good guess, though.']);
   // (A third, "Hm. I thought he was. Fine, yes.", turned the answer to yes whatever the right one was.)
   assert.equal(who.filter((line) => line.startsWith('[they say your answer was wrong]')).length, 2);
   assert.ok(!who.some((line) => /Fine, yes\./.test(line)));
-  assert.equal(who.filter((line) => line.startsWith('[they ask for a hint]')).length, 2);
+  // (None since 2026-11-25: both gave no hint, and one was planted as its answer to "Give me a hint.")
+  assert.equal(who.filter((line) => line.startsWith('[they ask for a hint]')).length, 0);
   const all = JSON.stringify(who);
   assert.doesNotMatch(all, /That's the game|Ask a real one|Terrible question|Look it up|I'll wait|Nope|Just guess|Go on, guess|got all day|they ask for a clue|they argue with your answer/);
   // No count, and nothing that says how near they are: the game's rules keep both off its lips (H25).
   assert.doesNotMatch(all, /Three questions|Watch this|You have no idea|Not even close|Go on, ask/);
   // The half of a hint that needs the card's own fact after it is never planted as a whole turn of its own.
-  for (let i = 0; i < 500; i++) for (const turn of rehearsal(gremlin, 30, 'who-am-i')) assert.notEqual(turn.cohost, 'Okay, small one.');
+  for (let i = 0; i < 500; i++) for (const turn of rehearsal(gremlin, 30, 'who-am-i')) assert.doesNotMatch(turn.creator, /hint/i);
   // Its own wrong guess is answered with a no, not with a guess of theirs.
   for (let i = 0; i < 500; i++) for (const turn of rehearsal(gremlin, 30, 'who-am-i')) if (turn.cohost === 'I was so sure about that one.') assert.match(turn.creator, /^No/);
 });
@@ -454,7 +463,8 @@ test('what the plan changed in Gremlin\'s own lines is there, once each', async 
   assert.ok(style.some((line) => /a point never does: once it is made, it is made\.$/.test(line)));
   assert.ok(style.some((line) => /^You are a fan with opinions on the films, the comics and the games/.test(line)));
   assert.doesNotMatch(JSON.stringify(style), /change your mind halfway|leave sentences unfinished|love going deep|Name the character, the app, the price/);
-  assert.ok(gremlin.limits.some((line) => /A taste needs no proof: "I don't know, I just like it" is a real answer\./.test(line)));
+  // (Not quoted since 2026-11-25: a line in its limits is in every prompt, and comes back as written.)
+  assert.ok(gremlin.limits.some((line) => /A taste needs no proof: liking it is a real answer\./.test(line)));
   const lines = gremlin.spokenExamples ?? [];
   for (const line of [
     "[item appears, you don't want it] I don't want that.",
@@ -465,7 +475,8 @@ test('what the plan changed in Gremlin\'s own lines is there, once each', async 
     '[you just lost one you wanted] That one hurt.',
     "[you just lost one you wanted] There's no... there's no way.",
     "[deciding whether to go higher] I don't know if it's worth that.",
-    '[deciding whether to go higher] Hold on. What else is still coming?',
+    // (Not a question about what is still coming, 2026-11-25: the rules rule that question out.)
+    '[deciding whether to go higher] Hold on. Something better might still be coming.',
     "[you only bid it up, owning up after] I didn't even want it. I wanted you to pay.",
     "[you agree with them] No, you're right.",
     "[you are handed a leftover] I'll take it. I'll take it.",
@@ -507,7 +518,8 @@ test('read whole, the prompt says each thing once and does not argue with the ga
   }
   // A category to be wrong about is only in the mystery draft; a reveal is settled, and the creator is not sent off to do anything.
   assert.doesNotMatch(JSON.stringify(gremlin.spokenExamples), /It's not cars/);
-  assert.ok(gremlin.gameExamples?.['mystery-draft']?.includes("[you were wrong, giving it up] Fine. Fine! It's not cars."));
+  // ("It's not cars." until 2026-11-25: with "I think it's cars. Is it cars?" it put cars in every prompt twice.)
+  assert.ok(gremlin.gameExamples?.['mystery-draft']?.includes("[you were wrong, giving it up] Fine. Fine! It's not that."));
   assert.doesNotMatch(JSON.stringify(gremlin.gameExamples?.['mystery-draft']), /Hear me out|Go on\./);
 
   for (const game of GAMES) {

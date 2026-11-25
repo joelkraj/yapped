@@ -249,8 +249,9 @@ test('then the cohost guesses: its questions are handed to it, a right guess is 
   assert.match(out, /Two hints and you still do not have it\. Ask them, fed up with yourself, to just tell you\./);
   assert.equal(state.phase, 'finished');
   assert.deepEqual(state.tally!.cohost.map((one) => [one.questions, one.gaveUp]), [[3, false], [14, true]]);
-  // The video ends on the reaction. Who won is for its eyes only: one card each, and the creator's took fewer questions.
-  assert.match(out, /That was the last card and the video ends on this reaction.*only if they ask who won: they did/);
+  // One card each, and the creator's took fewer questions: they won, and it says so in one line and
+  // means it (the creator's decision of 2026-11-25), with no number.
+  assert.match(out, /That was the last card, and they won the game: after your reaction, one line that they beat you, and you mean it\./);
   // Nothing it was told in the whole game had a number of questions in it, or a dare.
   for (const told of [...cues, out]) assert.doesNotMatch(told, COUNTS, told);
 });
@@ -281,7 +282,7 @@ test('a queued guess cannot be ruled on until that name is spoken, and silence i
   game.tick(); // table() reports long silence; that may remind, but must not reveal or settle
   assert.equal(shown(game).phase, 'asking');
   assert.equal(shown(game).questions.cohost, 2);
-  assert.match(announced.at(-1)!, /answer Gremlin's guess yes or no/i);
+  assert.equal(announced.at(-1)!, `Gremlin guessed ${card}.`);
   const reminders = announced.length;
   game.tick();
   assert.equal(announced.length, reminders); // one reminder only
@@ -754,6 +755,12 @@ test('an unanswered line is chased as what it is: a question about the card, a h
   assert.match(chased('You are enjoying this a bit too much.'), /^They said: ".*" and you have not answered\. Answer them now, in one short line that gives nothing about their card away\.$/);
   assert.match(chased('Wait, you said I was a guy. How is that right?'), /^They challenged or corrected you/);
   assert.equal(chased('Hmm, okay.'), ''); // thinking out loud is theirs
+  // (Asking for time is theirs too, however long, and "hold on" is not a challenge: both were chased
+  // with an order to answer them, review of 2026-11-25.)
+  assert.equal(chased('Hmm. Let me think.'), '');
+  assert.equal(chased('Okay, let me think about this one.'), '');
+  assert.equal(chased('Hold on, hold on, hold on.'), '');
+  assert.match(chased('Hold on, you said I was a guy.'), /^They challenged or corrected you/);
 });
 
 test('the next card comes at once: seconds after the yes, sooner when asked for, and only an argument holds it', () => {
@@ -1581,4 +1588,147 @@ test('on a voice that is handed its words, a guess with something in front of it
   assert.deepEqual(log().guess, { name: 'Thor', right: true });
   hears('Yes!');
   assert.equal(log().guess, null);
+});
+
+// From the review of 2026-11-25: each of these failed before its fix, and stays to keep it fixed.
+
+/** Its own card played to its request for a hint: seven questions, every answer a no (stock questions, no table, no picker). */
+async function toTheHint() {
+  const made = await ownCard({ noTable: true });
+  made.quiet.ms = 500;
+  let move = made.next();
+  for (let i = 0; i < 12 && !/ask them for a hint/.test(move.result); i++) {
+    // (Out of stock questions, it makes one up, as it is told to.)
+    made.says(/"([^"]+[?.])"/.exec(move.result)?.[1] ?? `Do I have power number ${i}?`);
+    made.hears('No.');
+    move = made.next('no');
+  }
+  assert.match(move.result, /ask them for a hint/);
+  return made;
+}
+
+test('on a voice that calls its moves, the hint it asked for, or a no to it, gets its next move even after a line of its own about it', async () => {
+  const given = await toTheHint();
+  given.says('Ugh. Give me a hint.');
+  given.hears('You are really, really angry.');
+  // It takes the hint in a line of its own, with no call, as the rules let it.
+  given.says('Angry. Okay.');
+  const after = given.next('none');
+  assert.ok(!after.quiet, after.result);
+  assert.match(after.result, /^(?:Nothing is prepared this time|Your next question)/);
+  const refused = await toTheHint();
+  refused.says('Give me a hint.');
+  refused.hears('No.');
+  refused.says('Fine.');
+  assert.match(refused.next('none').result, /^(?:Nothing is prepared this time|Your next question)/);
+  // Asked for and not answered yet, it still waits.
+  const waiting = await toTheHint();
+  waiting.says('Give me a hint.');
+  assert.equal(waiting.next('none').result, 'You have asked them for a hint. Wait silently for it.');
+});
+
+test('on a voice that calls its moves, an answer the ears cannot read on its first word is taken from its report once they have spoken since the question', async () => {
+  const { next, says, hears, log } = await ownCard({ noTable: true });
+  says(quoted(next().result));
+  hears('No.');
+  const second = quoted(next('no').result);
+  says(second);
+  hears('Uh, no.');
+  says('Okay.');
+  // The same answer as the one that chose this question, reported after a line of theirs: not a repeated call.
+  const after = next('no');
+  assert.match(after.result, /^Your next question/);
+  assert.ok(log().learned.includes(`${second} no`), log().learned.join(' | '));
+  // The same call made again after the question is said, with nothing of theirs since, still waits.
+  says(quoted(after.result));
+  assert.equal(next('no').result, 'They have heard the question. Wait silently for their answer.');
+});
+
+test('on a voice that calls its moves, thinking out loud about its question leaves the question with them: nothing asks for a move, and a call for one waits', async () => {
+  for (const thinking of ['Hold on, let me think.', 'Hmm, I need to think about that one.', 'Hang on.']) {
+    const { next, says, hears, asked, quiet, game, log } = await ownCard();
+    const first = quoted(next().result);
+    says(first);
+    hears(thinking);
+    const before = asked.length;
+    quiet.ms = 4100;
+    game.tick();
+    assert.equal(asked.length, before, `${thinking} ${asked.at(-1)}`);
+    assert.equal(next('none').result, 'They have heard the question. Wait silently for their answer.', thinking);
+    assert.equal(log().asking, first);
+    assert.ok(!log().learned.some((fact) => /no clear answer|They told you/.test(fact)), log().learned.join(' | '));
+    // Their answer, when it comes, is what its next move is made from.
+    hears('Yes.');
+    assert.match(next('yes').result, /"Am I Loki\?"/);
+  }
+  // A real challenge to the question is taken in a line, and no move comes with it: the question stands.
+  const thrown = 'They threw something back at you: "Why would you even ask that?" Take it in one short line, laughing at yourself or blaming their answers. Never argue the fact and never explain.';
+  const left = await ownCard();
+  left.says(quoted(left.next().result));
+  left.hears('Why would you even ask that?');
+  left.quiet.ms = 4100;
+  left.game.tick();
+  assert.equal(left.asked.at(-1), thrown);
+  assert.equal(left.next('none').result, 'They have heard the question. Wait silently for their answer.');
+  // Calling by itself, it is told the same, and then waits.
+  const called = await ownCard();
+  called.says(quoted(called.next().result));
+  called.hears('Why would you even ask that?');
+  assert.equal(called.next('none').result, thrown);
+  assert.equal(called.next('none').result, 'They have heard the question. Wait silently for their answer.');
+  assert.equal(called.log().asking, 'Am I green?');
+});
+
+test('on a voice that is handed its words, asking for time is not a line thrown back, and a real one is taken without the question asked again or a move', async () => {
+  const { asides, says, hears, spoken, log, quiet } = await ownCard({ chain: true });
+  quiet.ms = 500;
+  const question = spoken.at(-1)!.line;
+  says(question);
+  const notes = asides.length;
+  for (const line of ['Hold on.', 'Hang on, let me think.']) assert.equal(hears(line), null);
+  assert.equal(asides.length, notes);
+  assert.ok(!log().learned.some((fact) => fact.startsWith('They told you')), log().learned.join(' | '));
+  assert.equal(hears('Why would you even ask that?'), null);
+  assert.equal(asides.at(-1), 'They threw something back at you: "Why would you even ask that?" Take it in one short line, laughing at yourself or blaming their answers. Never argue the fact and never explain.');
+  assert.equal(log().asking, question);
+  // With nothing of its own out, the same: asking for time is talk, and a move never rides with a line thrown back.
+  const out = await ownCard({ chain: true, noTable: true });
+  out.quiet.ms = 500;
+  let line = out.spoken.at(-1)!.line;
+  for (let i = 0; i < 3; i++) {
+    out.says(line);
+    line = (out.hears('No.') as { line: string }).line;
+  }
+  out.says(line);
+  assert.equal(out.hears('No.'), null);
+  assert.match(out.asides.at(-1)!, /^Ask ONE new yes-or-no question/);
+  await settled();
+  const had = out.asides.length;
+  assert.equal(out.hears('Hold on.'), null);
+  assert.equal(out.asides.length, had);
+  assert.equal(out.hears('Why would you even ask that?'), null);
+  assert.equal(out.asides.at(-1), 'They threw something back at you: "Why would you even ask that?" Take it in one short line, laughing at yourself or blaming their answers. Never argue the fact and never explain.');
+  out.says('Okay, okay.');
+  // Its move follows at the first quiet.
+  out.quiet.ms = 1600;
+  out.game.tick();
+  assert.match(out.asked.at(-1)!, /^Ask ONE new yes-or-no question/);
+});
+
+test('on a voice that calls its moves, the question it was handed, said its own way, is the table\'s question: its answer rules names out, and it is not handed again', async () => {
+  const { game, next, says, hears, log } = await ownCard();
+  assert.equal(quoted(next().result), 'Am I green?');
+  says('Am I, like, green?');
+  assert.equal(log().asking, 'Am I green?');
+  hears('Yes.');
+  assert.match(next('yes').result, /"Am I Loki\?"/);
+  assert.equal(log().left, 2);
+  assert.equal(shown(game).questions.cohost, 1);
+  // A different question, or the same one turned around, is a question of its own.
+  for (const own of ['Am I not green?', 'Am I a villain?']) {
+    const other = await ownCard();
+    assert.equal(quoted(other.next().result), 'Am I green?');
+    other.says(own);
+    assert.equal(other.log().asking, own);
+  }
 });

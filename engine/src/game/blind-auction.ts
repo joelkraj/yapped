@@ -1,6 +1,7 @@
 import { asYou, livedFor, readWants, thing, wantsAsk, WANTS_WRITER, type Want } from '../cohost/character.js';
 import type { AuctionDeck, AuctionState, GameAction, GameItem, Player } from '@yapped/shared';
 import { createFeelings } from '../cohost/feelings.js';
+import { teasedAsAI } from '../cohost/dig.js';
 import type { CueWhen, Game, GameOptions, Set } from './game.js';
 import { boastWords, createAsker } from '../cohost/chemistry.js';
 import { ANSWER_ROOM, ANSWER_ROOM_CHAIN, CALLS_NEXT, FACE_THEM, PRODUCER_ANSWERS, PRODUCER_VOICE, UNANSWERED_VOICE_MS, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue, wantsAnswer, talkingPast } from './player.js';
@@ -32,7 +33,7 @@ const NO_TAKERS_AT_LATEST = 28_000;
 const UNBID_PUSH_AFTER = 6000;
 /**
  * When the creator sits on the cohost's bid for this long, the cohost keeps them company with a line
- * about the thing. It is the warning before the sale. (It was 3 s, and 4 of 6 such lines landed on the
+ * about the thing (not a warning to them: 2026-11-25). (It was 3 s, and 4 of 6 such lines landed on the
  * creator's own move: "He's guarding my door." on top of "You can have it. I'll pass." Study of
  * 2026-11-25. Moved to 5 s, and the sale it comes before from 5 s to 8 s, together: the sale test
  * runs first, so a lean later than the sale would never be sent.)
@@ -132,6 +133,11 @@ const HOLDS_TO = { 'took-back': 'that they cannot take their number back', raise
  * a thing before the reader puts it up. A small model checks each thing put up after it (see askComing).
  */
 const COMING_ASK = 'You let this go because you are sure something of the same kind and better is still coming. Say what kind, in a few words, sure of yourself, starting with "I".';
+/**
+ * ...and with the category a secret, where any guess about it is a hunch, said in passing (the creator's
+ * decision 1 of 2026-11-25: sureness shows in what it goes for, and a hunch is said as one).
+ */
+const COMING_HUNCH = 'You let this go because your hunch says something of the same kind and better is still coming. Say what kind, as your hunch, in a few words, starting with "I".';
 /** ...said by it as the thing turns up, in place of the sound asked for with it; then it opens. (On a chain voice two sentences, said so: the opener is the second, and a line is cut to its first three times in four otherwise.) */
 const itCame = (given: string, open: string, two: boolean) => `It came: this is what you were sure was still coming when you let ${given} go. ${two ? 'Two short sentences: say you knew, loudly, in three words, then open' : 'Say you knew, loudly, in three words, then open'} ${open}`;
 /** ...and when the last thing has gone by without it, said with that last sale. */
@@ -361,8 +367,10 @@ const SECOND_HUNCH =
  * Once a game, as it opens on a thing it wants: 17 lines in the ten muted drafts claim to know what the
  * thing or the category is, to scare the other one off. (Two sentences, said so: on a chain voice a
  * line is cut to its first sentence three times in four otherwise, and the number is the second.)
+ * ("you know exactly what this draft is and you are not saying" until 2026-11-25: against the creator's
+ * decision 1, a hunch said as one, and against "Never dodge the question" in the same rules.)
  */
-const CLAIMS_TO_KNOW = 'tell them you know exactly what this draft is and you are not saying, then the number, in two short sentences';
+const CLAIMS_TO_KNOW = 'tell them you think you know what this draft is, then the number, in two short sentences';
 /**
  * About one opening bid in six with the category a secret: the number, and that it has no idea what the
  * thing is for (10 of 174 bids in the muted drafts say so). The number comes first, so that the reader
@@ -423,6 +431,15 @@ const ASKS_THE_DRAFT =
  */
 const SAYS_A_HUNCH = /\b(?:draft|category|theme|maybe|i think|i bet|i reckon|is (?:it|this) (?:a|an|about|for|like|all)|it'?s (?:a|an|about|for|like|all|probably|gotta|got to|has to)|(?:feels|smells|looks|sounds) like|we'?re (?:doing|drafting|building)|kind of|some sort of|what if|has to be|got to be|gotta be)\b/i;
 const ASKS_A_HUNCH = /\?["')\]]*\s*$/;
+/**
+ * ...and what is never its hunch, said in the ten seconds one is listened for: a sentence to them or
+ * about the price (2026-11-25). "You really want that one?" was kept as its hunch and thrown back at it
+ * in the read-back, and "It's a steal at that price." and "I think you want it." took the place of "A
+ * pool party?". One that names the draft is a hunch all the same ("Do you think it's a camping draft?"),
+ * and so is one put to them as what they think ("You think it's camping?").
+ */
+const NOT_ITS_HUNCH = /\b(?:price|steal|cheap|bargain|deal|dollars?|bucks?|money|paid|pay|overpaid|bid|bidding|afford|worth)\b|\b(?:you|your|ya)\b(?! (?:think|reckon|guess|figure)\b)/i;
+const NAMES_THE_DRAFT = /\b(?:draft|category|theme|we'?re (?:doing|drafting|building))\b/i;
 /** What a bid weighed out loud is made of, on a voice that was offered the chance with the item: a question, or the money and what is still to come. (How its character is shown doing it: "I don't know if it's worth that.") */
 const WEIGHS_ALOUD = /\?["')\]]*\s*$|\b(?:worth|afford|still (?:coming|to come)|what(?:'s| is) left)\b/i;
 /** What it says when it does say what it is doing with a price: read from its own lines, so it is not offered the chance twice. */
@@ -550,14 +567,18 @@ const GIVE_UP_WORDS = ['take it', 'have it', 'keep it', 'all yours', "it's yours
  * "beg them to let you have this one", against the creator's own rule that nobody is in a hurry; and
  * 53% of these cues said to lean on them and "Not a word about them" in one message. Each of these is
  * company, and one ask. 2026-11-25.)
+ * (Later the same day: "Ask them what they are thinking", "what it would cost them now" and "what else
+ * that money could buy them" went too. Each is aimed at their silence and presses them towards a move,
+ * where the rules say: when they are thinking, let them think, or keep them company with a line about
+ * the thing or about yourself.)
  */
 const NEEDLES = [
   'Say what you will do with it once it is yours',
   'Say how much you want this one',
-  'Ask them what they are thinking',
-  'Tell them what it would cost them now, starting with "You"',
-  'Say what else that money could buy them',
+  'Say what it does for your lineup, starting with "I"',
 ];
+/** The creator asking for time on the cohost's bid (see timeAskedOn): Who Am I's TAKING_TIME, and two more ways to say it. 2026-11-25. */
+const ASKS_FOR_TIME = /\b(?:hold on|hang on|wait(?: a (?:sec|second|minute))?|let me think|lemme think|give me a (?:sec|second|minute)|one sec(?:ond)?)\b/i;
 type Source = 'voice' | 'hand' | 'cohost';
 
 const other = (player: Player): Player => (player === 'creator' ? 'cohost' : 'creator');
@@ -772,6 +793,17 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
    */
   let heldTo = false;
   let holdTo: { turn: number; kind: keyof typeof HOLDS_TO } | null = null;
+  /**
+   * What was decided on how a line of theirs ends, while that line may still be growing (2026-11-25). A
+   * voice that hears the room hands the game every piece of a line as it is written down, under the one
+   * start: "Five. Wait," came before "six.", and "Damn," before "that was a steal!". Holding them to a
+   * number they took back (`tookBack`), and taking a curse for one at a thing they are stuck with
+   * (`cursed`), are the whole line's: a later piece of the same line that no longer reads so takes them
+   * back, and the cue for them, still waiting out their sentence, is not sent (see relook). Only where it
+   * went as a cue: a chain's ears hand over whole sentences, and what its writer is handed stays.
+   */
+  let tookBack: { began: number; amount: number } | null = null;
+  let cursed: { began: number; item: number; ammo: string } | null = null;
   let theirBidLine = { began: -1, at: 0, sure: false };
   let voiceLine: { began: number } | null = null; // the line of theirs a bid is being made from, while it is
   let refusedAt = 0;
@@ -802,6 +834,13 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
    * unanswered bid does.
    */
   let noLean = false;
+  /**
+   * The move (by its time) of the cohost's bid that the creator asked for time on, in the last line they
+   * said ("Hmm, let me think about this one."): that bid does not sell and nothing leans on them until
+   * they speak again, with SOLD_AT_LATEST still the backstop. (2026-11-25: Black Widow went at the cohost's
+   * $2 eight seconds after they asked to think.)
+   */
+  let timeAskedOn = -1;
   /** Held still until then: the creator has brought their own life in (see Game.pause). It ends early at four seconds of quiet. */
   let pausedUntil = 0;
   const PAUSE_ENDS_AT_QUIET = 4000;
@@ -959,8 +998,9 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
    * letting `given` go, or theirs, held the way a boast is (`start` before anything was read, `on` the
    * thing on the block when they said it). `from` is the place in the game it was made at: the things
    * after it are checked against it. `open` until it has come, or the last thing has gone without it.
+   * `began` is the start of the line of theirs it was heard in (see heardTheirComing).
    */
-  type Coming = { words: string; given: GameItem | null; from: number; start: boolean; on: GameItem | null; open: boolean };
+  type Coming = { words: string; given: GameItem | null; from: number; start: boolean; on: GameItem | null; open: boolean; began?: number };
   let mineComing: Coming | null = null;
   let theirComing: Coming | null = null; // one a game, like a boast
   let comingAsks = 0; // how many times it has been asked for its guess: twice a game at most
@@ -1010,7 +1050,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   let lastInsultAt = 0;
   let lastArgueAt = 0;
   const missions = secret ? BLIND_MISSIONS : MISSIONS;
-  const mission = missions[Math.floor(Math.random() * missions.length)]!;
+  // (With slots, both boards end full, so "more items than them" cannot be played for: 2026-11-25.)
+  const mission = missions[Math.floor(Math.random() * missions.length)]!.replace(/^be the cheap one: end with more items than them/, draft ? 'be the cheap one: fill your slots for less than they pay for theirs' : '$&');
   /** Who opened the bidding on each item so far, so the cohost ends up opening about half. */
   const openers: Player[] = [];
   let lastSaleQuiet = false; // the last sale went by without a line asked for: the next one gets one
@@ -1269,7 +1310,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     const spent = said.some((sentence, at) => said.indexOf(sentence) !== at) ? 'You have said one sentence more than once this game, word for word. It is spent: not that one again, and not a version of it. ' : '';
     // The worn words are not named back to it: naming a word is a good way to get it said again.
     // (A cue that asks it for a question carries none of this: see askHeld.)
-    return `${spent}${atThem}${echo ? 'You are repeating yourself. Come at it from a completely different angle. ' : worn ? 'You are leaning on the same few words. Fresh ones this time. ' : ''}${asked ? 'This reply ends on a statement, not a question. ' : ''}`;
+    // (The sentence said twice goes only where nothing else here does: riders stacked up to 124 words
+    // on one sale cue, review of 2026-11-25.)
+    const others = `${atThem}${echo ? 'You are repeating yourself. Come at it from a completely different angle. ' : worn ? 'You are leaning on the same few words. Fresh ones this time. ' : ''}${asked ? 'This reply ends on a statement, not a question. ' : ''}`;
+    return others || spent;
   }
 
   /** Point the cohost at what the creator last said to it, once. The creator outranks the game. */
@@ -1389,13 +1433,13 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
    * the game is what they asked for, it is asked for anyway ('asked'); a reaction is asked for only if
    * it has not answered them in words of its own ('if silent'); and a note about how to take an
    * argument waits unsent and is dropped once it has answered ('note'), which is why the same things
-   * are in the rules.
+   * are in the rules. `stillTrue` goes with a reaction asked for by cue (see tookBack).
    */
-  function answerTo(note: string, how: 'asked' | 'if silent' | 'note') {
+  function answerTo(note: string, how: 'asked' | 'if silent' | 'note', stillTrue?: () => boolean) {
     dropHeld();
     if (set.aside && (chain || how === 'note')) set.aside(note);
     else if (how === 'asked') set.cue(note, true);
-    else if (how === 'if silent') set.cue(note, true, 600, { ifSilent: true });
+    else if (how === 'if silent') set.cue(note, true, 600, stillTrue ? { ifSilent: true, stillTrue } : { ifSilent: true });
     else set.cue(note);
   }
   /**
@@ -1480,6 +1524,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
    */
   function takesBack(text: string, amount: number, startedAt: number): boolean {
     if (heldTo || !theirBidLine.sure || startedAt !== theirBidLine.began || Date.now() - refusedAt < 10_000) return false;
+    return takesBackIn(text, amount);
+  }
+  /** ...the words alone, for a line that has grown since (see relook). */
+  function takesBackIn(text: string, amount: number): boolean {
     const said = text.toLowerCase().replace(/’/g, "'").replace(/,/g, ' ');
     const at = new RegExp(`\\b(?:\\$?${amount}|${numberInWords(amount)})\\b(?:\\s+(?:dollars?|bucks?))?`).exec(said);
     if (!at) return false;
@@ -1502,21 +1550,49 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
    * its writer again with the joke on its give-up; a voice that hears the room is answering already, so
    * it is asked only if it has not answered them in words, and only where its answer is to let the
    * thing go (raising over a number they took back holds nobody to anything). After the sale it is the
-   * one thing asked about that sale.
+   * one thing asked about that sale. `began` is the line it was heard in, which may still grow (see tookBack).
    */
-  function holdThemTo(amount: number) {
+  function holdThemTo(amount: number, began: number) {
     const name = current!.name;
     const said = numberInWords(amount);
+    const mark = { began, amount };
+    const still = () => tookBack === mark;
     if (phase === 'sold') {
       heldTo = true;
-      return answerTo(`They said ${said} and took it back, but ${name} is theirs for $${amount}. Hold them to it, as a joke, with no number in it, six words or fewer.`, 'if silent');
+      if (!(chain && set.aside)) tookBack = mark;
+      return answerTo(`They said ${said} and took it back, but ${name} is theirs for $${amount}. Hold them to it, as a joke, with no number in it, six words or fewer.`, 'if silent', still);
     }
     const stands = `They said ${said} and took it back, but their $${amount} on ${name} stands.`;
     if (!(chain && set.aside) && !givesUpAtOnce()) return;
     heldTo = true;
     holdTo = { turn: bidTurn, kind: 'took-back' };
     if (chain && set.aside) return set.aside(`${stands} ${answerOrder(amount)}`, 'bid');
-    answerTo(`${stands} That is as far as you go for it. Give it up: ${holdsToGiving(secret ? blindGiveUp().words : 'Take it', HOLDS_TO['took-back'])}.`, 'if silent');
+    tookBack = mark;
+    answerTo(`${stands} That is as far as you go for it. Give it up: ${holdsToGiving(secret ? blindGiveUp().words : 'Take it', HOLDS_TO['took-back'])}.`, 'if silent', still);
+  }
+  /**
+   * A later piece of a line of theirs that something was decided on (see tookBack): what it no longer
+   * reads as is taken back. A number they did not take back after all ("Five. Wait, six.") holds nobody
+   * to anything, and the joke of the game is still to come. A curse that was the start of something
+   * else ("Damn, that was a steal!") is not one, and what it was remembered as goes. Their guess at
+   * what is still to come is settled the same way (see heardTheirComing).
+   */
+  function relook(text: string, startedAt: number) {
+    const said = text.replace(/’/g, "'");
+    if (tookBack?.began === startedAt && !takesBackIn(text, tookBack.amount)) {
+      heldTo = false;
+      if (holdTo?.kind === 'took-back') holdTo = null;
+      tookBack = null;
+    }
+    if (cursed?.began === startedAt && !REGRETS.test(said) && !CURSES.test(said)) {
+      if (afterSaleFor === cursed.item) afterSaleFor = -1;
+      for (const list of [ammo, notable]) {
+        const at = cursed.ammo ? list.lastIndexOf(cursed.ammo) : -1;
+        if (at >= 0) list.splice(at, 1);
+      }
+      cursed = null;
+    }
+    if (theirComing?.began === startedAt) heardTheirComing(text, startedAt);
   }
   /**
    * The line of its own after a thing it has just bought, when they have said nothing (see
@@ -1600,17 +1676,27 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
    * generator."), held the way a boast is: one a game, their own words, ten at most, given back when it
    * comes and when it never does. Not a question, and not a line with a number in it (that is a bid).
    * True when it is held now.
+   *
+   * (A voice that hears the room hands the game every piece of a line as it is written down, under the
+   * one start: "I'm waiting for" came before "you to bid, buddy.", and was held as their guess. One held
+   * from a piece of a line is the whole line's, as `startedAt` says: held again in more words as the line
+   * grows, and let go if the line turns out to be no guess. 2026-11-25.)
    */
-  function heardTheirComing(text: string): boolean {
-    if (cohostReads || theirComing || phase === 'finished' || phase === 'choosing') return false;
+  function heardTheirComing(text: string, startedAt = NaN): boolean {
+    if (cohostReads || phase === 'finished' || phase === 'choosing') return false;
+    const growing = !!theirComing && theirComing.began === startedAt && theirComing.open;
+    if (theirComing && !growing) return false;
     const said = text.replace(/[’`]/g, "'").trim();
-    if (/\?["')\]]*\s*$/.test(said) || hasNumber(said)) return false;
-    const sentence = said.split(/(?<=[.!?])\s+/).find((one) => THEIR_COMING.test(one));
-    if (!sentence) return false;
-    const words = sentence.replace(/\s+/g, ' ').split(' ').slice(0, 10).join(' ').replace(/[.,;:!?…"]+$/, '').replace(/"/g, "'");
-    if (words.split(' ').length < 3) return false;
+    const sentence = /\?["')\]]*\s*$/.test(said) || hasNumber(said) ? undefined : said.split(/(?<=[.!?])\s+/).find((one) => THEIR_COMING.test(one));
+    const words = sentence?.replace(/\s+/g, ' ').split(' ').slice(0, 10).join(' ').replace(/[.,;:!?…"]+$/, '').replace(/"/g, "'") ?? '';
+    if (words.split(' ').length < 3) {
+      // (Asked about already, the small model's answer finds nothing open to settle: see comingCame.)
+      if (growing) theirComing = null;
+      return false;
+    }
+    if (growing && theirComing!.words === words) return true;
     // (Said with nothing left to come after it, it is held all the same, so it is not taken for a boast, and it is settled.)
-    theirComing = { words, given: null, from: index, start: phase === 'intro', on: phase === 'bidding' ? current : null, open: index < sealed.length - 1 };
+    theirComing = growing ? { ...theirComing!, words } : { words, given: null, from: index, start: phase === 'intro', on: phase === 'bidding' ? current : null, open: index < sealed.length - 1, began: startedAt };
     askComing();
     return true;
   }
@@ -1638,7 +1724,11 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     const now = Date.now();
     const its = ask.by === 'cohost';
     if (phase !== 'bidding' || current !== ask.item || highBid || readerAnswered === index || now - ask.at > (its ? READER_ANSWER_ITS_WITHIN : READER_ANSWER_WITHIN) * set.pace()) return void (readerAsk = null);
-    if (its ? (!!set.spokeAt && set.spokeAt() <= ask.at) || set.quietFor() < READER_ANSWERS_AFTER : (set.micQuietFor?.() ?? Infinity) < READER_ANSWERS_AFTER || set.earsBusy?.()) return;
+    // (Its line is over once it ends at or after the moment the question was read. A question that is
+    // the whole of its line is read as the line ends, and the line is marked over in the same
+    // millisecond: with "after" alone it was never answered, and it was told to open at a dollar. A line
+    // before this one cannot end in that millisecond. 2026-11-25.)
+    if (its ? (!!set.spokeAt && set.spokeAt() < ask.at) || set.quietFor() < READER_ANSWERS_AFTER : (set.micQuietFor?.() ?? Infinity) < READER_ANSWERS_AFTER || set.earsBusy?.()) return;
     readerAsk = null;
     readerAnswered = index;
     const item = ask.item;
@@ -1789,7 +1879,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     // all the rest are those words with the price or the thing in them ("Take it for five."). The
     // price is named here in words, the standing one, so the one it says is the right one. (It used
     // to be told to leave the price on the board, by the same code that accepts the right price.)
-    const giveUp = holding ? `give it up: ${holdsToGiving('Take it', holding)}` : `give it up the way people do: "Take it." most times; about one time in three with the price in it ("Take it for ${numberInWords(amount)}.") or four words of why`;
+    // (Eight words shorter since 2026-11-25: it rode on every order to answer a bid.)
+    const giveUp = holding ? `give it up: ${holdsToGiving('Take it', holding)}` : `give it up: "Take it.", now and then with the price ("Take it for ${numberInWords(amount)}.") or four words of why`;
     // (That it answers at once, and that it does not run down a thing it is bidding on, are in the
     // rules. The second rode on every one of these once it had bid, 7 of them a game.)
     return `You have $${players.cohost.budget}. ${
@@ -1857,7 +1948,9 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     // Where the order to answer their bid does not reach it, this is where it is told it may say what
     // it is doing with the price: on two items a game at most, and not again once it has said so.
     const sayIt = !ordersArrive && !announced && announceOffers < 2 ? ((announceOffers += 1), ', and you may say that is what you are doing') : '';
-    return `You do not want this; ${opens ? 'you are opening only' : `bid once if it is going under $${cheapUnder()},`} to make them pay${sayIt}, and if they end up with it, own up that you never wanted it. `;
+    // ("and if they end up with it, own up that you never wanted it" until 2026-11-25: the sale cue asks
+    // for that when it has worked, and this rode on every cue for the thing.)
+    return `You do not want this; ${opens ? 'you are opening only' : `bid once if it is going under $${cheapUnder()},`} to make them pay${sayIt}. `;
   }
 
   /**
@@ -1952,7 +2045,12 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     // its hunch is fifty words, and the cue stays under ninety.)
     // (On a chain its hunch and its opener are two sentences as well, said so; the order to answer their
     // bid carries where it stops, so that is left off there.)
-    if (opens) opening = line ? `Two short sentences. ${said} Then open ${openingForm(zero, true)}` : hunch && chain ? `Two short sentences: your hunch, then open ${openingForm(zero, true)}` : `Open ${openingForm(zero, !!hunch)}`;
+    // (The second ask may say nothing about the category, so "your hunch, then open" asked for two
+    // things that could not both be done: 2026-11-25.)
+    // ("Your take": what the ask above says to make of the thing, in as many words as "your hunch", so
+    // the cue stays under ninety.)
+    const first = hunch === SECOND_HUNCH ? 'your take' : 'your hunch';
+    if (opens) opening = line ? `Two short sentences. ${said} Then open ${openingForm(zero, true)}` : hunch && chain ? `Two short sentences: ${first}, then open ${openingForm(zero, true)}` : `Open ${openingForm(zero, !!hunch)}`;
     else if (hunch) opening = plan.yields ? 'If they open on it, let them have it.' : 'Then wait for their number.';
     else if (line) opening = `${said} Then wait for their number.`;
     else if (plan.kind === 'prize' || plan.kind === 'bait') opening = 'Then wait for their number.';
@@ -2018,6 +2116,9 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     saleHeld = null;
     questionDue = null;
     questionDealt = false;
+    // (Its question to them about the draft goes with it, answered or not: left standing, their answer
+    // to a later question of its own, "For my pool, obviously.", was kept as their guess at the draft. 2026-11-25.)
+    draftQuestion = false;
     askedHimAt = 0;
     answeredAt = 0;
     argued = 0;
@@ -2741,6 +2842,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     if (!askedAt || Date.now() - askedAt > 10_000) return;
     const said = sentence.trim();
     if (readCohostBid(said, true) !== null) return;
+    if (NOT_ITS_HUNCH.test(said.replace(/’/g, "'")) && !NAMES_THE_DRAFT.test(said)) return;
     const score = SAYS_A_HUNCH.test(said) ? 2 : ASKS_A_HUNCH.test(said) ? 1 : 0;
     if (!score) return;
     if (hunchHeardFor !== askedAt) {
@@ -3199,7 +3301,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     const guessAsked = () => {
       comingAsks += 1;
       comingAsk = { item, at: Date.now() };
-      return COMING_ASK;
+      return secret ? COMING_HUNCH : COMING_ASK;
     };
     if (players.creator.budget === 0) {
       // Someone spending their last dollar is called out by the other one, not by the reader.
@@ -3319,7 +3421,9 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       if (want >= 5) feelings.feel('anger', 'let-go', 0.15);
       always = true;
       question = true;
-      ask = `Ask them one thing you actually want to know about them and ${name}: whether they have really had one, used one, or would know what to do with it. Six words or fewer, then stop. Your next line is made from their answer.`;
+      // ("whether they have really had one, used one" until 2026-11-25: on a hero or a person that asks
+      // "Have you ever had a Hulk?". What they would do with it fits a thing and a person alike.)
+      ask = `Ask them one thing you actually want to know about them and ${name}: what they would really do with it, or whether they even know it. Six words or fewer, then stop. Your next line is made from their answer.`;
       held = `${name} is theirs for $${amount}. ${ask}`;
     } else if (!itBid && want >= 7 && goodOnes < 2) {
       // A good buy of theirs gets the credit, short and with nothing taken back in the same breath:
@@ -3336,7 +3440,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     // The bit of this game, once mid-game, on a line that is not a question to them or their boast (see
     // bitClause). Where nothing is asked it can still ride with a chain's note.
     // (Nor on a guess at what is still to come, asked for or never come: that is the one ask.)
-    const callback = !question && !boastGone && !missed && ask !== COMING_ASK && (ask || chain) ? bitClause(false) : '';
+    const callback = !question && !boastGone && !missed && ask !== COMING_ASK && ask !== COMING_HUNCH && (ask || chain) ? bitClause(false) : '';
     if (callback) {
       if (ask) ask += callback;
       held += callback;
@@ -3412,7 +3516,11 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     // gone wrong and their words are the claim; plainly theirs, they called it, and it stings. (Either
     // board plainly the better deals the claim above, so no die is thrown that would not have been.)
     const boastEnd = boast && !boast.done ? (outBuilt('cohost', plainly) ? 'gone' : beaten ? 'came' : null) : null;
-    const claim = `One line, eight words or fewer, starting with "I": that you won${beaten ? ', or, since they out-built you, that you are beaten' : ''}. No reasons and no question.`;
+    // (Plainly out-built, it was offered "that you won" first until 2026-11-25. The creator's decision:
+    // when it plainly lost, it says so in one line and means it.)
+    const claim = beaten
+      ? 'One line, eight words or fewer, starting with "I": they out-built you, and you mean it. No excuse, no reasons and no question.'
+      : 'One line, eight words or fewer, starting with "I": that you won. No reasons and no question.';
     const ask =
       boastEnd === 'gone'
         ? `Your board is plainly the better one. ${boastBack(boastWhen(boast!), boast!.words)}`
@@ -3610,7 +3718,9 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       // (Said here once. These rode on every cue: see the sale cue in sell().)
       '- What the producer puts in brackets after a thing is all that is known about it. Your opinion of a thing can be as ridiculous as you like; what you say it is or does has to be true, and never goes against its brackets.',
       // (It said "the arguing around it takes as long as it takes", over a rule that an argument is a line each.)
-      'HOW THIS GAME IS ACTUALLY PLAYED (two friends, a pile of dollars, a lot of yelling). The bidding is quick, and what is said around it is short:',
+      // ("a lot of yelling" until 2026-11-25. The creator's decision: it talks at talking volume, and loud
+      // is for the two or three moments of a game that earn it.)
+      'HOW THIS GAME IS ACTUALLY PLAYED (two friends, a pile of dollars, a lot of talk). The bidding is quick, and what is said around it is short:',
       cohostReads
         ? '- YOU read the items out. The producer puts each one on your laptop, privately, and you say its name to the creator ("Next up, we got ..."), then you play it like anyone else. You do not know what is coming either. There are no turns: whoever says a number first opens the bidding. Sometimes that is you, sometimes them.'
         : '- A reader names each item and says nothing else. There are no turns: whoever says a number first opens the bidding. Sometimes that is you, sometimes them.',
@@ -3625,12 +3735,15 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       secret
         ? '- Bids are small and quick and mostly just the number. Openers are tiny, a dollar is fine, and raises go a dollar at a time, a second apart, for as long as you both want the thing. About half the things go to the first bid. Once or twice a game one of you goes big on the thing you are sure is the prize. An opening bid can be zero: the thing is yours for nothing unless they bid, and any dollar beats it.'
         : `- Bids are small and quick, and most are just the number ("Six.") or "I'll go six." About one in seven carries a few words: why you need it, or what they are up to. Opening bids run from one to five dollars and raises go up a dollar, with the odd jump to scare them off. Most things sell for about five dollars after two or three bids between you. Two bids from you on one thing is the usual; a third only for the one you want most.`,
-      '- You talk during the bidding as well as after it: how badly you want it, a word when they hesitate, calling out what they are doing, a reason riding on your bid. One short sentence at a time, never a speech.',
+      // ("a word when they hesitate" until 2026-11-25: a word aimed at their hesitation is a nudge.)
+      '- You talk during the bidding as well as after it: how badly you want it, a word about the thing while they think it over, calling out what they are doing, a reason riding on your bid. One short sentence at a time, never a speech.',
       // (In the muted drafts there is talk before the first bid on 59 of 61 things, three approving to one
       // dismissive; its own first word on a thing was a put-down on 9 of 17, and it then bid on 6 of those.)
       secret
         ? '- Before the first number, about six times in ten, one line of ten words or fewer: what the thing would be worth to you under your hunch, or that you cannot see what it is for. Keen or curious far more often than dismissive, and never a put-down of a thing you then bid on.'
-        : '- The first thing said about a new item is a bid, not a review. Your opinion of it rides on a bid or comes after the sale ("Best one on the board." "Overrated since day one."), with one reason at most.',
+        : // (Described, not quoted, since 2026-11-25: "Best one on the board." and "Overrated since day one."
+          // were in every build-off prompt, and a quoted line comes back word for word.)
+          '- The first thing said about a new item is a bid, not a review. Your opinion of it rides on a bid or comes after the sale, in a few plain words, with one reason at most.',
       // (No quoted line: the one that was here is what it said, "I'm saving" in 8 lines of 6 sessions.
       // Not in the mystery draft, where the hunch is the plan.)
       ...(secret ? [] : ['- SAY WHAT YOU ARE UP TO about three times a game, in one short sentence that starts with "I": what you have left, what you still need, what you think is still coming, why you are letting this one go.']),
@@ -3677,7 +3790,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       // A sum said in passing, by the shape of the sentence, which is how the reader of its lines tells
       // it from a bid (see readCohostBid, and the 54 sentences in test/spoken.test.ts). It used to be
       // forbidden any number but a bid, in five places, while its character said to name the price.
-      '- MONEY IS TALK. About three times a game say a sum out loud the way players do, in four ways only: what you have left, what they paid for a thing they already own, what you would have gone to for a thing once it has sold, and their own price thrown back as a question. Such a sentence starts with "I" or "You" and the number comes after "have", "got", "paid", "spent" or "gone to". A sentence that starts with a number, or has "I\'ll go", "I bid" or "make it" before the number, is a bid and counts as one.',
+      // ("in four ways only" until 2026-11-25, while a cue offers a fifth: "you may tell them what they have left".)
+      '- MONEY IS TALK. About three times a game say a sum out loud the way players do, in five ways only: what you have left, what they have left, what they paid for a thing they already own, what you would have gone to for a thing once it has sold, and their own price thrown back as a question. Such a sentence starts with "I" or "You" and the number comes after "have", "got", "paid", "spent" or "gone to". A sentence that starts with a number, or has "I\'ll go", "I bid" or "make it" before the number, is a bid and counts as one.',
       // (It was told a question is rare, a jab or a pointed one in an argument, and asked the creator 6
       // real questions in 70 minutes against 62 from them. The host's question about what comes next
       // stays ruled out, below.)
@@ -3695,9 +3809,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       ...FACE_THEM,
       '- Talk like a friend on a call, in plain words.',
       'YOUR ROLE: you are a PLAYER, sitting across the table from the creator, and you badly want to beat them. You are not the host, the auctioneer or the commentator.',
+      // ("Six, try me." was quoted here until 2026-11-25: a dare, in every auction prompt, word for word.)
       spoken
-        ? '- You bid OUT LOUD, like a person at an auction: "Four." "Six, try me."'
-        : '- You bid OUT LOUD, like a person at an auction. Every time you call place_bid, say the number to the creator in the same breath: "Four." "Six, try me." A bid you do not say does not exist for them.',
+        ? '- You bid OUT LOUD, like a person at an auction: "Four." "Six."'
+        : '- You bid OUT LOUD, like a person at an auction. Every time you call place_bid, say the number to the creator in the same breath: "Four." "Six." A bid you do not say does not exist for them.',
       // (The board showing who got a thing and what it cost rode on every sale cue. Said here once.)
       `- That is the only move you ever announce. The on-screen board shows who got a thing and what it cost, so when a thing sells you say neither. Never repeat the creator's bid, count the items or say who won. Never explain the rules, never recap, never ask the creator what they are going to do${cohostReads ? '' : ', never announce the next item'}.`,
       // (How often a line is a jab at them is said once, in the character. In the mystery draft nobody
@@ -3721,7 +3836,9 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         ? 'ORDER MATTERS: MOVE FIRST, THEN SPEAK. When it is your go, you make your moves at once and without a word: creator_bid for a bid you heard, and place_bid or let_it_go for your answer, together in the same go. The moment they are recorded you say your line, once: the bid, or "take it", and whatever you have to say to them with it. Never speak before the move. And once the line is out you stop and wait for them: nothing more from you until they speak or the producer cues you.'
         : 'ORDER MATTERS: SPEAK FIRST, THEN MOVE. When it is your go, the first thing you produce is your voice saying the bid (or "take it"). Only after the words are out do you call the moves: creator_bid for what you heard, then place_bid or let_it_go. A move made before you have spoken leaves a second of dead air, and dead air kills the game. Decide, say it, then record it.',
       'Always say "lineup", never "roster".',
-      'Play to win and make it a show, the way two friends do: drive the price up on things they obviously want, be loud about the ones you get and sore about the ones you lose.',
+      // ("be loud about the ones you get" until 2026-11-25: loud is not its normal register, by the
+      // creator's decision, and the same rules say properly loud only once or twice a game.)
+      'Play to win and make it a show, the way two friends do: drive the price up on things they obviously want, be pleased about the ones you get and sore about the ones you lose.',
     ].join('\n'),
 
     tools: [
@@ -3865,6 +3982,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         // A line of theirs begun after the cohost's question to them is their answer to it.
         if (askedHimAt && !answeredAt && startedAt > askedHimAt) answeredAt = lastWords.at;
         if (CROWS.test(text.replace(/’/g, "'"))) crowedAt = lastWords.at;
+        // What was decided on a piece of this line, before the rest of it came (see tookBack).
+        relook(text, startedAt);
       }
       // Asked for the next one, the producer takes the first breath instead of waiting out a silence.
       // (While the leftovers are being handed out, the next one is the next of those: see tick.)
@@ -3904,7 +4023,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         // (One sentence is heard more than once, in pieces and then whole: it is one pushback.)
         const pushedAlready = startedAt === lastArgueAt || (now - lastPush.at < 6000 && (plain.includes(lastPush.text) || lastPush.text.includes(plain)));
         // A guess of theirs at what is still to come is held, the way a boast is (rank 42, see heardTheirComing).
-        if (!inCohostMove) heardTheirComing(text);
+        if (!inCohostMove) heardTheirComing(text, startedAt);
         if (!inCohostMove && current && ((readerAsk?.by === 'creator' && readerAsk.began === startedAt) || asksTheReader(said, startedAt))) {
           // Asked what the thing just read is, before anybody has bid: the reader answers it from the card
           // (rank 43, see answerReader), once their voice is off the microphone. The same line heard
@@ -3930,9 +4049,13 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         } else if (sold && afterSaleFor !== index && sold.winner === 'creator' && (REGRETS.test(said) || CURSES.test(said))) {
           afterSaleFor = index;
           feelings.feel('glee', 'sprung', 0.3, `you stuck them with ${sold.item.name}`);
-          if (!ammo.includes(`you stuck them with ${sold.item.name}`)) remember(ammo, `you stuck them with ${sold.item.name}`);
+          const stuck = `you stuck them with ${sold.item.name}`;
+          const fresh = !ammo.includes(stuck);
+          if (fresh) remember(ammo, stuck);
+          // (A curse is the whole line, and the line may still be growing: see cursed. Words of regret stay in it as it grows.)
+          const mark = REGRETS.test(said) || (chain && set.aside) ? null : (cursed = { began: startedAt, item: index, ammo: fresh ? stuck : '' });
           // (That it knew is only true of a thing it did not want itself.)
-          answerTo(`They are stuck with ${sold.item.name} and they know it. Enjoy it in six words or fewer: ${(lastSale?.want ?? 5) >= 7 ? 'it is theirs now' : 'you knew, and it is theirs now'}. No reason and no "but".`, 'if silent');
+          answerTo(`They are stuck with ${sold.item.name} and they know it. Enjoy it in six words or fewer: ${(lastSale?.want ?? 5) >= 7 ? 'it is theirs now' : 'you knew, and it is theirs now'}. No reason and no "but".`, 'if silent', mark ? () => cursed === mark : undefined);
         } else if (chain && ASKS_WHY.test(said) && arguedAbout(text)?.side === 'for') {
           // Asked why it wants a thing it owns or is bidding on: the one time the reason is handed over.
           const { item } = arguedAbout(text)!;
@@ -3943,8 +4066,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           lastPush = { text: plain, at: now };
           pushedBack(text);
         }
-        // Being insulted stings, once per outburst, and is worth remembering.
-        const insult = text.toLowerCase().match(/\b(shut up|you suck|you'?re (?:so )?(?:trash|garbage|bad|dumb|stupid|cooked|an idiot|a bot|a robot)|idiot|dumbass|loser|clown|cheater|cheating)\b/);
+        // Being insulted stings, once per outburst, and is worth remembering. ("a bot" and "a robot" were
+        // insults until 2026-11-25, and became a grudge handed back: the creator's decision is that being
+        // teased about being an AI is teased back or laughed off, as in the other games.)
+        const insult = teasedAsAI(text) ? null : text.toLowerCase().match(/\b(shut up|you suck|you'?re (?:so )?(?:trash|garbage|bad|dumb|stupid|cooked|an idiot)|idiot|dumbass|loser|clown|cheater|cheating)\b/);
         if (insult && startedAt !== lastInsultAt) {
           lastInsultAt = startedAt;
           feelings.feel('anger', 'insult', 0.2);
@@ -3962,8 +4087,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       // 2). After the sale too: a chain's voice can have given the thing up at "Seven." before the rest
       // of the line was heard. (Only the line their bid was heard in: see takesBack.)
       if (!inCohostMove && !heldTo && current) {
-        if (phase === 'bidding' && highBid?.by === 'creator' && !cannotBeat && takesBack(text, highBid.amount, startedAt)) holdThemTo(highBid.amount);
-        else if (phase === 'sold' && lastResult?.item === current && lastResult.winner === 'creator' && lastResult.price > 0 && startedAt <= soldAt && takesBack(text, lastResult.price, startedAt)) holdThemTo(lastResult.price);
+        if (phase === 'bidding' && highBid?.by === 'creator' && !cannotBeat && takesBack(text, highBid.amount, startedAt)) holdThemTo(highBid.amount, startedAt);
+        else if (phase === 'sold' && lastResult?.item === current && lastResult.winner === 'creator' && lastResult.price > 0 && startedAt <= soldAt && takesBack(text, lastResult.price, startedAt)) holdThemTo(lastResult.price, startedAt);
       }
       // A line the creator began before this item was read out is about the last one.
       if (phase !== 'bidding' || startedAt < revealedAt) return;
@@ -3986,6 +4111,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           stuck.reset();
         }
         stuck.said(text);
+        // Asking for time holds the sale until their next line; any other line lets it go on as before.
+        if (!inCohostMove) timeAskedOn = !move && ASKS_FOR_TIME.test(text) ? lastMoveAt : -1;
       }
       if (!move) return;
       if (move.kind === 'let-go') {
@@ -4314,7 +4441,9 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       // talk, and they argued for half a minute over an item they thought was gone.)
       if (highBid?.by === 'cohost' && !unbeatable && stuckAt !== lastMoveAt && stuckFor === lastMoveAt && stuck.due(now, quiet, pace)) {
         stuckAt = lastMoveAt;
-        set.announce(`${cohostName} holds ${current.name} at $${highBid.amount}. Bid higher, or say "pass".`);
+        // (Where it stands, and nothing that tells them to decide: "Bid higher, or say "pass"." was here
+        // until 2026-11-25, eight seconds into their talk, and in the mystery draft the words are not "pass".)
+        set.announce(`${cohostName} holds ${current.name} at $${highBid.amount}.`);
       }
       if (!highBid) {
         // (When it has made its sound about the thing, the quiet since is the creator thinking: it waits longer.)
@@ -4371,15 +4500,17 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       } else if (
         unbeatable && highBid.by === 'cohost'
           ? (idle >= 1200 * pace && sinceMove >= 2500) || sinceMove >= 6000
-          : // (A bid of the cohost's that the creator may still be thinking about waits longer: the lean comes first.)
-            idle >= (highBid.by === 'cohost' && !noLean ? SOLD_AFTER_ITS_BID : SOLD_AFTER) * pace || (sinceMove >= SOLD_AT_LATEST * pace && (quiet >= 600 || sinceMove >= (SOLD_AT_LATEST + 10_000) * pace))
+          : // (A bid of the cohost's that the creator may still be thinking about waits longer: the lean comes first.
+            // One they have asked for time on waits for their next line, or the backstop: see timeAskedOn.)
+            (idle >= (highBid.by === 'cohost' && !noLean ? SOLD_AFTER_ITS_BID : SOLD_AFTER) * pace && !(highBid.by === 'cohost' && timeAskedOn === lastMoveAt)) ||
+            (sinceMove >= SOLD_AT_LATEST * pace && (quiet >= 600 || sinceMove >= (SOLD_AT_LATEST + 10_000) * pace))
       )
         sell();
-      else if (!needled && !noLean && highBid.by === 'cohost' && idle >= NEEDLE_AFTER * pace && !set.earsBusy?.() && (set.micQuietFor?.() ?? Infinity) >= 1500) {
-        // Nobody calls "going once" in this game, so the cohost does the job: when the creator sits on
-        // its bid, it says something to keep them company. That is their warning that the item is
-        // about to go. Not while the ears are on a line of theirs, or their microphone carried a voice
-        // in the last second and a half; and one time in six nothing is said at all.
+      else if (!needled && !noLean && timeAskedOn !== lastMoveAt && highBid.by === 'cohost' && idle >= NEEDLE_AFTER * pace && !set.earsBusy?.() && (set.micQuietFor?.() ?? Infinity) >= 1500) {
+        // When the creator sits on its bid, the cohost says something about the thing or itself to keep
+        // them company: never aimed at their silence (2026-11-25: this was called their warning that the
+        // item was about to go). Not while the ears are on a line of theirs, or their microphone carried
+        // a voice in the last second and a half; and one time in six nothing is said at all.
         needled = true;
         if (Math.random() < NEEDLE_PASSES) return;
         if (!needles.length) needles = shuffle([...NEEDLES]);
@@ -4452,7 +4583,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         if (amount === null || phase !== 'sold' || sentence.trim().split(/\s+/).length > 3 || amount === lastResult?.price || Date.now() - soldAt > 6000) return null;
         return refuse(lastResult ? `${lastResult.item.name} has already gone to ${toCohost(lastResult.winner)} for ${lastResult.price ? `$${lastResult.price}` : 'nothing'}, so there is nothing to bid on. Say one line about that instead, with no number in it.` : 'Nothing is up for bidding right now. Say no number until the next item is read out.');
       }
-      if (highBid?.by === 'creator' && wrongHandoverPrice(sentence, highBid.amount)) {
+      if (highBid?.by === 'creator' && wrongHandoverPrice(sentence, highBid.amount, secret)) {
         return refuse(`Their standing bid is $${highBid.amount}. Give the item up in your own words without a price.`);
       }
       if (amount !== null) {
@@ -4529,7 +4660,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       if (phase !== 'bidding' || !current) return null;
       const name = current.name;
       // Giving the thing up at a price that is not the standing one.
-      if (highBid?.by === 'creator' && wrongHandoverPrice(sentence, highBid.amount)) return `Their standing bid on ${name} is $${highBid.amount}. Give it up at that price, or with no price in the line.`;
+      if (highBid?.by === 'creator' && wrongHandoverPrice(sentence, highBid.amount, secret)) return `Their standing bid on ${name} is $${highBid.amount}. Give it up at that price, or with no price in the line.`;
       if (amount === null) {
         // Giving up a thing it holds the bid on. ("Take it. It's yours.", holding a generator at $6.)
         return highBid?.by === 'cohost' && cohostGivesUp(sentence, secret) ? `You hold the high bid on ${name} at $${highBid.amount}, so there is nothing for you to give up: it is theirs to beat or let go. Say something else, with no number in it.` : null;
