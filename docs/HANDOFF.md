@@ -75,7 +75,7 @@ What it is like now:
 - **Wants to win, likes the creator.** Fast, blunt, sure of itself. Most lines are four to eight words.
 - **Fixations that hold across games:** falls for melted cheese, the villain, the original of anything, dogs; cannot stand the obvious favourite, anything healthy, the new version.
 - **When insulted** (studied from Drake with Adin Ross): the first shot gets a roast built from a fact in this game; a second straight after gets a pause and one quiet word; asked "you there?", it says it is and that it did not like that. One shot in four gets hurt feelings instead. The pause is made in code (`cohost/dig.ts`), not asked for in the prompt.
-- **Laughs** with recorded takes (`personas/gremlin-sounds/laughs/`), played when a quick model judges the creator was being funny.
+- **Laughs** with recorded takes (`personas/gremlin-sounds/laughs/`), played when a quick model judges the creator was being funny. **Off since 24 Nov** (the creator heard it as canned and asked for it gone); `laughs=on` on the session address turns it back on.
 - **Chemistry changes of 20 Nov:** asks the creator short real questions (the game asks for them, about half the time after a disagreement); holds a boast to throw back; gives its verdict once; warmth every minute or two; agrees out loud; uses the creator's name.
 - **A fan whose knowledge stops a year back.** News the creator tells it is looked up live (`checkClaim` in `engine/src/trends.ts`, about 17 s) and handed to it. It must never call news a lie.
 - **Stubborn about opinions, not facts.**

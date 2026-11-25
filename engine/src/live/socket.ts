@@ -1223,7 +1223,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     }
     // Whether it makes small sounds while they talk: asked for by the studio, and only if this cohost has any recorded.
     if (url.searchParams.get('murmurs') === 'on') murmurs = await loadMurmurs(persona.id);
-    if (url.searchParams.get('laughs') !== 'off') laughs = createLaughs(await loadLaughs(persona.id));
+    // The recorded laugh is off unless asked for. Placed by a judge of what was funny, it was heard as
+    // canned by the creator in a real game ("Don't ever laugh again. That was weird."), and played again
+    // 38 seconds later. The takes and the code stay, for a voice that can laugh at the thing itself.
+    if (url.searchParams.get('laughs') === 'on') laughs = createLaughs(await loadLaughs(persona.id));
     // Whether it may see them. (Asked for by the studio, and only kept if the voice model can.)
     sees = url.searchParams.get('sees') === 'on' && (url.searchParams.get('model') || 'grok') === 'gemini';
     if (sees) setup += `\n${SEES}`;
