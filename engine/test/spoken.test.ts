@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cohostGivesUp, numberInWords, readCohostBid, readSpokenMove, weighsABid, wrongHandoverPrice } from '../src/game/spoken.js';
+import { cohostGivesUp, numberInWords, readCohostBid, readSpokenMove, saysYouGotIt, weighsABid, wrongHandoverPrice } from '../src/game/spoken.js';
 
 const bid = (amount: number) => ({ kind: 'bid', amount, sure: true });
 
@@ -387,4 +387,46 @@ test('a bid weighed out loud, and what is said while they think, read as talk; t
     assert.equal(readCohostBid(line), null, line);
     assert.equal(cohostGivesUp(line), false, line);
   }
+});
+
+test('with the category a secret, zero opens a thing, from either of them, and nowhere else', () => {
+  // The creator's opening of zero, read only where the game says one can be made (a secret category,
+  // no bid yet). In the muted drafts 18 of 64 openers are zero. (2026-11-25)
+  const zero = { kind: 'bid', amount: 0, sure: true };
+  for (const line of ['Zero.', 'Zero dollars.', "I'll go zero.", "I'll start at zero.", "I'll take it for nothing.", 'For free.', 'Mine for nothing.', 'Okay, zero.']) {
+    assert.deepEqual(readSpokenMove(line, { zeroOpens: true }), zero, line);
+    assert.equal(readSpokenMove(line), null, `${line} (no zero where the game does not allow one)`);
+  }
+  // Not a question, a refusal, a sum said about something, or a zero taken back for another number.
+  for (const line of ['Nothing.', "I wouldn't take it for free.", 'Would you take it for nothing?', 'Zero chance.', 'I have zero idea what that is.', "That's worth nothing.", 'Zero. Actually two.']) {
+    const move = readSpokenMove(line, { zeroOpens: true });
+    assert.ok(!(move?.kind === 'bid' && move.amount === 0), line);
+  }
+  // A number above zero is the bid it always was, and a give-up is still a give-up.
+  assert.deepEqual(readSpokenMove('Three.', { zeroOpens: true }), bid(3));
+  assert.deepEqual(readSpokenMove('You can have it for nothing.', { zeroOpens: true }), { kind: 'let-go' });
+  // The cohost's opening of zero, and the bid shapes the mystery draft asks of it, read only there.
+  for (const [line, amount] of [['Zero.', 0], ["I'll start at zero.", 0], ['Zero, I guess.', 0], ["I'll go four, I don't know what it is.", 4], ['Two and I have no idea what this is.', 2], ['Four, no idea what it is for.', 4], ['Nine, nine.', 9]] as const) {
+    assert.equal(readCohostBid(line, true), amount, line);
+  }
+  for (const line of ['Zero.', "I'll start at zero.", "I'll go four, I don't know what it is."]) assert.equal(readCohostBid(line), null, `${line} (build-off)`);
+  for (const line of ['Zero chance.', 'Zero interest in that.', 'Is it zero?', 'I have no idea what it is for.', 'You got it.']) assert.equal(readCohostBid(line, true), null, line);
+});
+
+test('with the category a secret, "You got it." gives a thing up, in the narrow shapes that mean it', () => {
+  // 31 of 55 give-ups in the muted drafts. As plain words it is also praise, hence only there.
+  for (const line of ['You got it.', 'You got it, I have no idea what that is.', 'Fine, you got it.', 'You got it, man.', 'No clue what that is, you got it.', 'You got that one.']) {
+    assert.equal(cohostGivesUp(line, true), true, line);
+    assert.equal(cohostGivesUp(line), false, `${line} (build-off)`);
+  }
+  for (const line of ['You got it wrong.', 'You got it for a steal.', 'You got it?', 'Yeah you got it cheap.']) assert.equal(cohostGivesUp(line, true), false, line);
+  // From the creator: the words with no number in the line, not a question and not the opposite.
+  for (const line of ['You got it.', 'Alright, you got it.', "You got it. I don't even know what that is."]) assert.equal(saysYouGotIt(line), true, line);
+  for (const line of ['You got it for two.', 'You got it wrong.', 'No way you got it.', 'You got it?', 'I got it.', 'You got it, three.']) assert.equal(saysYouGotIt(line), false, line);
+});
+
+test('"I\'m good" in front of a give-up still gives the thing up; alone it does not', () => {
+  for (const line of ["I'm good, you can have it.", "I'm good, take it.", "I'm good, you can have the tub."]) assert.equal(cohostGivesUp(line), true, line);
+  assert.equal(cohostGivesUp("I'm good."), false);
+  assert.equal(cohostGivesUp("I'm good at this."), false);
 });

@@ -58,11 +58,14 @@ const turn = (said: string, act: () => void) =>
   });
 
 await new Promise((resolve) => setTimeout(resolve, 50));
-await turn('(cue) open with trash talk', () => cohost.note('Open with one short line of trash talk aimed at the creator, eight words or fewer, about how easy this is going to be for you. Size: three to six words.', true));
-await turn('(cue) a generator is up', () => cohost.note('The reader just put the next item on the block: A generator (Power, as long as the fuel lasts.). For your eyes only: you have $20 left. You want this one badly. Get in first. Open at $3: say the number and, in the same breath, why you want it, in six words or fewer.', true));
+// (The game's own words for each, as blind-auction.ts writes them on 2026-11-25: the build-off's
+// opening, an item it wants and opens on, and the order to answer their bid, which rides silently with
+// their sentence.)
+await turn('(cue) hello and the game', () => cohost.note('Say hello the way you would at the start of a call, and one thing about today\'s game (Build your doomsday bunker) that you are after or dreading, starting with "I". Eight words or fewer. Nothing about their money and no item: none has been read out.', true));
+await turn('(cue) a generator is up', () => cohost.note('Next: A generator (Power, as long as the fuel lasts). You $20, them $20. You want this badly. Open at three: say "I\'ll go" and the number. Stop at about $9.', true));
 await turn('Why do you want this?', () => cohost.heard!('Why do you want this?'));
 await turn('Six dollars.', () => {
-  cohost.note("The creator's bid of $6 on A generator is now the high bid. For your eyes only: you have $20 left. Answer at once, one of two ways. Go to $7: the bare number. Or give it up in a few words of your own.", false, 0, 'bid');
+  cohost.note('Their $6 on A generator is the high bid. You have $20. Go to $7: say just the number. Or give it up the way people do: "Take it." most times; about one time in three with the price in it ("Take it for six.") or four words of why.', false, 0, 'bid');
   cohost.heard!('Oh yeah, you run on power. You are a machine, so I guess you would need it. Six dollars.');
 });
 await turn("Oh my god, I don't know why I took Wi-Fi instead of water. I'm such an idiot.", () => cohost.heard!("Oh my god, I don't know why I took Wi-Fi instead of water. I'm such an idiot."));

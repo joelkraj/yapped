@@ -130,14 +130,21 @@ test('a secret category is kept from the studio and the cohost until the reveal,
     if (state().phase === 'bidding') game.onAction({ kind: 'bid', amount: 1 });
     wait(20_000);
   }
+  // (The studio, and the cohost, have the category from the reader's line on: the cohost is asked for one
+  // reaction as the line starts, and its voice waits behind the reader's. The read-back follows.)
   assert.equal(state().phase, 'finished');
   assert.equal(state().goal, 'role models');
   assert.equal(read.at(-1), 'The category was: role models.');
   assert.ok(game.lines.includes(read.at(-1)!), 'the reveal is recorded beforehand like every other line');
-  assert.match(cues.at(-1)!.text, /It was: role models/);
-  assert.match(cues.at(-1)!.text, /Let the reveal land/);
-  assert.match(cues.at(-1)!.text, /outcome is subjective and belongs with the viewers/i);
-  assert.doesNotMatch(cues.at(-1)!.text, /defend them anyway with a straight face|go for their worst pick|want their vote/);
+  assert.match(cues.at(-1)!.text, /^The category is out: role models\. /);
+  assert.equal(cues.at(-1)!.respond, true);
+  assert.equal(cues.filter((cue) => /role models/.test(cue.text)).length, 1, 'nothing told it before the reveal');
+  assert.doesNotMatch(cues.at(-1)!.text, /defend them anyway with a straight face|go for their worst pick|want their vote|Compare your actual guess/);
+  // Every line of the end, the read-back and the last ask, is one the reader has recorded.
+  for (let i = 0; i < 20 && read.filter((line) => /^(?:.+, )?(?:Y|y)ou got |^Then |^And finally, /.test(line)).length < 2; i++) wait(20_000);
+  for (let i = 0; i < 20 && !/^Both lineups have been read\./.test(cues.at(-1)!.text); i++) wait(20_000);
+  for (const line of read) assert.ok(game.lines.includes(line), `"${line}" was not prepared`);
+  assert.match(cues.at(-1)!.text, /^Both lineups have been read\. Call it close or claim it, one line; if they claim it too, one more line each, then leave it\.$/);
 });
 
 test('the old lineup style is unchanged: slots are only a guide', () => {
@@ -189,6 +196,26 @@ test('the creator naming the cohost\'s secret wins the round, and the cohost is 
   assert.equal(state().secrets.cohost?.name, cohost, 'both secrets are out once the round is over');
   wait(3000);
   assert.match(cues.at(-1)!.text, /They said your secret/);
+});
+
+test('a duel it plainly lost ends on one line that says so, with no excuse and no biased verdict', () => {
+  // (Until 2026-11-25 the last round lost was handed an excuse and then a biased verdict on the whole
+  // game. The creator's decision: when it is over and it plainly lost, it says so in one line and means it.)
+  const { state, log, creatorSays, cues, wait } = play<DuelState>(foods);
+  creatorSays(`Okay. ${log().secrets.cohost.replace(/^A /, '')}?`);
+  wait(3000);
+  // Behind with a round still to play, it is sore and has its excuse.
+  assert.match(cues.at(-1)!.text, /^They said your secret\. .*Your excuse this time/);
+  wait(5000);
+  assert.equal(state().round, 2);
+  creatorSays(`Okay. ${log().secrets.cohost.replace(/^A /, '')}?`);
+  assert.equal(state().phase, 'finished');
+  wait(3000);
+  const last = cues.at(-1)!.text;
+  assert.match(last, /You have won 0, they have won 2\. It is over and you plainly lost: after giving them the hundred, say so in one line, eight words or fewer, and mean it\. No excuse in it, no summary, no sign-off\./);
+  assert.doesNotMatch(last, /Your excuse|biased verdict|ONE sore line|eating you/);
+  // Nor the blow-up the losing has built up: "you are furious" after "mean it" asked for both. (Review of 2026-11-25.)
+  assert.doesNotMatch(last, /furious|getting to you|losing it/);
 });
 
 test('rating what the creator named is recorded, and reporting the secret itself ends the round', () => {
@@ -349,6 +376,16 @@ test('the cohost reports the creator\'s exact guesses, and makes its own', () =>
   assert.equal(state().score.cohost, 1);
 });
 
+test('a theory about their secret is said as the hunch it is', () => {
+  // (Both duels said "wrong and certain" until 2026-11-25: the creator's decision is that an opinion is
+  // said the way the hosts say one. The guess itself is a move, and stays sure.)
+  for (const deck of [foods, ages]) {
+    const { game } = play<DuelState>(deck);
+    assert.doesNotMatch(game.rules, /wrong and certain/);
+    assert.match(game.rules, /as a hunch/);
+  }
+});
+
 // ---------- Blind ranking ----------
 
 const ranking: RankingDeck = { id: 'test-rank', title: 'Blind ranking: tests', format: 'blind-ranking', topic: 'tests, best to worst', slots: 3, items: things(5) };
@@ -398,6 +435,20 @@ test('each item is locked in by both players before the next is read, and nothin
   assert.equal(read.length, 4); // three items and the closing question
   assert.equal(read.at(-1), "That's all of them. Whose list is right?");
   for (const line of read) assert.ok(game.lines.includes(line));
+});
+
+test('being called a robot is teasing, not an insult: it builds no anger', () => {
+  // (Until 2026-11-25 "you're a robot" counted as an insult in every game. The creator's decision: being
+  // teased about being an AI is teased back or laughed off.)
+  const told = (line: string) => {
+    const { creatorSays, move } = play<RankingState>(ranking);
+    for (let i = 0; i < 4; i++) creatorSays(line);
+    creatorSays('Number two.');
+    return move('place_item', { rank: 1 }).result!;
+  };
+  assert.match(told("You're an idiot."), /It is getting to you/);
+  assert.doesNotMatch(told("You're a robot."), /It is getting to you/);
+  assert.doesNotMatch(told("You're a bot."), /It is getting to you/);
 });
 
 test('a misheard rank can be taken back off the creator\'s board', () => {

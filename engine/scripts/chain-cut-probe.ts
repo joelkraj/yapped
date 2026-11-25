@@ -35,7 +35,8 @@ for (const afterMs of [150, 500, 700, 850, 1000, 1200, 1500]) {
   await new Promise((resolve) => setTimeout(resolve, 30));
   cohost.heard!('You paid six for a generator. You are losing the plot here.');
   await new Promise((resolve) => setTimeout(resolve, afterMs));
-  cohost.note('A generator went to you for $6. One short line about that.', true);
+  // (The sale of a thing it won after a fight, in the game's own words on 2026-11-25.)
+  cohost.note('A generator went to you for $6. You won it after a fight. One line about the price or about having it, six words or fewer, starting with "I".', true);
   await Promise.race([new Promise<void>((resolve) => (finished = resolve)), new Promise((resolve) => setTimeout(resolve, 9000))]);
   await new Promise((resolve) => setTimeout(resolve, 1500));
   cohost.close();

@@ -32,7 +32,8 @@ let names: string[] = [];
 if (file.endsWith('.jsonl')) {
   const game = readGame(file);
   turns = game.lines.map((line) => ({ t: line.t, who: line.who === 'cohost' ? (blind ? 'X' : 'GREMLIN') : line.who === 'creator' ? (blind ? 'Y' : 'CREATOR') : 'READER', text: line.text }));
-  names = ['Gremlin', 'Joel'];
+  // (The names the session played under, where its log says them: the reader now says both.)
+  names = [game.cohostName ?? 'Gremlin', game.creatorName ?? 'Joel'];
 } else {
   const data = (JSON.parse(fs.readFileSync(file, 'utf8')) as { data: { people?: { role: string; name?: string }[]; turns: { start: number; speaker?: string; text?: string; delivery?: string }[] } }).data;
   const marked = blind && /^PLAYER_[AB]$/.test(blind) ? blind : 'PLAYER_A';

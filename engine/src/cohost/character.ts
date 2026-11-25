@@ -53,13 +53,37 @@ export const thing = (name: string) => name.toLowerCase().replace(/^(?:a|an|the)
 /** Wants written before this are left behind (see loadStanding). */
 const WANTS_SINCE = '2026-11-19T04:00:00.000Z';
 
+/**
+ * A reason that comes from a hate the character no longer has: "the obvious favourite is never your
+ * number one, on principle", dropped by the creator on 2026-11-25. 5 of the 37 wants kept then were
+ * decided by it ("Everybody loves him, so no thanks", "Good, but everyone's favorite, so I stay away",
+ * "Everybody calls him the best, so no"). A want decided for that reason is not held over: the thing is
+ * decided afresh the next time it comes up. (It errs towards dropping: a want dropped by mistake is
+ * only decided again.)
+ */
+const FROM_THE_DROPPED_HATE =
+  /\b(?:every(?:body|one)|people|the whole (?:world|internet))\b[^.,;]{0,25}\b(?:lov|lik|favou?rite|agree|call|says?\b|pick|rate|hype|number one|greatest)|\b(?:the obvious (?:favou?rite|pick|choice|one)|on principle|too popular|overhyped)\b/i;
+/**
+ * Only a want written before the hate left the character (the creator's decision of 2026-11-25) can
+ * have been decided by it. A later one that says what everyone thinks comes from what it still loves or
+ * hates ("Everyone loves a dog and so do I"), and dropped every game, it would be decided afresh every
+ * game. The bound is the end of that day, so that a want written on it by the old character is checked.
+ */
+const HATE_DROPPED_AT = '2026-11-26T00:00:00.000Z';
+
 export async function loadStanding(persona: string): Promise<Standing> {
   try {
     const found = JSON.parse(await fsp.readFile(file(persona), 'utf8')) as Partial<Standing>;
     // (Until this moment the wants were not decided at all: the small model that wrote them gave the
     // things 10, 8, 6, 3 and 1 in the order they were listed, with a slogan beside each, so Kobe Bryant
     // was a 1 "because he matches my relentless competitive drive". Those are not opinions to keep.)
-    const wants = Object.fromEntries(Object.entries(found.wants ?? {}).filter(([, want]) => want.at >= WANTS_SINCE));
+    // (And a reason kept from before 2026-11-25 that has it eat or drink something itself goes, as one
+    // written now would: the thing keeps its number. See claimsABody.)
+    const wants = Object.fromEntries(
+      Object.entries(found.wants ?? {})
+        .filter(([, want]) => want.at >= WANTS_SINCE && !(want.at < HATE_DROPPED_AT && FROM_THE_DROPPED_HATE.test(want.why ?? '')))
+        .map(([key, want]) => [key, claimsABody(want.why ?? '') ? { ...want, why: '' } : want]),
+    );
     return { wants, mood: found.mood ?? null };
   } catch {
     return { wants: {}, mood: null };
@@ -164,6 +188,11 @@ export function alwaysOf(persona: Pick<Persona, 'name' | 'always'>): string {
  * - Two things a game get a sentence from its own life (`Want.lived`): the reference hosts start from
  *   themselves on 8 content turns in 100 and the cohost did on 3. No example of one is quoted, for
  *   the same reason. What such a sentence may not claim is checked in code (see livedIn).
+ * And one from the creator's decision of 2026-11-25 that the cohost has no body: it has never tasted
+ * anything and has strong opinions about food anyway, from watching people eat. "I would eat it every
+ * single day." stood first among the right reasons; a reason now never has it eat, taste or drink (nor,
+ * since a stored "I would drive it daily" was found the same day, drive, ride or wear anything), and
+ * one that claims to from itself is dropped in code (see readWants).
  * The words "how much THIS player wants" are how the tests know this writer from the others.
  */
 export const WANTS_WRITER = `You decide what one player in a two-player party game wants, as that player. You are given who they are, the game, the things that will come up in it, and what they decided about some of those things in earlier games.
@@ -179,7 +208,7 @@ Rules:
 - Opinions are uneven. Use the whole range: at least one thing at 9 or 10 and at least one at 1 or 2, and no more than two things on the same number.
 - Where an earlier decision is given, keep the number within one point and keep what the reason is about, unless it plainly makes no sense in this game. Never the earlier wording: the earlier reason is shown so that you say it a different way this time, from a different side of the same feeling.
 - The reason is a reason: what the thing does for this player, or fails to do. Not a joke, not an insult, not a description of the thing, nothing about the other player, no "you". No numbers in it.
-- THE REASON IS SAID, NOT WRITTEN. It is one plain thing a person blurts on a call, from their own side and as "I" wherever it can be: something they would do with it, or how it makes them feel; failing those, a thing everybody knows about it. Right: "I would eat it every single day." "Nobody could ever guard him." "It is the only one I would rewatch." "The fries are always cold." Wrong: "Greasy buckets taste like pure victory." "Pure heart beats raw height always." "Chaos fuels the creative spirit." Those are slogans: a balanced little saying with an abstract word in it (pure, victory, spirit, heart, chaos, greatness, legacy, essence) that nobody has ever said out loud. If it would look good on a poster, write it again as something you would say with your mouth full.
+- THE REASON IS SAID, NOT WRITTEN. It is one plain thing a person blurts on a call, from their own side and as "I" wherever it can be: something they would do with it, or how it makes them feel; failing those, a thing everybody knows about it. The player has no body, so a reason never has them eat, taste, drink, drive, ride or wear anything, or do anything else a body does: what they think of such a thing comes from watching. Right: "I would never let that one go." "Nobody could ever guard him." "It is the only one I would rewatch." "The fries are always cold." Wrong: "Greasy buckets taste like pure victory." "Pure heart beats raw height always." "Chaos fuels the creative spirit." Those are slogans: a balanced little saying with an abstract word in it (pure, victory, spirit, heart, chaos, greatness, legacy, essence) that nobody has ever said out loud. If it would look good on a poster, write it again as something you would say with your mouth full.
 - Nothing made up about real people or real things: an opinion, or what is widely known.
 - Use each thing's name exactly as given, without what is in brackets after it.
 - TWO OF THE THINGS, AND ONLY TWO, ALSO GET ONE SENTENCE FROM THE PLAYER'S OWN LIFE with that kind of thing. Choose the two that sit nearest to what the player is said to ALWAYS fall for or NEVER stand; when nothing here is near either, the two they feel most strongly about. The sentence starts with "I" and is said the way the reason is: plain, out loud, with no numbers in it and nothing about the other player. It is something the player has done or keeps doing, not what they think of the thing: the reason already says that. Their life is small, recent and spent on their own: what they have watched, what they have played, what they have stayed up too late for, what they have wanted for a long time and are not allowed. So the sentence never reaches back to growing up, has nobody else in it, and is never about the player's body (nothing eaten, worn or hurt). Where an earlier sentence of this kind is given for a thing, what it says stays true: if that thing gets one again it is the same fact in new words, and you are free to choose two other things this time.
@@ -211,18 +240,31 @@ export function wantsAsk(character: string, game: string, items: { name: string;
  * the life IS (small, recent, spent on its own); what it must not be is held here, as patterns, and a
  * sentence that claims more is dropped while the thing keeps its number and its reason. They err on
  * the side of dropping: "I can't get it out of my head" costs one sentence, and a made-up sister said
- * on camera costs more. (Whether it has a body at all is the creator's to decide. Until then a REASON
- * may still say it would eat a thing, as its character does; a sentence of its history may not.)
+ * on camera costs more. (Whether it had a body was the creator's to decide, and until 2026-11-25 a
+ * REASON could still say it would eat a thing. He decided it has none: see claimsABody.)
  */
 const CLAIMS_A_PAST =
   /\b(?:childhood|as a (?:kid|child|boy|girl|baby|teen|teenager)|when i was (?:a|an|little|young|younger|small|growing|in|\d+|five|six|seven|eight|nine|ten|eleven|twelve|thirteen)|since i was|grew up|growing up|was born|my (?:mom|mum|mommy|dad|daddy|mother|father|parents?|folks|grand(?:ma|pa|mother|father|parents?)|brothers?|sisters?|uncle|aunt|cousins?|wife|husband|girlfriend|boyfriend|son|daughter|kids?|family|ex|teachers?|class|school|college)|(?:mom|mum|dad|grandma|grandpa) (?:made|used|always|would|had|took|got|bought|let|never)|(?:in|at|after|from) (?:high |middle |grade |elementary |primary )?school|(?:in|at|from) college|classmates?|in class|homework|recess)\b/i;
 const CLAIMS_A_BODY =
-  /\bmy (?:own )?(?:hands?|arms?|legs?|feet|foot|stomach|belly|gut|mouth|tongue|teeth|tooth|eyes?|ears?|face|head|back|knees?|fingers?|thumbs?|skin|hair|nose|neck|throat|chest|shoulders?|body|bones?|blood|lungs?|lap)\b|\b(?:ate|eat|eats|eaten|eating|tasted|tasting|drank|drink|drinks|drinking|swallow(?:ed|ing)?|chew(?:ed|ing)?|bit into|lick(?:ed|ing)?|smelled|smelt|threw up|thrown up|bled|sweat(?:ed|ing|s)?|allergic|sunburn(?:ed|t)?|haircuts?|hungry|thirsty)\b/i;
+  /\bmy (?:own )?(?:hands?|arms?|legs?|feet|foot|stomach|belly|gut|mouth|tongue|teeth|tooth|eyes?|ears?|face|head|back|knees?|fingers?|thumbs?|skin|hair|nose|neck|throat|chest|shoulders?|body|bones?|blood|lungs?|lap)\b|\b(?:ate|eat|eats|eaten|eating|tasted|tasting|drank|drink|drinks|drinking|swallow(?:ed|ing)?|chew(?:ed|ing)?|bit into|lick(?:ed|ing)?|smelled|smelt|threw up|thrown up|bled|sweat(?:ed|ing|s)?|allergic|sunburn(?:ed|t)?|haircuts?|hungry|thirsty)\b|(?<!\b(?:my|hard|disk|flash) )\b(?:drive|driving|drove|ride|riding|rode|wear|wearing|wore)\b(?!\s+(?:me|you|him|her|them|us)\b)/i;
 /** For a sentence of its history only, and stricter: anyone else at all, however they are put ("a sister", "the kids", "you"), and a school by any road. */
 const NOT_ALONE =
   /\b(?:you|your|yours|we|us|our|ours|my (?:friends?|buddy|buddies|roommates?|neighbou?rs?|boss|coworkers?|team)|mom|mum|mommy|dad|daddy|mother|father|parents|brothers?|sisters?|grand(?:ma|pa|mother|father|parents)|uncle|aunt|cousins?|wife|husband|girlfriend|boyfriend|daughter|kids?|family|(?<!old[- ])school|college|teachers?)\b/i;
 /** One plain sentence: past this many words it is a story. */
 const LIVED_WORDS = 18;
+
+/**
+ * A reason in which it eats, tastes or drinks something itself, or has a part of a body. The creator's
+ * decision of 2026-11-25: it has no body, has never tasted anything, and has strong opinions about food
+ * anyway, from watching people eat. So watching someone else do it is let through ("I've seen people
+ * eat that"), and only a reason said from itself is looked at ("nobody is happy eating that" is fine).
+ * (Driving, riding or wearing a thing as well, since a reader found "The original Bond car, I would
+ * drive it daily" kept on 2026-11-25: "the same goes for anything else a body does", the creator's
+ * words. "It drives me nuts" and a hard drive are not that.)
+ */
+const claimsABody = (reason: string) =>
+  /\b(?:i|me|my)\b/i.test(reason) &&
+  CLAIMS_A_BODY.test(reason.replace(/\b(?:watch\w*|seen|see|saw)\s+(?:\w+\s+){0,2}(?:eat|eats|eating|ate|drink|drinks|drinking|taste|tastes|tasting|drive|driving|drove|ride|riding|rode|wear|wearing|wore)\b/gi, ''));
 
 /**
  * The sentence from its own life in what the writer put after a reason, or '' when there is none or it
@@ -254,10 +296,11 @@ export function readWants(reply: string | null | undefined, names: string[], at 
     const key = thing((name ?? '').replace(/\s*\(.*$/, ''));
     const want = Math.round(Number(number));
     if (!byKey.has(key) || !(want >= 1 && want <= 10) || out[key]) continue;
-    // (A reason that claims a childhood or a family is left blank: the game plays that thing on its number alone.)
+    // (A reason that claims a childhood, a family or, since 2026-11-25, a body is left blank: the game
+    // plays that thing on its number alone.)
     const reason = why.replace(/[.!]+$/, '').replace(/\d+/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
     const own = livedIn(lived);
-    out[key] = { want, why: CLAIMS_A_PAST.test(reason) ? '' : reason, ...(own ? { lived: own } : {}), at };
+    out[key] = { want, why: CLAIMS_A_PAST.test(reason) || claimsABody(reason) ? '' : reason, ...(own ? { lived: own } : {}), at };
   }
   if (Object.keys(out).length !== names.length) return null;
   // Asked for two, a writer may still hang a sentence on every thing. The two it feels most strongly

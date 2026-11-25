@@ -1,4 +1,6 @@
 import type { GameItem, WhoAmIDeck } from '@yapped/shared';
+// (who-am-i.ts plays from this file's table too: the two load each other, which is safe only while
+// neither uses the other's exports at the top level, outside a function.)
 import { namesCard, sameQuestion, tokens, type Answer } from './who-am-i.js';
 
 /**

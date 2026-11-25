@@ -14,7 +14,7 @@ import { projectsDir, repoRoot } from '../src/config.js';
 import { buildEdit } from '../src/render/autoedit.js';
 import { beatsFor, sessionUnits } from '../src/render/moments.js';
 import { renderShort } from '../src/render/layout.js';
-import { planWholeGame, turnMoments, wholeGameMoment } from '../src/render/whole-game.js';
+import { planWholeGame, shortSpan, turnMoments, wholeGameMoment } from '../src/render/whole-game.js';
 
 const [sessionId, ...flags] = process.argv.slice(2);
 if (!sessionId) throw new Error('Which session? npx tsx scripts/whole-game.ts <sessionId>');
@@ -33,7 +33,9 @@ if (turns.length) {
   const deck = (events as { type: string; title?: string }[]).find((event) => event.type === 'game' && event.title)?.title;
   const avatarDir = path.join(repoRoot, 'personas', `${persona}-avatar`);
   for (const each of turns) {
-    console.log(`${each.title}  [${each.stake}]  ${each.why}`);
+    // (Where it starts and ends, to hold against the reference: the title line or the card going on, and within six seconds of the reveal.)
+    const from = each.units[0];
+    console.log(`${each.title}  [${each.stake}]  ${each.why}  ${each.beats[0]!.startSec.toFixed(1)}s to ${each.beats[0]!.endSec.toFixed(1)}s, opening on "${from === undefined ? '' : units[from]!.text}"`);
     if (!flags.includes('--make')) continue;
     const edit = await buildEdit({ projectDir, timeline, id: each.id, title: each.title, beats: each.beats, hook: deck ? { text: deck, sub: each.stake || undefined } : undefined, names, avatarDir });
     await fsp.mkdir(path.join(projectDir, 'edits'), { recursive: true });
@@ -55,6 +57,9 @@ if (!moment) {
 }
 const sec = moment.units.reduce((sum, i) => sum + units[i]!.endSec - units[i]!.startSec + 0.3, 0);
 console.log(`${moment.title}  [${moment.stake}]\n${moment.why}\n${moment.units.length} lines, about ${Math.round(sec)} seconds of a ${Math.round(timeline.durationSec)}-second session\n`);
+// Where an auction's Short starts and ends (rank 48): on the reader's first line, and within about eight seconds of its last.
+const span = shortSpan(units, events);
+if (span) console.log(`From ${units[span.first]!.startSec.toFixed(1)}s ("${units[span.first]!.text}") to ${units[span.last]!.endSec.toFixed(1)}s ("${units[span.last]!.text}")\n`);
 let last = -1;
 for (const i of moment.units) {
   if (last >= 0 && units[i]!.startSec - units[last]!.endSec > 3) console.log('   ...');

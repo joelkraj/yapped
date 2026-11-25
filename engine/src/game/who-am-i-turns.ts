@@ -1,5 +1,6 @@
 import type { GameAction, GameItem, Player, WhoAmIDeck, WhoAmIState } from '@yapped/shared';
-import { createAsker } from '../cohost/chemistry.js';
+import { boastWords, createAsker } from '../cohost/chemistry.js';
+import { caughtAt } from '../cohost/dig.js';
 import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
 import { playerLayer } from './player.js';
@@ -18,7 +19,60 @@ const SHEET_WRITER = `You are the fact-checker for a game of Who Am I. One playe
 For the card you are given, write the true answer to what a guesser is most likely to ask, one per line, as "thing asked: yes | no | kind of, and the reason in a few words". Cover every one of these that applies: real or made up; a person, an animal, a machine or something else; male or female; a hero, a villain or neither; powers or special abilities (say exactly which, and whether they are natural, from a suit or gadget, magic or training: a healing factor, enhanced strength from a herb and a suit that takes a hit are all powers); what it looks like (hair, colours, costume, mask, size); where it comes from (the maker, the network, the series, the team, the country); when it is from; what it is best known for; who it is usually with. Then four more questions a guesser would ask about this kind of card.
 
 Only what is true and well known. Where people would honestly argue the answer, write "kind of" and give both sides in a few words. Sixteen lines at most, no heading, nothing else.`;
-import { ANSWERS, ASKS_ABOUT_SELF, GUESSES_SELF, PICKER, SELF_STARTS, WANTS_CARDS, argues, asMove, asksSomething, namesCard, readAnswer, sameQuestion, tokens, type Answer, type Move } from './who-am-i.js';
+import {
+  ANSWERS,
+  ANSWER_NOTES,
+  ASKED_HINTS,
+  ASKS_ABOUT_SELF,
+  ASKS_FOR_HINT,
+  ASK_ALOUD,
+  ASK_FOR_A_HINT,
+  CLOSE_TO,
+  COHOST_ASKS_AGAIN_AFTER,
+  COHOST_ASKS_HINT_AT,
+  COHOST_ASKS_HINT_AT_WRONG,
+  COLD_GUESS_SHARE,
+  FLAT_GUESS_SHARE,
+  GUESSES_SELF,
+  GUESS_ALOUD,
+  GUESS_AT_MOST,
+  HANDED_HINTS,
+  HINT_AGAIN_AFTER,
+  HINT_AGAIN_QUESTIONS,
+  HINT_PAUSE,
+  IF_RIGHT,
+  JOKE_HINT_FIRST,
+  JOKE_NO_HOLD,
+  LOUD_YES,
+  PICKER,
+  PRAISE,
+  PRAISE_WITHIN,
+  RULES_OUT,
+  SELF_STARTS,
+  STUCK_AFTER,
+  STUCK_AT_NAMES,
+  STUCK_AT_QUESTIONS,
+  TAKES_IT_BACK,
+  WANTS_CARDS,
+  WANTS_NO_HINTS,
+  answerAnywhere,
+  answerIn,
+  argues,
+  asMove,
+  asksSomething,
+  guessable,
+  namesCard,
+  namesIn,
+  readAnswer,
+  sameQuestion,
+  shuffle,
+  thrownBackTold,
+  tokens,
+  wantsHint,
+  type Answer,
+  type Move,
+  type WrongKind,
+} from './who-am-i.js';
 import { answerKnown, ruledOutBy, splitters, tableFor, tellers, type AnswerTable } from './who-table.js';
 
 /** Check the clause that asks the question. A lead-in must not turn a cut-off "Am I" into a clue. */
@@ -114,64 +168,16 @@ const GUESS_ANSWER_AFTER = 6000;
 const QUICK_RULING_GRACE = 700;
 /** A prepared guess that still has not been spoken gets one reminder. It is never ruled on in silence. */
 const QUEUED_GUESS_REMINDER_AFTER = 12_000;
-/**
- * Hints, in place of the push to guess or give up. In 14 reference Shorts (47 cards, 860 turns) nobody
- * gives up, nobody is told to and nobody says how many questions it has been: a stuck player asks for a
- * hint or is handed one, free and bigger each time (26 hints, 1.4 a minute; 10 of 34 right guesses come
- * within three turns of one). Ours, in five sessions on 21 Nov: 3 of 9 cards ended in a give-up that
- * followed the cohost's dare ("That makes seven questions now. Seriously, just guess or give up
- * already."), a hint was charged for, and the cohost gave up itself at twelve questions.
- *
- * A hint is help and never a hurry-up: it is handed over only at a pause after the cohost's own answer,
- * and nothing in it says how long or how many. The thresholds are the study's own and untried
- * (2026-11-25).
- */
-const HINT_PAUSE = 2500;
-/** Stuck: this many questions asked, this many wrong names, or this long on the card. */
-const STUCK_AT_QUESTIONS = 8;
-const STUCK_AT_NAMES = 3;
-const STUCK_AFTER = 75_000;
-/** The next hint, a bigger one, comes after this many more questions or this long. Three at most. */
-const HINT_AGAIN_QUESTIONS = 3;
-const HINT_AGAIN_AFTER = 30_000;
-/** On its own card the cohost asks for a hint at this many questions or wrong names, and once more this many questions later. */
-const COHOST_ASKS_HINT_AT = 7;
-const COHOST_ASKS_HINT_AT_WRONG = 3;
-const COHOST_ASKS_AGAIN_AFTER = 3;
+// (The hints and their thresholds, the joke no, and the dealt forms of its own moves are shared with the
+// game where both cards are on at once, and live in who-am-i.ts since 2026-11-25.)
 /** It asks to be told only after two hints and this many questions. */
 const COHOST_GIVES_UP_AT = 14;
-/**
- * A right guess of the cohost's is the creator's to confirm, and they do not always say yes: 5 of 29
- * confirmations in the reference Shorts are a laugh, a cheer or a line of credit. "My god ... good job.
- * I'm not even mad. That was so impressive" settled nothing here, and the card waited 13.8 s for a
- * "yeah" (21 Nov). Anything but a plain no within this long of a right guess is a yes.
- */
-const PRAISE_WITHIN = 8000;
-/** A no to a right guess may be a joke: a yes this soon after takes it back, and nothing corrects them. (Their joke no was overruled in 0.0 s on 21 Nov.) */
-const JOKE_NO_HOLD = 3000;
-// How the cohost plays its own card (see who-table.ts for what it plays from). In the reference Shorts
-// a card is solved in 5.5 moves with 0.9 wrong names, 91% of a guesser's questions start on the question
-// word, and there are 29 lines of thinking aloud in 11 Shorts; the cohost took 12, 12, 9 and 5 moves
-// with 2.75 wrong names a card, never said what an answer had ruled out, and opened 21 of 40 questions
-// on a word for the answer (study of 2026-11-25). So the form of a move is dealt, and every share here
-// is the study's own and untried.
+// How the cohost plays its own card: see who-table.ts for what it plays from, and who-am-i.ts for the
+// dealt forms of a move (COLD_GUESS_SHARE and the ones after it).
 //
 // (An order stood here until 2026-11-25, added behind the picker's own "Guess early": every wrong guess
 // counts against you, so do not guess early. The two contradicted each other. There is one order now,
 // in the picker itself: guess at two names left.)
-/** About one card in eight opens on a guess before any question. */
-const COLD_GUESS_SHARE = 1 / 8;
-/** One guess in four is said flat, as a statement, and the rest as a question. */
-const FLAT_GUESS_SHARE = 1 / 4;
-/** One question in five may start with what the last answer ruled out; three guesses in ten with two of the things it was told. */
-const ASK_ALOUD = [true, false, false, false, false];
-const GUESS_ALOUD = [true, true, true, false, false, false, false, false, false, false];
-/**
- * With no question left that tells them apart, this many names is few enough to guess among. (A first
- * guess at two or three names left is wrong about half the time, and that is enough: a guess that
- * contradicts what the player was told is 13 of the 41 best moments in the reference Shorts.)
- */
-const GUESS_AT_MOST = 3;
 /**
  * A voice that is handed its words owes a move (it has taken a hint, or a miss was ruled on between
  * two of the creator's sentences): it is handed over at this much quiet, once the picker has had this
@@ -179,47 +185,13 @@ const GUESS_AT_MOST = 3;
  */
 const OWED_MOVE_QUIET = 1500;
 const OWED_MOVE_WAIT = 3000;
-/**
- * A sentence of the cohost's that says what its card is not: thinking aloud, and never a guess ("So I'm
- * not Thor."). Put as a question it is still a guess ("I'm not Thor, am I?").
- */
-const RULES_ITSELF_OUT = /\b(?:not|isn['’]?t|can(?:['’]?t|not) be|couldn['’]?t be|never|rules? (?:that |it |him |her |them )?out|ruled out|is out|are out|['’]s out)\b/i;
-const guessable = (line: string) => line.split(/(?<=[.!?])\s+/).filter((sentence) => sentence.trim().endsWith('?') || !RULES_ITSELF_OUT.test(sentence)).join(' ');
-/**
- * The creator's answer to its question, for a voice with no way to report what it heard (a chain voice
- * has no moves to call: the engine's ears are the only judge). Read from the first words, as always;
- * failing that, past a word of thinking ("Uh, yeah."), from the first clause that is an answer ("Let
- * me think. No."), or from the question's own verb said back and nothing else ("You do." "He isn't.").
- * Null for talk.
- */
-const FILLER = /^(?:(?:uh+|um+|hm+|mm+|oh|ah|well|so|okay|ok|i mean|i think|i guess|i'?d say|honestly|actually|let me think)[,.!…\s]+)+/i;
-const SOFT_NO = /^(?:i (?:do not|don'?t) think so|don'?t think so|i doubt it)\b/i;
-const SOFT_YES = /^(?:i think so|i guess so|i believe so|for sure)\b/i;
-const ECHO_NO = /^(?:you|he|she|it|they) (?:(?:do|does|did|are|is|was|were|can|could|have|has|would) not|cannot|don'?t|doesn'?t|didn'?t|aren'?t|isn'?t|wasn'?t|weren'?t|can'?t|couldn'?t|haven'?t|hasn'?t|wouldn'?t)[.!]*$/i;
-const ECHO_YES = /^(?:you|he|she|it|they) (?:do|does|did|are|is|was|were|can|could|have|has|would)[.!]*$/i;
-const answerSaid = (said: string): Answer | null => readAnswer(said) ?? (SOFT_NO.test(said) || ECHO_NO.test(said) ? 'no' : SOFT_YES.test(said) || ECHO_YES.test(said) ? 'yes' : null);
-export function answerAnywhere(text: string): Answer | null {
-  const whole = readAnswer(text);
-  if (whole) return whole;
-  for (const part of text.split(/(?<=[.!?,…])\s+/)) {
-    const said = part.trim();
-    const answer = answerSaid(said) ?? answerSaid(said.replace(FILLER, ''));
-    if (answer) return answer;
-  }
-  return null;
-}
+// (answerAnywhere and wantsHint moved to who-am-i.ts with the rest of what both ways of playing share. They are still to be had from here.)
+export { answerAnywhere, wantsHint };
 
 /** The creator giving up on their card, in so many words. */
 export const GIVES_UP = /\b(i give up|i'?m giving up|i quit|i surrender|i'?m out|just tell me|tell me (?:who|what) (?:i am|it is)|i (?:have|got) no (?:idea|clue)\b.*\b(?:tell|what is it|who is it)|what(?:'s| is) the answer)\b/i;
 /** Whether a line of the creator's gives their card up. "Do I give up easily?" is a question about the card. */
 export const givesUp = (text: string) => GIVES_UP.test(text) && !/\b(?:do|did|would|could|should|can|will) i (?:ever )?(?:give up|quit|surrender)\b/i.test(text);
-/** The creator asking for a clue. It is given at once, and it is free. "I have no clue" is not asking for one. */
-const WANTS_HINT = /\b(?:hint|clue)s?\b/i;
-const HAS_NO_CLUE = /\b(?:no|not a|not a single|(?:don'?t|do not|didn'?t|haven'?t|have not)(?: even)? (?:have|got) (?:a|any)) (?:hint|clue)s?\b/gi;
-/** The creator saying they want none: no hint is handed to them after that, until they ask for one. */
-const WANTS_NO_HINTS = /\b(?:no (?:more )?hints?|(?:don'?t|do not) (?:give|tell) me(?: a| any| another| anything)?(?: hints?| clues?)?|don'?t help)\b/i;
-// ("I have no clue. Give me a hint." is asking: only what is left of the line once "no clue" is out of it counts.)
-export const wantsHint = (text: string) => !WANTS_NO_HINTS.test(text) && WANTS_HINT.test(text.replace(HAS_NO_CLUE, ' '));
 /** A handoff spoken to the cohost after the creator's card, even when nobody says "next card". */
 const PASSES_TURN = /(?:^|[.!?,:]\s*|\b(?:okay|alright|now)\s+)(?:your (?:turn|go)(?: to (?:guess|play))?(?: now)?|you['’]re up|let['’]?s see (?:if you (?:can )?do (?:any )?better|how you do))(?=$|[.!?,]|\s+and\b)/i;
 /**
@@ -232,68 +204,6 @@ const HANDS_OVER = /\b(?:your card|put (?:it|the card|your card|yours) on|let['�
 const PUSHES_ON = /\b(?:hurry up|come on)\b/i;
 /** The cohost telling the creator they got it. */
 const SAYS_YES = /\b(yes|yeah|yep|yup|correct|right|got it|you got|lucky|finally)\b/i;
-/** The creator confirming a right guess without the word: amazement, credit, a cry of cheating. "No way" is one of these, not a no. */
-const PRAISE = /\b(?:no way|no shot|shut up|stop|what|how|oh my god|my god|damn|good job|impressive|let['’]?s go|you got|cheat)/i;
-/** Taking a joke back. */
-const TAKES_IT_BACK = /\b(?:kidding|joking|messing with you|i lied|psych|sike)\b/i;
-/**
- * The yes to a right guess, for a voice that can be handed words: one of these, at once, with no writer
- * in between. (24 of 29 confirmations in the reference Shorts open on yes, yeah or yep, about a quarter
- * of a second after the guess, 13 of them shouted. Ours came 3.4 to 4.7 s after, with an excuse.)
- */
-const LOUD_YES = ['Yes!', 'Yeah!', 'YES.', 'Yep!', "That's it!"];
-/**
- * How it answers a question, dealt for a voice whose writer can be handed a note with the question (a
- * chain voice). In the reference Shorts, of 192 answers, 62% are the bare word, 18% add the fact, 11%
- * are an honest hedge and 8% a laugh or a tease at a question the card makes funny. Left to the rules,
- * the build of 21 Nov answered bare 8 times in 8; before it, 2 times in 24.
- */
-const ANSWER_NOTES: [number, string][] = [
-  [6, 'Answer with the one word and nothing else.'],
-  [2, 'The word, then the fact said back in three or four words.'],
-  [1, 'Hedge honestly if the checked answers say kind of; otherwise the one word.'],
-  [1, 'If this question is funny against their card, enjoy it first, then the word; otherwise the one word.'],
-];
-/** Asked of the small model as each answer is given: which names that answer rules out, so a guess at one of them can be thrown back. */
-const RULES_OUT = `You are helping run a game of Who Am I. A player is working out which name is on a card they cannot see, by asking yes-or-no questions. You are given the names it could be, one question they asked and the true answer they got.
-
-Reply with the names that answer rules out: the ones their card plainly cannot be, for anyone who knows them, given that answer alone. Be strict. Leave a name out when it is arguable, when the answer was a hedge, or when you are not sure of the fact. Reply as JSON and nothing else: {"out": ["Name", "Name"]}`;
-/** Asked once a card: which other names are near enough to it that a guess at one is close. */
-const CLOSE_TO = `You are helping run a game of Who Am I. You are given the name on a hidden card and the other names in the game.
-
-Reply with the other names a friend who could see the card would call close: the same team, family, series or kind of thing, or the one it is always mixed up with. Be strict: most names are not close. Reply as JSON and nothing else: {"close": ["Name", "Name"]}`;
-
-function shuffle<T>(items: T[], dice: () => number = Math.random): T[] {
-  const out = [...items];
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.min(i, Math.floor(dice() * (i + 1)));
-    [out[i], out[j]] = [out[j]!, out[i]!];
-  }
-  return out;
-}
-
-/** The word the cohost answered with, wherever in its line it comes: a laugh or a line of its own may come before it. */
-function answerIn(line: string): Answer | null {
-  const whole = readAnswer(line);
-  if (whole) return whole;
-  for (const part of line.split(/(?<=[.!?,])\s+/).reverse()) {
-    const answer = readAnswer(part);
-    if (answer) return answer;
-  }
-  return null;
-}
-
-/** The names in a small model's JSON reply, under one key. Nothing when it did not answer in JSON. */
-function namesIn(reply: string | null, key: string): string[] {
-  const json = reply?.match(/\{[\s\S]*\}/)?.[0];
-  if (!json) return [];
-  try {
-    const list = (JSON.parse(json) as Record<string, unknown>)[key];
-    return Array.isArray(list) ? list.filter((name): name is string => typeof name === 'string') : [];
-  } catch {
-    return [];
-  }
-}
 
 /**
  * How this game is played, and for its tests the dice: every draw in it (the cards, the dealt answers,
@@ -305,8 +215,6 @@ export type WhoTurnsOptions = GameOptions & {
   writeSheet?: (system: string, user: string) => Promise<string | null>;
 };
 
-/** How a wrong guess at a name is answered: the bare word, the answer it clashes with thrown back, or that it is close. */
-type WrongKind = 'plain' | 'clash' | 'close';
 /**
  * The cohost's next move on its own card, as the engine makes it: a question (with a name the last
  * answer ruled out, when it is the one in five that may say so first), a name to guess (the words of
@@ -316,26 +224,6 @@ type WrongKind = 'plain' | 'clash' | 'close';
 type OwnMove = { kind: 'ask'; question: string; notName: string } | { kind: 'guess'; name: string; line: string; from: string } | { kind: 'hint' } | { kind: 'told'; text: string } | { kind: 'none' };
 /** The same wrong name heard again within this long is the same guess, not a second one. */
 const SAME_GUESS_WITHIN = 8000;
-/** The cohost asking for a hint about its own card. */
-const ASKS_FOR_HINT = /\b(?:hint|clue|help)\b/i;
-/** What the cohost is handed when it is the one to offer a hint, a bigger one each time. */
-const HANDED_HINTS = [
-  'They are stuck on this card and have not asked for help. Give them one real hint now, in one short line of your own: what kind of thing it is, or who it is usually seen with. No word from the name. You sound fed up and fond, the way you drag a friend over the line.',
-  'Still stuck. A bigger hint, one short line: the one thing it is best known for, without the name or any word in it.',
-  'Give them everything but the name, in one line, as if you cannot believe you have to.',
-];
-/** And when they ask for one themselves. */
-const ASKED_HINTS = [
-  'They asked for a hint. Give it at once, one true thing about what kind of thing it is; it costs them nothing.',
-  'They asked for another hint. A bigger one, at once: the one thing it is best known for, without the name or any word in it.',
-  'They asked for another hint. Give them everything but the name, in one line.',
-];
-/**
- * Put with the guess itself, for the moment after it: once the creator has said yes the cohost answers
- * them by itself, and on a live voice nothing can be put in front of it between their word and its own.
- * ("I cooked. Twelve questions. The AI dominates." was its line after a right guess on 21 Nov.)
- */
-const IF_RIGHT = ' If they say you are right: one line about how you got there, or about what you turn out to be. No number.';
 
 export type Tally = { card: string; questions: number; gaveUp: boolean };
 
@@ -437,11 +325,9 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
   /** What it remembers from an earlier game, handed over once, with the first card that is settled. */
   let memoryOwed = remembered[0] ?? '';
   /** Deals the question to the creator after their card: now and then, never twice running (see cohost/chemistry.ts). */
-  const asker = createAsker(0.6, 6);
-  // (An asker may start as though it had just asked, so that an auction's first disagreement is argued.
-  // Here there is one card of theirs in a game as it is played, and it is the one to ask about: a
-  // draw that cannot ask is spent first.)
-  asker.next(1);
+  // (Its first draw may ask: there is one card of theirs in a game as it is played, and it is the one to
+  // ask about. Until 2026-11-25 a draw that could not ask was spent first to the same end.)
+  const asker = createAsker(0.6, 6, true);
   let lastLineSeen = '';
   const counted = new Set<number>();
   const stung = new Set<number>();
@@ -460,6 +346,35 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
   let unconfirmed: { told: string; said: (line: string) => boolean } | null = null;
   /** What it is told once its yes to their right guess is out (a voice that was handed the yes): the line after it. */
   let afterYes = '';
+  /**
+   * Something they staked themselves on about this game ("I'm gonna smoke you at this."), held by the
+   * game to give back the moment it goes wrong: one a game (see Game.onJudged). In the reference Shorts a
+   * guarantee is thrown back in the same words the moment it fails; of three boasts held in fifteen of
+   * our sessions, none was ever given back (study of 2026-11-25).
+   */
+  let boast: { words: string; done: boolean } | null = null;
+  /**
+   * The one line its solve is about when their boast is decided by it: it has gone wrong for them (the
+   * board is the cohost's: it took fewer questions than they did, or they gave up), or it came true on
+   * the last card. '' otherwise, and once it has been said.
+   */
+  const boastBack = (ahead: Player | null, lastCard: boolean): string =>
+    !boast || boast.done
+      ? ''
+      : ahead === 'cohost'
+        ? `Earlier in this game they said "${boast.words}", and it has just gone wrong for them: give them their own words back, once, in one line.`
+        : ahead === 'creator' && lastCard
+          ? `Earlier in this game they said "${boast.words}", and they called it: one line, and it stings.`
+          : '';
+  /**
+   * What goes with a guess, for the moment they say it is right (see IF_RIGHT): their boast, when that
+   * right guess decides it. (Worked out the same for a right guess and a wrong one, so nothing about
+   * which it is can be read from it.)
+   */
+  const ifRight = (): string => {
+    const back = boastBack(leader({ creator: tally.creator, cohost: [...tally.cohost, { card: '', questions: asked + 1, gaveUp: false }] }), turn >= turns);
+    return back ? ` If they say you are right: ${back} No number.` : IF_RIGHT;
+  };
 
   // The creator's turn to guess: what the cohost has answered, and the hints.
   /** Their question that the cohost's next line answers; whether their last line was a move on the card, and whether its last line was the answer to one. */
@@ -910,6 +825,8 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
    * moments in those Shorts: 13 of 41), or say it was close when it was. Ours was "No. Not even close."
    * seven times, once to a guess that was close. So the reply is dealt: the first clash of a card and
    * the first close one are played, after that one time in three, and never the same twice running.
+   * The clash is thrown back laughing, and no longer loud (2026-11-25): the creator's decision is that
+   * loud is for the two or three moments a game that earn it, and a game can have several clashes.
    */
   function wrongName(item: GameItem): string {
     const now = Date.now();
@@ -929,7 +846,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
     wrongKindsPlayed.add(kind);
     const told =
       kind === 'clash'
-        ? `The answer is no, and it could never have been: ${clash}. Throw that one fact back, loud and laughing, in six words or fewer.`
+        ? `The answer is no, and it could never have been: ${clash}. Throw that one fact back, laughing, in six words or fewer.`
         : kind === 'close'
           ? 'The answer is no, but it is close: say it is close, three words.'
           : 'The answer is no. Say the one word and nothing else.';
@@ -973,7 +890,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
     tookBack = text;
     const told = text.trim().slice(0, 140);
     if (!facts.some((fact) => fact.q === 'They told you' && fact.a === told)) facts.push({ q: 'They told you', a: told });
-    return `They threw something back at you: "${text.trim().slice(-140)}" Take it in one short line, laughing at yourself or blaming their answers. Never argue the fact and never explain.`;
+    return thrownBackTold(text);
   }
 
   /** What comes before its next move when a guess of its own has just been ruled wrong, on a voice whose writer is handed that move. */
@@ -983,8 +900,6 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
     if (added && !facts.some((fact) => fact.q === 'They told you' && fact.a === added)) facts.push({ q: 'They told you', a: added });
     return `${miss.corrected ? `The board corrected their yes: ${miss.name} was a wrong guess.` : `${miss.name} was wrong.`}${added ? ` They added: "${added}"` : ''} One line: a groan, a laugh at yourself, or blame on their answers.`;
   }
-
-  const ASK_FOR_A_HINT = 'No question this time. You are sick of this card: ask them for a hint, in five words or fewer of your own. Then stop and wait.';
 
   /**
    * A move, as it is put to a voice that is handed its words: the fixed words for its voice, or a note
@@ -1004,7 +919,12 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
       case 'guess': {
         if (!lead && !move.from) return { line: move.line };
         const first = move.from ? `Say what got you there in a few words of your own, from these two: ${move.from}. ` : '';
-        return { note: `${before}${first}Then your guess, word for word: "${move.line}" Then stop: they tell you out loud whether you are right.` };
+        // (After something of its writer's, a flat guess would be the second sentence, and a chain voice
+        // cuts a line to one sentence three times in four; a question about its own card is always said
+        // whole. So with anything in front of it, the guess is a question. 2026-11-25.)
+        const line = move.line.endsWith('?') ? move.line : `Am I ${move.name}?`;
+        if (guess && !guess.voicedAt && guess.name === move.name) guess.line = line;
+        return { note: `${before}${first}Then your guess, word for word: "${line}" Then stop: they tell you out loud whether you are right.` };
       }
       case 'ask': {
         if (!lead && !move.notName) return { line: move.question };
@@ -1227,10 +1147,14 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
     questionDealt = by === 'creator' && !lastCard && asker.next(dice());
     const question = `ask them one small thing about them and ${dealt.name}: whether they have watched it, or would want it on their side. Six words or fewer, then stop.`;
     let beat: string;
+    const ahead = leader(tally);
     if (by === 'cohost' && solved) {
       feelings.feel('glee', 'won', quick ? 0.5 : 0.35, `you worked out you were ${dealt.name}`);
       const clues = facts.slice(-4).map((fact) => `${fact.q} ${fact.a}`).join('; ');
-      beat = `You were right: you are ${dealt.name}. One line: ${clues ? `how you got there from two of these, in your own words: ${clues}. Or one line about what you turn out to be.` : 'what you make of what you turn out to be.'} No number.`;
+      // (Their boast, when this is the moment it went wrong or came true, is the one line: see onJudged.)
+      const back = boastBack(ahead, lastCard);
+      if (back && boast) boast.done = true;
+      beat = `You were right: you are ${dealt.name}. ${back || `One line: ${clues ? `how you got there from two of these, in your own words: ${clues}. Or one line about what you turn out to be.` : 'what you make of what you turn out to be.'}`} No number.`;
     } else if (by === 'cohost') {
       feelings.feel('anger', 'lost', 0.4, `you could not work out you were ${dealt.name}`);
       beat = `${hintsAsked >= 2 ? 'Two hints and you still do not have it.' : 'This card is over and you did not get it.'} Ask them, fed up with yourself, to just tell you. When they do, one line about the answer of theirs that should have told you. No number.`;
@@ -1253,7 +1177,6 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
       const theirs = questionsAsked.slice(-4).join(' / ');
       beat = `They gave up. Their card was ${dealt.name}: say the name, then ${questionDealt ? question : theirs ? `the one question of theirs that pointed straight at it (they asked: ${theirs}).` : 'one line about what they turned out to be.'} No number.`;
     }
-    const ahead = leader(tally);
     const ending = lastCard
       ? `That was the last card and the video ends on this reaction: nothing more about the game unless they speak to you. For your eyes only, and only if they ask who won: ${ahead === 'cohost' ? 'you did' : ahead === 'creator' ? 'they did' : 'it is a tie'}, and how many each card took is on the board.`
       : `${by === 'creator' ? 'Your card' : 'Their next card'} comes next by itself. If they talk about the card that just ended, talk with them.`;
@@ -1441,7 +1364,9 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
     },
 
     onCreatorSaid(text, startedAt) {
-      if (/\b(shut up|you suck|you'?re (?:so )?(?:trash|garbage|bad|dumb|stupid|cooked|an idiot|a bot|a robot)|idiot|dumbass|loser|clown|cheater|cheating|liar|lying)\b/i.test(text) && !stung.has(startedAt)) {
+      // ("a bot" and "a robot" were insults here until 2026-11-25: the creator's decision is that being
+      // teased about being an AI is teased back or laughed off, so it builds no anger.)
+      if (/\b(shut up|you suck|you'?re (?:so )?(?:trash|garbage|bad|dumb|stupid|cooked|an idiot)|idiot|dumbass|loser|clown|cheater|cheating|liar|lying)\b/i.test(text) && !stung.has(startedAt)) {
         stung.add(startedAt);
         feelings.feel('anger', 'insult', 0.2);
       }
@@ -1492,7 +1417,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
             hintAt = Date.now();
             hintMoves = asked;
             // (One request in seven in the reference Shorts got a joke that was no help first, and then the real one.)
-            const note = `${ASKED_HINTS[hintStep - 1]!}${hintStep === 1 && dice() < 0.25 ? ' First a joke hint that is no help at all, then the real one in the same line.' : ''}${hintFacts()}`;
+            const note = `${ASKED_HINTS[hintStep - 1]!}${hintStep === 1 && dice() < 0.25 ? JOKE_HINT_FIRST : ''}${hintFacts()}`;
             // On a live voice this only reaches it if their words have to be passed on as text: it heard them, and the rules say the same.
             if (set.aside) set.aside(note);
             else set.cue(note);
@@ -1652,7 +1577,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
         guess = { name: named.name, right: named.id === dealt.id, at: Date.now(), voicedAt: 0, reminded: false };
         return {
           ok: true,
-          result: `Your guess is in. If you have not said it out loud yet, say it now, as a question: "Am I ${named.name}?" Then stop: not another word after it. They will tell you out loud whether you are right. Do not answer it yourself.${IF_RIGHT}`,
+          result: `Your guess is in. If you have not said it out loud yet, say it now, as a question: "Am I ${named.name}?" Then stop: not another word after it. They will tell you out loud whether you are right. Do not answer it yourself.${ifRight()}`,
           mustSay: tokens(named.name).filter((word) => word.length > 2),
           sayIt: `Your guess is in, but you did not say it, so they do not know. Ask it out loud now, as a question: "Am I ${named.name}?" Then stop and wait for their answer.`,
         };
@@ -1706,7 +1631,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
         const first = next.from ? `This once, say first what got you there, in a few words of your own, from these two: ${next.from}. Then your guess` : 'Say your guess';
         return {
           ok: true,
-          result: `${cardOn}No question this time: it is time to guess. ${first}${flat ? ' flat, as a statement and not a question' : ' as a question'}, sounding sure of it: "${next.line}" Then stop: not another word after it. They will tell you out loud whether you are right.${IF_RIGHT}`,
+          result: `${cardOn}No question this time: it is time to guess. ${first}${flat ? ' flat, as a statement and not a question' : ' as a question'}, sounding sure of it: "${next.line}" Then stop: not another word after it. They will tell you out loud whether you are right.${ifRight()}`,
           mustSay: tokens(next.name).filter((word) => word.length > 2),
           sayIt: `Say your guess now, ${flat ? 'flat' : 'as a question'}, sounding sure: "${next.line}" Then stop and wait for their answer.`,
         };
@@ -1810,7 +1735,11 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
           if (prodded === 0 && quiet >= COHOST_OWES_AFTER * pace) {
             prodded = 1;
             const said = last.text.slice(0, 140);
-            const owed = argues(last.text)
+            // (A slip named in so many words, "you already asked that", "I said no", has had the
+            // session's own cue to own it, at once: one voice for it, not two. See cohost/dig.ts.)
+            const owed = caughtAt(last.text)
+              ? ''
+              : argues(last.text)
               ? `They challenged or corrected you: "${said}" Check the actual card and your checked answers. If they are right, acknowledge the correction plainly; only if they are wrong, explain the factual reason once.`
               : wantsHint(last.text)
                 ? `They asked for a hint and you have not given one. Give it now, one true thing about what kind of thing it is, without the name or any word in it.${hintFacts()}`
@@ -1966,6 +1895,20 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
       // brings is still made: they are playing. A card is never ended by the clock in this game, so there
       // is no backstop to keep running: the hold is its own limit.
       pausedUntil = Date.now() + ms;
+    },
+
+    onJudged(said, as) {
+      // A boast about how this game goes is the game's to give back: it knows the moment it fails (the
+      // cohost's card is solved and the board is plainly its own) and when it came true (the last card,
+      // and the board is theirs). That moment's line is about it, and nothing else is told meanwhile.
+      // A funny line is the session's own to keep.
+      if (as !== 'boast' || phase === 'finished') return false;
+      // (One a game: collecting on every boast is a tic. A second is taken and let go.)
+      if (boast) return true;
+      const words = boastWords(said);
+      if (!words) return false;
+      boast = { words, done: false };
+      return true;
     },
 
     quickLine(heardNow) {

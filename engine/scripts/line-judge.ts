@@ -197,8 +197,13 @@ export async function judgeGame(
   const heard = heardBefore(game);
   const judged: Judged = new Map();
   const todo: { line: Line; key: string; user: string }[] = [];
-  /** What the file should hold when this is done: the answers to this log's questions as they are asked today, and no others. */
-  const current: Kept['lines'] = {};
+  /**
+   * What the file holds when this is done: everything it held, and the new answers. (It used to keep
+   * only the answers to this log's questions as asked today, so a run with --limit 0 over a log the
+   * scorecard had come to read a little differently would have wiped answers from the baseline folder,
+   * each a paid call. An answer to a question no longer asked is a few bytes and harms nothing.)
+   */
+  const current: Kept['lines'] = { ...kept.lines };
   let fromFile = 0;
   cohost.forEach((line, i) => {
     if (isBareMove(line.text)) return;
@@ -208,7 +213,6 @@ export async function judgeGame(
     const had = kept.lines[key];
     if (had) {
       judged.set(line, had);
-      current[key] = had;
       fromFile += 1;
     } else todo.push({ line, key, user });
   });
@@ -229,8 +233,8 @@ export async function judgeGame(
     }
   });
   await Promise.all(workers);
-  // Written when there is something new, or something old to drop (answers to a question that is no longer the one asked).
-  if (asked || Object.keys(current).length !== Object.keys(kept.lines).length) fs.writeFileSync(file, JSON.stringify({ version: VERSION, lines: current } satisfies Kept, null, 1));
+  // Written only when something new was answered: a run that asks nothing leaves the file as it was.
+  if (Object.keys(current).length > Object.keys(kept.lines).length) fs.writeFileSync(file, JSON.stringify({ version: VERSION, lines: current } satisfies Kept, null, 1));
   const skipped = Math.max(0, todo.length - limit);
   return { judged, asked, kept: fromFile, skipped, unanswered: todo.length - skipped - (judged.size - fromFile) };
 }

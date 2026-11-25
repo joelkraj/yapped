@@ -50,17 +50,31 @@ export interface GameLog {
   real: boolean;
   lines: Line[];
   boards: Board[];
-  traces: { t: number; what: string }[];
+  /** What the session wrote down about itself, with the judgement a trace was given where it has one ('caught', 'life', 'boast', a funny line's). */
+  traces: { t: number; what: string; verdict?: string }[];
   /** Everything the log's 'sent' events hold, in order. */
   cues: Cue[];
+  /** What the producer put on screen as text: a correction, a ruling, or a reader line shown because its recording was not ready (and so not heard). */
+  shown: { t: number; text: string }[];
+  /** The persona and deck the session played, from its 'session' event (logs from 2026-11-25 on). */
+  session?: { persona?: string; deck?: string; title?: string };
+  /** Each time the cohost started a thread of its own with no game to fill the quiet: what kind, and after how long a quiet. */
+  initiatives: { t: number; kind: string; quietMs: number }[];
+  /**
+   * The memory entries, by their type: what was handed to the cohost to use in passing ('memory',
+   * 'memory-opening', 'memory-summary'), his own words of this session handed back to throw at him
+   * ('memory-callback', 'memory-earlier'), and what was kept about him ('memory-life', 'memory-answer').
+   */
+  memories: { t: number; type: string; text: string }[];
   /**
    * Whether the creator's lines carry the ears' timing, so `from` and `to` on them are real. (The log's
    * 'you-start' is no substitute: on a chain voice it is the microphone, but on Gemini Live it is his
    * words arriving from the service, a second or two after he began.)
    */
   timed: boolean;
-  /** The creator's name, where the log says it. */
+  /** The creator's name and the cohost's, where the log says them (its 'names' event, from 2026-11-25). */
   creatorName?: string;
+  cohostName?: string;
   usage?: { sessionSec: number; spokeSec: number; cost: { usd: number } };
 }
 
@@ -139,6 +153,8 @@ export function readGame(file: string): GameLog {
   lines.sort((a, b) => a.t - b.t);
   const boards = events.filter((event) => event.type === 'game') as Board[];
   const names = events.find((event) => event.type === 'names');
+  const session = events.find((event) => event.type === 'session');
+  const text = (value: unknown) => (typeof value === 'string' ? value : '');
   return {
     file,
     model: events.find((event) => event.type === 'model')?.model ?? '?',
@@ -147,10 +163,18 @@ export function readGame(file: string): GameLog {
     real: events.filter((event) => event.type === 'ears-heard').length > 5,
     lines,
     boards,
-    traces: events.filter((event) => event.type === 'trace').map((event) => ({ t: event.t, what: String(event.what ?? '') })),
+    traces: events.filter((event) => event.type === 'trace').map((event) => ({ t: event.t, what: String(event.what ?? ''), ...(typeof event.verdict === 'string' ? { verdict: event.verdict } : {}) })),
     cues: events.filter((event) => event.type === 'sent' && typeof event.text === 'string').map((event) => ({ t: event.t, kind: String(event.kind ?? ''), text: event.text as string })),
+    shown: events.filter((event) => event.type === 'producer' && text(event.text).trim()).map((event) => ({ t: event.t, text: text(event.text).trim() })),
+    ...(session ? { session: { persona: text(session.persona) || undefined, deck: text(session.deck) || undefined, title: text(session.title) || undefined } } : {}),
+    initiatives: events.filter((event) => event.type === 'initiative').map((event) => ({ t: event.t, kind: String(event.kind ?? ''), quietMs: Number(event.quietMs) || 0 })),
+    // (An opening hands over several at once, as texts.)
+    memories: events
+      .filter((event) => typeof event.type === 'string' && event.type.startsWith('memory'))
+      .flatMap((event) => (Array.isArray(event.texts) ? event.texts.map(text) : [text(event.text) || text(event.line)]).filter(Boolean).map((one) => ({ t: event.t, type: event.type as string, text: one }))),
     timed,
     ...(typeof names?.creator === 'string' && names.creator.trim() ? { creatorName: names.creator.trim() } : {}),
+    ...(typeof names?.cohost === 'string' && names.cohost.trim() ? { cohostName: names.cohost.trim() } : {}),
     usage: events.filter((event) => event.type === 'usage').pop() as GameLog['usage'],
   };
 }

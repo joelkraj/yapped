@@ -1,0 +1,660 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test, type TestContext } from 'node:test';
+import type { GameState } from '@yapped/shared';
+import { LIVE_SAMPLE_RATE } from '@yapped/shared';
+
+/**
+ * A whole session, offline: handleLiveSocket with a stand-in for the voice, the reader, the ears, the
+ * quick model and the game (SessionParts), driven by hand on a mocked clock. Until 2026-11-25 none of
+ * the session's own wiring (Set.cue's rules for when a cue may leave, a catch, a life line, a boast, the
+ * open-talk clock, the chain's fixed words) had run anywhere but in a real game.
+ */
+process.env.YAPPED_PROJECTS = fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-session-run-'));
+delete process.env.YAPPED_INITIATIVE;
+const { handleLiveSocket, LIFE_CUE, LIFE_PAUSE_MS } = await import('../src/live/socket.js');
+const { caughtCue } = await import('../src/cohost/dig.js');
+const { quieter } = await import('../src/live/socket.js');
+const { sameLine } = await import('../src/live/chain-voice.js');
+const { MURMUR_LINES } = await import('../src/cohost/murmurs.js');
+type SessionParts = import('../src/live/socket.js').SessionParts;
+type Set = import('../src/game/game.js').Set;
+type LiveCohost = import('../src/live/grok-voice.js').LiveCohost;
+type LiveCohostHandlers = import('../src/live/grok-voice.js').LiveCohostHandlers;
+type LiveCohostOptions = import('../src/live/grok-voice.js').LiveCohostOptions;
+type EarsOptions = import('../src/live/ears.js').EarsOptions;
+type EarsTiming = import('../src/live/ears.js').EarsTiming;
+
+const START = Date.parse('2026-11-25T12:00:00Z');
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+/** Sound as loud as a voice, this long. */
+const voice = (ms: number) => {
+  const samples = Math.round((LIVE_SAMPLE_RATE * ms) / 1000);
+  const pcm = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i++) pcm.writeInt16LE(Math.round(Math.sin(i / 8) * 0.3 * 32767), i * 2);
+  return pcm;
+};
+
+/** The studio's end of the socket. */
+class Studio extends EventEmitter {
+  readonly OPEN = 1;
+  readyState = 1;
+  received: unknown[] = [];
+  send(data: unknown) {
+    this.received.push(data);
+  }
+  close() {
+    if (this.readyState === 3) return;
+    this.readyState = 3;
+    this.emit('close');
+  }
+  type(text: string) {
+    this.emit('message', Buffer.from(JSON.stringify({ type: 'text', text })), false);
+  }
+  speak(ms: number) {
+    this.emit('message', voice(ms), true);
+  }
+}
+
+/** The game: whatever the board says, and a record of what the session gave it. */
+interface Script {
+  board: Record<string, unknown>;
+  said?: string[];
+  paused?: number[];
+  judged?: [string, string][];
+  boastTaken?: boolean;
+  whereItStands?: string;
+  onCreatorSaid?: (text: string, set: Set) => void;
+}
+
+async function session(
+  t: TestContext,
+  query: Record<string, string>,
+  script: Script | null,
+  opts: { chain?: boolean; verdict?: (said: string) => string | null; readerMs?: number; hears?: boolean; extras?: (calls: unknown[][]) => Partial<import('../src/live/chain-voice.js').ChainExtras> } = {},
+) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START });
+  const studio = new Studio();
+  const calls: unknown[][] = [];
+  let handlers!: LiveCohostHandlers;
+  let options!: LiveCohostOptions;
+  let setup = '';
+  const cohost: LiveCohost = {
+    appendAudio: () => undefined,
+    sendText: (text) => void calls.push(['sendText', text]),
+    note: (...args) => void calls.push(['note', ...args]),
+    remember: (text) => void calls.push(['remember', text]),
+    interject: (text) => void calls.push(['interject', text]),
+    creatorTalkingFor: () => 0,
+    interrupted: () => undefined,
+    floorBusy: () => false,
+    quietSince: () => 0,
+    close: () => undefined,
+    ...(opts.chain
+      ? {
+          heard: (text: string, answer?: boolean) => void calls.push(['heard', text, answer]),
+          sayNow: (line: string, after?: string, then?: string) => (calls.push(['sayNow', line, after, then]), true),
+        }
+      : {}),
+    // (A voice that hears the room, told what the producer heard and it did not.)
+    ...(opts.hears ? { unheard: (text: string) => (calls.push(['unheard', text]), true) } : {}),
+    ...(opts.extras?.(calls) ?? {}),
+  };
+  let earsHeard: ((text: string, final: boolean, ms: number, timing?: EarsTiming) => void) | null = null;
+  let earsOptions: EarsOptions | null = null;
+  let set: Set | null = null;
+  let started = 0;
+  if (script) {
+    script.said ??= [];
+    script.paused ??= [];
+    script.judged ??= [];
+  }
+  const logs: Record<string, unknown>[] = [];
+  const parts: Partial<SessionParts> = {
+    openCohost: (_model, _persona, given, h, o = {}) => {
+      setup = given;
+      handlers = h;
+      options = o;
+      return cohost;
+    },
+    createReader: () => ({
+      voice: 'test',
+      prepare: async (lines: string[]) => ({ ready: lines.length, of: lines.length, failed: null }),
+      get: () => (opts.readerMs ? Buffer.alloc(Math.round((LIVE_SAMPLE_RATE * opts.readerMs) / 1000) * 2) : null),
+    }),
+    openEars: async (onHeard, _trace, given = {}) => {
+      earsHeard = onHeard;
+      earsOptions = given;
+      return { hear: () => undefined, close: () => undefined };
+    },
+    think: async (_system, said) => opts.verdict?.(said) ?? null,
+    thinkWell: async () => null,
+    judgeBid: async () => null,
+    onLog: (entry) => void logs.push(entry),
+    ...(script
+      ? {
+          createGame: (_deck, given) => {
+            set = given;
+            return {
+              rules: 'TEST RULES',
+              tools: [],
+              lines: [],
+              start: () => void (started += 1),
+              onCreatorSaid: (text) => {
+                script.said!.push(text);
+                script.onCreatorSaid?.(text, given);
+              },
+              onCohostMove: () => ({ ok: true }),
+              onAction: () => undefined,
+              tick: () => undefined,
+              state: () => script.board as unknown as GameState,
+              logEntry: () => ({ ...script.board }),
+              memories: () => [],
+              pause: (ms) => void script.paused!.push(ms),
+              onJudged: (said, as) => {
+                script.judged!.push([as, said]);
+                return as === 'boast' ? script.boastTaken === true : undefined;
+              },
+              ...(script.whereItStands !== undefined ? { whereItStands: () => script.whereItStands! } : {}),
+            };
+          },
+        }
+      : {}),
+  };
+  const url = new URL(`ws://localhost/live?${new URLSearchParams({ persona: 'gremlin', memory: 'off', name: 'Joel', ...query })}`);
+  await handleLiveSocket(studio as unknown as import('ws').WebSocket, url, parts);
+  await settle();
+  /** Let this much time pass, in small steps, with whatever each step sets off. */
+  const pass = async (ms: number) => {
+    for (let left = ms; left > 0; left -= 20) {
+      t.mock.timers.tick(Math.min(20, left));
+      await settle();
+    }
+  };
+  return {
+    studio,
+    calls,
+    logs,
+    pass,
+    handlers: () => handlers,
+    options: () => options,
+    setup: () => setup,
+    set: () => set!,
+    started: () => started,
+    ears: () => ({ final: (text: string) => earsHeard!(text, true, 0, { ms: 0 }), pause: (text: string) => earsHeard!(text, false, 0, { ms: 0, pause: true }), options: earsOptions }),
+    /** What the cohost was asked to say. */
+    asked: () => calls.filter((call) => call[0] === 'note' && call[2] === true).map((call) => call[1] as string),
+    /** What it was told under a name. */
+    named: (name: string) => calls.filter((call) => call[0] === 'note' && call[4] === name).map((call) => call[1] as string),
+    traces: () => logs.filter((entry) => entry.type === 'trace').map((entry) => String(entry.what)),
+    close: () => studio.close(),
+  };
+}
+
+test('a session says whose it is, tells the cohost their name and how long its line really sounds, and traces what it was shown', async (t) => {
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, { board: { format: 'blind-auction', phase: 'intro' } });
+  try {
+    assert.deepEqual(run.logs.find((entry) => entry.type === 'names'), { type: 'names', creator: 'Joel', cohost: 'Gremlin' });
+    assert.equal(run.options().creatorName, 'Joel');
+    assert.equal(typeof run.options().soundingUntil, 'function');
+    assert.equal(run.options().silentVoice, undefined, 'a silent voice only when a test session asks for it');
+    assert.match(run.setup(), /^TEST RULES/);
+    assert.match(run.setup(), /The creator's name is Joel\./);
+    // (No chat is read in a test session, so its word for the people watching is not given to it.)
+    assert.doesNotMatch(run.setup(), /stream's chat is on/);
+    // The auction's ears get no hint: one made of bids misread "Yup." as "Nope.".
+    assert.equal(run.ears().options?.hotwords, undefined);
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    assert.equal(run.started(), 1);
+    assert.ok(run.traces().some((what) => what.startsWith('shown at start: first read ')));
+    // A connection made again draws its examples again, and that draw is traced too.
+    run.handlers().onTrace?.('reconnected');
+    assert.equal(run.traces().filter((what) => what.startsWith('shown at start: ')).length, 2);
+  } finally {
+    run.close();
+  }
+});
+
+test('a cue leaves only while it is still true, a reaction is marked as one, and a line of its own never goes while a live voice waits on their move', async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding' } };
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, script);
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    const set = run.set();
+    set.cue('They are thinking about your bid.', true, 0, { stillTrue: () => false });
+    await run.pass(200);
+    assert.deepEqual(run.asked(), []);
+    assert.ok(run.traces().some((what) => what.startsWith('a cue was no longer true')));
+    set.cue('A generator went to them for $6.', true, 0, { ifSilent: true });
+    await run.pass(200);
+    assert.deepEqual(run.calls.at(-1), ['note', 'A generator went to them for $6.', true, 0, false, true]);
+    // A line it would start by itself, while the bid is theirs to answer: a voice that hears the room is deaf while it speaks.
+    set.cue('Say something about your bunker.', true, 0, { unasked: true });
+    await run.pass(200);
+    assert.equal(run.asked().includes('Say something about your bunker.'), false);
+    assert.ok(run.traces().some((what) => what.startsWith('a line of its own was not started')));
+    // Between items it goes, once the microphone has been quiet long enough.
+    script.board = { format: 'blind-auction', phase: 'sold' };
+    set.cue('Say something about your bunker.', true, 0, { unasked: 2500 });
+    await run.pass(200);
+    assert.deepEqual(run.calls.at(-1), ['note', 'Say something about your bunker.', true, 0, false, false]);
+  } finally {
+    run.close();
+  }
+});
+
+test('a question of theirs is answered before a game cue that is waiting to go', async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'sold' } };
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, script);
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    run.studio.type('Why would you even want a hot tub?');
+    assert.deepEqual(run.calls.at(-1), ['sendText', 'Why would you even want a hot tub?']);
+    run.set().cue('The next thing is a hot tub.', true);
+    await run.pass(1000);
+    assert.equal(run.asked().includes('The next thing is a hot tub.'), false);
+    assert.ok(run.traces().some((what) => what.startsWith('a cue waits for the answer to their question to begin')));
+    // Its answer begins: the cue goes after it.
+    run.handlers().onEvent({ type: 'cohost-start', reply: 1, latencyMs: 0 });
+    await run.pass(300);
+    assert.ok(run.asked().includes('The next thing is a hot tub.'));
+  } finally {
+    run.close();
+  }
+});
+
+test('a catch, a line from their own day and a boast reach the cohost and the game as they were built to', async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding' }, whereItStands: 'you hold the bid on a generator, at $6' };
+  const life = "I'm having french fries right now. You can't eat.";
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, script, { verdict: (said) => (said === life ? 'LIFE' : null) });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    // Caught, in so many words: own it, with where the game truly stands. It rides on their typed line.
+    run.studio.type('You already asked that.');
+    assert.deepEqual(run.named('caught'), [caughtCue('You hold the bid on a generator, at $6.', false)]);
+    await run.pass(1500);
+    assert.equal(run.asked().length, 0, 'their typed line carried it: nothing more is asked');
+    // Their own day: the game is held, and the cohost is told to stay with it.
+    await run.pass(3000);
+    run.studio.type(life);
+    await run.pass(100);
+    assert.deepEqual(script.paused, [LIFE_PAUSE_MS]);
+    assert.deepEqual(run.named('life'), [LIFE_CUE]);
+    // A boast the patterns know, from a typed line: offered to the game first, and held for the cohost when the game does not take it.
+    await run.pass(6000);
+    run.studio.type('I always beat you at this game.');
+    await run.pass(100);
+    assert.deepEqual(script.judged, [['boast', 'I always beat you at this game.']]);
+    assert.equal(run.named('boast').length, 1);
+    assert.match(run.named('boast')[0]!, /^They have just staked themselves on something: "I always beat you at this game"/);
+  } finally {
+    run.close();
+  }
+});
+
+test('on a chain, a catch goes with their sentence and where the game stands, and a late word about their day asks for the line again', async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding' }, whereItStands: 'they hold the bid on a generator, at $4' };
+  const life = "I'm having french fries right now. You can't eat.";
+  const run = await session(t, { deck: 'draft-bunker', model: 'chain-sonnet' }, script, { chain: true, verdict: (said) => (said === life ? 'LIFE' : null) });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    run.studio.type('You already asked that.');
+    // Known from the words before its writer is shown them: the word rides with the sentence, and so does where it stands.
+    const told = run.calls.map((call) => call[0] === 'note' ? `${String(call[4])}: ${String(call[1])}` : `${String(call[0])}: ${String(call[1])}`);
+    assert.deepEqual(told, [`caught: ${caughtCue('They hold the bid on a generator, at $4.', false)}`, 'true: Where it stands, for your eyes only: they hold the bid on a generator, at $4.', 'sendText: You already asked that.']);
+    await run.pass(3000);
+    // The quick model's word on their day comes after the writer was asked, and before a sound of its answer: asked again with it.
+    run.studio.type(life);
+    await run.pass(100);
+    assert.deepEqual(script.paused, [LIFE_PAUSE_MS]);
+    assert.deepEqual(run.asked(), [LIFE_CUE]);
+  } finally {
+    run.close();
+  }
+});
+
+test('teased about being an AI, even when the quick model calls it a shot, gets no beat and no roast: its character answers it (2026-11-25)', async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding' } };
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, script, { verdict: () => 'SHOT' });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    run.studio.type("You're just an AI, you can't win this.");
+    await run.pass(3000);
+    run.studio.type('I built you, so I know every trick you have.');
+    await run.pass(100);
+    assert.deepEqual(run.named('shot'), []);
+    assert.equal(run.traces().filter((what) => what.startsWith('a shot at the cohost')).length, 0);
+    assert.equal(run.traces().filter((what) => what.includes('but it is teasing about being an AI: no shot, its character answers it')).length, 2);
+    // A real insult is still the shot it was, with its beat and its roast.
+    await run.pass(6000);
+    run.studio.type("Shut up, I built you.");
+    await run.pass(100);
+    assert.equal(run.named('shot').length, 1);
+    assert.ok(run.traces().some((what) => what.startsWith('a shot at the cohost ("Shut up, I built you.")')));
+  } finally {
+    run.close();
+  }
+});
+
+// A take shown because of a thing in the deck tells the cohost that thing is coming. Every game played
+// today keeps its things sealed until they are read (or hides them outright), so no game passes them:
+// its takes reach the auction through the wants writer, which is handed all of them. (Review of 2026-11-25.)
+for (const [deck, board, chain] of [
+  ['marvel-team', { format: 'blind-auction', phase: 'intro' }, false],
+  ['marvel-team', { format: 'blind-auction', phase: 'intro' }, true],
+  ['who-marvel', { format: 'who-am-i', phase: 'intro' }, false],
+  ['mystery-7c2e', { format: 'blind-auction', phase: 'intro', secret: true }, false],
+] as const) {
+  test(`a sealed deck's things never reach the voice, not even for finding its takes: ${deck}${chain ? ' on a chain' : ''} (2026-11-25)`, async (t) => {
+    const run = await session(t, { deck, model: chain ? 'chain-sonnet' : 'gemini' }, { board: { ...board } }, { chain });
+    try {
+      assert.equal(run.options().deckItems, undefined);
+      assert.doesNotMatch(run.setup(), /Scarlet Witch/);
+    } finally {
+      run.close();
+    }
+  });
+}
+
+test('a boast the game takes is not told to the cohost', async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding' }, boastTaken: true };
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, script);
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    run.studio.type('I always beat you at this game.');
+    await run.pass(100);
+    assert.equal(script.judged!.length, 1);
+    assert.deepEqual(run.named('boast'), []);
+    assert.ok(run.traces().some((what) => what.includes('the game holds it')));
+  } finally {
+    run.close();
+  }
+});
+
+test('on a chain in Who Am I: the ears get the names, "and my" is "Am I", the game\'s own yes is the answer, and a yes to its question is no echo', async (t) => {
+  const script: Script = {
+    board: { format: 'who-am-i', phase: 'asking', guesser: 'creator' },
+    onCreatorSaid: (text, set) => void (/thor/i.test(text) && set.say?.('Yes!', 'They got it.')),
+  };
+  const run = await session(t, { deck: 'who-marvel', model: 'chain-sonnet' }, script, { chain: true });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    assert.match(run.ears().options?.hotwords ?? '', /^Am I .*Thor.*Hulk.*\? Do I\?$/);
+    // A guess, as the transcriber wrote it: the game reads "Am I", answers with its own words at once, and the writer is not asked again.
+    run.studio.speak(400);
+    await run.pass(300);
+    run.ears().final('and my thor?');
+    assert.deepEqual(script.said, ['Am I thor?']);
+    assert.ok(run.traces().some((what) => what.startsWith('ears: read "and my thor?" as "Am I thor?"')));
+    assert.deepEqual(run.calls.filter((call) => call[0] === 'sayNow'), [['sayNow', 'Yes!', 'Am I thor?', 'They got it.']]);
+    assert.deepEqual(run.calls.filter((call) => call[0] === 'heard'), []);
+
+    // Its own card: it asks, and their "Yeah." begun as its line ends is the answer, not its voice coming back.
+    const itsLine = async () => {
+      run.handlers().onEvent({ type: 'cohost-start', reply: 1, latencyMs: 0 });
+      run.handlers().onAudio(Buffer.alloc(LIVE_SAMPLE_RATE * 2));
+      run.handlers().onEvent({ type: 'cohost-text', delta: 'Am I a hero?' });
+      run.handlers().onEvent({ type: 'cohost-done' });
+      await run.pass(1100);
+      run.studio.speak(100);
+      await run.pass(200);
+      run.ears().final('Yeah.');
+    };
+    script.board = { format: 'who-am-i', phase: 'asking', guesser: 'cohost' };
+    await itsLine();
+    assert.deepEqual(script.said, ['Am I thor?', 'Yeah.']);
+    // (On their own card its lines are answers, and the same "Yeah." just after one is its own voice in the microphone.)
+    script.board = { format: 'who-am-i', phase: 'asking', guesser: 'creator' };
+    await run.pass(3000);
+    await itsLine();
+    assert.deepEqual(script.said, ['Am I thor?', 'Yeah.']);
+    assert.ok(run.traces().some((what) => what === 'ears: took "Yeah." for the cohost\'s own voice in the microphone'));
+  } finally {
+    run.close();
+  }
+});
+
+test('how long its line really sounds counts what is still waiting behind the reader', async (t) => {
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, { board: { format: 'blind-auction', phase: 'bidding' } }, { readerMs: 1000 });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    assert.equal(run.set().read('The next thing is a generator.'), 1000);
+    run.handlers().onEvent({ type: 'cohost-start', reply: 1, latencyMs: 0 });
+    run.handlers().onAudio(Buffer.alloc((LIVE_SAMPLE_RATE * 2) / 2)); // half a second of its voice, behind the reader
+    assert.equal(run.options().soundingUntil!(), START + 1000 + 120 + 500);
+    await run.pass(1400);
+    // Played now: it sounds until half a second after it went out, and nothing is waiting.
+    const until = run.options().soundingUntil!();
+    assert.ok(until > Date.now() && until <= Date.now() + 500, String(until - Date.now()));
+  } finally {
+    run.close();
+  }
+});
+
+test('with no game on, it brings something up itself after eight to ten seconds of quiet, and not twice without their answer', async (t) => {
+  const run = await session(t, { model: 'gemini' }, null);
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    await run.pass(7_000);
+    assert.deepEqual(run.asked(), []);
+    await run.pass(4_000);
+    assert.equal(run.asked().length, 1);
+    assert.match(run.asked()[0]!, /^It has gone quiet\. Bring something up yourself, one line: /);
+    assert.equal(run.logs.filter((entry) => entry.type === 'initiative').length, 1);
+    await run.pass(30_000);
+    assert.equal(run.asked().length, 1, 'nobody answered: one line, and then quiet');
+    run.studio.type('Not much, just working on the app today.');
+    await run.pass(11_000);
+    assert.equal(run.asked().length, 2);
+    assert.match(run.asked()[1]!, /^It has gone quiet\./);
+  } finally {
+    run.close();
+  }
+});
+
+// ---- Rank 41 and 44 of 2026-11-25: small sounds under their talk, the move at their pause under its
+// own line, and its answer begun at their pause.
+
+/** A chain voice's extras, as a stand-in that writes down what it is asked with the rest of what the cohost is told. */
+function chainExtras(calls: unknown[][], made: string[] = MURMUR_LINES) {
+  return {
+    murmurs: () => (calls.push(['murmurs']), made),
+    murmur: () => Buffer.alloc(Math.round(LIVE_SAMPLE_RATE * 0.3) * 2, 1),
+    heardEarly: (text: string, along?: string) => {
+      calls.push(['heardEarly', text, along]);
+      return {
+        confirm: (final: string) => (calls.push(['confirm', final]), sameLine(text, final)),
+        drop: (why: string) => void calls.push(['drop', why]),
+      };
+    },
+  };
+}
+
+test('with small sounds on, a chain voice says one of its own under a stretch of their talk: in the studio, the log and its ear, and not as their words', async (t) => {
+  t.mock.method(Math, 'random', () => 0.1);
+  const script: Script = { board: { format: 'blind-auction', phase: 'sold', players: { cohost: { lineup: [] } } } };
+  const run = await session(t, { deck: 'draft-bunker', model: 'chain-sonnet', murmurs: 'on' }, script, { chain: true, extras: (calls) => chainExtras(calls) });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    // Its takes are asked for as the session opens.
+    assert.ok(run.calls.some((call) => call[0] === 'murmurs'));
+    const stretch = async (said: string) => {
+      run.studio.speak(2500);
+      await run.pass(300);
+      run.ears().pause(said);
+    };
+    await stretch('so I was at the shop and they had this thing');
+    const sent = () => run.studio.received.filter((data): data is string => typeof data === 'string').map((data) => JSON.parse(data) as { type: string; name?: string }).filter((event) => event.type === 'murmur');
+    assert.deepEqual(sent().map((event) => event.name), ['Mm.']);
+    assert.deepEqual(run.logs.filter((entry) => entry.type === 'murmur').map((entry) => entry.words), ['Mm.']);
+    // Told what it said, under a name of its own: it waits for whatever it is shown next.
+    assert.deepEqual(run.named('murmur'), ['You said "Mm." under them while they were talking.']);
+    // (And before the answer begun at the same pause, which carries it.)
+    const told = run.calls.findIndex((call) => call[0] === 'note' && call[4] === 'murmur');
+    assert.ok(told >= 0 && told < run.calls.findIndex((call) => call[0] === 'heardEarly'));
+    // Its own "Mm." back in through a phone's speaker is not a line of theirs.
+    await run.pass(100);
+    run.ears().final('Mm.');
+    assert.ok(run.traces().includes('ears: took "Mm." for the cohost\'s own voice in the microphone'));
+    assert.equal(run.calls.some((call) => call[0] === 'heard' && call[1] === 'Mm.'), false);
+    // Not again inside fifteen seconds; then the other of the two, never the same twice running.
+    await run.pass(5000);
+    await stretch('and then the guy at the counter just looks at me and');
+    assert.equal(sent().length, 1);
+    await run.pass(12_000);
+    await stretch('and then the guy at the counter just looks at me and');
+    assert.deepEqual(sent().map((event) => event.name), ['Mm.', 'Yeah.']);
+    // Six a game at most.
+    for (let i = 0; i < 6; i++) {
+      await run.pass(16_000);
+      await stretch('and then the guy at the counter just looks at me and');
+    }
+    assert.equal(sent().length, 6);
+    // (Its track in the recording has it at six tenths of its level.)
+    assert.equal(quieter(Buffer.from([0x10, 0x27]), 0.6).readInt16LE(0), 6000);
+  } finally {
+    run.close();
+  }
+});
+
+test('no small sound while the game waits on their move, or over a question; a voice that hears the room plays its recorded one', async (t) => {
+  t.mock.method(Math, 'random', () => 0.1);
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding', highBid: { by: 'cohost', amount: 6 }, players: { cohost: { lineup: [] } } } };
+  const run = await session(t, { deck: 'draft-bunker', model: 'chain-sonnet', murmurs: 'on' }, script, { chain: true, extras: (calls) => chainExtras(calls) });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    run.studio.speak(2500);
+    await run.pass(300);
+    run.ears().pause('so I was at the shop and they had this thing');
+    assert.equal(run.logs.filter((entry) => entry.type === 'murmur').length, 0, 'their bid to beat or let go');
+    // They hold the bid: the next move is its own, and the talk is theirs to fill.
+    script.board = { ...script.board, highBid: { by: 'creator', amount: 7 } };
+    run.studio.speak(2500);
+    await run.pass(300);
+    run.ears().pause('so what do you think I should do about the doctor then?');
+    assert.equal(run.logs.filter((entry) => entry.type === 'murmur').length, 0, 'a question');
+    run.studio.speak(2500);
+    await run.pass(300);
+    run.ears().pause('so I was at the shop and they had this thing');
+    assert.equal(run.logs.filter((entry) => entry.type === 'murmur').length, 1);
+  } finally {
+    run.close();
+  }
+  t.mock.timers.reset();
+  const live = await session(t, { model: 'gemini', murmurs: 'on' }, null);
+  try {
+    live.studio.speak(2500);
+    await live.pass(300);
+    live.ears().pause('so I was at the shop and they had this thing');
+    assert.deepEqual(live.logs.filter((entry) => entry.type === 'murmur').map((entry) => [entry.name, entry.words]), [['mm', 'Mm.']]);
+    assert.deepEqual(live.named('murmur'), ['You said "Mm." under them while they were talking.']);
+  } finally {
+    live.close();
+  }
+});
+
+test('on a chain its answer is begun at their pause on talk, and the final reading confirms it, drops it, or their voice drops it first', async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'sold', lastResult: { item: { name: 'A generator' }, winner: 'creator', price: 6 }, players: { cohost: { lineup: [] } } } };
+  const run = await session(t, { deck: 'draft-bunker', model: 'chain-sonnet' }, script, { chain: true, extras: (calls) => chainExtras(calls) });
+  const of = (kind: string) => run.calls.filter((call) => call[0] === kind).map((call) => call[1]);
+  const standing = 'Where it stands, for your eyes only: A generator has gone to THEM for $6. That is settled.';
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    // Begun at the pause, with where the game stands for that answer; the final has the same words: it
+    // goes out, and the line is not passed on again.
+    run.studio.speak(1500);
+    await run.pass(300);
+    run.ears().pause('I think the generator is overrated.');
+    assert.deepEqual(run.calls.filter((call) => call[0] === 'heardEarly'), [['heardEarly', 'I think the generator is overrated.', standing]]);
+    assert.equal(run.calls.some((call) => call[0] === 'note' && call[1] === standing), false, 'only with the answer begun');
+    await run.pass(300);
+    run.ears().final('I think the generator is overrated.');
+    assert.deepEqual(of('confirm'), ['I think the generator is overrated.']);
+    assert.deepEqual(of('heard'), []);
+    assert.ok(run.traces().some((what) => what.startsWith('the final reading confirmed the answer begun at their pause')));
+    // The final has more words: dropped, and the final goes to the writer as ever.
+    await run.pass(3000);
+    run.studio.speak(1500);
+    await run.pass(300);
+    run.ears().pause('The hot tub is');
+    await run.pass(300);
+    run.ears().final('The hot tub is honestly the best thing in this whole bunker.');
+    assert.deepEqual(of('heard'), ['The hot tub is honestly the best thing in this whole bunker.']);
+    // (As ever, where the game stands goes in front of the final, now that the answer begun is not going.)
+    assert.equal(run.calls.filter((call) => call[0] === 'note' && call[1] === standing).length, 1);
+    // Their voice again first: dropped there and then.
+    await run.pass(3000);
+    run.studio.speak(1500);
+    await run.pass(300);
+    run.ears().pause('Wait, I have a question.');
+    assert.equal(of('heardEarly').at(-1), 'Wait, I have a question.');
+    await run.pass(20);
+    run.studio.speak(400);
+    assert.deepEqual(of('drop').at(-1), 'they went on talking');
+    // Not on a move, one word, a scrap, or a call for the next item.
+    script.board = { format: 'blind-auction', phase: 'bidding', highBid: { by: 'cohost', amount: 6 }, players: { cohost: { lineup: [] } } };
+    const begun = of('heardEarly').length;
+    for (const said of ['Seven.', 'Yeah.', 'Thank you.', 'Next one.']) {
+      await run.pass(3000);
+      run.studio.speak(1500);
+      await run.pass(300);
+      run.ears().pause(said);
+      run.ears().final(said);
+    }
+    assert.equal(of('heardEarly').length, begun);
+  } finally {
+    run.close();
+  }
+  t.mock.timers.reset();
+  process.env.YAPPED_CHAIN_EARLY = 'off';
+  const off = await session(t, { deck: 'draft-bunker', model: 'chain-sonnet' }, { board: { format: 'blind-auction', phase: 'sold', players: { cohost: { lineup: [] } } } }, { chain: true, extras: (calls) => chainExtras(calls) });
+  try {
+    off.studio.speak(1500);
+    await off.pass(300);
+    off.ears().pause('I think the generator is overrated.');
+    assert.equal(off.calls.some((call) => call[0] === 'heardEarly'), false);
+  } finally {
+    delete process.env.YAPPED_CHAIN_EARLY;
+    off.close();
+  }
+});
+
+test('a bid said over its own line, plainly theirs and with the studio holding the line, is taken at their pause and passed on to a voice that hears the room at once', async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding', highBid: { by: 'cohost', amount: 6 }, players: { cohost: { lineup: [] } } } };
+  const run = await session(t, { deck: 'draft-bunker', model: 'gemini' }, script, { hears: true });
+  const line = () => {
+    run.handlers().onEvent({ type: 'cohost-start', reply: 1, latencyMs: 0 });
+    run.handlers().onAudio(Buffer.alloc(LIVE_SAMPLE_RATE * 2 * 3)); // three seconds of its line
+  };
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    // Under its line, with nothing from the studio: it may be its own voice, and waits for the final.
+    line();
+    run.studio.speak(400);
+    await run.pass(300);
+    run.ears().pause('Seven.');
+    assert.deepEqual(script.said, []);
+    await run.pass(4000);
+    // The studio holds the line under their voice: the bid is theirs, taken now and passed on in words.
+    run.handlers().onEvent({ type: 'cohost-done' });
+    line();
+    run.studio.emit('message', Buffer.from(JSON.stringify({ type: 'held', reply: 1 })), false);
+    run.studio.speak(400);
+    await run.pass(300);
+    run.ears().pause('Fine, seven dollars.');
+    assert.deepEqual(script.said, ['Fine, seven dollars.']);
+    assert.deepEqual(run.calls.filter((call) => call[0] === 'unheard'), [['unheard', 'Fine, seven dollars.']]);
+    assert.ok(run.traces().some((what) => what.endsWith('under its own line, which they were talking over')));
+    // Its final reading is not passed on a second time.
+    await run.pass(200);
+    run.ears().final('Fine, fine, seven dollars, fine.');
+    await run.pass(3000);
+    assert.equal(run.calls.filter((call) => call[0] === 'unheard').length, 1);
+  } finally {
+    run.close();
+  }
+});

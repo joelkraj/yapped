@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { SessionEvent } from '../src/render/autoedit.js';
 import type { Unit } from '../src/render/moments.js';
 import { autoPicks } from '../src/autopilot.js';
-import { gameItems, isMove, planWholeGame } from '../src/render/whole-game.js';
+import { cardShorts, gameItems, isMove, lastWithin, planFullGame, planWholeGame, shortSpan } from '../src/render/whole-game.js';
 
 /** A four-item auction, a minute an item, the way one is played here. */
 function auction() {
@@ -121,4 +121,166 @@ test('a rank said after the item settled (a sealed one, opened) is still in the 
   const said = plan.kept.map((i) => units[i]!.text);
   assert.equal(said.filter((text) => text === 'Four. It ruins stealth.').length, 3);
   assert.equal(said.filter((text) => text === 'I would put it at five.').length, 3);
+});
+
+/**
+ * A build-off as it is played from 2026-11-25: a hello before anything is read, the reader's first
+ * line naming the game and the first thing, two leftovers handed out by name with a line each, the
+ * reader's closing line, the last beat, and then the talk that goes on after a game.
+ */
+function buildOff() {
+  const events: Record<string, unknown>[] = [{ t: 0.4, type: 'game', format: 'blind-auction', title: 'Build your bunker', phase: 'intro', itemNumber: 0, secret: false }];
+  const units: Unit[] = [];
+  const say = (speaker: Unit['speaker'], at: number, text: string, sec = 1.2) => units.push({ speaker, startSec: at, endSec: at + sec, text });
+  say('cohost', 1, "Hey. I'm after the doctor today.", 1.8);
+  say('creator', 3.5, 'Oh, here we go.', 1);
+  ['A doctor', 'A hot tub', 'Wi-Fi'].forEach((name, n) => {
+    const t = 10 + n * 30;
+    events.push({ t, type: 'game', format: 'blind-auction', phase: 'bidding', itemNumber: n + 1, item: name, secret: false });
+    say('producer', t - 0.2, n === 0 ? `The first thing going in your bunker is ${name}.` : `The next thing is ${name}.`, 2);
+    say('cohost', t + 3, "I'll go two.");
+    say('creator', t + 5, 'Three.');
+    say('cohost', t + 7, 'Take it.', 0.8);
+    events.push({ t: t + 9, type: 'game', format: 'blind-auction', phase: 'sold', itemNumber: n + 1, item: name, secret: false });
+    say('creator', t + 10, 'Love that, mine now.', 1.4);
+  });
+  // The leftovers, each on its board as it is named: a thing gone for nothing under the last item's number.
+  [['A generator', 'Gremlin', 'It will do, I guess.'], ['Canned beans', 'Joel', 'Enjoy your beans, buddy.']].forEach(([thing, to, line], k) => {
+    const t = 85 + k * 6;
+    events.push({ t, type: 'game', format: 'blind-auction', phase: 'sold', itemNumber: 3, item: thing, handOut: true, secret: false });
+    say('producer', t, `${thing} goes to ${to}.`, 1.6);
+    say('cohost', t + 2.5, line!, 1.3);
+  });
+  events.push({ t: 100, type: 'game', format: 'blind-auction', phase: 'finished', itemNumber: 3, secret: false });
+  say('producer', 100.1, "That's the auction.", 1.2);
+  say('cohost', 103, 'I won that, easy.', 1.3);
+  say('creator', 105.5, 'You have a hot tub.', 1.2);
+  // The next conversation.
+  say('creator', 118, 'Anyway, what did you eat today?', 1.6);
+  say('cohost', 121, 'Nothing, I am a puppet.', 1.4);
+  return { events: events as unknown as SessionEvent[], units: units.sort((a, b) => a.startSec - b.startSec) };
+}
+
+test("a build-off's Short starts on the reader's first line and ends on the last beat after its closing line", () => {
+  const { events, units } = buildOff();
+  const span = shortSpan(units, events)!;
+  assert.equal(units[span.first]!.text, 'The first thing going in your bunker is A doctor.');
+  assert.equal(units[span.last]!.text, 'You have a hot tub.');
+  const plan = planFullGame(units, events)!;
+  const said = plan.kept.map((i) => units[i]!.text);
+  // The hello was for the call, and the talk after the game is the next conversation.
+  assert.ok(!said.some((text) => /after the doctor|here we go|eat today|puppet/.test(text)), said.join(' | '));
+  // Everything between is kept: each leftover by name and the line said to it, the closing line and the claim.
+  for (const text of ['A generator goes to Gremlin.', 'It will do, I guess.', 'Canned beans goes to Joel.', 'Enjoy your beans, buddy.', "That's the auction.", 'I won that, easy.']) assert.ok(said.includes(text), text);
+  // A leftover handed out is not one of the items, and does not move the last item's sale.
+  const game = gameItems(events)!;
+  assert.deepEqual(game.items.map((item) => item.name), ['A doctor', 'A hot tub', 'Wi-Fi']);
+  assert.equal(game.items[2]!.settledSec, 79);
+  const unsold = gameItems((events as unknown as Record<string, unknown>[]).filter((event) => !(event.phase === 'sold' && event.item === 'Wi-Fi')) as unknown as SessionEvent[])!;
+  assert.equal(unsold.items[2]!.settledSec, unsold.items[2]!.endSec, 'a hand-out is not the sale of the item before it');
+});
+
+test("the tight cut keeps each thing handed out and the line said to it, and nothing before the reader's first line", () => {
+  const { events, units } = buildOff();
+  const plan = planWholeGame(units, events)!;
+  const ending = plan.ending.map((i) => units[i]!.text);
+  assert.deepEqual(ending, ['A generator goes to Gremlin.', 'It will do, I guess.', 'Canned beans goes to Joel.', 'Enjoy your beans, buddy.', "That's the auction.", 'I won that, easy.', 'You have a hot tub.']);
+  const said = plan.kept.map((i) => units[i]!.text);
+  assert.ok(!said.some((text) => /after the doctor|here we go|eat today/.test(text)), said.join(' | '));
+});
+
+test('a mystery draft ends within about eight seconds of the last line read back, as it will play', () => {
+  const events: Record<string, unknown>[] = [{ t: 0.4, type: 'game', format: 'blind-auction', title: 'Mystery draft', phase: 'intro', itemNumber: 0, secret: true }];
+  const units: Unit[] = [];
+  const say = (speaker: Unit['speaker'], at: number, text: string, sec = 1.2) => units.push({ speaker, startSec: at, endSec: at + sec, text });
+  ['A doctor', 'Wi-Fi', 'A hot tub'].forEach((name, n) => {
+    const t = 3 + n * 25;
+    events.push({ t, type: 'game', format: 'blind-auction', phase: 'bidding', itemNumber: n + 1, item: name, secret: true });
+    say('producer', t - 0.2, `${n === 0 ? 'First up' : 'Next up'} is ${name}.`, 1.6);
+    say('creator', t + 2, 'One.', 0.5);
+    say('cohost', t + 4, 'You got it.', 0.8);
+    events.push({ t: t + 6, type: 'game', format: 'blind-auction', phase: 'sold', itemNumber: n + 1, item: name, secret: true });
+  });
+  say('producer', 84, 'Joel, your list is done.', 1.5);
+  events.push({ t: 87, type: 'game', format: 'blind-auction', phase: 'sold', itemNumber: 3, item: 'A tent', handOut: true, secret: true });
+  say('producer', 87, "Gremlin, you're left with A tent.", 1.8);
+  say('cohost', 89.5, 'A tent. Sure.', 1);
+  events.push({ t: 93, type: 'game', format: 'blind-auction', phase: 'finished', itemNumber: 3, secret: true, ending: 'reveal' });
+  say('producer', 93, 'The category was: things for a first date.', 2.5);
+  say('cohost', 97, 'Oh no.', 0.6);
+  say('producer', 100, 'Joel, you got A doctor.', 1.5);
+  say('cohost', 103, 'Romantic.', 0.8);
+  say('producer', 106, 'Then Wi-Fi.', 1);
+  say('producer', 109, 'And finally, A hot tub.', 1.5);
+  say('cohost', 112.5, 'A hot tub? On a date?', 1.2);
+  events.push({ t: 115, type: 'game', format: 'blind-auction', phase: 'finished', itemNumber: 3, secret: true });
+  say('cohost', 116, 'Fine, you win this one.', 1.4);
+  say('creator', 118.5, 'Told you.', 0.7);
+  say('creator', 135, "So what's next?", 1);
+  units.sort((a, b) => a.startSec - b.startSec);
+  const span = shortSpan(units, events as unknown as SessionEvent[])!;
+  assert.equal(units[span.first]!.text, 'First up is A doctor.');
+  assert.equal(units[span.last]!.text, 'Told you.');
+  // As it will play: speech, and what is left of the pauses (a second at most each).
+  const after = units.slice(units.findIndex((unit) => unit.text === 'And finally, A hot tub.') + 1, span.last + 1);
+  const played = after.reduce((sum, unit, k) => sum + Math.min(1.1, unit.startSec - (k ? after[k - 1]!.endSec : 110.5)) + unit.endSec - unit.startSec, 0);
+  assert.ok(played <= 8, String(played));
+  // Every line read back is in the Short, the reader's and the reactions.
+  const plan = planFullGame(units, events as unknown as SessionEvent[])!;
+  const said = plan.kept.map((i) => units[i]!.text);
+  for (const text of ['The category was: things for a first date.', 'Joel, you got A doctor.', 'Then Wi-Fi.', 'And finally, A hot tub.', 'Fine, you win this one.']) assert.ok(said.includes(text), text);
+  assert.ok(!said.includes("So what's next?"));
+});
+
+test('what is said after a moment is counted as the Short will play it, and a speech or a long silence ends it', () => {
+  const unit = (startSec: number, endSec: number): Unit => ({ speaker: 'cohost', startSec, endSec, text: 'Something.' });
+  // Pauses of three seconds count as about one each, so all four lines of a second begin inside eight seconds.
+  assert.equal(lastWithin([unit(3, 4), unit(7, 8), unit(11, 12), unit(15, 16)], 0, 8), 3);
+  // A speech begun inside the time that runs well past it is left out.
+  assert.equal(lastWithin([unit(1, 2), unit(3, 13)], 0, 8), 0);
+  // Six seconds of nobody is the moment over.
+  assert.equal(lastWithin([unit(1, 2), unit(9, 10)], 0, 8), 0);
+  assert.equal(lastWithin([unit(9, 10)], 0, 8), -1);
+});
+
+test("a Who Am I card's Short starts on the title line and ends within six seconds of the reveal", () => {
+  const events: Record<string, unknown>[] = [{ t: 0.5, type: 'game', format: 'who-am-i', style: 'turns', phase: 'intro', guesser: null }];
+  const units: Unit[] = [];
+  const say = (speaker: Unit['speaker'], at: number, text: string, sec = 1) => units.push({ speaker, startSec: at, endSec: at + sec, text });
+  say('creator', 1, 'Okay, let us do this.', 1.5);
+  events.push({ t: 5, type: 'game', format: 'who-am-i', style: 'turns', phase: 'asking', guesser: 'creator', cards: { creator: 'Thor', cohost: null } });
+  say('cohost', 6.2, 'Guess your superhero.', 1);
+  say('cohost', 7.3, 'Fewest questions wins.', 1);
+  say('creator', 10, 'Am I a guy?');
+  say('cohost', 12, 'Yeah.', 0.4);
+  say('creator', 14, 'Do I have a hammer?');
+  say('cohost', 16, 'Yes.', 0.4);
+  say('creator', 18, 'Am I Thor?');
+  events.push({ t: 19.2, type: 'game', format: 'who-am-i', style: 'turns', phase: 'solved', guesser: 'creator', cards: { creator: 'Thor', cohost: null } });
+  say('cohost', 20.5, 'Yes! There it is.', 1);
+  say('creator', 22.5, "Let's go!", 0.7);
+  say('cohost', 24.3, 'Okay, fine.', 0.7);
+  say('creator', 26, 'Wait, how did you even answer that so fast?', 2);
+  events.push({ t: 40, type: 'game', format: 'who-am-i', style: 'turns', phase: 'asking', guesser: 'cohost', cards: { creator: null, cohost: 'Hulk' } });
+  say('cohost', 41.5, 'Am I green?', 0.8);
+  say('creator', 43, 'Yeah.', 0.4);
+  say('cohost', 45, 'Am I angry a lot?', 1);
+  say('creator', 47, 'Yes.', 0.4);
+  say('cohost', 50, 'Am I Hulk?', 0.8);
+  say('creator', 52, 'Yes!', 0.4);
+  events.push({ t: 52.6, type: 'game', format: 'who-am-i', style: 'turns', phase: 'finished', guesser: 'cohost', cards: { creator: null, cohost: 'Hulk' } });
+  say('cohost', 54, 'Hulk smash, baby.', 1);
+  say('creator', 70, 'Good game.', 0.8);
+  units.sort((a, b) => a.startSec - b.startSec);
+  const cards = cardShorts(units, events as unknown as SessionEvent[], 80);
+  assert.deepEqual(cards.map((card) => [card.guesser, card.card]), [['creator', 'Thor'], ['cohost', 'Hulk']]);
+  const [thor, hulk] = cards;
+  assert.equal(units[thor!.units[0]!]!.text, 'Guess your superhero.');
+  assert.ok(thor!.startSec > 1.5 && thor!.startSec <= 6.2, String(thor!.startSec));
+  const thorSaid = thor!.units.map((i) => units[i]!.text);
+  assert.ok(thorSaid.includes('Okay, fine.') && !thorSaid.some((text) => /how did you|let us do this/.test(text)), thorSaid.join(' | '));
+  assert.ok(thor!.endSec <= 25.4, String(thor!.endSec));
+  // A later card starts where it goes on: nothing is read out between cards.
+  assert.equal(units[hulk!.units[0]!]!.text, 'Am I green?');
+  assert.ok(hulk!.endSec < 56 && !hulk!.units.some((i) => units[i]!.text === 'Good game.'));
 });

@@ -72,8 +72,12 @@ Every give-up in those three games began "Take it." All three ended on "I think 
 
 ## Not done, and not known
 
-- **Saying its money out loud.** They do; the cohost is told its numbers are for its eyes only, because a number it says aloud is read as a bid. Letting it say "I've got seven left" needs the reading of its lines to tell that from a bid.
-- **Gemini Live's two to three seconds to answer a bid.** That is the service waiting to be sure the creator has stopped, plus its own start.
-- **Owning up to a bluff** ("I was trying to get you to eight") is not cued; it is only described to the chain's writers.
-- **Laughing and talking over each other**, which the edit of those Shorts keeps and no voice here does well.
-- None of this has been played by the creator yet: the numbers above are scripted games.
+Brought up to date on 2026-11-25, after the build described in `live-conversation.md` (eighth pass).
+
+- **Saying its money out loud.** Done since. Its money is talk now: a line when either of them is down to a third of the budget, and the reader of its lines takes "I've got seven left" and "if I go eight" as talk, not a bid (49 of 54 test sentences read right; the five left start on the number, and are bids). Not yet heard in a game.
+- **Owning up to a bluff.** Done since: when it bid a thing up only to make him pay and he paid, the sale cue asks it to own up, twice a game and never on two things running. Announcing a bluff, or calling his, is dealt on a bid once a game, on a voice the order to answer its bid reaches (a chain voice, or one that calls its moves): on Gemini Live, which bids by saying so, nothing reaches it between his bid and its answer.
+- **Getting stuck with something, and the winner's first word.** Done since: every sale to him carries one small beat (stuck with it, sore, a real question about him, credit), and after his win its line waits 2.5 s for him to speak first.
+- **The end.** Done since: the leftovers are read out by name with a line each, the reader says "That's the auction.", and the last beat is dealt as a claim, a tease or nothing new. Nobody weighs both boards.
+- **Gemini Live's two to three seconds to answer a bid.** Still so. It is the service waiting to be sure the creator has stopped, plus its own start, and nothing the app sends shortens it. Instant bids played from recorded takes were planned as an experiment and not built: the voice's own reply would still come, and might hold a different move. On the chain a bare bid is answered from two kept takes in its own voice.
+- **Laughing and talking over each other**, which the edit of those Shorts keeps and no voice here does well. The nearest thing is a small sound of its own under his talk ("Mm." "Oh?"), off unless the session asks for it, and never a laugh.
+- None of this has been played by the creator yet: the numbers above are from scripted games before this build, and the build itself has only met scripted runs and unit tests. `engine/scripts/ref-scorecard.ts --compare` is how the first real game will be held against the games before it.

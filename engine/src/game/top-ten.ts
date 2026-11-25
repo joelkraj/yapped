@@ -192,9 +192,11 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
       );
     } else {
       dealHand();
+      // (The hit was quoted as "Number two, obviously." until 2026-11-25. The creator's decision is that a
+      // fact is said straight and how sure it is never shows in big words, and a quoted line comes back.)
       set.cue(
         `${turn === 2 ? 'Now a list for YOU to guess.' : 'A new list, and it is YOURS to guess.'} It is the top ${numberInWords(size)} ${list.title}. They can see all of it and you cannot: nobody will tell you what is on it. ` +
-          `You do not choose your guesses by thinking it over: they come to you one at a time. For each: call my_next_guess first, without a word. It hands you the name that has just come to you, and whether it is on the list and at what number. Then say that name as your own guess and take the verdict in the same breath (the name, then "Number two, obviously." or "Not on there? This list is broken."), and stop: let them have their say before your next one. Never say a name it has not handed you. ` +
+          `You do not choose your guesses by thinking it over: they come to you one at a time. For each: call my_next_guess first, without a word. It hands you the name that has just come to you, and whether it is on the list and at what number. Then say that name as your own guess and take the verdict in the same breath (the name, then "Number two." or "Not on there? This list is broken."), and stop: let them have their say before your next one. Never say a name it has not handed you. ` +
           `${numberInWords(MISSES_ALLOWED)} wrong names and your turn is over. When nothing more comes to you, it will tell you that you are out of ideas. Start now. ${ANCHOR}`,
         true,
         readMs + Math.random() * 300,
@@ -217,11 +219,14 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
     for (const { timer } of pending.values()) clearTimeout(timer);
     pending.clear();
     const rest = stillOut();
+    // It has plainly lost the game: the last list is over and the tally is theirs (the tally already
+    // holds this list). Then nothing in the cue may pull against the one-line concession below.
+    const conceding = lastList && topTenLeader(tally) === 'creator';
     let beat: string;
     if (by === 'cohost') {
       feelings.feel(swept ? 'glee' : 'anger', swept ? 'won' : 'lost', swept ? 0.5 : 0.3, swept ? `you named all ${numberInWords(size)} of the ${list.title}` : `you only found ${got} of the top ${numberInWords(size)} ${list.title}`);
       beat = swept
-        ? `That is all ${numberInWords(size)}: you swept the list${misses.length ? `, with ${numberInWords(misses.length)} wrong on the way` : ' without one wrong name'}. Rub it in, in one line.`
+        ? `That is all ${numberInWords(size)}: you swept the list${misses.length ? `, with ${numberInWords(misses.length)} wrong on the way` : ' without one wrong name'}.${conceding ? '' : ' Rub it in, in one line.'}`
         : `Your turn is over: ${gaveUp ? 'nothing more is coming to you, so you give up, out loud' : `that was wrong name number ${numberInWords(MISSES_ALLOWED)}, which is all you get`}, with ${got} of ${size} found. What you never got: ${rest}. Pick the one that annoys you most and say why it has no business being on the list, or why you should have had it, in one line.`;
     } else {
       feelings.feel(swept ? 'anger' : 'glee', swept ? 'lost' : 'won', swept ? 0.4 : 0.3, swept ? `they named all ${numberInWords(size)} of the ${list.title}` : `they only found ${got} of the top ${numberInWords(size)} ${list.title}`);
@@ -231,12 +236,20 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
     }
     const ahead = topTenLeader(tally);
     const feeling = feelings.direction(ahead !== 'creator');
+    // (When they won, it said "they won, and you do not accept it" and asked for a biased verdict, until
+    // 2026-11-25. The creator's decision: when it is over and it plainly lost, it says so in one line and
+    // means it. A win or a tie still ends on the biased verdict.)
     const ending = lastList
-      ? `That was the last list. ${tallyText()} On the tally ${ahead === 'cohost' ? 'you won' : ahead === 'creator' ? 'they won, and you do not accept it' : 'it is a tie, and you do not accept that either'}. After your reaction, end the game with ONE biased verdict on the whole thing, eight words or fewer. No summary, no thanks, no sign-off.`
+      ? ahead === 'creator'
+        ? `That was the last list. ${tallyText()} On the tally they won. It is over and you plainly lost: after your reaction, say so in one line, eight words or fewer, and mean it. No excuse, no summary, no thanks, no sign-off.`
+        : `That was the last list. ${tallyText()} On the tally ${ahead === 'cohost' ? 'you won' : 'it is a tie, and you do not accept that'}. After your reaction, end the game with ONE biased verdict on the whole thing, eight words or fewer. No summary, no thanks, no sign-off.`
       : `${tallyText()} They can see the tally and the whole list now, so do not read either out. The next list is ${by === 'creator' ? 'YOURS to guess' : 'THEIRS to guess'}, but not while you two are still talking: if they want to argue about what was on that list or where, argue it properly.${ground.next()} Do not guess anything until the new list is read out.`;
     set.sound(swept ? 'win' : 'reveal');
     set.publish();
-    return `${beat} ${ending} ${feeling.text ? `${feeling.text} ` : ''}${ANCHOR}`;
+    // (The blow-up is still used up when it concedes, so it does not come out on a later line; only its
+    // words are left out. Review of 2026-11-25: "you are furious and you are losing" after "say so in one
+    // line, and mean it" asked for both.)
+    return `${beat} ${ending} ${feeling.text && !conceding ? `${feeling.text} ` : ''}${ANCHOR}`;
   }
 
   /** A line of the creator's has stopped changing: a small model reads it for names put forward as guesses. */
@@ -324,7 +337,9 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
     },
 
     onCreatorSaid(text, startedAt) {
-      if (/\b(shut up|you suck|you'?re (?:so )?(?:trash|garbage|bad|dumb|stupid|cooked|an idiot|a bot|a robot)|idiot|dumbass|loser|clown|cheater|cheating|liar|lying)\b/i.test(text) && !stung.has(startedAt)) {
+      // ("a bot" and "a robot" were insults here until 2026-11-25: the creator's decision is that being
+      // teased about being an AI is teased back or laughed off, so it builds no anger.)
+      if (/\b(shut up|you suck|you'?re (?:so )?(?:trash|garbage|bad|dumb|stupid|cooked|an idiot)|idiot|dumbass|loser|clown|cheater|cheating|liar|lying)\b/i.test(text) && !stung.has(startedAt)) {
         stung.add(startedAt);
         feelings.feel('anger', 'insult', 0.2);
       }

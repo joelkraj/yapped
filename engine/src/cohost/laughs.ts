@@ -3,7 +3,7 @@ import path from 'node:path';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { repoRoot } from '../config.js';
 import { isBoast } from './chemistry.js';
-import { caughtAt } from './dig.js';
+import { caughtAt, teasedAsAI } from './dig.js';
 
 /**
  * The cohost's laugh.
@@ -62,12 +62,17 @@ export function shortened(pcm: Buffer, longestMs = LONGEST_LAUGH_MS): Buffer {
  * you at this game." was judged a shot and got hurt feelings back, and he made at least seven plain
  * boasts in those sessions that the patterns in cohost/chemistry.ts let by. A boast is held, and given
  * back to him when it fails (see `boastHeard` in live/socket.ts).
+ *
+ * Teased about being an AI is not a shot (the creator's decision of 2026-11-25): the cohost is the AI
+ * friend whose glitches and limits are a joke the two of them share, and its character answers such a
+ * tease with one back or a laugh at itself, never the roast. So the judge is told so, and a SHOT on a
+ * line that cohost/dig.ts knows for such a tease (`teasedAsAI`) is read as no shot.
  */
 export const HEARD_JUDGE = `Two friends are playing a party game on a call and teasing each other. One of them has just said the line you are given to the other. Answer with ONE word, the first of these that fits:
 CAUGHT if the speaker is pointing at something the listener got wrong or did oddly: a question already asked, a wrong number or fact, being lost in the game, bidding against itself, a strange sound, going quiet. Disagreeing with the listener's opinion of a thing is not CAUGHT.
 LIFE if the speaker is talking about their own day, body, food, family or room, or is asking the listener about itself as a person. A tease that is also a way in ("you can't even eat") is LIFE.
 BOAST if the speaker is predicting or claiming how this game will go for themselves: that they will win it, that the next thing is theirs, that they always beat the listener at it. A promise about how they will play, or about what they are doing next, is not a boast.
-SHOT only for a clear personal insult aimed at the listener that is none of the three above. Criticism of a pick, or the speaker owning a mistake of their own, is not a shot.
+SHOT only for a clear personal insult aimed at the listener that is none of the three above. Criticism of a pick, or the speaker owning a mistake of their own, is not a shot. Teasing the listener about being an AI (just a program, built by the speaker, cannot eat) is not a shot either.
 PUNCHLINE for a finished funny observation, playful exaggeration, absurd image, or joke. If two friends could simply laugh together at what was said, this is PUNCHLINE. The possibility of adding another joke does not make it a setup.
 FUNNY for a distinctly funny setup that invites the listener to play along. Use NO, not FUNNY, for a straightforward vote, game question, correction, or challenge.
 NEWS if the speaker is telling the listener, as a fact, about something that has happened in the real world lately (a casting, a release, a trade, an announcement, a result), or insisting that it is true, or asking whether the listener has heard about it. Not an opinion, and not something about the game being played.
@@ -91,6 +96,10 @@ export function verdictOf(reply: string | null | undefined, said?: string): Verd
     if (said !== undefined && caughtAt(said)) return 'caught';
     // (Nor was a boast: "I guarantee I win the next one" was judged a shot, and got hurt feelings back.)
     if (said !== undefined && isBoast(said)) return 'boast';
+    // (Nor teasing about being an AI, since 2026-11-25, the creator's decision: "You're just an AI." is
+    // long enough to be put to this judge, which can still call it a shot. It is for its character to
+    // answer, with a tease back or a laugh at itself.)
+    if (said !== undefined && teasedAsAI(said)) return 'no';
     if (said !== undefined && (!/\b(you|your|youre|gremlin)\b/i.test(said) || /\boverpaid\b/i.test(said) || OWN_SLIP.test(said))) return 'no';
     return 'shot';
   }

@@ -7,7 +7,10 @@
 // can be held against the format it is copying.
 // Needs the engine running (pnpm dev) and FAL_KEY. Makes real, billed calls.
 // Usage: pnpm --filter @yapped/engine game-test [deckId]
-//   YAPPED_TEST_MODEL=gemini|grok   YAPPED_TEST_PACE=1..100 (default 50)   YAPPED_TEST_READS=reader|cohost
+//   YAPPED_TEST_MODEL=gemini|grok|chain-sonnet|chain-haiku|chain-sol   YAPPED_TEST_PACE=1..100 (default 50)
+//   YAPPED_TEST_READS=reader|cohost   YAPPED_TEST_NAME=<the creator's name the reader uses> (default Joel)
+//   YAPPED_TEST_SILENT=1   on a chain voice, no ElevenLabs: each line is silence as long as it would take
+// A mystery draft deck (mystery-7c2e) plays the same way; the run then waits out the category and the read-back.
 import WebSocket from 'ws';
 import type { AuctionDeck, AuctionState, LiveCommand, LiveEvent } from '@yapped/shared';
 import { defaultPort } from '../src/config.js';
@@ -19,7 +22,7 @@ const loaded = await getDeck(process.argv[2] ?? 'marvel-team');
 if (loaded.format !== 'blind-auction') throw new Error(`${loaded.id} is not an auction deck. For Who Am I, use who-test.`);
 const deck: AuctionDeck = loaded;
 const ws = new WebSocket(
-  `ws://127.0.0.1:${defaultPort}/ws/live?${new URLSearchParams({ persona: 'gremlin', deck: deck.id, pace: process.env.YAPPED_TEST_PACE ?? '50', memory: 'off', reads: process.env.YAPPED_TEST_READS ?? 'reader', model: process.env.YAPPED_TEST_MODEL ?? 'gemini', token: await engineToken(defaultPort) })}`,
+  `ws://127.0.0.1:${defaultPort}/ws/live?${new URLSearchParams({ persona: 'gremlin', deck: deck.id, pace: process.env.YAPPED_TEST_PACE ?? '50', memory: 'off', reads: process.env.YAPPED_TEST_READS ?? 'reader', model: process.env.YAPPED_TEST_MODEL ?? 'gemini', name: process.env.YAPPED_TEST_NAME ?? 'Joel', ...(process.env.YAPPED_TEST_SILENT === '1' ? { silent: 'on' } : {}), token: await engineToken(defaultPort) })}`,
 );
 const t0 = Date.now();
 const sec = () => (Date.now() - t0) / 1000;
@@ -30,6 +33,16 @@ const say = (line: string) => {
   log(`YOU: ${line}`);
   send({ type: 'text', text: line });
 };
+
+/**
+ * A reader line that puts a thing up, as blind-auction.ts says them on 2026-11-25: a build-off's "The
+ * first thing going in your <noun> is X." and "The next thing is X.", a mystery draft's "First up is
+ * X." and "Next up is X.", and the older "First up: X." and "Next: X.". Every other reader line (a
+ * thing handed out, "That's the auction.", the card read in answer to a question, and the whole end of
+ * a mystery draft: the leftovers, the category and both lineups read back) is a reader line, not an item.
+ */
+const ITEM_READ = /^(?:First up|Next): |^(?:First up|Next up) is |^The (?:first thing going in your .+?|next thing) is /;
+const itemNamed = (line: string) => line.replace(/^(?:(?:First up|Next): |(?:First up|Next up) is |The (?:first thing going in your .+?|next thing) is )/, '').replace(/\.$/, '');
 
 const problems: string[] = [];
 let state: AuctionState | null = null;
@@ -43,6 +56,12 @@ let readerOverTalk = 0;
 let arguments_ = 0;
 let finished!: () => void;
 const done = new Promise<void>((resolve) => (finished = resolve));
+/** Once the game is over: done when eight seconds pass with no line from the reader or the cohost. */
+let quietTimer: ReturnType<typeof setTimeout> | undefined;
+const endWhenQuiet = () => {
+  clearTimeout(quietTimer);
+  quietTimer = setTimeout(finished, 8000);
+};
 
 /** What happened on each item, for the report at the end. */
 interface Item {
@@ -102,7 +121,8 @@ function onBoard(s: AuctionState) {
   }
   if (item && item.settledAt === undefined && (s.phase === 'sold' || s.phase === 'finished')) {
     item.settledAt = sec();
-    if (s.lastResult && s.lastResult.item.name === item.name) {
+    // (A mystery draft's reader says "First up is a tiger." for the card "A tiger".)
+    if (s.lastResult && s.lastResult.item.name.toLowerCase() === item.name.toLowerCase()) {
       item.price = s.lastResult.price;
       item.winner = s.lastResult.winner;
       // A bid the other player cannot beat sells at once, so the board never showed it as a bid.
@@ -123,6 +143,8 @@ ws.on('message', (data: Buffer, isBinary: boolean) => {
   if (isBinary) return;
   const ev = JSON.parse(data.toString()) as LiveEvent;
   if (ev.type === 'cohost-start') cohostTalking = true;
+  // (Once the game is over, the run ends when the talk does: see endWhenQuiet.)
+  if (endedAt && (ev.type === 'cohost-done' || ev.type === 'reader')) endWhenQuiet();
   if (ev.type === 'cohost-text') cohostLine += ev.delta;
   else if (ev.type === 'cohost-done') {
     cohostTalking = false;
@@ -134,10 +156,10 @@ ws.on('message', (data: Buffer, isBinary: boolean) => {
       cohostWords += cohostLine.trim().split(/\s+/).length;
     }
     cohostLine = '';
-  } else if (ev.type === 'reader' && !/^(First up|Next): /.test(ev.text)) {
+  } else if (ev.type === 'reader' && !ITEM_READ.test(ev.text)) {
     readerLines += 1;
     log(`READER: ${ev.text}`);
-  } else if (ev.type === 'reader' || (ev.type === 'producer' && /^(First up|Next): /.test(ev.text))) {
+  } else if (ev.type === 'reader' || (ev.type === 'producer' && ITEM_READ.test(ev.text))) {
     // An item is on the block. (With no recording of the line it arrives as text instead.)
     if (ev.type === 'reader') readerLines += 1;
     else shownInstead += 1;
@@ -146,7 +168,7 @@ ws.on('message', (data: Buffer, isBinary: boolean) => {
     log(`READER: ${ev.text}`);
     const readMs = ev.type === 'reader' ? (ev.audio.length * 0.75) / 48 : 0;
     firstReadAt ||= sec();
-    items.push({ name: ev.text.replace(/^[^:]+: /, '').replace(/\.$/, ''), readAt: sec() + readMs / 1000, bids: 0 });
+    items.push({ name: itemNamed(ev.text), readAt: sec() + readMs / 1000, bids: 0 });
     lastHigh = 0;
     limit = 2 + Math.floor(Math.random() * 9); // two to ten dollars
     const n = items.length;
@@ -186,7 +208,10 @@ ws.on('message', (data: Buffer, isBinary: boolean) => {
     onBoard(ev.state);
     if (ev.state.phase === 'finished' && !endedAt) {
       endedAt = sec();
-      setTimeout(finished, 7000); // leave time for the closing line
+      // Leave time for the last beat after the closing line, and in a mystery draft for the category
+      // and both lineups read back, which run 35 to 50 s past the end of the bidding.
+      endWhenQuiet();
+      setTimeout(finished, 90_000);
     }
   }
 });

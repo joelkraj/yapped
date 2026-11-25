@@ -201,8 +201,9 @@ export function readSpokenMove(said: string, opts: { zeroOpens?: boolean } = {})
     const talk = NEGATED.test(sentence) || ABOUT_SOMEONE_ELSE.test(sentence) || DESCRIBING.test(sentence) || sentence.trimEnd().endsWith('?');
     return { kind: 'bid', amount: best.amount, sure: best.clear && !talk };
   }
-  // No number above zero in it: where zero can open, "Zero." and "I'll take it for nothing." do.
-  if (opts.zeroOpens && sentences.some(opensAtZero)) return { kind: 'bid', amount: 0, sure: true };
+  // No number above zero in it: where zero can open, "Zero." and "I'll take it for nothing." do. ("Zero.
+  // Actually two." is neither: the two is not plainly a bid, and the zero was taken back.)
+  if (opts.zeroOpens && !numbersIn(text).some((n) => n > 0) && sentences.some(opensAtZero)) return { kind: 'bid', amount: 0, sure: true };
   // Sentence by sentence: a question is not a pass ("Should I pass?"), and neither is the opposite of one.
   // "Pass" in a sentence of a few words is a pass, however it is dressed: "Okay, pass." "Nah, pass on that."
   const gives = sentences.some((sentence) => {
@@ -385,10 +386,12 @@ export function cohostGivesUp(sentence: string, gotIt = false): boolean {
   // cinema." "I'm out on the tub." "Enjoy your movies." (Each went unread in a test game on GPT-6.2 Sol,
   // and five seconds later it had to be asked again and gave the item up a second time.)
   const bare = text.replace(/,/g, '');
-  if (/^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just)\s+)*(?:you can |go ahead and )?(?:take|have|keep) (?:the|this) [\w' -]{2,40}[.!]*$/.test(bare)) return true;
-  if (/^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah)\s+)*(?:i'?m out(?: on [\w' -]{2,40})?|enjoy (?:your|the) [\w' -]{2,40})[.!]*$/.test(bare)) return true;
+  // ("I'm good" in front counts like "fine" in front: "I'm good, you can have it." went unread, 2026-11-25.
+  // "I'm good." alone is not a give-up: it is as often the answer to something they asked.)
+  if (/^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just|i'?m good|i am good)\s+)*(?:you can |go ahead and )?(?:take|have|keep) (?:the|this) [\w' -]{2,40}[.!]*$/.test(bare)) return true;
+  if (/^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|i'?m good|i am good)\s+)*(?:i'?m out(?: on [\w' -]{2,40})?|enjoy (?:your|the) [\w' -]{2,40})[.!]*$/.test(bare)) return true;
   // With something riding on it after a comma or an "and": "Take it, have fun." "Take it and choke."
   // (It went unread, and the item sat on the creator's bid for twenty seconds.) Not "Take it or leave it".
-  if (new RegExp(`^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just)[, ]+)*(?:you (?:can )?|go ahead and )?(?:take|have|keep) (?:it|him|her|them)(?: then)?(?: for \\$?(?:${NUMBER}))?(?: (?:dollars?|bucks?))?\\s*(?:[,;:\\u2014-]\\s*(?!or\\b|if\\b|unless\\b|but\\b|i dare\\b)\\S|\\s+and\\b)`).test(text)) return true;
-  return new RegExp(`^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just)\\s+)*(?:(?:you (?:can )?|go ahead and )?(?:take|have|keep) (?:it|him|her|them)(?: then)?(?: for \\$?(?:${NUMBER}))?(?: (?:dollars?|bucks?))?|i pass|i'?m out|i fold|(?:it|he|she)(?:'s| is) (?:all )?yours|all yours|too rich for me)[.!]*$`).test(text.replace(/,/g, ''));
+  if (new RegExp(`^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just|i'?m good|i am good)[, ]+)*(?:you (?:can )?|go ahead and )?(?:take|have|keep) (?:it|him|her|them)(?: then)?(?: for \\$?(?:${NUMBER}))?(?: (?:dollars?|bucks?))?\\s*(?:[,;:\\u2014-]\\s*(?!or\\b|if\\b|unless\\b|but\\b|i dare\\b)\\S|\\s+and\\b)`).test(text)) return true;
+  return new RegExp(`^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just|i'?m good|i am good)\\s+)*(?:(?:you (?:can )?|go ahead and )?(?:take|have|keep) (?:it|him|her|them)(?: then)?(?: for \\$?(?:${NUMBER}))?(?: (?:dollars?|bucks?))?|i pass|i'?m out|i fold|(?:it|he|she)(?:'s| is) (?:all )?yours|all yours|too rich for me)[.!]*$`).test(text.replace(/,/g, ''));
 }

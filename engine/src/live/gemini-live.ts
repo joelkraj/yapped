@@ -539,7 +539,9 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           generationConfig: { responseModalities: ['AUDIO'], speechConfig: { languageCode: 'en-US', voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } },
           // This service answers in whatever language it thinks it heard, and it hears a cough as Spanish.
           // Google's own guidance is to say this in so many words.
-          systemInstruction: { parts: [{ text: `${buildSystemPrompt(persona, showSetup, 'voice', options.game)}\n\nRESPOND IN ENGLISH. YOU MUST RESPOND UNMISTAKABLY IN ENGLISH, whatever language you think you heard: a word that sounded like another language was English that you misheard. The creator only ever speaks English, and their numbers are the words most often misheard: "nein" was nine, "siete" was seven, "drei" and "tres" were three, "dos" was two. They said the English number. Answer in English.` }] },
+          // (With the deck's things, for finding its takes only: a take shows when the game is about its
+          // topic, the creator's decision of 2026-11-25, and the names are never put in the prompt.)
+          systemInstruction: { parts: [{ text: `${buildSystemPrompt(persona, showSetup, 'voice', options.game, { deckItems: options.deckItems })}\n\nRESPOND IN ENGLISH. YOU MUST RESPOND UNMISTAKABLY IN ENGLISH, whatever language you think you heard: a word that sounded like another language was English that you misheard. The creator only ever speaks English, and their numbers are the words most often misheard: "nein" was nine, "siete" was seven, "drei" and "tres" were three, "dos" was two. They said the English number. Answer in English.` }] },
           ...(tools ? { tools } : {}),
           inputAudioTranscription: {},
           outputAudioTranscription: {},

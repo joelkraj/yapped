@@ -516,7 +516,10 @@ function AuctionHud({ game, cohostName }: { game: AuctionState; cohostName: stri
             ? `${cohostName} is broke: keep it or give it?`
             : `You are broke: ${cohostName} decides`
           : phase === 'sold' && lastResult
-            ? `${lastResult.winner === 'creator' ? 'Yours' : `${cohostName}'s`} for ${lastResult.price ? `$${lastResult.price}` : 'nothing'}`
+            ? // (In a build-off a thing gone for nothing was handed out, or given away by a player with money to one without: nothing is bid down to $0 there.)
+              !game.secret && !lastResult.price
+              ? `Handed to ${lastResult.winner === 'creator' ? 'you' : cohostName}`
+              : `${lastResult.winner === 'creator' ? 'Yours' : `${cohostName}'s`} for ${lastResult.price ? `$${lastResult.price}` : 'nothing'}`
           : phase === 'sold'
             ? 'No takers'
             : highBid

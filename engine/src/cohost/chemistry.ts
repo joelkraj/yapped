@@ -126,6 +126,10 @@ export function createAsker(chance = 0.5, most = 4, firstToo = false) {
   };
 }
 
-/** Told once, after its verdict on a finished game. */
+/**
+ * Told once, after its first line on a finished game. That line is not always a vote: a build-off can
+ * end on a tease or on nothing new, with no vote given, and it was then told to stand by "the vote you
+ * gave" (2026-11-25). So it is told how to answer the question when it comes, whatever it said before.
+ */
 export const VERDICT_GIVEN =
-  'You have had your say. Leave room for them. If they ask who won, stand by the vote you gave unless a new argument changed your mind. A good point about one pick deserves its own credit.';
+  'You have had your say. Leave room for them. If they ask who won, answer in one line and stand by it unless a new argument changes your mind. A good point about one pick deserves its own credit.';

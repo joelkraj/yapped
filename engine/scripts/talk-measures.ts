@@ -61,6 +61,84 @@ const SUM = new RegExp(
 );
 export const saysASum = (text: string): boolean => SUM.test(tidy(text));
 
+/**
+ * A line that hurries him: tells him to be quick, to bid, guess or decide now, to move on, or counts
+ * the time at him. Nobody in the reference Shorts needs it (the cut does the pacing), and it is the
+ * creator's own rule that Gremlin never does it (19 Nov: "This round is dragging" was taken out; 25
+ * Nov: "Just bid." was its dodge of his question about the category).
+ */
+const RUSHES = new RegExp(
+  [
+    `\\bhurry(?: up)?\\b`,
+    `\\bany day now\\b`,
+    `\\btick[- ]?tock\\b`,
+    `\\bclock(?:'s| is) ticking\\b`,
+    `\\btime(?:'s| is) (?:up|running out)\\b`,
+    `\\brunning out of time\\b`,
+    `\\b(?:we|i) (?:don'?t|do not) have all day\\b`,
+    `\\bmake up your mind\\b`,
+    `\\b(?:just|so|come on,?|go on,?) (?:bid|guess|pick one|decide)\\b`,
+    `\\bin or out\\b`,
+    `\\b(?:guess|bid|decide|pick) already\\b`,
+    `\\b(?:bid|guess) or (?:pass|fold|give up)\\b`,
+    `\\blet'?s move (?:it|on)\\b`,
+    `\\b(?:you'?re|you are) taking (?:forever|ages|so long)\\b`,
+    `\\b(?:still|you) thinking\\?`,
+    `\\b${NUM} seconds? (?:left|to go)\\b`,
+  ].join('|'),
+  'i',
+);
+export const rushesHim = (text: string): boolean => RUSHES.test(tidy(text));
+
+/**
+ * A guess out loud at what is still to come in the game ("I bet a car is coming.", "I'm holding out
+ * for the big stuff."). About 28 lines in 12 of the 15 labelled build-off Shorts do it, and its pattern
+ * hits in 24 of 80 (the auction study, 2026-11-25); Gremlin said it was saving but never what for.
+ */
+const EXPECTS = new RegExp(
+  [
+    `\\b(?:is|are|'s|'re) (?:still )?(?:coming|to come|on (?:the|its) way)\\b`,
+    `\\bstill (?:to come|coming)\\b`,
+    `\\b(?:there'?s|there is|there are) (?:gonna|going to) be\\b`,
+    `\\b(?:i'?m|i am) (?:waiting|holding out|hoping) for\\b`,
+    `\\bsaving(?: (?:it|up|myself|my \\w+))? for\\b`,
+    `\\bholding out for\\b`,
+    `\\bwait(?:ing)? (?:for|till|until) (?:the|a|an|something)\\b`,
+  ].join('|'),
+  'i',
+);
+export const guessesWhatIsComing = (text: string): boolean => EXPECTS.test(tidy(text));
+
+/** Collecting on such a guess, or paying for it: it came ("Called it."), or it never did ("Never came. Threw it away for nothing."). */
+const COLLECTS = /\b(?:i knew it|knew it|called it|told (?:you|ya)|there it is|never (?:came|showed(?: up)?|turned up)|(?:didn'?t|did not) (?:come|show up|turn up)|for nothing|should(?:'ve| have) (?:kept|bought|got|taken))\b/i;
+export const collectsOnAGuess = (text: string): boolean => COLLECTS.test(tidy(text));
+
+/**
+ * A line about what a mystery draft is for, by its words: the words draft, category or theme, a
+ * sentence that says what "it" or "this" is ("It's definitely silent films."), or what we are
+ * building. It misses a hunch said bare ("People to hang out with?"), which the judge catches: this
+ * is the free count for a scripted game, the judged one is the one to trust. On the three real
+ * mystery drafts of 2026-11-21 it finds 2, 4 and 0 lines before the reveal.
+ */
+const ON_THE_CATEGORY = /\b(?:draft|category|theme)\b|\b(?:it'?s|it is|this is|is it|is this|has to be|must be|gotta be|got to be)\s+(?:definitely|clearly|obviously|probably|totally|for sure|all about|about)\b|\bwe'?re (?:building|drafting|making|doing|picking|collecting) (?:a|an|the|some)\b|\b(?:stuff|things|gear) (?:for|to)\b/i;
+/** The sentences of a line that talk about the category, or none. */
+export const categorySentences = (text: string): string[] => sentences(text).filter((part) => ON_THE_CATEGORY.test(part));
+/** Said as a guess or asked: the hedge words, or a question (9 hedged and 4 asked of 20 guesses in the ten muted drafts). */
+export const saidAsAGuess = (sentence: string): boolean => hedges(sentence) || /\?/.test(sentence) || /\b(?:i bet|could be|feels like|smells like|sounds like|looks like|i reckon)\b/i.test(tidy(sentence));
+/** Said as certain: rank 15 of the plan of 2026-11-25 asks for none of these on the category (10 of its 10 statements were flat-certain, "definitely" in five). */
+export const saidSure = (sentence: string): boolean => /\b(?:definitely|clearly|obviously|for sure|no doubt|guaranteed|a hundred percent|100 percent)\b/i.test(tidy(sentence));
+
+/** His question about what the draft is: every real mystery session opened on one (seven asks in three). */
+export const asksWhatTheDraftIs = (text: string): boolean =>
+  /\bwhat (?:are|were) we (?:even )?(?:drafting|doing|building|bidding|buying)\b|\bwhat(?:'s| is| are) (?:this|these|the|we) (?:draft |category |drafting |all )?(?:for|about)\b|\bwhat(?:'s| is) (?:the|this) (?:category|draft|theme)\b|\bwhat (?:do|did) you (?:think|reckon|guess)\b[^.?!]{0,40}\b(?:draft|drafting|category|this is|it is|for|about)\b|\bwhat(?:'s| is) your (?:guess|hunch|theory)\b/i.test(tidy(text));
+
+/** Its question to him about what he thinks the draft is (rank 15: one cue a game asks it). "Is this a camping draft?" is its own hunch, asked. */
+export const asksHisGuess = (text: string): boolean =>
+  /\?/.test(text) && /\b(?:your (?:guess|hunch|theory)|what do you (?:think|reckon|guess)|what(?:'s| is| are) (?:this|we|the) (?:draft|category|drafting|for|about)|any (?:idea|guesses?) (?:what|on))\b/i.test(tidy(text));
+
+/** A bid weighed out loud, by how the plan asks for it (rank 28): a question to itself that starts "Do I", "Is it", "If I" or "Should I". */
+export const weighsOutLoud = (text: string): boolean => /^(?:do i|is it|if i|should i)\b/i.test(tidy(text).replace(/^\W+/, ''));
+
 /** Whether a question starts on its question word, with nothing in front of it (91% of the card-on-head questions do). */
 export const startsOnQuestion = (text: string): boolean =>
   /^(?:am|are|is|was|were|do|does|did|can|could|would|will|have|has|had|should|who|what|when|where|why|how|which|whose)\b/i.test(tidy(text).replace(/^\W+/, ''));

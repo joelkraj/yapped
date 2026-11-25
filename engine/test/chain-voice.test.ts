@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import type { LiveEvent, Persona } from '@yapped/shared';
-import { habits, handsBack, openChainCohost, silence, spokenByAVoice, takeSentences, withoutTags, withoutVocative, wornOut, type ChainOptions, type ChainTurn, type ChainWrite } from '../src/live/chain-voice.js';
+import { BARE_LINES, chainSystem, habits, handedIn, handsBack, keptTakes, openChainCohost, sameLine, saysHanded, silence, spokenByAVoice, takeSentences, trimTake, withoutTags, withoutVocative, wornOut, type ChainOptions, type ChainTurn, type ChainWrite } from '../src/live/chain-voice.js';
+import { MURMUR_LINES } from '../src/cohost/murmurs.js';
+import { buildSystemPrompt } from '../src/cohost/persona.js';
 import { cohostGivesUp } from '../src/game/spoken.js';
 
 test('a line is handed to the voice a sentence at a time, as soon as each one is whole', () => {
@@ -92,6 +97,7 @@ function chain(script: Scripted[], options: ChainOptions = {}, setup = 'Tonight:
   const traces: string[] = [];
   const shown: ChainTurn[][] = [];
   const used: Record<string, unknown>[] = [];
+  const sent: { kind: string; text: string }[] = [];
   let sound = 0;
   const write: ChainWrite = async (turns, _tools, stop, onText) => {
     shown.push(JSON.parse(JSON.stringify(turns)) as ChainTurn[]);
@@ -107,7 +113,7 @@ function chain(script: Scripted[], options: ChainOptions = {}, setup = 'Tonight:
     'sonnet',
     persona,
     setup,
-    { onEvent: (event) => events.push({ ...event, at: Date.now() }), onAudio: (pcm) => (sound += pcm.length), onTrace: (what) => traces.push(what), onUsage: (usage) => used.push(usage), ...(onToolCall ? { onToolCall } : {}) },
+    { onEvent: (event) => events.push({ ...event, at: Date.now() }), onAudio: (pcm) => (sound += pcm.length), onTrace: (what) => traces.push(what), onUsage: (usage) => used.push(usage), onSent: (kind, text) => sent.push({ kind, text }), ...(onToolCall ? { onToolCall } : {}) },
     // (Its sound arrives ten times sooner than a voice's unless a test is about when it arrives.)
     { silentVoice: true, silentRush: 10, instantPlayback: true, write, dice: () => 0.99, ...options },
   );
@@ -121,7 +127,7 @@ function chain(script: Scripted[], options: ChainOptions = {}, setup = 'Tonight:
   };
   const count = (type: LiveEvent['type']) => events.filter((event) => event.type === type).length;
   const starts = () => events.filter((event) => event.type === 'cohost-start').map((event) => event.at);
-  return { cohost, events, traces, shown, used, lines, count, starts, sound: () => sound };
+  return { cohost, events, traces, shown, used, sent, lines, count, starts, sound: () => sound };
 }
 /** What the writer was shown as the creator's and the producer's words, latest last. */
 const lastShown = (turns: ChainTurn[]) => turns.filter((turn) => turn.role === 'user').map((turn) => (turn as { content: string }).content);
@@ -501,7 +507,8 @@ test('new words before a word of the answer is out have it written again, and a 
     const game = chain(['You are losing the plot here, you know that.', 'Six for a generator.', 'What now.'], { instantPlayback: false, silentRush: 1 });
     game.cohost.heard!('You paid six for a generator. You are losing the plot here.');
     await pause(afterMs);
-    game.cohost.note('A generator went to you for $6. One short line about that.', true);
+    // (The sale cue as the game words it, and as scripts/chain-cut-probe.ts sends it.)
+    game.cohost.note('A generator went to you for $6. You won it after a fight. One line about the price or about having it, six words or fewer, starting with "I".', true);
     await pause(60);
     // And they talk over whatever is sounding by then.
     game.cohost.interrupted(40);
@@ -535,4 +542,415 @@ test('talked over, it is told what of its line was heard, and the reply is close
   mid.cohost.interrupted(80);
   await until(() => mid.count('cohost-done') === 1);
   mid.cohost.close();
+});
+
+test('a writer is told the character as a chain: its words carry a bid, not its voice', () => {
+  const setup = 'Tonight: Build your doomsday bunker.';
+  // (What a voice that acts its own lines is told, and a writer was until 2026-11-25.)
+  assert.match(buildSystemPrompt(persona, setup, 'voice', 'blind-auction'), /What changes is your voice, not the words/);
+  const system = chainSystem(persona, setup, 'blind-auction');
+  assert.doesNotMatch(system, /What changes is your voice/);
+  assert.match(system, /HOW YOUR WORDS BECOME SOUND/);
+  assert.match(system, /Now and then a word about the thing rides in front of your number\./);
+  // The deck's things find the takes on what is in it, and are not written in themselves (2026-11-25).
+  const marvel = 'Tonight: Build your Marvel team.';
+  const fan = { ...persona, takes: [{ topic: 'Thor', stance: 'Overrated.', conviction: 7 }] } as Persona;
+  assert.doesNotMatch(chainSystem(fan, marvel, 'blind-auction'), /\n- Thor:/);
+  const withThings = chainSystem(fan, marvel, 'blind-auction', ['Thor', 'Iron Man']);
+  assert.match(withThings, /\n- Thor:/);
+  assert.doesNotMatch(withThings, /Iron Man/);
+});
+
+test('words a note hands it to say as they are are said after its reaction, and nothing after them when it is told to stop', async () => {
+  assert.deepEqual(handedIn('Their last answer means you are not Thor: say that in three or four words of your own. Then ask this, word for word: "Am I from a film?" Then stop and wait for their answer.'), [{ words: 'Am I from a film?', stop: true, alone: false }]);
+  assert.deepEqual(handedIn('They threw it back. Then ask your question again, word for word: "Am I a villain?"'), [{ words: 'Am I a villain?', stop: false, alone: false }]);
+  assert.deepEqual(handedIn('Your next line is this, word for word, with nothing in front of it: Yes!'), [{ words: 'Yes!', stop: false, alone: true }]);
+  assert.deepEqual(handedIn('Your next line is exactly this, with nothing in front of it: Seven.'), [{ words: 'Seven.', stop: false, alone: true }]);
+  assert.deepEqual(handedIn('One line about that.'), []);
+  assert.equal(saysHanded('I am Thor!', "I'm Thor."), true);
+  assert.equal(saysHanded('So, am I from a film?', 'Am I from a film?'), true);
+  assert.equal(saysHanded('A film, maybe.', 'Am I from a film?'), false);
+  // The question, after a reaction it was asked for, and not a word after it even with room for one.
+  const ask = chain(['Not Thor, then. Am I from a film? Come on, tell me.'], { game: 'who-am-i-turns', dice: () => 0.1 });
+  ask.cohost.note('Their last answer means you are not Thor: say that in three or four words of your own. Then ask this, word for word: "Am I from a film?" Then stop and wait for their answer.', true);
+  await until(() => ask.count('cohost-done') === 1);
+  assert.deepEqual(ask.lines(), ['Not Thor, then. Am I from a film?']);
+  assert.ok(ask.traces.some((trace) => /left out "Come on, tell me\." \(it was to stop after the words it was handed\)/.test(trace)));
+  ask.cohost.close();
+  // A flat guess is no question about itself, and is said after a reaction that used up the one sentence.
+  const guess = 'Say what got you there in a few words of your own, from these two: a hammer, the sky. Then your guess, word for word: "I\'m Thor." Then stop: they tell you out loud whether you are right.';
+  const flat = chain(['That was a huge clue for me. I am Thor.'], { game: 'who-am-i-turns' });
+  flat.cohost.note(guess, true);
+  await until(() => flat.count('cohost-done') === 1);
+  assert.deepEqual(flat.lines(), ['That was a huge clue for me. I am Thor.']);
+  flat.cohost.close();
+  // And a small word alone in front of it goes, as it does in front of its own question.
+  const filler = chain(['Okay. I am Thor.'], { game: 'who-am-i-turns' });
+  filler.cohost.note(guess, true);
+  await until(() => filler.count('cohost-done') === 1);
+  assert.deepEqual(filler.lines(), ['I am Thor.']);
+  filler.cohost.close();
+  // Words it is to say with nothing in front of them have nothing in front of them, in any game.
+  const alone = chain(['That one is a classic. Am I a villain?'], { game: 'top-ten' });
+  alone.cohost.note('Your next line is this, word for word, with nothing in front of it: Am I a villain?', true);
+  await until(() => alone.count('cohost-done') === 1);
+  assert.deepEqual(alone.lines(), ['Am I a villain?']);
+  assert.ok(alone.traces.some((trace) => /left out "That one is a classic\." \(in front of words it was to say with nothing in front of them\)/.test(trace)));
+  alone.cohost.close();
+});
+
+test('every note put in front of the writer is logged as sent when it is put there, and a cue only as asked', async () => {
+  const game = chain(['Fine.', 'Sure.'], { game: 'blind-auction' });
+  game.cohost.note('Where it stands: you hold the bid at $6.', false);
+  game.cohost.note('Their $6 is the high bid. Go to $7.', false, 0, 'bid');
+  game.cohost.note('They pushed back on the price.', false, 0, true);
+  // A named note replaced before a writer reads it never reached one.
+  game.cohost.note('Their $7 is the high bid. Go to $8.', false, 0, 'bid');
+  assert.equal(game.sent.length, 0);
+  game.cohost.heard!('Seven dollars, and you know it is worth more.');
+  await until(() => game.count('cohost-done') === 1);
+  assert.deepEqual(
+    game.sent.filter((one) => one.kind === 'note').map((one) => one.text),
+    ['PRODUCER: Where it stands: you hold the bid at $6.', 'PRODUCER: Their $7 is the high bid. Go to $8.', 'PRODUCER: They pushed back on the price.'],
+  );
+  game.cohost.note('One line about the generator.', true);
+  await until(() => game.count('cohost-done') === 2);
+  assert.deepEqual(game.sent.filter((one) => /One line about the generator/.test(one.text)).map((one) => one.kind), ['asked']);
+  game.cohost.close();
+  // What the chain adds for one answer itself is logged too: here, a word or two back to a few words.
+  const short = chain(['Right?'], { dice: () => 0.1 });
+  short.cohost.heard!('That is wild.');
+  await until(() => short.count('cohost-done') === 1);
+  assert.deepEqual(short.sent.filter((one) => one.kind === 'note').map((one) => one.text), ['PRODUCER: This line: one to three words and nothing more.']);
+  short.cohost.close();
+});
+
+test('a reaction cue that came in under a line which had answered them is not asked for on top of it', async () => {
+  const line = 'A long enough line.';
+  const tease = 'They were handed a generator. Tease them about it in five words or fewer, or laugh.';
+  let voiceAt = Date.now();
+  const game = chain([line, 'Ha. You wish.', 'Unused.'], { instantPlayback: false, creatorLastVoiceAt: () => voiceAt });
+  game.cohost.heard!('I got the generator for nothing, look at that.');
+  await until(() => game.count('cohost-start') === 1);
+  game.cohost.note(tease, true, 0, false, true);
+  await until(() => game.count('cohost-done') === 1);
+  await pause(line.length * 65 + 300);
+  assert.equal(game.shown.length, 1);
+  assert.ok(game.traces.some((trace) => /reaction it was to be asked for is only noted: They were handed a generator/.test(trace)));
+  // What it says happened rides with the next answer, marked as dealt with.
+  game.cohost.heard!('Say something about it, then.');
+  await until(() => game.count('cohost-done') === 2);
+  assert.match(lastShown(game.shown[1]!).at(-1)!, /^PRODUCER: This was for a moment you have since answered in words of your own\. .*They were handed a generator\./);
+  game.cohost.close();
+  // Their voice came after its line began: the line did not answer that, so the reaction is asked for when it is over.
+  const late = chain([line, 'Ha. You wish.'], { instantPlayback: false, creatorLastVoiceAt: () => voiceAt });
+  late.cohost.heard!('I got the generator for nothing, look at that.');
+  await until(() => late.count('cohost-start') === 1);
+  await pause(30);
+  voiceAt = Date.now();
+  late.cohost.note(tease, true, 0, false, true);
+  await until(() => late.count('cohost-done') === 2, line.length * 65 + 3000);
+  assert.deepEqual(late.lines(), [line, 'Ha. You wish.']);
+  late.cohost.close();
+  // With no line of its own out, it is asked for at once.
+  const now = chain(['Ha. You wish.'], { creatorLastVoiceAt: () => voiceAt });
+  now.cohost.note(tease, true, 0, false, true);
+  await until(() => now.count('cohost-done') === 1);
+  assert.deepEqual(now.lines(), ['Ha. You wish.']);
+  now.cohost.close();
+});
+
+test('a cue asked after a pause is not asked again when a reply took it in meanwhile', async () => {
+  const game = chain(['Fine, enjoy it.', 'Extra.']);
+  game.cohost.note('A generator went to them for $6. Five words or fewer.', true, 300);
+  game.cohost.heard!('Ha, the generator is mine now.');
+  await until(() => game.count('cohost-done') === 1);
+  await pause(500);
+  assert.equal(game.shown.length, 1);
+  assert.deepEqual(game.lines(), ['Fine, enjoy it.']);
+  // Their sentence and the cue went to the writer together.
+  assert.match(lastShown(game.shown[0]!).at(-1)!, /^Ha, the generator is mine now\.\nPRODUCER: A generator went to them/);
+  game.cohost.close();
+  // With nothing in between, the pause is held and the cue is then asked.
+  const held = chain(['Fine, enjoy it.']);
+  const from = Date.now();
+  held.cohost.note('A generator went to them for $6. Five words or fewer.', true, 300);
+  await until(() => held.count('cohost-start') === 1);
+  assert.ok(held.starts()[0]! - from >= 290, `asked ${held.starts()[0]! - from} ms after the cue`);
+  held.cohost.close();
+});
+
+test('a sentence leaning on a run it wore out in earlier sessions on the deck is left out, unless it is all there is', async () => {
+  const earlier = new Set(['useless without supplies']);
+  assert.equal(wornOut('Useless without supplies, that thing.', [], earlier), true);
+  assert.equal(wornOut('I want the lights.', [], earlier), false);
+  const game = chain(['Useless without supplies, that thing. I want the lights.'], { game: 'blind-auction', dice: () => 0.1, wornBefore: () => earlier });
+  game.cohost.heard!('Why would you even bid on a generator at all?');
+  await until(() => game.count('cohost-done') === 1);
+  assert.deepEqual(game.lines(), ['I want the lights.']);
+  game.cohost.close();
+  const alone = chain(['Useless without supplies.'], { game: 'blind-auction', wornBefore: () => earlier });
+  alone.cohost.heard!('Why would you even bid on a generator at all?');
+  await until(() => alone.count('cohost-done') === 1);
+  assert.deepEqual(alone.lines(), ['Useless without supplies.']);
+  alone.cohost.close();
+  // A session that cannot say is a session with nothing worn out.
+  const broken = chain(['Useless without supplies, that thing. I want the lights.'], { game: 'blind-auction', dice: () => 0.1, wornBefore: () => { throw new Error('no logs'); } });
+  broken.cohost.heard!('Why would you even bid on a generator at all?');
+  await until(() => broken.count('cohost-done') === 1);
+  assert.deepEqual(broken.lines(), ['Useless without supplies, that thing. I want the lights.']);
+  broken.cohost.close();
+});
+
+// ---- Takes made once in its voice (rank 41 and 44 of 2026-11-25), with a voice that is a stub: each
+// request is written down, and answers with 50 ms of silence, 300 ms of sound and 50 ms of silence, a
+// little louder each time so that one take can be told from another.
+function stubVoice() {
+  const asked: string[] = [];
+  let made = 0;
+  const voiceSays: NonNullable<ChainOptions['voiceSays']> = async (text, _before, stop, onAudio) => {
+    asked.push(text);
+    await pause(1);
+    if (stop.aborted) throw new DOMException('This operation was aborted', 'AbortError');
+    made += 1;
+    const pcm = Buffer.alloc(400 * 48);
+    for (let at = 50 * 48; at < 350 * 48; at += 2) pcm.writeInt16LE(1000 + made, at);
+    onAudio(pcm);
+  };
+  return { asked, voiceSays };
+}
+const levelOf = (pcm: Buffer) => Math.max(...Array.from({ length: pcm.length / 2 }, (_, at) => pcm.readInt16LE(at * 2)));
+const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-takes-'));
+
+test('a take has the voice service\'s silence cut off, and two takes of a line are played in turn', async () => {
+  const pcm = Buffer.alloc(400 * 48);
+  for (let at = 50 * 48; at < 350 * 48; at += 2) pcm.writeInt16LE(3000, at);
+  // 300 ms of it, and 30 ms of the silence either side.
+  assert.equal(trimTake(pcm).length, 360 * 48);
+  const dir = tempDir();
+  const takes = keptTakes(dir);
+  assert.equal(takes.take('Seven.'), null);
+  assert.deepEqual(takes.next(['Seven.', 'Eight.']), { text: 'Seven.', take: 0 });
+  assert.equal(await takes.keep('Seven.', pcm.subarray(0, 40 * 48)), false, 'too short to be the words');
+  assert.equal(await takes.keep('Seven.', Buffer.from(pcm)), true);
+  // The first take of every line before a second of any.
+  assert.deepEqual(takes.next(['Seven.', 'Eight.']), { text: 'Eight.', take: 0 });
+  const second = Buffer.from(pcm);
+  second.writeInt16LE(3001, 100 * 48);
+  assert.equal(await takes.keep('Seven.', second), true);
+  assert.equal(await takes.keep('Seven.', second), false, 'two takes each');
+  const played = [takes.take('Seven.'), takes.take('Seven.'), takes.take('Seven.')].map((one) => levelOf(one!));
+  assert.deepEqual(played, [3000, 3001, 3000]);
+  // Kept on disk: another session in the same voice finds them.
+  const again = keptTakes(dir);
+  assert.equal(await again.load(['Seven.', 'Eight.']), 2);
+  assert.equal(again.has('Seven.'), true);
+  assert.equal(again.has('Eight.'), false);
+});
+
+test('in an auction its bare lines are made once in its voice, two takes each, and words it is handed are played from them', async () => {
+  // What is made: the bare raises in the shares socket.ts deals them, and the words that give a thing up or open at a dollar.
+  for (const line of ['Seven.', "I'll go seven.", 'Seven dollars.', 'Seven bucks.', 'Twenty.', 'Take it.', 'You got it.', 'You can have it.', 'One dollar.']) assert.ok(BARE_LINES.includes(line), line);
+  assert.equal(BARE_LINES.includes("I'll go one."), false);
+  assert.equal(BARE_LINES.length, 81);
+  const dir = tempDir();
+  const { asked, voiceSays } = stubVoice();
+  const audio: Buffer[] = [];
+  const traces: string[] = [];
+  const used: Record<string, unknown>[] = [];
+  const events: LiveEvent[] = [];
+  const open = () =>
+    openChainCohost('sonnet', persona, 'Tonight: a game.', { onEvent: (event) => events.push(event), onAudio: (pcm) => audio.push(pcm), onTrace: (what) => traces.push(what), onUsage: (usage) => used.push(usage) }, { game: 'blind-auction', voiceSays, takesDir: dir, instantPlayback: true, write: async () => ({ text: '', calls: [], usd: 0, counted: {} }) });
+  const cohost = open();
+  await until(() => fs.readdirSync(dir).length === 2 * BARE_LINES.length, 20_000);
+  await until(() => used.some((usage) => (usage.chain as { takes?: number } | undefined)?.takes === 2 * BARE_LINES.length));
+  // One request a take, the first take of every line before the second of any, the most said first.
+  assert.equal(asked.length, 2 * BARE_LINES.length);
+  assert.deepEqual(asked.slice(0, BARE_LINES.length), BARE_LINES);
+  assert.equal(asked[0], 'Take it.');
+  // Handed "Seven.", it is played from a take: no request, and its two takes in turn.
+  const before = asked.length;
+  assert.equal(cohost.sayNow!('Seven.', 'Six.'), true);
+  await until(() => events.filter((event) => event.type === 'cohost-done').length === 1);
+  assert.equal(cohost.sayNow!('Seven.'), true);
+  await until(() => events.filter((event) => event.type === 'cohost-done').length === 2);
+  assert.equal(asked.length, before);
+  assert.equal(audio.length, 2);
+  assert.notEqual(levelOf(audio[0]!), levelOf(audio[1]!));
+  assert.equal(audio[0]!.length, 360 * 48);
+  assert.ok(traces.some((trace) => trace === 'chain: "Seven." is played from a kept take, with no request to the voice'));
+  // Words with no take go to the voice as they always did.
+  assert.equal(cohost.sayNow!('Six? Seven.'), true);
+  await until(() => events.filter((event) => event.type === 'cohost-done').length === 3);
+  assert.equal(asked.at(-1), 'Six? Seven.');
+  cohost.close();
+  // The next session in the same voice makes none.
+  const next = open();
+  await pause(300);
+  assert.equal(asked.length, before + 1);
+  next.close();
+  // The silent voice makes none, and plays none.
+  const quiet = path.join(tempDir(), 'never');
+  const silent = chain([], { game: 'blind-auction', takesDir: quiet });
+  await pause(200);
+  assert.equal(fs.existsSync(quiet), false);
+  silent.cohost.close();
+});
+
+test('its small sounds are made in its own voice once asked for, and played in turn; the silent voice has silence of their length', async () => {
+  const dir = tempDir();
+  const { asked, voiceSays } = stubVoice();
+  const cohost = openChainCohost('sonnet', persona, 'Tonight: a game.', { onEvent: () => undefined, onAudio: () => undefined }, { game: 'top-ten', voiceSays, takesDir: dir, write: async () => ({ text: '', calls: [], usd: 0, counted: {} }) });
+  await pause(100);
+  // (Not an auction, and not asked for: nothing is made.)
+  assert.equal(asked.length, 0);
+  assert.deepEqual(cohost.murmurs(), []);
+  await until(() => cohost.murmurs().length === MURMUR_LINES.length, 10_000);
+  await until(() => asked.length === 2 * MURMUR_LINES.length);
+  const played = [cohost.murmur('Mm.'), cohost.murmur('Mm.'), cohost.murmur('Mm.')].map((one) => levelOf(one!));
+  assert.notEqual(played[0], played[1]);
+  assert.equal(played[0], played[2]);
+  assert.equal(cohost.murmur('Hello.'), null);
+  cohost.close();
+  const silent = chain([]);
+  assert.deepEqual(silent.cohost.murmurs(), MURMUR_LINES);
+  assert.equal(silent.cohost.murmur('Mm.')!.length, 'Mm.'.length * 65 * 48);
+  silent.cohost.close();
+});
+
+test('a line of theirs is the same line at its final reading when four in five words agree both ways, and it is at most a word longer', () => {
+  assert.equal(sameLine('That generator is useless.', 'That generator is useless.'), true);
+  assert.equal(sameLine('That generator is useless', 'That generator is useless, man.'), true);
+  assert.equal(sameLine('I paid 7 for that', 'I paid seven for that.'), true);
+  assert.equal(sameLine('That generator is', 'That generator is useless and you know it.'), false);
+  assert.equal(sameLine('I want the hot tub.', 'I want the cinema.'), false);
+  assert.equal(sameLine('', 'Anything.'), false);
+});
+
+test('an answer begun at their pause is written at once and heard only once the final reading confirms the words', async () => {
+  const game = chain(['I hate that thing.']);
+  game.cohost.note('Where it stands, for your eyes only: they hold the bid on a generator, at $6.', false, 0, true);
+  const line = game.cohost.heardEarly('That generator is useless.');
+  assert.ok(line);
+  await until(() => game.shown.length === 1);
+  assert.match(lastShown(game.shown[0]!).join('\n'), /That generator is useless\./);
+  await pause(250);
+  assert.equal(game.count('cohost-start'), 0, 'not a sound of it before the final reading');
+  assert.equal(game.sent.filter((one) => one.kind === 'asked').length, 0);
+  assert.equal(line!.confirm('That generator is useless!'), true);
+  await until(() => game.count('cohost-done') === 1);
+  assert.deepEqual(game.lines(), ['I hate that thing.']);
+  // Logged as shown when it is confirmed, in the final reading's words, which the conversation keeps.
+  assert.deepEqual(game.sent.filter((one) => one.kind === 'asked').map((one) => one.text), ['That generator is useless!']);
+  game.cohost.heard!('What do you mean you hate it?');
+  await until(() => game.shown.length === 2);
+  assert.match(lastShown(game.shown[1]!).join('\n'), /That generator is useless!/);
+  assert.ok(game.traces.some((trace) => /the final reading is the line it began at their pause, \d+ ms on: its answer goes out/.test(trace)));
+  game.cohost.close();
+});
+
+test('an answer begun at their pause is dropped, and all it was shown taken back, when the final reading has other words', async () => {
+  const game = chain(['Early answer.', 'Real answer.']);
+  game.cohost.note('Their $6 on a generator is the high bid.', false, 0, 'bid');
+  game.cohost.note('Where it stands, for your eyes only: they hold the bid on a generator, at $6.', false, 0, true);
+  const line = game.cohost.heardEarly('That generator is');
+  await until(() => game.shown.length === 1);
+  assert.equal(line!.confirm('That generator is useless and you know it, man.'), false);
+  assert.ok(game.traces.some((trace) => /dropped the answer begun at their pause on "That generator is" \(the final reading was/.test(trace)));
+  // As the session goes on after a drop: the final reading, as a line of theirs.
+  game.cohost.heard!('That generator is useless and you know it, man.');
+  await until(() => game.count('cohost-done') === 1);
+  assert.deepEqual(game.lines(), ['Real answer.']);
+  assert.equal(game.count('cohost-start'), 1);
+  const shown = lastShown(game.shown[1]!);
+  assert.equal(shown.some((turn) => /^That generator is$/m.test(turn)), false, 'the words at the pause are taken back');
+  // What it was told to keep goes with the next thing it is shown; what was for that answer alone does not.
+  assert.match(shown.at(-1)!, /That generator is useless and you know it, man\.\nPRODUCER: Their \$6 on a generator is the high bid\./);
+  assert.equal(shown.some((turn) => /Where it stands/.test(turn)), false);
+  game.cohost.close();
+});
+
+test('a cue that comes in while an answer begun at their pause waits is in it; dropped, the cue is answered by itself', async () => {
+  const cue = 'A generator went to them for $6. One short line about that.';
+  const kept = chain(['Early.', 'Both at once.']);
+  const one = kept.cohost.heardEarly('I think the hot tub is overrated.');
+  await until(() => kept.shown.length === 1);
+  kept.cohost.note(cue, true);
+  await until(() => kept.shown.length === 2);
+  await pause(100);
+  assert.equal(kept.count('cohost-start'), 0);
+  assert.equal(one!.confirm('I think the hot tub is overrated.'), true);
+  await until(() => kept.count('cohost-done') === 1);
+  assert.deepEqual(kept.lines(), ['Both at once.']);
+  kept.cohost.close();
+  const dropped = chain(['Early.', 'Rewritten.', 'About the sale.']);
+  const two = dropped.cohost.heardEarly('I think the hot tub is overrated.');
+  await until(() => dropped.shown.length === 1);
+  dropped.cohost.note(cue, true);
+  await until(() => dropped.shown.length === 2);
+  two!.drop('they went on talking');
+  await until(() => dropped.count('cohost-done') === 1);
+  assert.deepEqual(dropped.lines(), ['About the sale.']);
+  const shown = lastShown(dropped.shown[2]!);
+  assert.equal(shown.at(-1), `PRODUCER: ${cue}`);
+  assert.equal(shown.some((turn) => /hot tub is overrated/.test(turn)), false);
+  dropped.cohost.close();
+});
+
+test('a small sound of its own still playing does not stop an answer being begun at their pause, and its first sound waits it out', async () => {
+  const ends = Date.now() + 400;
+  const game = chain(['Fine.'], { instantPlayback: false, soundingUntil: () => ends });
+  const line = game.cohost.heardEarly('I think the hot tub is overrated.');
+  assert.ok(line);
+  assert.equal(line!.confirm('I think the hot tub is overrated.'), true);
+  await until(() => game.count('cohost-start') === 1);
+  assert.ok(game.starts()[0]! >= ends + 140, `began ${game.starts()[0]! - ends} ms after its sound ended`);
+  game.cohost.close();
+});
+
+test('what came in with the final reading has the answer begun at their pause written again with it', async () => {
+  const game = chain(['Early.', 'With their point in it.']);
+  game.cohost.note('Where it stands, for your eyes only: they hold the bid on a generator, at $6.', false, 0, true);
+  const line = game.cohost.heardEarly('That generator is useless.');
+  await until(() => game.shown.length === 1);
+  // (The game's word on their line, given as it takes the final reading.)
+  game.cohost.note('They pushed back on the price. Answer their actual point.', false, 0, true);
+  assert.equal(line!.confirm('That generator is useless.'), true);
+  await until(() => game.count('cohost-done') === 1);
+  assert.deepEqual(game.lines(), ['With their point in it.']);
+  const riding = lastShown(game.shown[1]!).at(-1)!;
+  assert.match(riding, /PRODUCER: Where it stands/);
+  assert.match(riding, /PRODUCER: They pushed back on the price/);
+  game.cohost.close();
+});
+
+test('no answer is begun at their pause while it is busy, something waits, or a move by a call could be wanted; one never confirmed is dropped', async () => {
+  const busy = chain(['A long enough line, this.', 'x'], { instantPlayback: false });
+  busy.cohost.heard!('Tell me what you think of the generator, would you?');
+  await until(() => busy.count('cohost-start') === 1);
+  assert.equal(busy.cohost.heardEarly('And the hot tub too.', 'Where it stands: not for this answer.'), null);
+  // (What was to go with it goes nowhere when it is not begun.)
+  busy.cohost.heard!('And the hot tub too, while you are at it.');
+  await until(() => busy.shown.length === 2, 8000);
+  assert.equal(busy.shown[1]!.some((turn) => turn.role === 'user' && /not for this answer/.test(turn.content)), false);
+  busy.cohost.close();
+  const waiting = chain(['x']);
+  waiting.cohost.note('Their $6 is the high bid. Answer at once.', true, 500);
+  assert.equal(waiting.cohost.heardEarly('And the hot tub too.'), null);
+  waiting.cohost.close();
+  const tools = [{ name: 'let_it_go', description: 'x', parameters: {} }];
+  const calls = chain(['x'], { tools, toolsNow: () => true });
+  assert.equal(calls.cohost.heardEarly('And the hot tub too.'), null);
+  calls.cohost.close();
+  // (A move by a call not in reach now: it goes ahead, with no tools offered.)
+  const spoken = chain(['Fine.'], { tools, toolsNow: () => false });
+  assert.ok(spoken.cohost.heardEarly('And the hot tub too.'));
+  spoken.cohost.close();
+  // Never confirmed: dropped after four seconds, with nothing said.
+  const lost = chain(['Never heard.']);
+  lost.cohost.heardEarly('And the hot tub too.');
+  await until(() => lost.traces.some((trace) => /dropped the answer begun at their pause .*\(no final reading came\)/.test(trace)), 6000);
+  await pause(100);
+  assert.equal(lost.count('cohost-start'), 0);
+  lost.cohost.close();
 });

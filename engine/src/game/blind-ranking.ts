@@ -470,7 +470,9 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
       `- A reader names ${numberInWords(slots)} things, one at a time, in a random order. Neither of you knows what is coming. Each one has to be locked into an open rank on your board before the next is read, and once it is in, it NEVER moves.`,
       '- That is the whole trap: put something at number one and a better one may be read out next, with nowhere to go but down. Save your top rank and you may get stuck putting junk in it at the end.',
       '- Nobody wins on points. Both boards are shown side by side at the end and the viewers decide whose list is right. You want that vote.',
-      'HOW IT IS ACTUALLY PLAYED (two friends, one list, a lot of yelling):',
+      // ("a lot of yelling" until 2026-11-25. The creator's decision: it talks at talking volume, and loud
+      // is for the two or three moments a game that earn it, not the game's normal register.)
+      'HOW IT IS ACTUALLY PLAYED (two friends, one list, a lot of arguing):',
       ...(moveFirst
         ? [
             '- When an item is read and it is your go to place it, you lock it in first, in silence (place_item), and then you speak: a reaction to it in a word or three ("Oh no." "Easy." "Why is that even on here?"), then your rank and one reason.',
@@ -545,7 +547,9 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
         nextNoted = index;
         set.announce(`Rank ${current.name} first: say a number, or tap one.`);
       }
-      if (/\b(shut up|you suck|you'?re (?:so )?(?:trash|garbage|bad|dumb|stupid|cooked|an idiot|a bot|a robot)|idiot|dumbass|loser|clown)\b/i.test(text) && !stung.has(startedAt)) {
+      // ("a bot" and "a robot" were insults here until 2026-11-25: the creator's decision is that being
+      // teased about being an AI is teased back or laughed off, so it builds no anger.)
+      if (/\b(shut up|you suck|you'?re (?:so )?(?:trash|garbage|bad|dumb|stupid|cooked|an idiot)|idiot|dumbass|loser|clown)\b/i.test(text) && !stung.has(startedAt)) {
         stung.add(startedAt);
         feelings.feel('anger', 'insult', 0.2);
       }

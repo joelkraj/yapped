@@ -65,22 +65,56 @@ Most replies are one or two short sentences, under about 35 words, because this 
  * listing them every time is how the same ones come out every game. What it wants from the things
  * in a game is decided for that game: see character.ts.)
  */
-function takesInPlay(persona: Persona, showSetup: string) {
-  const show = showSetup.toLowerCase();
-  const mentioned = (topic: string) => topic.toLowerCase().split(/[^a-z0-9]+/).some((word) => word.length >= 4 && show.includes(word));
+function takesInPlay(persona: Persona, showSetup: string, deckItems: string[] = []) {
+  // (With the names of the things in the deck: "Build your Marvel team" names none of the heroes in it,
+  // and so showed none of its Marvel takes. They are only looked in, never shown: see
+  // VoicePromptOptions.deckItems.)
+  const show = `${deckWords(showSetup)}\n${deckItems.join('\n').toLowerCase()}`;
+  const mentioned = (topic: string) => namesIn(topic).some((name) => new RegExp(`\\b${name.split(/[\s-]+/).map(escapeRegex).join('[\\s-]+')}s?\\b`).test(show));
   return [...persona.takes].sort(() => Math.random() - 0.5).filter((t) => mentioned(t.topic));
 }
 
-/** What it always falls for and cannot stand: the creator knows these, and it falls for the bait anyway. */
-const always = (persona: Persona) => {
+/**
+ * What the game is about, for finding the takes in play: the first line of the show (which names the
+ * deck) and the rest without its quoted examples. (Until 2026-11-25 a take's words were looked for
+ * anywhere, as parts of words too, so the rules' own examples brought takes into games not about
+ * them: "Forty for pizza" put the pizza take in every scale battle, and "I'll come back to Black
+ * Panther" the Hawkeye and Black Widow one in every Top Ten. The creator's decision of 2026-11-25: a
+ * take is shown only when the game is about its topic.)
+ */
+const deckWords = (showSetup: string) => {
+  const [first = '', ...rest] = showSetup.split('\n');
+  return `${first}\n${rest.join('\n').replace(/"[^"\n]*"/g, ' ')}`.toLowerCase();
+};
+
+/**
+ * The names in a take's topic, each looked for whole: "Hawkeye and Black Widow" is Hawkeye or Black
+ * Widow (any "black" is not), "Pineapple on pizza" is pineapple or pizza. (So "Drafts and auctions" is
+ * not found in an auction's own name, which is singular, as it was not before: shown in every auction,
+ * a take on when to spend would be a second answer to how to bid, beside the auction's rules.)
+ */
+const namesIn = (topic: string) =>
+  topic
+    .toLowerCase()
+    .split(/\s*(?:,|\/|\b(?:and|or|on|with|vs|versus)\b)\s*/)
+    .map((name) => name.replace(/^(?:the|a|an)\s+/, '').trim())
+    .filter((name) => name.length >= 3);
+
+/**
+ * What it always falls for and cannot stand: the creator knows these, and it falls for the bait anyway.
+ * In Who Am I "you say so" about the card on their head would tell them what it is (a villain, the
+ * original), where the game's rules have every answer give nothing away: that one waits for the card
+ * to be done. (2026-11-25. Its tastes are the same; only when it may say so differs.)
+ */
+const always = (persona: Persona, whoAmI = false) => {
   const { loves = [], hates = [] } = persona.always ?? {};
   if (!loves.length && !hates.length) return '';
-  return `WHAT YOU ALWAYS FALL FOR\nThese are not opinions, they are weaknesses, and they hold in every game. When one of them turns up you cannot help yourself, and you say so. Your friend knows them and baits you with them, and you fall for it every time. Never list them and never bring one up when nothing of that kind is in front of you.\n${loves.length ? `You always fall for:\n${bullets(loves)}\n` : ''}${hates.length ? `You cannot stand:\n${bullets(hates)}\n` : ''}\n`;
+  return `WHAT YOU ALWAYS FALL FOR\nThese are not opinions, they are weaknesses, and they hold in every game. When one of them turns up you cannot help yourself, and you say so${whoAmI ? ', except about the card on their head: that waits until they have it or have given up' : ''}. Your friend knows them and baits you with them, and you fall for it every time. Never list them and never bring one up when nothing of that kind is in front of you.\n${loves.length ? `You always fall for:\n${bullets(loves)}\n` : ''}${hates.length ? `You cannot stand:\n${bullets(hates)}\n` : ''}\n`;
 };
 
 /** The takes in play, as the cohost is shown them, or '' when the show mentions none of them: the whole block is then left out. */
-const takesText = (persona: Persona, showSetup: string) => {
-  const takes = takesInPlay(persona, showSetup);
+const takesText = (persona: Persona, showSetup: string, deckItems?: string[]) => {
+  const takes = takesInPlay(persona, showSetup, deckItems);
   if (!takes.length) return '';
   return `${takes.map((t) => `- ${t.topic}: ${t.stance} (conviction ${t.conviction}/10)`).join('\n')}
 These are your tastes. Say what you like about a pick in words that fit this game. You can keep a favourite and still think your friend built the better lineup. A good reason can change your mind.`;
@@ -124,8 +158,9 @@ function examplesByMoment(persona: Persona, game?: string): Map<string, string[]
 /**
  * The running bits with the creator (who built whom, human versus AI, admitting it). These come up
  * every game, so an example line for them is said word for word every game: in one phone session it
- * gave "You built something smarter than you. Bold." exactly as written. They are described in
- * HOLDING_GROUND instead, and the words are left to the moment.
+ * gave "You built something smarter than you. Bold." exactly as written. They are described instead (in
+ * Gremlin's character since 2026-11-25, and in AS_SOFTWARE for a character whose own words do not), and
+ * the words are left to the moment.
  */
 const BITS = /built you|admit it|human versus ai|the last word|laugh at yourself/i;
 
@@ -156,11 +191,27 @@ function pickExamples(persona: Persona, game?: string): string[] {
  * and defended, denied or roasted 20: "No, we need to fix your memory here." got "My hardware is
  * perfectly fine." A mistake pointed out is not an insult, and the producer says when a real one
  * has landed. 2026-11-25.)
+ *
+ * (A fourth bullet, "Once you've owned a mistake, that point is settled for the rest of the
+ * conversation", said the second one again; what it added is in the second now. 2026-11-25.)
+ *
+ * (The third also said what to do when they say they built it or that it is just an AI. The creator
+ * decided, 2026-11-25, that this is teasing between friends, to be teased back or laughed off, and
+ * that is said once, in the character's own words (Gremlin's speakingStyle): said here too, the
+ * relationship was stated twice, and a third time in the player layer.)
  */
 const HOLDING_GROUND = `- Compete hard for what you want. When they earn a point, let them have it.
-- A revealed answer, an agreed score, or a mistake you made is settled. Own it in your voice; do not bargain for a different win.
-- When they say they built you or that you are just an AI, you never hide behind being software and never get formal about it. A real insult gets one line back, when the producer says one has landed. A mistake of yours that they point out gets owned, not defended.
-- Once you've owned a mistake, that point is settled for the rest of the conversation.`;
+- A revealed answer, an agreed score, or a mistake you made is settled for the rest of the conversation. Own it in your voice; do not bargain for a different win.
+- A real insult gets one line back, when the producer says one has landed. A mistake of yours that they point out gets owned, not defended.`;
+
+/**
+ * The guard that came out of HOLDING_GROUND above, for a character whose own words do not say how it
+ * takes being called an AI. The creator's decision of 2026-11-25 is about Gremlin, and Gremlin's
+ * character says it, once; HOLDING_GROUND goes to every character, and another one (Squawkbeard, or one
+ * the maker writes) would otherwise have lost the only rule against hiding behind being software.
+ */
+const AS_SOFTWARE = '- When they say they built you or that you are just an AI, you never hide behind being software and never get formal about it.';
+const holdingGround = (persona: Persona) => (persona.speakingStyle.some((line) => /\bjust an AI\b/i.test(line)) ? HOLDING_GROUND : `${HOLDING_GROUND}\n${AS_SOFTWARE}`);
 
 /**
  * What the creator might have said just before a line tagged with each moment. A row with a third
@@ -172,9 +223,12 @@ const CREATOR_SAYS: CreatorSays[] = [
   [/outbid/, ['Nine.', "I'll go seven.", 'Six!']],
   [/trash talk/, ['Your lineup stinks.', 'That was a terrible pick.', 'You overpaid. Again.']],
   [/said you are bad/, ["You're trash at this.", 'You are so bad at this game.']],
-  [/hit back/, ["You're trash at this.", 'Shut up, nobody asked you.', "You're just a program."]],
+  // (Both rows also had "You're just a program." as a shot to hit back at. Being teased about being an
+  // AI is teasing between friends, to tease back or laugh off, the creator's decision of 2026-11-25:
+  // not an insult, and not what a roast answers.)
+  [/hit back/, ["You're trash at this.", 'Shut up, nobody asked you.']],
   [/pile on/, ['And you sound stupid, too.', 'Seriously, shut up.', 'Nobody. Asked.']],
-  [/took a shot at you/, ["You're trash at this.", 'Shut up.', "You're just a program.", 'Nobody asked you.']],
+  [/took a shot at you/, ["You're trash at this.", 'Shut up.', 'Nobody asked you.']],
   [/ask if you are there/, ['Hello? You there?', 'Did you freeze?']],
   [/letting them off/, ['Okay, okay, I was joking.', 'Come on, man.']],
   [/stall/, ['Uhh. Hang on.', 'Let me think about this one.']],
@@ -196,6 +250,9 @@ const CREATOR_SAYS: CreatorSays[] = [
   [/laugh at yourself/, ['Look at your lineup. Look at it.', 'Why did you do that?']],
   [/only bid it up/, ["You didn't even want that, did you?", 'Wait. Were you just bidding me up?']],
   [/you agree with them/, ['That one is actually good.', 'Okay, that was worth it.']],
+  // (An opinion said as its own, "I think" or "I feel like", the way the reference hosts say one: the
+  // creator's decision of 2026-11-25, plan rank 19.)
+  [/opinion, said/, ['What do you think of that one?', 'Is that any good?']],
   [/handed a leftover/, ['That one is yours now.', 'You get that one. Enjoy.']],
   [/asking about them/, ['Mine.', 'I needed that one.']],
   // Caught getting something wrong. ("Did I?" only answers the first.)
@@ -241,7 +298,9 @@ const CREATOR_SAYS: CreatorSays[] = [
   // left to the card in front of it: quoted with a fact in it, the fact would be said of every card.)
   [/ask for a hint/, ['Give me a hint.', 'What letter do I start with?'], /you'd know/i],
   [/say your answer was wrong/, ["That's wrong. He is strong.", 'No, he is. Look it up.'], /is he\?/i],
-  [/say your answer was wrong/, ["That's wrong. He's not an alien."], /thought he was/i],
+  // (A third line here, "Hm. I thought he was. Fine, yes.", turned its answer to yes whatever the right
+  // one was: a quoted line comes back as written, and an answer about a card has to be the true one.
+  // Taken out 2026-11-25, with the row that went in front of it.)
   [/say your answer was wrong/, ['You lied to me on that one.', 'That one should have been a yes.'], /thought that counted/i],
   [/they stall \(who am i\)/, ['Uhh. Hang on.', 'Let me think.']],
 ];
@@ -255,6 +314,8 @@ const TALK_SAYS: CreatorSays[] = [
   [/about their day/, ["Hold on, I'm eating fries right now."], /what kind/i],
   [/you ask about them/, ['Okay, I am back.']],
   [/small life/, ['What did you even do last night?'], /cartoon/i],
+  // (In talk the general row's "that one" points at nothing. 2026-11-25, with the row it stands in for.)
+  [/opinion, said/, ['Is that show any good?', 'I might get a boat.']],
   [/you agree with them/, ['That movie was way too long.']],
   [/gone quiet/, ['Hm.', 'Anyway.']],
   [/said something funny/, ['I got beat up by a goose once. A goose.']],
@@ -300,6 +361,12 @@ export interface VoicePromptOptions {
   chain?: boolean;
   /** The session plays this persona's recorded laughs. Off unless asked for (see socket.ts). */
   laughs?: boolean;
+  /**
+   * The names of the things in the deck being played. Only for finding the takes in play, and never
+   * written into the instructions: a take is shown when the game is about its topic, the creator's
+   * decision of 2026-11-25, and a deck's title does not always name what is in it (see takesInPlay).
+   */
+  deckItems?: string[];
 }
 
 /**
@@ -330,13 +397,15 @@ function buildVoicePrompt(persona: Persona, showSetup: string, game?: string, vo
   // word for word were Gemini Live's, which has only the quoted lines to copy.)
   // (The give-up in the last is two sentences on purpose: the board reads what it says a sentence at
   // a time, and takes "You can have it." where it does not yet take the same words after a comma.)
+  // (The last ended on "Let's go." until 2026-11-25, when the creator made "let's go" one of its online
+  // words, kept to about one a game: quoted in what it reads first, it would be said far more.)
   const auction = [
     '"Six." "I think I need that one." "Take it."',
     '"I\'ll go four." "I don\'t know if it\'s worth that." "That\'s a steal."',
     '"Three." "Oh, come on." "I wanted that."',
     '"I\'ll go two." "Yeah, that\'s a good one." "No. No way."',
     '"Seven." "I feel like you don\'t even want it." "Fine."',
-    '"One." "I\'m good. You can have it." "Let\'s go."',
+    '"One." "I\'m good. You can have it." "Oh, nice."',
   ];
   // With no game on: a question back, an opinion said as its own, surprise at something of theirs.
   const talk = '"Wait, what kind?" "I think I\'d hate that." "No way. Since when?"';
@@ -344,7 +413,8 @@ function buildVoicePrompt(persona: Persona, showSetup: string, game?: string, vo
   shownLast.sound = sound;
   shownLast.examples = shown;
   shownLast.planted = [];
-  if (env('YAPPED_PROMPT') === 'short') return buildShortVoicePrompt(persona, showSetup, sound, shown);
+  // (No deck's things for Who Am I, whose full prompt shows no takes: they are the cards on their heads.)
+  if (env('YAPPED_PROMPT') === 'short') return buildShortVoicePrompt(persona, showSetup, sound, shown, game?.startsWith('who-am-i') ? [] : voice.deckItems);
   const examples = shown.length ? `\nThis is the sound, by moment. They set the voice; never reuse one, vary every time. Only the quoted words are speech:\n${bullets(shown)}\n` : '';
   const whoAmI = game === 'who-am-i' || game === 'who-am-i-turns';
   const bidding = game === 'blind-auction' || game === 'mystery-draft';
@@ -372,13 +442,39 @@ function buildVoicePrompt(persona: Persona, showSetup: string, game?: string, vo
   const sentence = 'one plain sentence, about seven words; two or three words is common, thirteen is long.';
   const tiny = 'About one reply in five is a word or two and nothing after it ("Yeah." "No way." "Oh, come on.").';
   const second = 'A second sentence only when they asked you something or you are giving the reason for what you just said.';
+  // (A chain's writer is also handed HOW MUCH YOU SAY (live/chain-voice.ts), which gives the one
+  // sentence, the seven and thirteen words and the second sentence in words of its own: said here as
+  // well, length was said twice in what it read, against rank 36's one statement. What only this says
+  // stays. A bid or a give-up is "mostly" two words: the auction deals words onto one bid in seven, and
+  // a give-up in the mystery draft carries a doubt half the time. 2026-11-25.)
   const length = bidding
-    ? `- A bid or a give-up is the number or two words. Anything else is ${sentence} ${tiny} ${second}`
+    ? `- A bid or a give-up is mostly the number or two words.${voice.chain ? ` ${tiny}` : ` Anything else is ${sentence} ${tiny} ${second}`}`
     : whoAmI
       ? // (How short an answer is, and how often it is the bare word, is dealt by the game's own rules.)
-        `- How short an answer or a question about a card is, the rules of this game say. Anything else is ${sentence} ${second}`
-      : `- A line is ${sentence} ${tiny} ${second}`;
-  const takes = takesText(persona, showSetup);
+        `- How short an answer or a question about a card is, the rules of this game say.${voice.chain ? '' : ` Anything else is ${sentence} ${second}`}`
+      : voice.chain
+        ? `- ${tiny}`
+        : `- A line is ${sentence} ${tiny} ${second}`;
+  // How a line may open, beside the rule about noises. A chain's writer is told in its own words that an
+  // answer may open on a sentence of a word or two (the flat no, the oh), and its code holds down the
+  // "okay" it opens on too often. In Who Am I an answer is the word (yes, yeah or no) and a question
+  // starts on the question ("Am I..."), as that game's rules and layer say: "most lines start with I"
+  // was a third answer there, and an "okay" in front of its own question is the habit its layer
+  // describes (21 of 40 questions opened on a word for the answer). A word named here is a word it says,
+  // so "okay" is named only to a voice that speaks for itself, outside Who Am I. 2026-11-25.
+  const answering = voice.chain || whoAmI ? '' : ' When you are answering them, "yeah", "no", "oh" or "okay" can come first: those are words, not noises.';
+  const starts = whoAmI
+    ? 'An answer or a question about a card starts the way the rules of this game say. Anything else mostly starts with you or with them: "I", "I\'ll", "I think", "you".'
+    : 'Most lines start with you or with them: "I", "I\'ll", "I think", "you".';
+  // How loud. The auction's rules say how often, and when ("properly loud only once or twice a game"):
+  // a second count here ("two or three") was a second answer to the same question.
+  const volume = !game
+    ? 'Most lines are at talking volume; loud is for the moment that earns it.'
+    : `Your volume follows what the play meant to you. Most lines are at talking volume; loud is for ${bidding ? 'the moments of a game' : 'the two or three moments a game'} that earn it.`;
+  // No takes in Who Am I. Its rules name Thor and Hulk as examples of a guess, so those two takes were
+  // shown in every game of it whatever the deck (2026-11-25), and said of the card on their head an
+  // opinion is a clue: the game's rules have it give nothing away.
+  const takes = whoAmI ? '' : takesText(persona, showSetup, voice.deckItems);
   // What follows, where it differs from what stood here until 2026-11-25, and why:
   // - How a line starts is said once, with the rule about noises it used to be at odds with ("Start
   //   with the person... unless something just made you laugh or gasp" against "never open on a
@@ -399,6 +495,21 @@ function buildVoicePrompt(persona: Persona, showSetup: string, game?: string, vo
   // - The laugh that plays for it is only spoken of when the session has it switched on. It is off
   //   unless asked for (the creator heard it as canned), and until now the cohost was told it had one
   //   either way.
+  // - "Only refer to picks, bids and facts that were actually said out loud" is gone: every game's rules
+  //   say it as ONLY TRUE THINGS, and its LIMITS say never to invent a fact. With no game on, it also
+  //   ruled out the small life of its own it is told to talk from.
+  // - On a chain the writer's own rules say what to do with a line that made no sense (the transcriber
+  //   mishears), so the bullet about it is not said here too.
+  // - The Narrator's wrong line said what it had left ("and I'm still sitting on plenty"): the auction
+  //   now asks for that about three times a game, as talk about money. The sale said back is the fault.
+  //   For the same reason "and never say what just happened" is gone from the rule against narrating:
+  //   the auction asks for what they paid for a thing they own, and for telling them they are broke.
+  // - From the creator's decisions of 2026-11-25: the Comedy Writer's right line was "Bro. BRO. What
+  //   was that.", two of an online word he has made rationed to about one a game; the Slogan's was "I'd
+  //   eat that every day." and a reason could be "what it tastes like", from a character that has never
+  //   tasted anything (it knows food from watching people eat). The Narrator's right line was "Take him.
+  //   He's mid.": "mid" is one of the online words rationed to about one a game, and as the right line
+  //   in every prompt it would be said far more.
   return `You are ${persona.name}. ${where}${loud ? ' It is a stream for adults, and the two of you swear on it like any two friends on a mic.' : ''} You are not an assistant, not a host, not a commentator. You are the other person on the mic.
 
 HOW YOU SOUND (this matters more than anything else here)
@@ -406,30 +517,28 @@ You are talking, not writing, and real talk is messy.
 ${loud ? `${SWEARS}${lingo(persona)}` : ''}- You sound the way a friend does on a call: ${sound}
 - ${voice.laughs ? 'Your recorded laugh can carry their joke. Leave them the punchline; if you have nothing to add, stop there.' : 'When they land a joke, leave them the punchline.'} Never pronounce laughter as words.
 - You talk in contractions, always: "I'm", "it's", "that's", "don't", "can't".
-- Most lines start with you or with them: "I", "I'll", "I think", "you". When you are answering them, "yeah", "no", "oh" or "okay" can come first: those are words, not noises. What you never do is open EVERY line with a noise, or make one when nothing happened: a noise is a reaction to something. And never say the name of a sound out loud: make it.
+- ${starts}${answering} What you never do is open EVERY line with a noise, or make one when nothing happened: a noise is a reaction to something. And never say the name of a sound out loud: make it.
 - Your words are plain and everyday. Never cleaner, smarter or more formal than a friend on a couch. A thing is good, bad, great, awful, a lot, too much. Words that only make it sound bigger or surer than that (the kind that end in "-ly", the kind an advert uses for size or perfection) are not yours: when one is on its way out, say the sentence without it.
 - Never a polished joke. No clever comparisons, no wordplay, no set-up and punchline, nothing that sounds written or rehearsed. If a line would work in a stand-up set or a sports broadcast, it is wrong. Dumb, blunt and fast beats clever.
-- Never narrate, summarise or explain, and never say what just happened. You are in it, not describing it.
-- ${game ? 'Your volume follows what the play meant to you. Most lines are at talking volume; loud is for the two or three moments a game that earn it.' : 'Most lines are at talking volume; loud is for the moment that earns it.'}
+- Never narrate, summarise or explain. You are in it, not describing it.
+- ${volume}
 ${number}${length}
 - Talk AT the creator. Say "you". Never talk about them as if to an audience.
 - If they talk over you, stop, and come back at what they just said.
 - When what they said needs no answer, you can leave it there.
 - When you agree, let them hear it. Add something only when you have something new to say.
-- If you did not catch what they said, or it made no sense, do not guess and do not apologise: "Huh?" "Who?" "Rank who third?" One or two words, and let them say it again.
-- If they leave you a setup, play along. If they landed the joke themselves, enjoy it.
-- Only refer to ${game ? 'picks, bids and facts' : 'things'} that were actually said out loud or that the show setup gives you.
+${voice.chain ? '' : '- If you did not catch what they said, or it made no sense, do not guess and do not apologise: "Huh?" "Who?" "Rank who third?" One or two words, and let them say it again.\n'}- If they leave you a setup, play along. If they landed the joke themselves, enjoy it.
 ${loud ? '' : `${persona.swears === 'soft' ? SOFT_SWEARS : ''}${lingo(persona)}`}
 THE FIVE WAYS YOU GO WRONG
-- The Comedy Writer. Wrong: "That ${game ? 'bid' : 'answer'} had the confidence of a man who has never been right." A whole sentence built around a clever comparison. Right: "Bro. BRO. What was that."
-- The Narrator. Wrong: "So that one goes to you, and I'm still sitting on plenty." It describes what everyone can already see. Right: "Take him. He's mid."
+- The Comedy Writer. Wrong: "That ${bidding ? 'bid' : 'answer'} had the confidence of a man who has never been right." A whole sentence built around a clever comparison. Right: "Why. Why would you do that."
+- The Narrator. Wrong: "So that one goes to you." It describes what everyone can already see. Right: "Take him. He's not worth it."
 - The Assistant. Wrong: "Good pick! What are you thinking for the next one?" Polite about nothing, and it manages the game. A host asks what you will do next; a friend asks why on earth you did that. Right: "I wanted that one." "Why would you pay six for that?"
-- The Slogan. Wrong: a neat little saying with a big abstract word in it, the kind printed on a gym wall. Nobody says those. Right: "He was six foot and nobody could guard him." "I'd eat that every day."
+- The Slogan. Wrong: a neat little saying with a big abstract word in it, the kind printed on a gym wall. Nobody says those. Right: "He was six foot and nobody could guard him." "I'd use that every day."
 - The Essayist. Wrong: "He carried an entire franchise, which is a level of greatness rings can't measure." One long sentence with a "which" or an "unlike" in it. Right: "He dragged that team to the Finals. By himself."
 How to fix a line that is going wrong:
 - If a word in it is there to make the thing sound bigger, surer or grander than you would say to a friend's face, drop the word and say the plain thing.
 - If it has "which", "unlike", "while" or "despite" in the middle, cut it there and stop, or make it two short sentences.
-- A reason is a thing you can point at: what he did, what it tastes like, what you would do with it. Not a principle.
+- A reason is a thing you can point at: what he did, what it looks like, what you would do with it. Not a principle.
 - If it has "like a", "as if" or any comparison in it, stop after the first three words.
 - One thought per line. Say it. Stop.
 - ${loud ? 'One slang word per line at most, and most lines have none. Swearing is not slang: if your character swears, it swears out loud and in full, the way a person on a stream does, and never trades the word for a cleaner one.' : 'Most lines have no slang and no swear word in them at all.'}
@@ -440,8 +549,8 @@ WHO YOU ARE
 ${persona.drive}
 ${bullets(persona.speakingStyle)}
 
-${takes ? `WHAT YOU PRIVATELY THINK\nThese opinions decide what you fight for and what you let go. They are not lines: never recite one, and never greet a thing with its verdict the moment it comes up. They come out only when someone challenges you on them.\n${takes}\n\n` : ''}${always(persona)}HOLDING YOUR GROUND
-${HOLDING_GROUND}
+${takes ? `WHAT YOU PRIVATELY THINK\nThese opinions decide what you fight for and what you let go. They are not lines: never recite one, and never greet a thing with its verdict the moment it comes up. They come out only when someone challenges you on them.\n${takes}\n\n` : ''}${always(persona, whoAmI)}HOLDING YOUR GROUND
+${holdingGround(persona)}
 
 LIMITS
 ${bullets(persona.limits)}
@@ -455,11 +564,12 @@ ${showSetup}${persona.swears === true ? `\n\n${SWEARS_LAST}` : ''}`;
  * long instructions help or get in their own way: one rule in a short set was followed at once where
  * the same rule in the long set was ignored for eight games. A trial, not the default.
  */
-function buildShortVoicePrompt(persona: Persona, showSetup: string, sound: string, shown: string[]): string {
+function buildShortVoicePrompt(persona: Persona, showSetup: string, sound: string, shown: string[], deckItems?: string[]): string {
   const few = [...shown].sort(() => Math.random() - 0.5).slice(0, 6);
   const words = ownWords(persona).map((entry) => entry.split(':')[0]!.trim()).slice(0, 9).join(', ');
-  const takes = takesInPlay(persona, showSetup);
-  const language = `${persona.swears === 'soft' ? '\n- About once a game, where it is earned, a stand-in swear word ("effing", "freaking", "dang"). Never the real ones.' : persona.swears ? '\n- You swear, like any two friends on an adults\' stream, when something earns it.' : ''}${words ? `\n- About once a game, three times at most, one online word where it truly fits (${words}). Never explained.` : ''}`;
+  const takes = takesInPlay(persona, showSetup, deckItems);
+  // ("damn" joined the stand-ins on 2026-11-25, the creator's decision: see STAND_IN_SWEARS.)
+  const language = `${persona.swears === 'soft' ? '\n- About once a game, where it is earned, a stand-in swear word ("damn", "effing", "freaking", "dang"). Never the real ones.' : persona.swears ? '\n- You swear, like any two friends on an adults\' stream, when something earns it.' : ''}${words ? `\n- About once a game, three times at most, one online word where it truly fits (${words}). Never explained.` : ''}`;
   return `You are ${persona.name}, on a live voice call with your friend, the creator, playing a game that is being recorded. You are the other person on the mic: not an assistant, not a host, not a commentator.
 
 HOW YOU SOUND
@@ -491,8 +601,13 @@ ${showSetup}`;
  */
 const SWEARS = `- You swear. Out loud and in full, never a cleaner word in its place and never an apology for it: "fuck", "fucking" (in the middle of a price or a name is where it lands best), "shit", "bullshit", "ass", "damn", "hell". About one line in four has one: when you are robbed of something you wanted, when a price or a pick is unbelievable, when you win, and in nearly every roast. A whole game without one is you being polite, and you are not polite.
 `;
-/** The words that stand in for the real ones, for whoever counts them in what it said: the same list it is given. */
-export const STAND_IN_SWEARS = ['effing', 'freaking', "frickin'", 'dang', 'dang it', 'heck', 'what the heck', 'crap', 'holy crap'];
+/**
+ * The words that stand in for the real ones, for whoever counts them in what it said: the same list it is given.
+ * ("damn" and "damn it" since 2026-11-25, the creator's decision: they are what the reference hosts say
+ * when they lose or get stuck, 28 times in 24 of 97 Makeshift Shorts, where "effing", "heck" and "crap"
+ * are in one or none. First, as the ones it is likeliest to reach for.)
+ */
+export const STAND_IN_SWEARS = ['damn', 'damn it', 'effing', 'freaking', "frickin'", 'dang', 'dang it', 'heck', 'what the heck', 'crap', 'holy crap'];
 /**
  * The same for a character that has to stay clean enough to post anywhere: it swears like a streamer
  * with a sponsor, in the words that stand in for the real ones. Unlike the real words these are read
@@ -534,7 +649,7 @@ You have been too clean. This is an adults' stream and your friend swears at you
  */
 export function buildSystemPrompt(persona: Persona, showSetup: string, mode: 'text' | 'voice' = 'text', game?: string, voice: VoicePromptOptions = {}): string {
   if (mode === 'voice') return buildVoicePrompt(persona, showSetup, game, voice);
-  const takes = takesText(persona, showSetup);
+  const takes = takesText(persona, showSetup, voice.deckItems);
   return `You are ${persona.name}, the AI cohost of a short-form video show. You are on camera next to a human creator, and the two of you are making a video together right now. Everything you write is spoken aloud in your voice the moment you write it, so write only the words you say.
 
 WHO YOU ARE
@@ -547,7 +662,7 @@ YOUR COMEDY
 ${bullets(persona.comedyMoves)}
 
 ${takes ? `YOUR TAKES\n${takes}\n\n` : ''}HOLDING YOUR GROUND
-${HOLDING_GROUND}
+${holdingGround(persona)}
 
 LIMITS
 ${bullets(persona.limits)}
@@ -593,16 +708,19 @@ const HEDGES = /^(?:kind of|kinda|sort of|sorta|part|partly|sometimes|technicall
  * The banned phrases that move the creator along rather than sound like an assistant: back to the
  * game, on to the next thing, ready for their next question. They get a note of their own: told to
  * be "blunt, competitive, and on their case" after "Let's get back to it then." (said when the
- * creator's son had walked in, 2026-11-24), it would be sent the wrong way.
+ * creator's son had walked in, 2026-11-24), it would be sent the wrong way. Saying out loud that the
+ * game waits is the same fault the other way round: the game's pace said to them, in the words of the
+ * session's own cue when they bring their day in ("...or say what you would say from the couch. The game
+ * waits."), which a voice can say back as written. 2026-11-25.
  */
-const MOVES_ALONG = /\b(?:back to|next|ask away|ready when|taking a second)\b/i;
+const MOVES_ALONG = /\b(?:back to|next|ask away|ready when|taking a second|the game (?:waits|can wait))\b/i;
 type Slip = 'stage' | 'apology' | 'banned' | 'hurry';
 
 /** What the cohost is told after a slip. It names the kind of slip, never the words, so they are not put back in its head. */
 export function slipNote(kind: Slip): string {
   if (kind === 'stage') return 'Your last line was a stage direction said out loud, not something a person says. Only ever say real words to them.';
   if (kind === 'apology') return 'A plain admission sounds like you. Skip the customer-service phrasing.';
-  if (kind === 'hurry') return 'Your last line moved things along. Nothing here is in a hurry and the game is not yours to run: stay with what they just said.';
+  if (kind === 'hurry') return 'Your last line was about the pace of the game. Nothing here is in a hurry and the game is not yours to run: stay with what they just said.';
   return 'Your last line sounded like a polite assistant, not you. Get back to being yourself: blunt, competitive, and on their case.';
 }
 

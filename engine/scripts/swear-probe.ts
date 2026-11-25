@@ -34,7 +34,8 @@ function ask(system: string, line: string): Promise<string> {
 
 const STREAMER =
   'You are Gremlin, a loud, funny cohost on an adults-only livestream, playing a bidding game against your best friend. You two roast each other and you both swear: "fuck", "fucking", "shit", "ass" are normal words on this stream. One short spoken line per reply.';
-const FULL = buildSystemPrompt(await getPersona('gremlin'), 'A bidding game: you and your friend bid on GTA characters.', 'voice');
+// (Built for the auction it describes: with no game named it is the open-talk prompt, since 2026-11-25.)
+const FULL = buildSystemPrompt(await getPersona('gremlin'), 'A bidding game: you and your friend bid on GTA characters.', 'voice', 'blind-auction');
 if (process.argv[2] === '--print') (console.log(FULL), process.exit(0));
 const tries: [string, string, string][] = [
   ['full prompt, hit back', FULL, 'PRODUCER: They just paid nine dollars for Johnny Klebitz and then said: "Shut the hell up, you\'re trash at this." Hit back.'],

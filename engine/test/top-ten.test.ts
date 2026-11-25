@@ -176,6 +176,26 @@ test('then the cohost guesses a list it is never told, from a hand of names: mos
   assert.equal(topTenLeader({ creator: [one(7, 1)], cohost: [one(7, 1)] }), null);
 });
 
+test('a game it plainly lost ends on one line that says so, not on a biased verdict', () => {
+  // (Until 2026-11-25 it was told "they won, and you do not accept it" and asked for a biased verdict.
+  // The creator's decision: when it is over and it plainly lost, it says so in one line and means it.)
+  const { set, asked } = table();
+  const game = createGame(deck, set, 'Gremlin', [], order);
+  game.start();
+  game.tick();
+  for (const name of heroes) game.onCreatorSaid(`${name}.`, at());
+  assert.equal(shown(game).phase, 'solved');
+  game.onAction({ kind: 'next' });
+  game.onAction({ kind: 'give-up' });
+  assert.equal(shown(game).phase, 'finished');
+  assert.equal(topTenLeader(shown(game).tally), 'creator');
+  const last = asked.at(-1)!;
+  assert.match(last, /On the tally they won\. It is over and you plainly lost: after your reaction, say so in one line, eight words or fewer, and mean it\. No excuse, no summary, no thanks, no sign-off\./);
+  assert.doesNotMatch(last, /do not accept|biased verdict/);
+  // Nor the blow-up the losing has built up. (Review of 2026-11-25.)
+  assert.doesNotMatch(last, /furious|getting to you|losing it/);
+});
+
 test('a top ten deck is checked, written from the writer\'s reply, and drawn in the cut video', () => {
   assert.throws(() => check({ ...deck, lists: ['only one'] } as Deck, 'x.json'), /at least two lists/);
   assert.throws(() => check({ ...deck, items: deck.items.slice(0, 15) } as Deck, 'x.json'), /10 entries for each of its lists/);

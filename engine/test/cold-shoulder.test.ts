@@ -1,14 +1,43 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BEAT_MS, caughtAt, caughtCue, createColdShoulder, isDig, LONG_SILENCE_MS, PILED_ON, REVERSAL_CHANCE, SHOT_REVERSED, SHOT_TAKEN, shotNote } from '../src/cohost/dig.js';
+import { BEAT_MS, caughtAt, caughtCue, createColdShoulder, isDig, LONG_SILENCE_MS, PILED_ON, REVERSAL_CHANCE, SHOT_REVERSED, SHOT_TAKEN, shotNote, teasedAsAI } from '../src/cohost/dig.js';
 import { news } from '../src/game/deck-writer.js';
 import { parseTrends, trendFor, trendNotes } from '../src/trends.js';
 
 test('a shot at the cohost itself is told from talk about the game', () => {
-  for (const shot of ["You're trash at this.", 'Shut up.', 'Oh shut the hell up', "You're just a program.", 'You are just an AI', 'Nobody asked you.', 'I built you, remember?', "You don't know what you're talking about", 'Bro you suck', "You're so annoying", "I'll unplug you", 'You have no taste'])
+  for (const shot of ["You're trash at this.", 'Shut up.', 'Oh shut the hell up', 'Nobody asked you.', "You don't know what you're talking about", 'Bro you suck', "You're so annoying", 'You have no taste', "I'll mute you"])
     assert.equal(isDig(shot), true, shot);
-  for (const talk of ['Your lineup stinks.', 'That was a terrible pick.', 'Seven.', "I'll go five. You overpaid.", 'That movie is trash.', "You're winning, I hate it.", 'You are so lucky.', "You're trash, just kidding, love you", 'Who asked for pretzels?', 'I made a mistake', 'Next one.'])
+  for (const talk of ['Your lineup stinks.', 'That was a terrible pick.', 'Seven.', "I'll go five. You overpaid.", 'That movie is trash.', "You're winning, I hate it.", 'You are so lucky.', "You're trash, just kidding, love you", 'Who asked for pretzels?', 'I made a mistake', 'Next one.', 'Shut it down.'])
     assert.equal(isDig(talk), false, talk);
+});
+
+test('teased about being an AI is not a shot: it is left to the cohost to tease back or laugh at itself', async () => {
+  // (Each of the first four was a shot until 2026-11-25 and got the roast. The creator's decision: being
+  // told it is just an AI, that he built it, that he could switch it off or that it cannot eat is teasing
+  // between friends.)
+  for (const tease of ["You're just a program.", 'You are just an AI', 'I built you, remember?', "I'll unplug you", "You can't even eat.", 'You work for me. I coded you.', "You don't even have a body.", 'Okay, clanker.', "You're not even real.", "You're a robot.", "You're such a bot."]) {
+    assert.equal(isDig(tease), false, tease);
+    assert.equal(teasedAsAI(tease), true, tease);
+  }
+  // A real insult in the same breath is still the shot it was.
+  for (const shot of ["You're just a stupid program.", 'Shut up, I built you.', 'Shut it, clanker.', "You're a stupid robot."]) {
+    assert.equal(isDig(shot), true, shot);
+    assert.equal(teasedAsAI(shot), false, shot);
+  }
+  for (const talk of ['That robot is the best one.', 'I made it to the end.', 'Seven.', 'You ate that one.']) assert.equal(teasedAsAI(talk), false, talk);
+  // The tease has to be all that is aimed at it: an insult the shot patterns do not know, said with the
+  // tease, leaves the quick judge's verdict standing. And a tease with friendly words round it is still one.
+  // (Review of 2026-11-25: "I built you and you're a disgrace." had lost its SHOT.)
+  for (const both of ["I built you and you're a disgrace.", "I made you and you're an embarrassment.", "You're just a program and an idiot.", 'I built you, you absolute muppet.']) assert.equal(teasedAsAI(both), false, both);
+  for (const tease of ["You can't even eat, you're missing out.", "Haha, I made you, you're welcome.", 'You work for me, buddy.', "You're a robot, bro.", 'I coded you, I can delete you.']) assert.equal(teasedAsAI(tease), true, tease);
+  // Nor when the quick model calls it one: a line long enough is put to it, and it is told as much too.
+  const { HEARD_JUDGE, verdictOf } = await import('../src/cohost/laughs.js');
+  assert.match(HEARD_JUDGE, /\nSHOT [^\n]*Teasing the listener about being an AI \(just a program, built by the speaker, cannot eat\) is not a shot either\.\n/);
+  for (const tease of ["You're just an AI, you can't win.", 'I built you, so I know your tricks.', 'Come on, you are just a toaster with opinions.']) assert.equal(verdictOf('SHOT', tease), 'no', tease);
+  for (const shot of ["You're just a stupid program.", 'Shut up, I built you.']) assert.equal(verdictOf('SHOT', shot), 'shot', shot);
+  // What else the quick model says of such a line still stands: their own day is a way in.
+  assert.equal(verdictOf('LIFE', "I'm having french fries right now. You can't eat."), 'life');
+  assert.equal(verdictOf('PUNCHLINE', "You're just a toaster with opinions."), 'punchline');
 });
 
 test('one shot gets a beat; a second in a row gets the long silence, once', () => {
@@ -23,7 +52,9 @@ test('one shot gets a beat; a second in a row gets the long silence, once', () =
   assert.equal(shoulder.heard('You suck.', t + 30_000)?.beat, BEAT_MS);
   // Much later, alone: a beat.
   assert.equal(shoulder.heard('Nobody asked you.', t + 600_000)?.beat, BEAT_MS);
-  assert.equal(shoulder.heard("You're just a program.", t + 610_000)?.beat, LONG_SILENCE_MS);
+  assert.equal(shoulder.heard("You're trash at this.", t + 610_000)?.beat, LONG_SILENCE_MS);
+  // Teased about being an AI is not a shot, and starts no count (2026-11-25).
+  assert.equal(shoulder.heard("You're just a program.", t + 900_000), null);
 });
 
 test("this week's topics are read from the search model's reply, and what is not a game is dropped", () => {
@@ -90,14 +121,20 @@ test('a shot only the quick model saw holds nothing, and is piling on only after
 test('which word in its ear a shot gets: the flat one for piling on, the reversal only for a sure shot with no move to carry', () => {
   const sure = { beat: BEAT_MS, piledOn: false, sure: true };
   const judged = { beat: 0, piledOn: false, sure: false };
-  assert.deepEqual(shotNote(sure, true, 0.1), { note: SHOT_REVERSED, reversed: true });
+  // Rare: one sure shot in ten at most, since 2026-11-25 (it was one in four). A real insult still gets the roast.
+  assert.equal(REVERSAL_CHANCE, 0.1);
+  assert.deepEqual(shotNote(sure, true, 0.05), { note: SHOT_REVERSED, reversed: true });
   assert.deepEqual(shotNote(sure, true, REVERSAL_CHANCE), { note: SHOT_TAKEN, reversed: false });
+  assert.deepEqual(shotNote(sure, true, 0.2), { note: SHOT_TAKEN, reversed: false });
   // Not when its next line has a bid in it, or it has had its one for the session.
   assert.deepEqual(shotNote(sure, false, 0), { note: SHOT_TAKEN, reversed: false });
   // Never on the quick model's word alone: on a fair complaint it would be sulking at being corrected.
   assert.deepEqual(shotNote(judged, true, 0), { note: SHOT_TAKEN, reversed: false });
   assert.deepEqual(shotNote({ beat: LONG_SILENCE_MS, piledOn: true, sure: true }, true, 0), { note: PILED_ON, reversed: false });
   assert.deepEqual(shotNote({ beat: 0, piledOn: true, sure: false }, true, 0), { note: PILED_ON, reversed: false });
+  // After the reversal it is itself again, and loud is not its usual self (2026-11-25).
+  assert.match(SHOT_REVERSED, /Your line after that is your usual self again\./);
+  assert.doesNotMatch(SHOT_REVERSED, /loud/);
 });
 
 test('pointing at something the cohost got wrong is caught, not a shot, and the slip is known from the words', () => {

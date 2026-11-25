@@ -4,9 +4,28 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { readGame } from '../scripts/game-log.js';
-import { judgeGame, readLabels, type Ask } from '../scripts/line-judge.js';
-import { answerGaps, modeOf, recitedLines, score, THEIRS } from '../scripts/scorecard-rows.js';
-import { advertWords, butOrThough, hedges, isBareMove, opensOnI, saysASum, sentencesIn, sharedRun, startsOnQuestion } from '../scripts/talk-measures.js';
+import { cacheFileFor, judgeGame, readLabels, type Ask } from '../scripts/line-judge.js';
+import { answerGaps, modeOf, movement, namedEarly, recitedLines, score, SESSION, sessionRows, targetOf, THEIRS, verdictOf } from '../scripts/scorecard-rows.js';
+import {
+  advertWords,
+  asksHisGuess,
+  asksWhatTheDraftIs,
+  butOrThough,
+  categorySentences,
+  collectsOnAGuess,
+  guessesWhatIsComing,
+  hedges,
+  isBareMove,
+  opensOnI,
+  rushesHim,
+  saidAsAGuess,
+  saidSure,
+  saysASum,
+  sentencesIn,
+  sharedRun,
+  startsOnQuestion,
+  weighsOutLoud,
+} from '../scripts/talk-measures.js';
 
 /** The scorecard reads logs off disk, so the games here are written to one: small made-up sessions with every time chosen. */
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-'));
@@ -386,7 +405,8 @@ test('the Who Am I rows: counts and give-ups said, bare answers, the wait betwee
   const rows = score(game);
   assert.deepEqual(Object.keys(rows), ['game', ...Object.keys(THEIRS.who), '$ an hour']);
   const expected: Record<string, number | string> = {
-    'first move at, s': 12.8,
+    // (From the first card going on, at 10.)
+    'first move at, s': 2.8,
     'its answers that are the bare word %': 50,
     'lines that say a count of questions': 1,
     'lines that say give up': 1,
@@ -401,4 +421,407 @@ test('the Who Am I rows: counts and give-ups said, bare answers, the wait betwee
     'seconds between cards': 18.2,
   };
   for (const [row, value] of Object.entries(expected)) assert.equal(rows[row], value, row);
+});
+
+test('the newer word lists: hurrying him, a guess at what is to come and its payoff, the category, his question about it, a bid weighed', () => {
+  for (const line of ['Hurry up.', 'Come on, bid.', 'In or out?', 'Just guess.', 'Guess or give up.', 'Ten seconds left.', 'Still thinking?']) assert.ok(rushesHim(line), line);
+  for (const line of ['Take your hat off.', 'I bid five.', 'Out of my way, I want it.', 'I am thinking about it.']) assert.ok(!rushesHim(line), line);
+  for (const line of ["I'm saving for the big stuff.", 'A better one is still coming.', "There's gonna be a car.", "I'm holding out for a weapon."]) assert.ok(guessesWhatIsComing(line), line);
+  for (const line of ["I'm saving my money.", 'Coming through!', 'Take it.']) assert.ok(!guessesWhatIsComing(line), line);
+  for (const line of ['Called it.', 'I knew it!', 'It never came. Threw it away for nothing.']) assert.ok(collectsOnAGuess(line), line);
+  assert.ok(!collectsOnAGuess('I want it.'));
+  // Lines from the real mystery drafts of 2026-11-21.
+  assert.deepEqual(categorySentences("It's a survival draft. I'm buying gear."), ["It's a survival draft."]);
+  assert.deepEqual(categorySentences('Oh, it\'s definitely worst dates ever.'), ["Oh, it's definitely worst dates ever."]);
+  assert.deepEqual(categorySentences("Two dollars. You really need that constant performance?"), []);
+  assert.ok(saidAsAGuess('Is this a camping draft?') && saidAsAGuess('I think it is a road trip draft.') && !saidAsAGuess("It's a survival draft."));
+  assert.ok(saidSure("It's definitely silent films.") && !saidSure('Maybe a fight draft?'));
+  for (const line of ['What are we even drafting?', 'What do you think the category is about?', "What's the category?", "What's your guess?"]) assert.ok(asksWhatTheDraftIs(line), line);
+  assert.ok(!asksWhatTheDraftIs('What are you doing with a tent?'));
+  assert.ok(asksHisGuess('What do you think this draft is?') && !asksHisGuess('Is this a camping draft.'));
+  assert.ok(weighsOutLoud('Do I need it that much?') && weighsOutLoud('Is it worth seven?') && weighsOutLoud('If I spend now, I am broke.') && !weighsOutLoud('I think it is worth it.'));
+});
+
+test('every reference cell is read for its aim, and a row is marked close, off or far the way a reader would', () => {
+  // A cell a reader can read and this cannot would be a row with no verdict, silently.
+  for (const table of [...Object.values(THEIRS), SESSION]) for (const [row, cell] of Object.entries(table)) if (cell !== '') assert.ok(targetOf(cell), `${row}: ${cell}`);
+  assert.deepEqual(targetOf(5), { about: 5 });
+  assert.deepEqual(targetOf(0), { most: 0, strict: false });
+  assert.deepEqual(targetOf('(aim: under 60)'), { most: 60, strict: true });
+  assert.deepEqual(targetOf('72 (aim: 90)'), { about: 90 });
+  assert.deepEqual(targetOf('50 (44-55)'), { low: 44, high: 55 });
+  assert.deepEqual(targetOf('10 or more (7 Shorts in 10)'), { least: 10 });
+  assert.deepEqual(targetOf('8 or fewer'), { most: 8, strict: false });
+  assert.deepEqual(targetOf('0.2 (aim: 1 or more)'), { least: 1 });
+  assert.deepEqual(targetOf('10 (13 with echoes)'), { about: 10 });
+  assert.equal(targetOf(''), null);
+  const cases: [string, number | string, number | string, string][] = [
+    ['words a line', 5, 5, 'close'],
+    ['words a line', 5, 9, 'off'],
+    ['words a line', 5, 12, 'far'],
+    // A share is noise within five points, and far only past ten.
+    ['opens on I %', 25, 21, 'close'],
+    ['opens on I %', 25, 8, 'far'],
+    ['lines of 3 words or fewer %', 33, 39, 'close'],
+    ['winner speaks first after a sale %', 79, 63, 'off'],
+    ['agreeing, then a but %', 0.2, 2.8, 'close'],
+    // A count moves a whole thing at a time: one over an aim is off, two is far.
+    ['lines with his name', '1 (aim: 2 or fewer)', 2, 'close'],
+    ['lines with his name', '1 (aim: 2 or fewer)', 3, 'off'],
+    ['lines with his name', '1 (aim: 2 or fewer)', 5, 'far'],
+    ['lines that say give up', 0, 1, 'off'],
+    ['lines that say give up', 0, 2, 'far'],
+    ['words of cue per asked line', '(aim: under 60)', 309, 'far'],
+    ['its share of the talk %', '50 (44-55)', 58, 'close'],
+    ['its share of the talk %', '50 (44-55)', 67, 'off'],
+    ['highest price', '10 or more (7 Shorts in 10)', 12, 'close'],
+    ['highest price', '10 or more (7 Shorts in 10)', 4, 'far'],
+    ['his last sound to its first sound, s', 1, 1.2, 'close'],
+    ['his last sound to its first sound, s', 1, 1.63, 'off'],
+    ['his last sound to its first sound, s', 1, 3.59, 'far'],
+    // A list is read by its middle value.
+    ['seconds between cards', '(aim: under 8)', '5, 25.8, 30', 'far'],
+    ['a hedge, lines in 100', 8.2, '', ''],
+    ['its share of the talk %', '', 56, ''],
+  ];
+  for (const [row, cell, value, verdict] of cases) assert.equal(verdictOf(row, cell, value), verdict, `${row} ${cell} ${value}`);
+  assert.equal(movement('words of cue per asked line', '(aim: under 60)', 309, 120), 'nearer');
+  assert.equal(movement('words of cue per asked line', '(aim: under 60)', 315, 309), '');
+  assert.equal(movement('opens on I %', 25, 21, 8), 'further');
+  assert.equal(movement('opens on I %', 25, 21, 23), '');
+  assert.equal(movement('price', 5, 5, ''), '');
+});
+
+/** A build-off of five things with every newer row in it: a lean that lands on his bid, a bid weighed, a question the reader answers, two things set aside, and two hand-outs under the last item's number. */
+function buildOffToTheEnd(): string {
+  replies = 0;
+  const generator = { item: 'A generator', winner: 'cohost', price: 3 };
+  const dog = { item: 'A dog', winner: 'cohost', price: 2 };
+  return log([
+    { t: 0, type: 'model', model: 'chain-test' },
+    board(0, 'intro', 0, undefined),
+    reads(10, 'The first thing going in your bunker is a generator.'),
+    board(10, 'bidding', 1, 'A generator'),
+    ...says(11, "I'll go one dollar."),
+    board(11.6, 'bidding', 1, 'A generator', { highBid: { by: 'cohost', amount: 1 } }),
+    // Its bid has stood 3.4 s, and its line begins as he says his.
+    ...says(15, 'This one is mine, you know.'),
+    ...hears(15.2, 15.6, 'Two.'),
+    board(16.8, 'bidding', 1, 'A generator', { highBid: { by: 'creator', amount: 2 } }),
+    ...says(18, 'Do I really need a generator?'),
+    ...says(19.5, 'Three.'),
+    board(20, 'bidding', 1, 'A generator', { highBid: { by: 'cohost', amount: 3 } }),
+    // (A memory that names a thing of this deck the reader has not read yet.)
+    { t: 20.5, type: 'sent', kind: 'asked', text: 'PRODUCER: Something you remember: you once bought a lamp for nine dollars. Say one line.' },
+    // (A chain voice's passing note, logged both ways at once: it is one note.)
+    { t: 20.6, type: 'trace', what: 'chain: with this answer only: PRODUCER: The lamp is still to come.' },
+    { t: 20.6, type: 'sent', kind: 'note', text: 'PRODUCER: The lamp is still to come.' },
+    ...hears(22, 22.4, 'Take it.'),
+    board(23.4, 'sold', 1, 'A generator', { lastResult: generator }),
+    ...says(24, "I'm saving for the big stuff that is still coming."),
+    reads(30, 'The next thing is a dog.'),
+    board(30, 'bidding', 2, 'A dog', { lastResult: generator }),
+    ...hears(31, 32, 'Wait, what kind of dog is it?'),
+    reads(33.5, 'A big guard dog.', 1200),
+    ...says(35, "I'll go two."),
+    board(35.6, 'bidding', 2, 'A dog', { highBid: { by: 'cohost', amount: 2 } }),
+    ...hears(38, 38.5, 'You can have it.'),
+    board(39.3, 'sold', 2, 'A dog', { lastResult: dog }),
+    reads(45, 'The next thing is a radio.'),
+    board(45, 'bidding', 3, 'A radio', { lastResult: dog }),
+    ...says(46.5, 'Called it.'),
+    ...says(50, 'Come on, bid.'),
+    // He walks away from this one himself...
+    ...hears(52, 52.5, 'Next.'),
+    board(53.5, 'sold', 3, 'A radio'),
+    // ...and nobody says a word about this one.
+    reads(60, 'The next thing is a lamp.'),
+    board(60, 'bidding', 4, 'A lamp'),
+    board(75, 'sold', 4, 'A lamp'),
+    reads(78, 'The next thing is a tent.'),
+    board(78, 'bidding', 5, 'A tent'),
+    ...hears(79, 79.5, 'One dollar.'),
+    board(80.3, 'bidding', 5, 'A tent', { highBid: { by: 'creator', amount: 1 } }),
+    ...says(81, 'Take it.'),
+    board(81.5, 'sold', 5, 'A tent', { lastResult: { item: 'A tent', winner: 'creator', price: 1 } }),
+    // (Asked for its line before he had had his moment.)
+    { t: 81.7, type: 'sent', kind: 'asked', text: 'PRODUCER: The tent went to them for $1. Tease them about it.' },
+    ...hears(82, 82.5, 'Nice.'),
+    // The leftovers, handed out one at a time under the last item's number (blind-auction.ts handNext).
+    reads(90, 'A radio goes to Joel.'),
+    board(90, 'sold', 5, 'A radio', { handOut: true, lastResult: { item: 'A radio', winner: 'creator', price: 0 } }),
+    ...says(92, 'Enjoy your radio.'),
+    reads(96, 'A lamp goes to Gremlin.'),
+    board(96, 'sold', 5, 'A lamp', { handOut: true, lastResult: { item: 'A lamp', winner: 'cohost', price: 0 } }),
+    reads(102, "That's the auction."),
+    board(102, 'finished', 5, undefined, {
+      lineups: {
+        creator: [{ item: 'A tent', price: 1 }, { item: 'A radio', price: 0 }],
+        cohost: [{ item: 'A generator', price: 3 }, { item: 'A dog', price: 2 }, { item: 'A lamp', price: 0 }],
+      },
+    }),
+    ...says(104, 'I won.'),
+  ]);
+}
+
+test('the build-off to its end: hand-outs left out of the last sale, a reaction to each, a lean on his move, a bid weighed, the reader asked, a thing named before its read', () => {
+  const game = readGame(buildOffToTheEnd());
+  const rows = score(game, undefined, 'Joel');
+  const expected: Record<string, number | string> = {
+    // The tent's sale is followed by his "Nice." alone: "Enjoy your radio." is the hand-out's, not the sale's.
+    'its lines after a sale': 0,
+    'he speaks first after his wins %': 100,
+    'cues asked within 2.5 s of his win': 1,
+    'sales with nothing said after %': 33,
+    'leftovers read out by name %': 100,
+    'hand-outs it has a line on %': 50,
+    'words in its line on a hand-out': 3,
+    'things set aside without his say-so': 1,
+    'leans on its bid that land on his move': 1,
+    'lines that weigh a bid out loud': 1,
+    'of those, its move within 4 s %': 100,
+    'guesses at what is still to come': 1,
+    'guesses it collected on %': 100,
+    'things the reader answered a question about': 1,
+    'reader answers followed by the first bid %': 100,
+    "his question to the reader's answer, s": 1.5,
+    'its questions to the reader': 0,
+    'lines that rush him': 1,
+    'cues that name a thing before it is read': 2,
+  };
+  for (const [row, value] of Object.entries(expected)) assert.equal(rows[row], value, row);
+  assert.deepEqual(namedEarly(game).map((cue) => `${cue.t} ${cue.name}`), ['20.5 A lamp', '20.6 A lamp']);
+});
+
+test('the mystery draft to its end: leftovers named before the category, the read-back and its reactions, the hunches by its words, a guess at what is to come', () => {
+  replies = 0;
+  const secret = { secret: true, title: 'Mystery $20 draft' };
+  const game = readGame(
+    log([
+      { t: 0, type: 'model', model: 'chain-test' },
+      board(0, 'intro', 0, undefined, secret),
+      ...hears(2, 3, 'What are we even drafting?'),
+      ...says(4.5, 'No idea yet.'),
+      reads(10, 'First up is a tent.'),
+      board(10, 'bidding', 1, 'A tent', secret),
+      ...says(11, 'Is this a camping draft? Zero.'),
+      board(11.8, 'bidding', 1, 'A tent', { ...secret, highBid: { by: 'cohost', amount: 0 } }),
+      ...hears(13, 13.5, 'You got it.'),
+      board(14.3, 'sold', 1, 'A tent', { ...secret, lastResult: { item: 'A tent', winner: 'cohost', price: 0 } }),
+      ...says(15, 'What do you think this draft is?'),
+      reads(20, 'Next up is a sports car.'),
+      board(20, 'bidding', 2, 'A sports car', secret),
+      ...says(21, "It's definitely cars. Five."),
+      board(21.6, 'bidding', 2, 'A sports car', { ...secret, highBid: { by: 'cohost', amount: 5 } }),
+      ...hears(23, 23.4, 'Six.'),
+      board(24.2, 'bidding', 2, 'A sports car', { ...secret, highBid: { by: 'creator', amount: 6 } }),
+      ...says(25, 'You got it. A better one is still coming.'),
+      board(25.4, 'sold', 2, 'A sports car', { ...secret, lastResult: { item: 'A sports car', winner: 'creator', price: 6 } }),
+      reads(30, 'Next up is a boat.'),
+      board(30, 'bidding', 3, 'A boat', secret),
+      ...says(31, 'Called it. Two.'),
+      board(31.6, 'bidding', 3, 'A boat', { ...secret, highBid: { by: 'cohost', amount: 2 } }),
+      ...hears(33, 33.4, 'You got it.'),
+      board(34.2, 'sold', 3, 'A boat', { ...secret, lastResult: { item: 'A boat', winner: 'cohost', price: 2 } }),
+      // The end as rank 14 has it: the done line, a leftover by name (with no handOut mark: the reader's next line ends the boat's sale all the same).
+      reads(40, 'Joel, your list is done.'),
+      reads(42, "Gremlin, you're left with a map."),
+      board(42, 'sold', 3, 'A map', { ...secret, lastResult: { item: 'A map', winner: 'cohost', price: 0 } }),
+      ...says(43, 'A map. Great.'),
+      reads(46, 'The category was: things for a road trip.', 3000),
+      ...says(50, 'The car. Obviously.'),
+      reads(52, 'Joel, you got a sports car.'),
+      ...says(53, 'Fine.'),
+      reads(55, 'For six dollars.'),
+      ...says(56, 'Robbery.'),
+      reads(58, 'Gremlin, you got a tent.'),
+      reads(60, 'Then a boat.'),
+      reads(62, 'And finally, a map.'),
+      ...says(63, 'I win that.'),
+      ...says(66, 'Mine is better.'),
+      board(70, 'finished', 3, undefined, { ...secret, lineups: { creator: [{ item: 'A sports car', price: 6 }], cohost: [{ item: 'A tent', price: 0 }, { item: 'A boat', price: 2 }, { item: 'A map', price: 0 }] } }),
+    ]),
+  );
+  const rows = score(game, undefined, 'Joel');
+  const expected: Record<string, number | string> = {
+    // The car's sale and the boat's get no word before the reader's next line ("A map. Great." is the leftover's).
+    'sales with nothing said after %': 67,
+    'leftovers read out by name %': 100,
+    'hunch lines, by its words': 2,
+    'of those, hedged or asked %': 50,
+    'of those, said sure (definitely, clearly)': 1,
+    'of those, ten words or fewer %': 100,
+    'of those, with a number or a reaction %': 100,
+    'words in its answer to "what are we drafting"': 3,
+    'the same, before the first thing is read': 3,
+    'its questions about his guess': 1,
+    'guesses at what is still to come': 1,
+    'guesses it collected on %': 100,
+    'the category line to its first words, s': 1.1,
+    'words in its line on the reveal': 3,
+    'read-back lines': 5,
+    'things read back by name %': 100,
+    'read-back lines it reacts to %': 60,
+    'words in a read-back reaction': 1,
+    'read-back lines two running with no word from it': 1,
+    'its lines after the last read-back line': 2,
+    'words in its last line': 3,
+    'cues that name a thing before it is read': 0,
+  };
+  for (const [row, value] of Object.entries(expected)) assert.equal(rows[row], value, row);
+});
+
+test('Who Am I from the game events: a flat guess counted from the board, the first move from the deal, hints, a cue that names its own card', () => {
+  replies = 0;
+  const who = (t: number, phase: string, guesser: string | null, extra: Record<string, unknown> = {}) => ({
+    t,
+    type: 'game',
+    format: 'who-am-i',
+    style: 'turns',
+    title: 'Guess your Marvel character',
+    phase,
+    guesser,
+    cards: null,
+    questions: { creator: 0, cohost: 0 },
+    tally: { creator: [], cohost: [] },
+    guess: null,
+    hints: { creator: 0, cohost: 0 },
+    ...extra,
+  });
+  const thor = { cards: { creator: null, cohost: 'Thor' } };
+  const hulk = { cards: { creator: 'Hulk', cohost: null } };
+  const solved = { cohost: [{ card: 'Thor', questions: 3, gaveUp: false }] };
+  const rows = score(
+    readGame(
+      log([
+        { t: 0, type: 'model', model: 'gemini' },
+        who(0, 'intro', null),
+        // (No reader line: the title is the cohost's, and the card goes on.)
+        ...says(2, 'Guess your Marvel character. Fewest questions wins.'),
+        who(5, 'asking', 'cohost', thor),
+        { t: 6, type: 'sent', kind: 'asked', text: 'PRODUCER: A card is on your head. Ask your first question.' },
+        ...says(7, 'Do I have a hammer?'),
+        who(7.5, 'asking', 'cohost', { ...thor, questions: { creator: 0, cohost: 1 } }),
+        ...hears(9, 9.4, 'Yes.'),
+        { t: 12, type: 'sent', kind: 'asked', text: 'PRODUCER: You are Thor, but do not say it yet.' },
+        ...says(13, "I'm Loki."),
+        who(13.6, 'asking', 'cohost', { ...thor, questions: { creator: 0, cohost: 2 }, guess: { name: 'Loki', right: false } }),
+        ...hears(15, 15.4, 'No.'),
+        who(20, 'asking', 'cohost', { ...thor, questions: { creator: 0, cohost: 2 }, hints: { creator: 0, cohost: 1 } }),
+        ...says(28, 'Am I Thor?'),
+        who(28.4, 'asking', 'cohost', { ...thor, questions: { creator: 0, cohost: 3 }, guess: { name: 'Thor', right: true }, hints: { creator: 0, cohost: 1 } }),
+        who(30, 'solved', 'cohost', { ...thor, tally: { creator: [], ...solved } }),
+        who(35, 'asking', 'creator', { ...hulk, tally: { creator: [], ...solved } }),
+        ...hears(36, 37, 'Am I green?'),
+        who(37.8, 'asking', 'creator', { ...hulk, questions: { creator: 1, cohost: 0 }, tally: { creator: [], ...solved } }),
+        ...says(38.5, 'Yes. Hurry up.'),
+        who(45, 'asking', 'creator', { ...hulk, questions: { creator: 1, cohost: 0 }, hints: { creator: 2, cohost: 0 }, tally: { creator: [], ...solved } }),
+        ...hears(50, 50.5, 'Am I Hulk?'),
+        who(51.3, 'finished', 'creator', { ...hulk, tally: { creator: [{ card: 'Hulk', questions: 2, gaveUp: false }], ...solved } }),
+      ]),
+    ),
+  );
+  const expected: Record<string, number | string> = {
+    'first move at, s': 2.5,
+    'wrong names a card': 1,
+    'its moves to a solve': 3,
+    'hints he was given': 2,
+    'hints it asked for': 1,
+    'cues that name the card on its head': 1,
+    'lines that rush him': 1,
+    'cards given up': 0,
+  };
+  for (const [row, value] of Object.entries(expected)) assert.equal(rows[row], value, row);
+});
+
+test("the session's own record: cue handling, the quick model's judgements, memory, silences with no game on, a chain voice's clock", () => {
+  replies = 0;
+  const game = readGame(
+    log([
+      { t: 0, type: 'model', model: 'chain-sonnet' },
+      { t: 0.1, type: 'session', persona: 'gremlin', deck: 'bunker', title: 'Build your bunker' },
+      { t: 1, type: 'memory-opening', ids: ['a'], texts: ['You and Joel argued about pineapple on pizza for ten minutes last week.'] },
+      ...says(2, 'Hello.'),
+      ...hears(3, 4, 'Hi there.'),
+      // Sixteen seconds of nobody before the game: one silence. Then a memory said back in its own words.
+      ...says(20, 'We argued about pineapple on pizza for ten minutes, remember?'),
+      board(30, 'intro', 0, undefined),
+      { t: 31, type: 'trace', what: 'chain: first sound 900 ms after it was asked, first word at 500 ms, first sentence at 700 ms (sonnet)' },
+      { t: 32, type: 'trace', what: 'chain: first sound 1100 ms after it was asked, first word at 600 ms, first sentence at 900 ms (sonnet)' },
+      { t: 33, type: 'trace', what: 'chain: its first sound waited 200 ms for its last line to be over and 300 ms for their voice to stop' },
+      { t: 34, type: 'trace', what: 'chain: left out "As an AI" (a slip)' },
+      { t: 35, type: 'trace', what: 'chain: took their name out of "Joel, no."' },
+      { t: 36, type: 'trace', what: 'chain: with this answer only: You want the dog. | Their bid is five.' },
+      { t: 37, type: 'trace', what: 'chain: "wait" came under its own line and is not answered' },
+      { t: 38, type: 'trace', what: 'chain: a sentence of it was wrong about the board, so the line is written once more (Six.)' },
+      { t: 39, type: 'trace', verdict: 'caught', what: 'they caught the cohost out ("you said that twice"): told to own it' },
+      { t: 40, type: 'trace', verdict: 'life', what: 'they brought their own life in ("my dog")' },
+      { t: 41, type: 'trace', verdict: 'boast', what: 'they staked themselves on something ("I will win"): the game holds it, to give back if it fails' },
+      { t: 42, type: 'memory-answer', id: 'b', text: 'You asked Joel "how was work" and they said: "long day"' },
+      { t: 43, type: 'trace', what: 'it said "you are cooked" as it has in earlier sessions on this deck: told to find new words' },
+      { t: 44, type: 'trace', what: 'a cue waits for the answer to their question to begin: "x"' },
+      { t: 45, type: 'trace', what: 'nothing came back in 1200 ms: asking for the line (reaction)' },
+      ...says(46, 'You want the dog, and their bid is five.'),
+      board(50, 'finished', 0, undefined),
+      ...says(51, 'Good game.'),
+      ...says(56, 'So.'),
+      // Twenty-three seconds of nobody, twenty of them with the game over: one silence. It opens a thread.
+      { t: 75, type: 'initiative', kind: 'own', quietMs: 9000 },
+      ...says(80, 'Anyway, I watched a film last night.'),
+    ]),
+  );
+  assert.deepEqual(game.session, { persona: 'gremlin', deck: 'bunker', title: 'Build your bunker' });
+  const rows = sessionRows(game);
+  const expected: Record<string, number | string> = {
+    'cues swallowed and asked again': '',
+    'cues waiting for its answer to his question': 1,
+    'lines asked for after 1.2 s of nothing': 1,
+    'times he caught it out': 1,
+    'times he brought his own life in': 1,
+    'boasts of his held': 1,
+    'his answers kept about him': 1,
+    'his own life kept about him': 0,
+    'memories handed to it': 1,
+    'lines that share six words with a memory': 1,
+    'lines it has said in its earlier sessions on this deck': 1,
+    // Thirty seconds before the game, and from 60 to the end of the log at 80.5.
+    'minutes with no game on': 0.8,
+    'silences over 10 s with no game on': 2,
+    'threads it started with no game on': '1 (own 1)',
+    'chain: first sound after it was asked, ms': 1100,
+    'chain: first word, ms': 600,
+    'chain: first sentence, ms': 900,
+    'chain: its first sound waited for its last line, ms': 200,
+    'chain: its first sound waited for his voice, ms': 300,
+    'chain: sentences left out': 1,
+    'chain: his name taken out': 1,
+    'chain: notes passed with one answer only': 2,
+    'chain: his lines under its own, not answered': 1,
+    'chain: lines written again for the board': 1,
+  };
+  for (const [row, value] of Object.entries(expected)) assert.equal(rows[row], value, row);
+  assert.deepEqual(Object.keys(rows), ['game', ...Object.keys(SESSION)]);
+  // A passing note (only ever in its trace) said back word for word is caught like a cue.
+  assert.deepEqual(recitedLines(game).map((one) => one.run), ['you want the dog']);
+});
+
+test('a run that asks nothing leaves the kept answers as they were, and a new answer is added to them', async () => {
+  const cacheDir = fs.mkdtempSync(path.join(dir, 'kept-'));
+  const game = readGame(buildOff());
+  await judgeGame(game, 'auction', standIn().ask, { cacheDir });
+  const file = cacheFileFor(game.file, cacheDir);
+  // An answer to a question this log no longer asks (a reworded definition, a line read differently).
+  const kept = JSON.parse(fs.readFileSync(file, 'utf8'));
+  kept.lines.older = { question: true, bluff: false, agree: false, crow: false, regret: false, own: false, weighs: false, answers: 'none', hunch: 'no' };
+  fs.writeFileSync(file, JSON.stringify(kept));
+  const before = fs.readFileSync(file, 'utf8');
+  const again = await judgeGame(readGame(buildOff()), 'auction', standIn().ask, { cacheDir, limit: 0 });
+  assert.equal(again.asked, 0);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  // A longer game: its new line is asked and kept, and the older answer stays.
+  replies = 100;
+  const longer = readGame(log([...fs.readFileSync(game.file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)), ...says(90, 'One more thing about that generator.')]));
+  const third = await judgeGame(longer, 'auction', standIn().ask, { cacheDir });
+  assert.equal(third.asked, 1);
+  assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).lines.older);
 });

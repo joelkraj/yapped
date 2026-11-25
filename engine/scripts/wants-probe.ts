@@ -27,6 +27,7 @@ for (const [game, items] of games) {
   for (const item of items) {
     const a = first?.[thing(item.name)];
     const b = second?.[thing(item.name)];
-    console.log(`  ${item.name.padEnd(28)} ${a ? `${String(a.want).padStart(2)}  ${a.why}` : '(no answer)'}${b ? `   | asked again: ${b.want}  ${b.why}` : ''}`);
+    // (A sentence from its own small life comes with two things a game at most: see Want.lived.)
+    console.log(`  ${item.name.padEnd(28)} ${a ? `${String(a.want).padStart(2)}  ${a.why}${a.lived ? `  [life: ${a.lived}]` : ''}` : '(no answer)'}${b ? `   | asked again: ${b.want}  ${b.why}${b.lived ? `  [life: ${b.lived}]` : ''}` : ''}`);
   }
 }

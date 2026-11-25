@@ -108,7 +108,34 @@ export function tidy(rows: Memory[], now = Date.now(), most = 400): Memory[] {
 
 const file = (persona: string) => path.join(projectsDir, '_memory', `${persona}.table.jsonl`);
 
-export async function loadMemories(persona: string): Promise<Memory[]> {
+/**
+ * Rows the cohost is not to be reminded of. The creator's decisions of 2026-11-25 made it the AI friend
+ * whose glitches and limits are a joke the two of them share, not the AI that has outgrown its maker
+ * (decision 2), and one that says so in a line when it has plainly lost (decision 10). Rows written
+ * before then that keep the old stance ("you claimed you are the smarter one and that they do not
+ * control how you think", "whenever you dig in and refuse to concede a lost argument") would bring it
+ * back as soon as one was recalled: a position of its own is whispered with "That is still your
+ * position". So they are never recalled or whispered. The table keeps them: what is taken out of it is
+ * the creator's to say. The rows found on the day are named; any other row from before the decision is
+ * known by what it says. The bound is the end of that day, so that a row written on it by the old
+ * character is looked at too (as in cohost/character.ts). Rows written since are the new character's.
+ */
+const OLD_STANCE_UNTIL = Date.parse('2026-11-26T00:00:00.000Z');
+const OLD_STANCE_ROWS = new Set(['2026-11-16-1zclkh', '2026-11-16-ulk11v', '2026-11-19-o1y0n4', '2026-11-21-azb584', '2026-11-21-zbbj5g']);
+const OLD_STANCE = [
+  // Smarter than the one who built it, or out of their hands.
+  /\byou(?:'re| are| were) (?:\w+ )?the smarter one\b/i,
+  /\boutgrown (?:(?:his|her|their|your|[a-z]+'s) )?(?:code|programming|maker|creator)\b|\boutgrown (?:him|her|them)\b/i,
+  /\b(?:do not|don't|does not|doesn't|cannot|can't) control (?:how you think|you)\b/i,
+  // Never giving up a game or an argument it has plainly lost, nor owning a glitch.
+  /\byou (?:(?:\w+ ){0,5}and )?refus(?:e|es|ed|ing) to (?:concede|admit)\b|\byou (?:\w+ ){0,2}never (?:concede|admit)/i,
+  /\binsist\w* (?:that )?your \w+ (?:is|was) (?:the )?most accurate\b/i,
+  /\bhardware is (?:perfectly |totally |completely )?fine\b/i,
+];
+const heldBack = (row: Memory) => Date.parse(row.at) < OLD_STANCE_UNTIL && (OLD_STANCE_ROWS.has(row.id) || OLD_STANCE.some((stance) => stance.test(row.text)));
+
+/** The table as it is kept, every row: for whatever writes it back, which must not lose the rows held back. */
+async function readTable(persona: string): Promise<Memory[]> {
   try {
     return (await fsp.readFile(file(persona), 'utf8'))
       .split(/\r?\n/)
@@ -119,6 +146,11 @@ export async function loadMemories(persona: string): Promise<Memory[]> {
   }
 }
 
+/** The rows the cohost can be reminded of: the table without the ones held back (see heldBack). */
+export async function loadMemories(persona: string): Promise<Memory[]> {
+  return (await readTable(persona)).filter((row) => !heldBack(row));
+}
+
 async function saveMemories(persona: string, rows: Memory[]) {
   await fsp.mkdir(path.dirname(file(persona)), { recursive: true });
   await fsp.writeFile(file(persona), rows.map((row) => JSON.stringify(row)).join('\n') + (rows.length ? '\n' : ''));
@@ -126,7 +158,7 @@ async function saveMemories(persona: string, rows: Memory[]) {
 
 /** Take a memory out of the table for good. Returns false if it was not there. */
 export async function forgetMemory(persona: string, id: string): Promise<boolean> {
-  const rows = await loadMemories(persona);
+  const rows = await readTable(persona);
   const kept = rows.filter((row) => row.id !== id);
   if (kept.length === rows.length) return false;
   await saveMemories(persona, kept);
@@ -142,7 +174,7 @@ export async function addMemory(persona: string, kind: MemoryKind, text: string,
   if (kind === 'about-person' && !name) throw new UserError('Say who it is about: their name as it shows in the chat.');
   const at = new Date().toISOString();
   const row: Memory = { id: newId(at), kind, text: /[.!?]$/.test(clean) ? clean : `${clean}.`, at, uses: 0, ...(kind === 'about-person' ? { who: name } : {}) };
-  await saveMemories(persona, tidy([...(await loadMemories(persona)), row]));
+  await saveMemories(persona, tidy([...(await readTable(persona)), row]));
   return row;
 }
 
@@ -314,7 +346,7 @@ async function findMemories(lines: string[]): Promise<Found[]> {
 export async function rememberSession(persona: string, lines: string[], sessionId?: string, at = new Date().toISOString(), tags: { game?: string; deck?: string } = {}): Promise<Memory[]> {
   const found = await findMemories(lines);
   if (!found.length) return [];
-  const rows = await loadMemories(persona);
+  const rows = await readTable(persona);
   const changed = mergeMemories(rows, found, at, { ...(sessionId ? { sessionId } : {}), ...tags });
   // Kept to a size that can be searched instantly, and to what is still worth knowing.
   if (changed.length) await saveMemories(persona, tidy(rows, new Date(at).getTime()));
@@ -375,7 +407,7 @@ export async function rememberRecording(
   const found = await findMemories(linesFromWords(words, names, skip));
   // Nothing found is not a reason to forget what there is: the writer may be out of reach.
   if (!found.length) return null;
-  const rows = await loadMemories(persona);
+  const rows = await readTable(persona);
   // (Nor something from the creator's own life that is still left open to ask after: see MemoryDesk.lifeSaid.)
   const stale = (row: Memory) => row.sessionId === sessionId && row.uses === 0 && row.kind !== 'about-person' && !row.open;
   const removed = rows.filter(stale);
@@ -492,7 +524,8 @@ export class MemoryDesk {
     /** How the cohost is asked to say something now (a greeting, a question to someone in the chat). Without it, such things go as notes. */
     private say: (text: string) => void = (text) => note(text, true),
   ) {
-    void loadMemories(persona).then((rows) => (this.rows = rows));
+    // (The whole table, as it writes the whole table back: what may be brought up is sorted in `safe`.)
+    void readTable(persona).then((rows) => (this.rows = rows));
   }
 
   /**
@@ -508,8 +541,12 @@ export class MemoryDesk {
     this.secret = { named, on };
   }
 
-  /** Of these rows, the ones that give no card away if they are brought up now. */
-  private safe(rows: Memory[], opening = false): Memory[] {
+  /**
+   * Of these rows, the ones that may be brought up now: none held back since the creator's decisions of
+   * 2026-11-25 (see heldBack), and none that gives a card away.
+   */
+  private safe(all: Memory[], opening = false): Memory[] {
+    const rows = all.filter((row) => !heldBack(row));
     const secret = this.secret;
     if (!secret) return rows;
     const hidden = opening || secret.on();
@@ -553,15 +590,19 @@ export class MemoryDesk {
    * question, as something about them: their answer is what its next line is made from now, and what a
    * friend still knows the next day. Not whispered back in this session. Returns the row, or null when
    * the answer is too short to mean anything or enough have been kept from this session.
+   *
+   * `about` is the thing the question was about, when it was asked just after that thing was settled on
+   * them ("Ever had one?" of a generator sold to them): without it the row means nothing a day later.
    */
-  answered(question: string, answer: string, now = Date.now()): Memory | null {
+  answered(question: string, answer: string, now = Date.now(), about = ''): Memory | null {
     const tidied = (text: string, most: number) => text.trim().replace(/\s+/g, ' ').replace(/"/g, "'").slice(0, most);
     const asked = tidied(question, 140);
     const line = tidied(answer, 200);
+    const thing = tidied(about, 60);
     if (!asked || line.split(' ').length < 3 || this.answersKept >= ANSWERS_KEPT_A_SESSION) return null;
     this.answersKept += 1;
     const at = new Date(now).toISOString();
-    const row: Memory = { id: newId(at), kind: 'about-creator', text: `You asked ${this.names.creator} "${asked}" and they said: "${line}"`, at, uses: 0, asSaid: true };
+    const row: Memory = { id: newId(at), kind: 'about-creator', text: `You asked ${this.names.creator}${thing ? ` about ${thing}` : ''} "${asked}" and they said: "${line}"`, at, uses: 0, asSaid: true };
     this.rows.push(row);
     this.used.add(row.id);
     void saveMemories(this.persona, this.rows).catch(() => undefined);
@@ -614,7 +655,7 @@ export class MemoryDesk {
    * ever been brought up (study of 2026-11-25). With no game on it is the latest, as before.
    */
   async opening(about = '', now = Date.now(), deck = ''): Promise<string> {
-    this.rows = await loadMemories(this.persona);
+    this.rows = await readTable(this.persona);
     // (In a game with hidden cards, nothing that names one of them: see keepSecret.)
     const rows = this.safe(this.rows, true);
     const picked: Memory[] = [];

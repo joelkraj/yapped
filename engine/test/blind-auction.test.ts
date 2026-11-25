@@ -124,7 +124,7 @@ test('the reader names the first item and nothing else, and bidding is open to w
   assert.deepEqual(said, [], 'the producer says nothing on screen');
 });
 
-test('the reader names the game with the first thing, from the deck\'s own title, and the next thing plainly; a secret category is read as it was', () => {
+test('the reader names the game with the first thing, from the deck\'s own title, and the next thing plainly; a secret category is read the way the muted drafts\' host reads it', () => {
   const titled = play([], { ...bunker, title: 'Build your doomsday bunker' }, { order: ['a', 'b', 'c', 'd'] });
   // (A thing's article sits in lower case in the middle of the reader's sentence; nothing else is touched.)
   assert.equal(titled.read[0], 'The first thing going in your doomsday bunker is a doctor.');
@@ -133,8 +133,14 @@ test('the reader names the game with the first thing, from the deck\'s own title
   for (let i = 0; i < 3 && titled.read.length < 2; i++) titled.wait(20_000);
   assert.equal(titled.read[1], 'The next thing is Wi-Fi.');
   for (const line of titled.read) assert.ok(titled.game.lines.includes(line), line);
+  // ("Next up is" in 42 of his 64 item reads, "First up is" in 6.)
   const mystery = play([], { ...bunker, style: 'draft', secret: true }, { order: ['a', 'b', 'c', 'd'] });
-  assert.equal(mystery.read[0], 'First up: A doctor.');
+  assert.equal(mystery.read[0], 'First up is a doctor.');
+  mystery.game.onAction({ kind: 'bid', amount: 1 });
+  mystery.game.onAction({ kind: 'sold' });
+  for (let i = 0; i < 3 && mystery.read.length < 2; i++) mystery.wait(20_000);
+  assert.equal(mystery.read[1], 'Next up is Wi-Fi.');
+  for (const line of mystery.read) assert.ok(mystery.game.lines.includes(line), line);
 });
 
 test('every line the reader can say is known before the game starts', () => {
@@ -407,10 +413,11 @@ test('nothing goes unbid in a build-off: the cohost is told to open at a dollar,
   assert.equal(chain.state().phase, 'sold');
   assert.ok(!chain.asked.slice(before).some((cue) => /They are thinking/.test(cue)));
 
-  // With the category a secret a thing nobody wants is still set aside, and it may still say so.
+  // With the category a secret nobody opening is met with an opener (zero on a thing it scores 4 or
+  // less), never with words of disgust; a thing still unbid after that is set aside.
   const mystery = withDice(0.9, () => play([], { ...deck, style: 'draft', secret: true }, CHAIN));
   withDice(0.9, () => mystery.wait(7100));
-  assert.match(mystery.asked.at(-1) ?? '', /^Nobody has bid on Item [A-D] yet\. If you want it, open at \w+: say .* say two or three words of disgust instead and leave it\.$/);
+  assert.match(mystery.asked.at(-1) ?? '', /^Nobody has bid on Item [A-D] yet\. Open at five: the number alone\.$/);
   mystery.wait(7000);
   assert.equal(mystery.state().phase, 'sold');
   assert.equal(mystery.state().unsold.length, 1);
@@ -650,11 +657,11 @@ test('after the reveal, a request to concede steers the conversation once withou
     assert.equal(state().phase, 'finished');
     const reveal = cues.at(-1) ?? '';
     if (secret) {
-      assert.match(reveal, /Fixes lifts for a living/);
-      assert.match(reveal, /If your board solves the problem better, say you won/);
-      assert.match(reveal, /If theirs plainly does, say that/);
-      assert.match(reveal, /you do not weigh both boards out loud/);
-      assert.match(reveal, /Compare your actual guess to the reveal/);
+      // (The category is out, and one reaction to one pick is asked for, no more: the 255-word cue asked
+      // for the reaction, a comparison of theories and a verdict at once. With no judge to name the
+      // picks, both boards go by name. The read-back and the last line follow: see the tests below.)
+      assert.match(reveal, /^The category is out: a twelve-hour elevator ride\. You own: (?:Your ex|A lift repairman)\. They own: (?:Your ex|A lift repairman)\. One reaction, six words or fewer, about ONE pick: your best one for this, or their worst\. No verdict, no theory, no reasons\.$/);
+      assert.doesNotMatch(reveal, /Compare your actual guess|say you won|Let the reveal land/);
       // (The two claims were quoted in it, and every scripted game ended on the first, word for word.)
       assert.deepEqual(quoted(reveal), []);
     } else assert.match(reveal, /^The auction is over\. You own: .+\. They own: .+\. One line, eight words or fewer, starting with "I": that you won\. No reasons and no question\.$/);
@@ -688,8 +695,9 @@ test('a deck deals only as many items as one game takes', () => {
   assert.equal(state().itemCount, 3);
   // Three items, each of them handed to either player by name, and the closing line.
   assert.equal(game.lines.length, 3 + 3 * 2 + 1);
-  // With the category a secret: three items, the one hand-out line and the reveal.
-  assert.equal(play([], { ...deck, itemsPerGame: 3, style: 'draft', secret: true }).game.lines.length, 5);
+  // With the category a secret: three items; seven lines a thing for handing it out or reading it back
+  // on either board; whose list is done, for each of them; a price from five dollars to twenty; the category.
+  assert.equal(play([], { ...deck, itemsPerGame: 3, style: 'draft', secret: true }).game.lines.length, 3 + 3 * 7 + 2 + 16 + 1);
 });
 
 test('undo takes back the last bid', () => {
@@ -775,15 +783,18 @@ test('being told it is wrong gets one plain line back or the point given up, and
   assert.equal(cues.length, before, 'ordinary talk is not an argument');
 });
 
-test('mystery cues qualify theories while ordinary build-off cues do not', () => {
+test('the mystery draft has a hunch said in passing, not a certain theory, and a straight answer when asked what the draft is', () => {
   const mystery = play([], { ...deck, title: 'Mystery $20 draft', style: 'draft', secret: true });
-  assert.match(mystery.game.rules, /Treat every category theory as a guess/);
-  assert.match(mystery.cues.at(-1) ?? '', /never call their theory correct, wrong or a win until the producer reveals/);
+  // (The rule quoted a sure theory, "It is definitely cars.", and asked for one held to and confidently
+  // wrong: 10 of its 10 category lines were flat-certain. In the muted drafts 9 of 20 are hedged and 4 asked.)
+  assert.match(mystery.game.rules, /- THE CATEGORY IS A SECRET until the reader says it at the very end; the viewers can see it and you two cannot\. You have a hunch about what this draft is for, and it changes as things come up\. A hunch is said in passing: ten words or fewer, in the same breath as a reaction or a number, and about half the time as a maybe or a question\./);
+  assert.match(mystery.game.rules, /Nobody is right or wrong about the category until the reader says it: with their hunch you steal it or name the one thing that does not fit, in one line, and bid\./);
+  assert.match(mystery.game.rules, /- When they ask what you think this draft is, answer at once with your current hunch and the thing it comes from, in one line\. Before anything has been read you have no idea: say so in five words or fewer\. Never dodge the question\./);
+  assert.doesNotMatch(mystery.game.rules, /definitely|confidently wrong|sure of yourself|category theory as a guess|just bid|first one read/);
   assert.match(mystery.game.rules, /credit is earned by something concrete they just did/);
 
   const buildOff = play();
-  assert.doesNotMatch(buildOff.game.rules, /Treat every category theory as a guess/);
-  assert.doesNotMatch(buildOff.cues.at(-1) ?? '', /category theory as a guess/);
+  assert.doesNotMatch(buildOff.game.rules, /THE CATEGORY IS A SECRET|hunch|category theory as a guess/);
   assert.match(buildOff.game.rules, /credit is earned by something concrete they just did/);
 });
 
@@ -1012,8 +1023,8 @@ test('the opening line is about the game on the table, and a memory only comes i
   mystery.wait(700);
   assert.deepEqual(mystery.read, []);
   mystery.wait(200);
-  assert.match(mystery.read[0] ?? '', /^First up: Item [A-D]\.$/);
-  assert.match(mystery.cues[0] ?? '', /^Next: Item [A-D]\. /);
+  assert.match(mystery.read[0] ?? '', /^First up is Item [A-D]\.$/);
+  assert.match(mystery.cues[0] ?? '', /^The reader just put up: Item [A-D]\. /);
   // (And never over anyone: they are talking as the game starts, so it waits for a breath.)
   const talking = seat([], { ...deck, style: 'draft', secret: true }, LIVE);
   talking.quiet.ms = 0;
@@ -1165,11 +1176,17 @@ test('a chain voice is told an item it is not opening on and not asked for a lin
   assert.equal(quiet.asked.length, 1, 'only the opening line of the game has been asked for');
   withDice(0.9, () => quiet.wait(5100));
   assert.match(quiet.asked.at(-1) ?? '', /^Nobody has bid on Item [A-D]\. Nothing goes unbid: open at one dollar\.$/);
-  // The mystery draft keeps its line with every item, on every voice: its theory rides on that line.
-  for (let i = 0; i < 40; i++) {
+  // The mystery draft has its own cue (see its test below): told on a chain only when it has nothing to
+  // say before their number, and then it carries no ask at all.
+  let toldMystery = 0;
+  for (let i = 0; i < 300; i++) {
     const mystery = play([], { ...deck, style: 'draft', secret: true }, CHAIN);
-    assert.ok(mystery.asked.includes(mystery.cues.at(-1) ?? ''));
+    const cue = mystery.cues.at(-1) ?? '';
+    if (!mystery.told.includes(cue)) continue;
+    toldMystery += 1;
+    assert.doesNotMatch(cue, /Before any number|hunch|Open at|sound/);
   }
+  assert.ok(toldMystery > 10 && toldMystery < 75, `told ${toldMystery} of 300 first mystery items`);
 });
 
 test('how much it wants a thing rides with the item in one clause, never why, and decides where it stops', async () => {
@@ -1669,7 +1686,9 @@ test('owning up is dealt twice a game at most and never for two things running',
     table.next();
   }
   assert.deepEqual(lines.map((line) => /You never wanted it: you were only bidding to make them pay, and it worked\./.test(line)), [true, false, true, false]);
-  assert.match(lines[1]!, /^Item B went to them for \$3\. If they say something, answer it in a few words\.$/);
+  // (Their second thing is their board named by both its parts, once: see the build recap.)
+  assert.match(lines[1]!, /^Item B went to them for \$3\. They now own Item A and Item B\. Say the two of them as one thing, six words or fewer\.$/);
+  assert.match(lines[3]!, /^Item D went to them for \$3\. If they say something, answer it in a few words\.$/);
 });
 
 test('a thing it wanted and lost: behind, one sore word; otherwise, half the time it runs the thing down', async () => {
@@ -2330,3 +2349,1351 @@ test('the reader leaves room for an answer to a voice at their microphone that h
     assert.equal(moved.read.length, read + 1);
   }
 });
+
+// ---------- The mystery draft (2026-11-25, ranks 31 and 32, against ten muted drafts of The Last Picks) ----------
+
+const mysteryDeck: Deck = { ...bunker, slots: 4, style: 'draft', secret: true, goal: 'surviving a zombie outbreak' };
+
+/** The wants writer for the bunker's four things, A to D in order (5 where not given). */
+const bunkerWriters = (wants: Parameters<typeof writers>[0] = {}) => ({
+  think: async (system: string) => (/how much THIS player wants/.test(system) ? bunker.items.map((item, at) => `${item.name} | ${wants[(['A', 'B', 'C', 'D'] as const)[at]!] ?? 5} | it keeps the lights on`).join('\n') : null),
+});
+/** A mystery draft set up like afterSale's: the items in order, the writers answered, the first thing read with nothing dealt. */
+async function mysteryTable(voice: GameOptions, wants: Parameters<typeof writers>[0] = {}, createDice?: number) {
+  const notes: [string, string | undefined][] = [];
+  const make = () => seat([], mysteryDeck, { ...voice, ...inOrder }, { ...bunkerWriters(wants), aside: (text, name) => void notes.push([text, name]) });
+  const table = createDice === undefined ? make() : withDice(createDice, make);
+  await settled();
+  withDice(0.99, () => table.begin());
+  table.lines.push('Here we go.');
+  const they = (text: string) => table.game.onCreatorSaid(text, Date.now());
+  const it = (text: string) => {
+    table.lines.push(text);
+    return table.game.onCohostSentence!(text);
+  };
+  const held = (name: string) => notes.findLast(([, kept]) => kept === name)?.[0];
+  /** On to the next thing, with the dice given for its reveal. */
+  const next = (dice: number) =>
+    withDice(dice, () => {
+      const item = table.state().itemNumber;
+      for (let i = 0; i < 4 && table.state().itemNumber === item && table.state().phase !== 'finished'; i++) table.wait(20_000);
+    });
+  return { ...table, notes, they, it, held, next };
+}
+/** The cue that put a thing up, in a mystery draft. */
+const putUp = (cues: string[], name: string) => cues.find((cue) => cue.startsWith(`The reader just put up: ${name}`)) ?? '';
+/** The four lengths a line about a sale is dealt in the mystery draft. */
+const SIZE = '(?:One sound or one word|Five words or fewer|One line, ten words or fewer|Let it run, three short sentences at most)';
+
+test('the mystery draft has its own rules: the numbers of the muted drafts, and none of the build-off\'s that say the opposite', () => {
+  const rules = play([], mysteryDeck, LIVE).game.rules;
+  for (const said of [
+    /- Bids are small and quick and mostly just the number\. Openers are tiny, a dollar is fine, and raises go a dollar at a time, a second apart, for as long as you both want the thing\. About half the things go to the first bid\. Once or twice a game one of you goes big on the thing you are sure is the prize\./,
+    /An opening bid can be zero: the thing is yours for nothing unless they bid, and any dollar beats it\./,
+    /- Before the first number, about six times in ten, one line of ten words or fewer: what the thing would be worth to you under your hunch, or that you cannot see what it is for\. Keen or curious far more often than dismissive, and never a put-down of a thing you then bid on\./,
+    /Give it up the way it is done in this game: "You got it\." about half the time, "You can have it\." or "Take it\." the rest\. About half of them carry a doubt in the same breath, ten words or fewer/,
+    /- Nobody knows what is good here\. Letting a thing go to their first bid is normal\./,
+    /- Most of what you say is about the thing on the block and about your own lineup\./,
+  ]) assert.match(rules, said);
+  assert.doesNotMatch(rules, /SAY WHAT YOU ARE UP TO|The first thing said about a new item is a bid|Letting the creator take something good|That goes straight in my bunker|About one in seven carries|you may think out loud/);
+  // The build-off keeps its own.
+  const buildOff = play([], bunker, LIVE).game.rules;
+  assert.match(buildOff, /SAY WHAT YOU ARE UP TO/);
+  assert.match(buildOff, /Letting the creator take something good for a dollar or two is how you lose/);
+  assert.doesNotMatch(buildOff, /You got it|Nobody knows what is good here|opening bid can be zero/);
+  // Its private aim never needs the category: which two things are best, or which one they clearly want, nobody knows.
+  for (let i = 0; i < 40; i++) assert.doesNotMatch(play([], mysteryDeck, LIVE).game.rules, /YOUR PRIVATE AIM THIS GAME: (?:get the two best|never let them have a bargain|get under their skin)/);
+});
+
+test('a mystery thing is put up in four parts and under ninety words: the thing, its money and slots, at most one ask for its hunch, and one dealt opening', () => {
+  let withoutHunch = 0;
+  let lines = 0;
+  let cold = 0;
+  let toldOnes = 0;
+  // (A long card, as a deck writer may give one: nine words with the name.)
+  const longCard: Deck = { ...mysteryDeck, items: [{ id: 'a', name: 'A stand-up comedian', blurb: 'Trying out new material on you, all night.' }, ...bunker.items.slice(1)] };
+  for (const voice of [LIVE, CHAIN]) {
+    for (let g = 0; g < 150; g++) {
+      const table = play([], longCard, voice);
+      const hunches: number[] = [];
+      for (let at = 0; at < 4 && table.state().phase !== 'finished'; at++) {
+        const name = table.state().current?.name ?? '';
+        const cue = putUp(table.cues, name);
+        assert.ok(cue, `no cue for ${name}`);
+        assert.ok(words(cue) < 90, `${words(cue)} words: ${cue}`);
+        assert.match(cue, /^The reader just put up: .+\. You have \$\d+, \d of 4 slots filled; they have \$\d+\. /);
+        assert.doesNotMatch(cue, /Who wants|disgust|definitely|completely sure|category theory/);
+        for (const said of quoted(cue)) assert.ok(['"Zero."', '"I\'ll start at zero."'].includes(said), `quoted: ${said}`);
+        // A line and an opener in one cue are two sentences, said so: a chain voice cuts a line to its first
+        // sentence three times in four otherwise, and the number is the second.
+        if (/[Oo]pen at/.test(cue) && /Before any number|Say what this draft might be|If this thing fits your hunch|exactly what this draft is/.test(cue) && voice === CHAIN) assert.match(cue, /[Tt]wo short sentences/);
+        if (/Say what this draft might be|If this thing fits your hunch/.test(cue)) hunches.push(at);
+        else {
+          withoutHunch += 1;
+          if (/Before any number/.test(cue)) lines += 1;
+          if (/Unimpressed, and then you do not bid on it\./.test(cue)) cold += 1;
+        }
+        // Told and not asked only on a chain, and only when it has nothing to say before their number.
+        if (table.told.includes(cue)) {
+          toldOnes += 1;
+          assert.equal(voice, CHAIN, cue);
+          assert.doesNotMatch(cue, /Before any number|hunch|Open at|sound/);
+        }
+        // Each thing goes to one of them in turn, so that the boards fill as they would.
+        if (at % 2 === 0) table.game.onAction({ kind: 'bid', amount: 1 });
+        else table.cohostBids(1);
+        table.game.onAction({ kind: 'sold' });
+        for (let i = 0; i < 4 && table.state().itemNumber === at + 1 && table.state().phase !== 'finished'; i++) table.wait(20_000);
+      }
+      // Its hunch: asked on the first thing or the second, and once more from the third, two things on at least.
+      assert.ok(hunches.length >= 1 && hunches.length <= 2, `hunch asked on ${hunches.join(', ')}`);
+      assert.ok(hunches[0]! <= 1, `first hunch on thing ${hunches[0]! + 1}`);
+      if (hunches.length === 2) assert.ok(hunches[1]! >= 2 && hunches[1]! - hunches[0]! >= 2, `second hunch on thing ${hunches[1]! + 1}`);
+    }
+  }
+  // Six in ten get a line before any number (the muted drafts: talk before the first bid on 59 of 61),
+  // and a few of those are unimpressed, never on a thing it then bids on.
+  assert.ok(lines / withoutHunch > 0.45 && lines / withoutHunch < 0.75, `a line before any number on ${lines} of ${withoutHunch}`);
+  assert.ok(cold > 0 && cold / lines < 0.3, `unimpressed ${cold} of ${lines}`);
+  assert.ok(toldOnes > 20, `told ${toldOnes}`);
+});
+
+test('a thing it scores 3 or less goes to their first bid: said with the thing, opened at zero if at all, and given up in the words dealt for it', async () => {
+  const live = await mysteryTable(LIVE, { A: 2 });
+  const cue = putUp(live.cues, 'A doctor');
+  assert.match(cue, /You do not care for this one: let their first bid have it\./);
+  assert.doesNotMatch(cue, /Stop at about/);
+  // Opened at all, it opens at zero: "mine unless you want it".
+  let zeroes = 0;
+  for (let i = 0; i < 60; i++) {
+    const table = seat([], mysteryDeck, { ...LIVE, ...inOrder }, bunkerWriters({ A: 2 }));
+    await settled();
+    table.begin();
+    const first = putUp(table.cues, 'A doctor');
+    if (!/[Oo]pen at/.test(first)) continue;
+    zeroes += 1;
+    assert.match(first, /[Oo]pen at zero: say "Zero\."/);
+  }
+  assert.ok(zeroes > 15 && zeroes < 50, `opened ${zeroes} of 60, at zero`);
+  // Their first bid has it: the order says so, and a chain's voice is handed the words dealt for it, or
+  // its writer has them when a doubt rides on them.
+  const gave: string[] = [];
+  for (let i = 0; i < 40; i++) {
+    const chain = await mysteryTable(CHAIN, { A: 2 });
+    chain.they('One.');
+    assert.match(chain.held('bid') ?? '', /^Their \$1 on A doctor is the high bid\. You have \$20\. Let them have it: say "(?:You got it\.|You can have it\.|Take it\.)"/);
+    const quick = chain.game.quickLine!('One.');
+    if (!quick) {
+      assert.match(chain.held('bid') ?? '', /in the same breath, that (?:you do not know what it is for|your hunch says a better one is coming), in ten words or fewer/);
+      continue;
+    }
+    gave.push(quick.line);
+    assert.deepEqual(chain.it(quick.line), { moved: 'take' });
+    assert.deepEqual(chain.state().players.creator.lineup.map((slot) => [slot.item.name, slot.price]), [['A doctor', 1]]);
+  }
+  assert.ok(gave.length > 8 && gave.length < 32, `handed the words ${gave.length} of 40`);
+  assert.ok(gave.filter((line) => line === 'You got it.').length >= gave.length / 4, gave.join(' '));
+  // A thing it wants is not given up to their dollar: the quick words there are a raise.
+  const wanted = await mysteryTable(CHAIN, { A: 9 });
+  wanted.they('One.');
+  assert.equal(wanted.game.quickLine!('One.'), null);
+});
+
+test('with the category a secret an opening bid can be zero: unanswered it sells for nothing, any dollar beats it, and nowhere else is zero a bid', async () => {
+  const live = await mysteryTable(LIVE);
+  assert.deepEqual(live.it('Zero.'), { moved: 'zero' });
+  assert.deepEqual(live.state().highBid, { by: 'cohost', amount: 0 });
+  // Nobody is weighing it up, so nothing leans on them, and it goes as any unanswered bid does.
+  const before = live.asked.length;
+  withDice(0.5, () => live.wait(4900));
+  assert.equal(live.state().phase, 'bidding');
+  withDice(0.99, () => live.wait(200));
+  assert.equal(live.state().phase, 'sold');
+  assert.ok(!live.asked.slice(before).some((cue) => /They are thinking/.test(cue)), 'no lean on a zero');
+  assert.deepEqual(live.state().players.cohost.lineup.map((slot) => [slot.item.name, slot.price]), [['A doctor', 0]]);
+  assert.equal(live.state().players.cohost.budget, 20);
+  assert.ok(live.sounds.includes('sale'), 'the sale sound');
+  assert.match(live.cues.at(-1) ?? '', /^A doctor went to you for nothing\./);
+  // Any dollar beats it.
+  const beaten = await mysteryTable(LIVE);
+  beaten.it("I'll start at zero.");
+  beaten.they('One.');
+  assert.deepEqual(beaten.state().highBid, { by: 'creator', amount: 1 });
+  // The creator can open at zero too, and only open.
+  const theirs = await mysteryTable(CHAIN);
+  theirs.they('Zero.');
+  assert.deepEqual(theirs.state().highBid, { by: 'creator', amount: 0 });
+  assert.match(theirs.held('bid') ?? '', /^Their opening bid of zero on A doctor is the high bid\. You have \$20\. Go to \$1: /);
+  const quick = theirs.game.quickRaise!();
+  if (quick) assert.deepEqual(quick, { over: 0, to: 1 });
+  const after = await mysteryTable(LIVE);
+  after.they('Two.');
+  after.they('Zero.');
+  assert.equal(after.it('Zero.'), null);
+  assert.deepEqual(after.state().highBid, { by: 'creator', amount: 2 });
+  // In a build-off zero is never a bid, from either of them.
+  const buildOff = await afterSale(LIVE);
+  buildOff.they('Zero.');
+  assert.equal(buildOff.it('Zero.'), null);
+  assert.equal(buildOff.state().highBid, null);
+});
+
+test('"You got it." gives a thing up in the mystery draft, from either side, only where it can mean that', async () => {
+  const given = await mysteryTable(LIVE);
+  given.it('Two.');
+  given.they('You got it.');
+  assert.deepEqual(given.state().players.cohost.lineup.map((slot) => [slot.item.name, slot.price]), [['A doctor', 2]]);
+  // With a number in it, it is not that; in a build-off the words are praise.
+  const priced = await mysteryTable(LIVE);
+  priced.it('Two.');
+  priced.they('You got it for two.');
+  assert.equal(priced.state().phase, 'bidding');
+  const buildOff = await afterSale(LIVE);
+  buildOff.it('Two.');
+  buildOff.they('You got it.');
+  assert.equal(buildOff.state().phase, 'bidding');
+  // From the cohost, to their bid, with a doubt riding on it.
+  const its = await mysteryTable(CHAIN);
+  its.they('Three.');
+  assert.deepEqual(its.it('You got it, no idea what that is.'), { moved: 'take' });
+  assert.deepEqual(its.state().players.creator.lineup.map((slot) => [slot.item.name, slot.price]), [['A doctor', 3]]);
+  const notIts = await afterSale(CHAIN);
+  notIts.they('Three.');
+  assert.equal(notIts.it('You got it.'), null);
+  assert.equal(notIts.state().phase, 'bidding');
+  // Said while it holds the bid, it is wrong about the board, and its line is written again.
+  const holding = await mysteryTable(CHAIN);
+  holding.it('Two.');
+  assert.match(holding.game.vetLine!('You got it.') ?? '', /You hold the high bid on A doctor at \$2, so there is nothing for you to give up/);
+});
+
+test('once in about six games in ten it goes big on the thing its hunch says wins the draft: as high as $10 to $14, with one jump of three to five', async () => {
+  let prizes = 0;
+  for (let g = 0; g < 200; g++) {
+    const table = await mysteryTable(CHAIN, { B: 9 });
+    table.game.onAction({ kind: 'bid', amount: 1 });
+    table.game.onAction({ kind: 'sold' });
+    table.next(0.99);
+    const cue = putUp(table.cues, 'Wi-Fi');
+    assert.ok(cue, 'Wi-Fi put up');
+    if (!/This is the one your hunch says wins the draft/.test(cue)) continue;
+    prizes += 1;
+    assert.match(cue, /This is the one your hunch says wins the draft\. Jump them by three to five dollars once, and go as high as \$1[0-4]\. You are sure\./);
+    assert.doesNotMatch(cue, /Unimpressed|Stop at about/);
+  }
+  assert.ok(prizes > 90 && prizes < 150, `a prize in ${prizes} games of 200`);
+  // In such a game: the jump once, then a dollar at a time, up to the number it was given.
+  const table = await mysteryTable(CHAIN, { B: 9 }, 0.1);
+  table.game.onAction({ kind: 'bid', amount: 1 });
+  table.game.onAction({ kind: 'sold' });
+  table.next(0.99);
+  assert.match(putUp(table.cues, 'Wi-Fi'), /go as high as \$14\. You are sure\. Then wait for their number\.$/);
+  withDice(0.99, () => table.they('Two.'));
+  assert.match(table.held('bid') ?? '', /Jump to \$7: /);
+  table.it('Seven.');
+  withDice(0.99, () => table.they('Eight.'));
+  assert.match(table.held('bid') ?? '', /Go to \$9: /);
+  table.it('Nine.');
+  withDice(0.99, () => table.they('Fourteen.'));
+  assert.match(table.held('bid') ?? '', /Let them have it: /);
+});
+
+test('the mirror of the prize: once a game it runs them up on a thing it does not care for, lets it go at about $8, and owns up', async () => {
+  const table = await mysteryTable(CHAIN, { B: 2, C: 2 }, 0.9); // (no prize this game)
+  table.game.onAction({ kind: 'bid', amount: 1 });
+  table.game.onAction({ kind: 'sold' });
+  table.next(0.3);
+  assert.match(putUp(table.cues, 'Wi-Fi'), /You do not care for this one, but if they bid on it, run them up a dollar at a time to about \$8 and then let it go\./);
+  if (table.state().highBid?.by !== 'cohost') table.it('Zero.');
+  table.they('One.');
+  assert.match(table.held('bid') ?? '', /Go to \$2: /);
+  for (const [mine, theirs] of [['Two.', 'Three.'], ['Four.', 'Five.'], ['Six.', 'Seven.']]) {
+    table.it(mine!);
+    table.they(theirs!);
+  }
+  assert.deepEqual(table.state().highBid, { by: 'creator', amount: 7 });
+  table.it('Eight.');
+  table.they('Nine.');
+  assert.match(table.held('bid') ?? '', /Let them have it: /);
+  assert.deepEqual(table.it('Take it.'), { moved: 'take' });
+  assert.match(table.held('sale') ?? '', new RegExp(`^Wi-Fi went to them for \\$9\\. You were only running it up to make them pay, and they did\\. ${SIZE}: tell them they are stuck with it, pleased with yourself\\.$`));
+  // Once a game: the next thing it scores 3 or less goes to their first bid.
+  table.next(0.3);
+  const next = putUp(table.cues, 'A hot tub');
+  assert.match(next, /You do not care for this one: let their first bid have it\./);
+  assert.doesNotMatch(next, /run them up/);
+});
+
+test('a sale in the mystery draft is the fact and one beat at a dealt length, never a verdict on the thing, and one in five gets nothing', async () => {
+  let asked = 0;
+  let quiet = 0;
+  let wonder = 0;
+  for (let g = 0; g < 200; g++) {
+    const table = await mysteryTable(LIVE);
+    table.it('Two.');
+    for (let i = 0; i < 3 && table.state().phase === 'bidding'; i++) table.wait(4000);
+    const cue = table.cues.find((c) => c.startsWith('A doctor went to you for $2.')) ?? '';
+    assert.ok(cue, 'the sale cue');
+    if (table.told.includes(cue)) {
+      quiet += 1;
+      assert.equal(cue, 'A doctor went to you for $2.');
+      continue;
+    }
+    asked += 1;
+    assert.ok(words(cue) < 60, `${words(cue)} words: ${cue}`);
+    assert.match(cue, new RegExp(`^A doctor went to you for \\$2\\. ${SIZE}: (?:how glad you are about the price|how sorry you are about the price|wonder out loud what you have just bought)\\.`));
+    if (/wonder out loud/.test(cue)) wonder += 1;
+    assert.doesNotMatch(cue, /good one|did not want|run the thing|stuck with|Nobody fought you|If they ask why|Still on your mind/);
+  }
+  assert.ok(quiet > 15 && quiet < 70, `nothing on ${quiet} of 200`);
+  assert.ok(wonder > asked * 0.08 && wonder < asked * 0.35, `wondered ${wonder} of ${asked}`);
+  // A sale to them: a question about what they want the thing for, as the asker deals it, and never credit for a good buy.
+  let questions = 0;
+  for (let g = 0; g < 100; g++) {
+    const table = await mysteryTable(CHAIN, { A: 9 });
+    table.game.onAction({ kind: 'bid', amount: 3 });
+    table.game.onAction({ kind: 'sold' });
+    const note = table.held('sale') ?? '';
+    if (/^A doctor is theirs for \$3\. Ask them what they want A doctor for, six words or fewer, then stop\. Your next line is made from their answer\.$/.test(note)) questions += 1;
+    else assert.match(note, /^A doctor went to them for \$3\. If they say something, answer it in a few words\.$/);
+  }
+  assert.ok(questions > 40 && questions < 80, `asked ${questions} of 100`);
+});
+
+test('in the mystery draft a bid is dealt from the muted drafts\' own pack of twenty: bare eleven, "I\'ll go" five, twice two, a doubt or a hunch two', async () => {
+  const table = seat([], { ...mysteryDeck, budget: 100 }, inOrder, bunkerWriters({ A: 8 }));
+  await settled();
+  withDice(0.99, () => table.begin());
+  const pack: string[] = [];
+  for (let amount = 1; amount <= 20; amount++) {
+    table.game.onAction({ kind: 'bid', amount });
+    pack.push(/call place_bid and (.+?)\. Or give it up/.exec(table.asked.at(-1) ?? '')?.[1] ?? '');
+  }
+  const count = (form: string) => pack.filter((dealt) => dealt === form).length;
+  assert.equal(count('say just the number'), 11);
+  assert.equal(count('say "I\'ll go" and the number'), 5);
+  assert.equal(count('say the number twice, in one breath'), 2);
+  assert.equal(count('say the number first and, in the same breath, your hunch or a doubt about what the thing is for, in six words or fewer'), 2);
+  // And every raise is a dollar: no jump but the prize's.
+  assert.ok(table.asked.slice(-20).every((cue) => /Go to \$\d+: /.test(cue)), 'a dollar at a time');
+});
+
+// ---------- The end of the mystery draft, and the hunches (2026-11-25, ranks 14 and 15) ----------
+
+/** A judge's reading of both boards: the creator's (A) plainly the better, its own priciest pick their worst. */
+const CREATOR_BETTER = { better: 'A', best: { A: 'A doctor', B: 'A generator' }, worst: { A: 'Wi-Fi', B: 'A hot tub' }, guess: { A: '', B: '' } };
+/**
+ * A mystery draft of two slots for the creator to fill with the first two things (a doctor for $3,
+ * Wi-Fi for $7), so that the hot tub and the generator are left to hand to the cohost. The careful
+ * model answers with `judge` (null: no answer), and what it was asked is kept.
+ */
+async function endTable(voice: GameOptions, judge: Record<string, unknown> | null, createDice?: number) {
+  const judgeAsked: string[] = [];
+  const notes: [string, string | undefined][] = [];
+  const make = () =>
+    seat([], { ...mysteryDeck, slots: 2 }, { ...voice, ...inOrder, creatorName: 'Joel' }, {
+      ...bunkerWriters(),
+      thinkWell: async (_system, user) => (judgeAsked.push(user), judge ? `Here it is: ${JSON.stringify(judge)}` : null),
+      aside: (text, name) => void notes.push([text, name]),
+    });
+  const table = createDice === undefined ? make() : withDice(createDice, make);
+  await settled();
+  withDice(0.99, () => table.begin());
+  const they = (text: string) => table.game.onCreatorSaid(text, Date.now());
+  const it = (text: string) => (table.lines.push(text), table.game.onCohostSentence!(text));
+  /** The creator buys the thing on the block by hand, and the reader goes on. */
+  const buys = (amount: number) =>
+    withDice(0.99, () => {
+      const item = table.state().itemNumber;
+      table.game.onAction({ kind: 'bid', amount });
+      table.game.onAction({ kind: 'sold' });
+      for (let i = 0; i < 6 && table.state().itemNumber === item && table.state().phase !== 'finished' && !table.read.includes('Joel, your list is done.'); i++) table.wait(20_000);
+    });
+  /** On to the end of the draft, the judge's answer in, a step at a time with the dice given. */
+  const toTheEnd = async (dice: number, until: (cue: string) => boolean = (cue) => /^Both lineups have been read\./.test(cue)) => {
+    await settled();
+    withDice(dice, () => {
+      for (let i = 0; i < 30 && !until(table.asked.at(-1) ?? ''); i++) table.wait(20_000);
+    });
+  };
+  return { ...table, judgeAsked, notes, they, it, buys, toTheEnd };
+}
+
+test('the end of a mystery draft: whose list is done, each leftover by name, the category, both lineups read back with a reaction to most, and one line to end on', async () => {
+  const table = await endTable(LIVE, CREATOR_BETTER);
+  table.buys(3);
+  table.buys(7);
+  // The reader says whose list is done; nothing is handed yet, and the category is still a secret.
+  assert.equal(table.read.at(-1), 'Joel, your list is done.');
+  assert.equal(table.state().players.cohost.lineup.length, 0);
+  assert.equal(table.state().goal, '');
+  // The judge was asked once, with both boards as they will be, the cards, and that nobody guessed.
+  assert.equal(table.judgeAsked.length, 1);
+  assert.match(table.judgeAsked[0]!, /^Category: surviving a zombie outbreak\.\nBoard A: A doctor \(A real one, with a full kit\); Wi-Fi \(Works\. Nobody else is online\)\.\nBoard B: A hot tub \(Uses most of the water\); A generator\.\nA made no guess at the category\.\nB made no guess at the category\.\nReply as JSON: /);
+  const from = table.read.length - 1;
+  const askedFrom = table.asked.length;
+  await table.toTheEnd(0.5);
+  assert.deepEqual(table.read.slice(from), [
+    'Joel, your list is done.',
+    "Gremlin, you're left with a hot tub.",
+    '...and a generator.',
+    'The category was: surviving a zombie outbreak.',
+    // The board the category flatters first, its worst overpay with its price, its best last; then the wrecked board, its worst last.
+    'Joel, you got Wi-Fi.',
+    'For seven dollars.',
+    'And finally, a doctor.',
+    'Gremlin, you got a generator.',
+    'And finally, a hot tub.',
+  ]);
+  for (const line of table.read) assert.ok(table.game.lines.includes(line), `"${line}" was not prepared`);
+  assert.deepEqual(table.asked.slice(askedFrom), [
+    // One leftover gets a reaction, with its card; the first thing it is told leads with the bidding being over.
+    'The bidding is over. The reader just handed you A generator. Three words or fewer about the thing itself: nobody knows the category yet.',
+    // As the category line starts: one reaction to one pick, named by the judge.
+    'The category is out: surviving a zombie outbreak. One reaction, six words or fewer, about ONE pick: your best one for this, a generator, or their worst, Wi-Fi. No verdict, no theory, no reasons.',
+    'The reader: "Joel, you got Wi-Fi. For seven dollars.". One reaction, one to five words, to THAT thing under "surviving a zombie outbreak": their disaster\'s name and the category said flat. No defence, no reason.',
+    'The reader: "And finally, a doctor.". One reaction, one to five words, to THAT thing under "surviving a zombie outbreak": grudging credit for their good one. No defence, no reason.',
+    'The reader: "Gremlin, you got a generator.". One reaction, one to five words, to THAT thing under "surviving a zombie outbreak". No defence, no reason.',
+    'The reader: "And finally, a hot tub.". One reaction, one to five words, to THAT thing under "surviving a zombie outbreak": a groan for your own disaster. No defence, no reason.',
+    // Its board is plainly the worse: it owns it, naming its worst pick.
+    'Both lineups have been read. Their lineup is plainly better for this. Say so in six words or fewer, laughing at yourself, naming your worst pick, a hot tub. Defend nothing. If they rub it in, take it.',
+  ]);
+  const s = table.state();
+  assert.equal(s.phase, 'finished');
+  assert.equal(s.goal, 'surviving a zombie outbreak');
+  assert.deepEqual(s.players.cohost.lineup.map((slot) => [slot.item.name, slot.price]), [['A hot tub', 0], ['A generator', 0]]);
+  // And that is the end: nothing more is read or asked.
+  const [reads, asks] = [table.read.length, table.asked.length];
+  for (let i = 0; i < 5; i++) table.wait(20_000);
+  assert.deepEqual([table.read.length, table.asked.length], [reads, asks]);
+});
+
+test('at the end of a mystery draft a leftover goes on the board as the reader names it, and the record marks it as handed out', async () => {
+  const table = await endTable(CHAIN, CREATOR_BETTER);
+  table.buys(3);
+  table.buys(7);
+  // (A chain's writer is told, with their next sentence, that the bidding is over.)
+  assert.equal(table.told.at(-1), 'The bidding is over. Their list is done, and what is left is being handed out.');
+  assert.equal(table.game.logEntry().handOut, undefined, 'the last sale is a sale');
+  await settled();
+  withDice(0.5, () => table.wait(20_000));
+  assert.equal(table.read.at(-1), "Gremlin, you're left with a hot tub.");
+  assert.equal(table.state().phase, 'sold');
+  assert.equal(table.state().current?.name, 'A hot tub');
+  assert.deepEqual(table.state().lastResult && [table.state().lastResult!.item.name, table.state().lastResult!.winner, table.state().lastResult!.price], ['A hot tub', 'cohost', 0]);
+  assert.equal(table.game.logEntry().handOut, true);
+  assert.equal(table.state().goal, '');
+  assert.match(table.game.whereItStands!(), /^the bidding is over and the reader is handing out what is left: A hot tub has just gone to you for nothing/);
+  // The one it is not asked about, it is told of, on a chain; the other is asked, with no lead.
+  assert.equal(table.told.at(-1), 'The reader handed you A hot tub (Uses most of the water).');
+  withDice(0.5, () => table.wait(20_000));
+  assert.equal(table.asked.at(-1), 'The reader just handed you A generator. Three words or fewer about the thing itself: nobody knows the category yet.');
+  // On a chain voice the reaction to the reveal opens on an acted sound, by the judge: their priciest pick is their worst.
+  withDice(0.5, () => table.wait(20_000));
+  assert.equal(table.read.at(-1), 'The category was: surviving a zombie outbreak.');
+  assert.match(table.asked.at(-1) ?? '', /No verdict, no theory, no reasons\. Start it with \[laughs\]\.$/);
+});
+
+test('with the judge late or no answer, the end of a mystery draft is played as close: both boards by name with the reveal, and the close ending', async () => {
+  const table = await endTable(LIVE, null);
+  table.buys(3);
+  table.buys(7);
+  await settled();
+  // (The category waits for the judge, five seconds at most from when it was asked.)
+  withDice(0.5, () => {
+    table.wait(1000);
+    table.wait(1000);
+  });
+  assert.equal(table.read.at(-1), '...and a generator.');
+  withDice(0.5, () => table.wait(1000));
+  assert.notEqual(table.read.at(-1), 'The category was: surviving a zombie outbreak.', 'not two seconds after the last leftover, nor five after the judge was asked');
+  await table.toTheEnd(0.5, (cue) => /^The category is out/.test(cue));
+  assert.equal(table.asked.at(-1), 'The category is out: surviving a zombie outbreak. You own: A hot tub, A generator. They own: A doctor, Wi-Fi. One reaction, six words or fewer, about ONE pick: your best one for this, or their worst. No verdict, no theory, no reasons.');
+  await table.toTheEnd(0.5);
+  assert.equal(table.asked.at(-1), 'Both lineups have been read. Call it close or claim it, one line; if they claim it too, one more line each, then leave it.');
+  // With no judge the priciest thing is the most extreme one on its board, last, and its price is read after it.
+  const back = table.read.slice(table.read.indexOf('The category was: surviving a zombie outbreak.') + 1);
+  assert.ok(back.includes('For seven dollars.'));
+  assert.equal(back[back.indexOf('For seven dollars.') - 1], 'And finally, Wi-Fi.');
+});
+
+test('its hunch is thrown back at it in the read-back, and their hunch, when the judge says they called it, is given to them', async () => {
+  // (No worst pick on their board: a board of two whose both things are the judge's picks has no line left for it.)
+  const table = await endTable(LIVE, { ...CREATOR_BETTER, worst: { A: '', B: 'A hot tub' }, guess: { A: 'right', B: 'wrong' } }, 0.1);
+  // Asked for its hunch with the first thing (the coin says the first), it says it with its number.
+  assert.match(putUp(table.cues, 'A doctor'), /Say what this draft might be, as a hunch/);
+  table.it('Ooh, a doctor?');
+  table.it('Is it a camping draft?');
+  table.it('Zero.');
+  // A bare question does not take the place of one that says it in words, and a bid is not a hunch.
+  table.they('I think it is about surviving something.');
+  table.they('I think you overpaid.'); // (about the other player: not a guess at the category)
+  table.buys(3);
+  table.buys(7);
+  assert.match(table.judgeAsked[0] ?? '', /\nA's earlier guess at the category: "I think it is about surviving something\."\.\nB's earlier guess at the category: "Is it a camping draft\?"\.\n/);
+  await table.toTheEnd(0.5);
+  // The first line of its own board: own the hunch. The first of theirs: give them theirs, said on the doctor.
+  assert.ok(table.asked.includes('You said this draft was "Is it a camping draft?". It was surviving a zombie outbreak. Own that in one line.'), table.asked.join('\n'));
+  assert.ok(table.asked.includes('They called it on a doctor. Give them that in five words, sore.'), table.asked.join('\n'));
+  // (Two lines at most after the last line of the read-back: its reaction to it, and the last line.)
+  assert.match(table.asked.at(-2) ?? '', /^The reader: "And finally, a hot tub\."/);
+});
+
+test('once a game, after the second or third sale, it asks them what they think the draft is, and their answer is kept as their hunch', async () => {
+  // (The coin for its own first hunch says the first thing, so its question comes after the second sale.)
+  const table = await endTable(CHAIN, null, 0.1);
+  table.buys(1);
+  assert.doesNotMatch(table.notes.filter(([, name]) => name === 'sale').map(([text]) => text).join(' '), /what they think this draft is/);
+  table.buys(1);
+  // (The board filled with that sale, so the reader has gone on and the note has been taken back since: the last one given.)
+  const held = table.notes.findLast(([text, name]) => name === 'sale' && text)?.[0] ?? '';
+  assert.equal(held, 'Wi-Fi is theirs for $1. Ask them what they think this draft is, in six words or fewer, and stop. Your next line is made from their answer: steal it, or name the thing that breaks it.');
+  let asked = 0;
+  for (let g = 0; g < 30; g++) {
+    const game = await endTable(LIVE, null, g % 2 ? 0.1 : 0.9);
+    const before = game.cues.length;
+    game.buys(1);
+    game.buys(1);
+    asked += game.cues.slice(before).filter((cue) => /Ask them what they think this draft is/.test(cue)).length + game.notes.filter(([text]) => /Ask them what they think this draft is/.test(text)).length;
+  }
+  // Two sales each: after the second, when the coin said so (half of them); never twice.
+  assert.ok(asked >= 10 && asked <= 15, `asked in ${asked} games of 30`);
+});
+
+test('their answer to its question about the draft is their hunch, put to the judge', async () => {
+  const table = await endTable(CHAIN, null, 0.1);
+  table.buys(1);
+  // Its own win is the second sale: its line is the question.
+  withDice(0.99, () => {
+    table.it('Two.');
+    table.wait(9000);
+  });
+  assert.equal(table.asked.at(-1), 'Wi-Fi went to you for $2. Ask them what they think this draft is, in six words or fewer, and stop. Your next line is made from their answer: steal it, or name the thing that breaks it.');
+  table.it('What do you reckon this draft is?');
+  ahead += 100;
+  table.they('A road trip.');
+  // The reader goes on once they have answered, and the creator fills the board with the next thing.
+  withDice(0.99, () => {
+    for (let i = 0; i < 4 && table.state().itemNumber === 2; i++) table.wait(20_000);
+  });
+  assert.equal(table.state().current?.name, 'A hot tub');
+  table.buys(3);
+  assert.match(table.judgeAsked[0] ?? '', /\nA's earlier guess at the category: "A road trip\."\.\n/);
+});
+
+test('asked what the draft is, it answers straight: no idea before anything is read, its hunch after; and that answer is its hunch', async () => {
+  const notes: string[] = [];
+  const judgeAsked: string[] = [];
+  const table = seat([], { ...mysteryDeck, slots: 1 }, { ...CHAIN, ...inOrder, creatorName: 'Joel' }, {
+    ...bunkerWriters(),
+    aside: (text) => void notes.push(text),
+    thinkWell: async (_system, user) => (judgeAsked.push(user), null),
+  });
+  await settled();
+  table.game.start();
+  table.game.onCreatorSaid('What are we even drafting?', Date.now());
+  assert.equal(notes.at(-1), 'They asked what you think this draft is. Nothing has been read yet: say you have no idea, in five words or fewer.');
+  table.game.onCohostSentence!('No idea yet.');
+  withDice(0.99, () => table.wait(3000));
+  assert.equal(table.read[0], 'First up is a doctor.');
+  // (Not twice for one question heard twice.)
+  table.game.onCreatorSaid('What do you think this is for?', Date.now());
+  assert.equal(notes.filter((note) => /asked what you think this draft is/.test(note)).length, 1);
+  ahead += 7000;
+  table.game.onCreatorSaid('What do you think this is for?', Date.now());
+  assert.equal(notes.at(-1), 'They asked what you think this draft is. Answer at once with your current hunch and the thing it comes from, in one line.');
+  table.game.onCohostSentence!('Feels like a hospital thing.');
+  // The creator buys the doctor and fills the board: the end begins, and the judge has its hunch.
+  withDice(0.99, () => {
+    table.game.onAction({ kind: 'bid', amount: 2 });
+    table.game.onAction({ kind: 'sold' });
+    for (let i = 0; i < 6 && !judgeAsked.length; i++) table.wait(20_000);
+  });
+  assert.match(judgeAsked[0] ?? '', /\nB's earlier guess at the category: "Feels like a hospital thing\."\.\n/);
+});
+
+test('told to concede with the worse board, by the judge, it concedes naming its worst pick, and the last line is not asked for again', async () => {
+  const table = await endTable(LIVE, CREATOR_BETTER);
+  table.buys(3);
+  table.buys(7);
+  await table.toTheEnd(0.5, (cue) => /^The category is out/.test(cue));
+  table.they('Just concede, mine is better.');
+  assert.equal(table.context.at(-1), 'Concede now, in six words or fewer, naming your worst pick, a hot tub. Nothing after it.');
+  await table.toTheEnd(0.5);
+  for (let i = 0; i < 6; i++) withDice(0.5, () => table.wait(20_000));
+  assert.ok(!table.asked.some((cue) => /^Both lineups have been read\./.test(cue)), 'it has conceded already');
+  // With its own board the better one, "concede" is a point being settled, and it claims it at the end.
+  const better = await endTable(LIVE, { ...CREATOR_BETTER, better: 'B' });
+  better.buys(3);
+  better.buys(7);
+  await better.toTheEnd(0.5);
+  assert.equal(better.asked.at(-1), 'Both lineups have been read. Claim it in one short line, naming their worst pick, Wi-Fi.');
+  better.they('Just concede.');
+  assert.match(better.context.at(-1) ?? '', /^They are settling a point about "surviving a zombie outbreak"\./);
+});
+
+test('when the creator reads the boards out himself, what he reads is left out of the reader\'s, and it reacts to it instead', async () => {
+  const table = await endTable(LIVE, CREATOR_BETTER);
+  table.buys(3);
+  table.buys(7);
+  await table.toTheEnd(0.5, (cue) => /^The category is out/.test(cue));
+  // Before the read-back has begun, he reads his own board.
+  // (The reaction goes with the last of the judge's picks he named.)
+  table.they('Okay so I got Wi-Fi, and then a doctor.');
+  assert.equal(table.asked.at(-1), 'They read out their doctor. One reaction, one to five words, to THAT thing under "surviving a zombie outbreak": grudging credit for their good one. No defence, no reason.');
+  // (One thing named in an argument is not a reading.)
+  const asks = table.asked.length;
+  table.they('Honestly a generator is useless here.');
+  assert.equal(table.asked.length, asks);
+  await table.toTheEnd(0.5);
+  const back = table.read.slice(table.read.indexOf('The category was: surviving a zombie outbreak.') + 1);
+  assert.deepEqual(back, ['Gremlin, you got a generator.', 'And finally, a hot tub.']);
+  // Partway through, he reads the cohost's first thing: the next one is read as the first of its board.
+  const again = await endTable(LIVE, CREATOR_BETTER);
+  again.buys(3);
+  again.buys(7);
+  await again.toTheEnd(0.5, (cue) => /^The reader: "And finally, a doctor\."/.test(cue));
+  again.they('And you got a generator, Gremlin.');
+  await again.toTheEnd(0.5);
+  const rest = again.read.slice(again.read.indexOf('And finally, a doctor.') + 1);
+  assert.deepEqual(rest, ['Gremlin, you got a hot tub.']);
+});
+
+test('over many mystery drafts the end is always recorded beforehand, never two silent read-back lines running, and one last line', async () => {
+  for (let g = 0; g < 60; g++) {
+    const events: [string, string][] = [];
+    const judge = g % 3 === 0 ? null : g % 3 === 1 ? CREATOR_BETTER : { ...CREATOR_BETTER, better: 'close' };
+    const table = seat([], { ...mysteryDeck, slots: 1 + (g % 3), items: [...bunker.items, { id: 'e', name: 'A boat' }, { id: 'f', name: 'A map', blurb: 'Of somewhere else.' }] }, { ...(g % 2 ? LIVE : CHAIN), creatorName: g % 4 ? 'Joel' : '' }, {
+      ...bunkerWriters(),
+      thinkWell: async () => (judge ? JSON.stringify(judge) : null),
+      read: (text) => (events.push(['read', text]), 0),
+      cue: (text, respond) => void events.push([respond ? 'ask' : 'tell', text]),
+    });
+    await settled();
+    table.begin();
+    for (let i = 0; i < 80 && !events.some(([kind, text]) => kind === 'ask' && /^Both lineups have been read\./.test(text)); i++) {
+      if (table.state().phase === 'bidding') {
+        if (Math.random() < 0.5) table.game.onAction({ kind: 'bid', amount: 1 + Math.floor(Math.random() * 6) });
+        else table.cohostBids(1 + Math.floor(Math.random() * 6));
+        table.game.onAction({ kind: 'sold' });
+      }
+      await settled();
+      table.wait(20_000);
+    }
+    const reads = events.filter(([kind]) => kind === 'read').map(([, text]) => text);
+    for (const line of reads) assert.ok(table.game.lines.includes(line), `"${line}" was not prepared (game ${g})`);
+    assert.equal(events.filter(([kind, text]) => kind === 'ask' && /^Both lineups have been read\./.test(text)).length, 1, `game ${g}: ${reads.join(' | ')}`);
+    assert.equal(reads.filter((line) => /^The category was: /.test(line)).length, 1);
+    // After the category: never two lines of the read-back running with nothing asked between them.
+    const after = events.slice(events.findIndex(([kind, text]) => kind === 'read' && /^The category was: /.test(text)) + 1);
+    let silent = 0;
+    for (const [kind] of after) {
+      if (kind === 'read') silent += 1;
+      else if (kind === 'ask') silent = 0;
+      assert.ok(silent <= 2, `game ${g}: ${after.map(([k, t]) => `${k}: ${t}`).join(' | ')}`);
+    }
+    // (A price line follows its thing at a breath, and is the one asked about: the item line before it is the one silence.)
+    for (const [kind, text] of after) if (kind === 'ask') assert.ok(words(text) < 60, `${words(text)} words: ${text}`);
+  }
+});
+
+// What the game hands back and when it speaks unasked (stage 3 of 2026-11-25): a boast of theirs, the
+// bit of this game, the build recap, its own life, a line of its own after its purchase, and holding
+// them to a number as a joke (ranks 29, 30, 23 and 50).
+
+const BOAST_BACK = /they said "([^"]+)"\. It has just gone wrong: give them their own words back, once\./;
+
+test('a boast of theirs is the game\'s to hold, one a game, and comes back once, the moment they lose the next thing they bid on', async () => {
+  const table = await afterSale(LIVE);
+  assert.equal(table.game.onJudged!('I always beat you at this game.', 'boast', Date.now()), true);
+  // (One a game. Told the game holds one, the session holds no second one either.)
+  assert.equal(table.game.onJudged!('Easy money, watch this.', 'boast', Date.now()), true);
+  assert.equal(table.game.onJudged!('You bid like a scared accountant.', 'punchline', Date.now()), false, 'a funny line is the bit, not a boast');
+  table.they('One.');
+  table.it('Two.');
+  withDice(0.99, () => table.they('Take it.'));
+  const back = table.asked.at(-1) ?? '';
+  assert.match(back, /^Item A went to you for \$2\. Just now, they said "I always beat you at this game"\. It has just gone wrong: give them their own words back, once\./);
+  // Their words, eight at most, are the one ask: nothing about the price and no note for later rides on it.
+  assert.doesNotMatch(back, /If they push back|If they ask why|Where you stand|Still on your mind|Three or four words/);
+  table.next();
+  table.they('One.');
+  table.it('Two.');
+  withDice(0.99, () => table.they('Take it.'));
+  assert.equal(table.cues.filter((cue) => BOAST_BACK.test(cue)).length, 1, 'once a game');
+  // A boast the session hands over after the game is not the game's.
+  const ended = await afterSale(LIVE);
+  ended.game.onAction({ kind: 'bid', amount: 20 });
+  ended.wait(4100);
+  withDice(0.1, () => {
+    for (let i = 0; i < 12 && ended.state().phase !== 'finished'; i++) ended.wait(20_000);
+  });
+  assert.equal(ended.state().phase, 'finished');
+  assert.equal(ended.game.onJudged!('I always win.', 'boast', Date.now()), false);
+});
+
+test('a boast that goes wrong on a price of theirs (40% of their money on one thing) is their words back after a sale to them, with the first word still theirs', async () => {
+  const boasted = async (speaks: boolean) => {
+    const table = seat([], deck, { ...LIVE, ...inOrder }, writers());
+    await settled();
+    assert.equal(table.game.onJudged!("I'm gonna crush you today, trust me.", 'boast', Date.now()), true);
+    withDice(0.99, () => table.begin());
+    table.game.onCreatorSaid('Eight.', Date.now());
+    withDice(0.99, () => table.game.onCohostSentence!('Take it.'));
+    const sent = table.cues.length;
+    if (speaks) {
+      table.wait(500);
+      table.game.onCreatorSaid('Ha, that is mine now.', Date.now());
+      table.wait(100);
+      assert.ok(!table.asked.some((cue) => BOAST_BACK.test(cue)), 'not while they have the first word');
+    }
+    // Their word first; then, once it has answered them and it is quiet, their own boast.
+    withDice(0.99, () => table.wait(2600));
+    return { table, sent };
+  };
+  // Nobody says a word: the held line is their words, and it is not left to the dice.
+  const silent = await boasted(false);
+  assert.match(silent.table.asked.at(-1) ?? '', /^Item A went to them for \$8 and nobody has said a word\. At the start, they said "I'm gonna crush you today, trust me"\. It has just gone wrong/);
+  const spoke = await boasted(true);
+  assert.equal(spoke.table.cues[spoke.sent], 'Item A went to them for $8.', 'a live voice answering them is left the fact');
+  assert.match(spoke.table.asked.at(-1) ?? '', /^Item A is theirs for \$8\. At the start, they said "I'm gonna crush you today, trust me"\. It has just gone wrong/);
+});
+
+test('a boast still held at the end of a build-off is settled by the boards: their words back when the cohost\'s is plainly better, owned with a sting when theirs is', async () => {
+  const end = async (theirs: boolean) => {
+    const table = seat([], deck, inOrder, writers({ A: 9, B: 9, C: 2, D: 2 }));
+    await settled();
+    table.game.onJudged!('I never lose at this.', 'boast', Date.now());
+    withDice(0.99, () => {
+      table.begin();
+      for (let item = 0; item < 4; item++) {
+        if ((item < 2) === theirs) table.game.onAction({ kind: 'bid', amount: 1 });
+        else table.cohostBids(1);
+        table.game.onAction({ kind: 'sold' });
+        for (let i = 0; i < 4 && table.state().itemNumber === item + 1 && table.state().phase !== 'finished'; i++) table.wait(20_000);
+      }
+      for (let i = 0; i < 4 && table.state().phase !== 'finished'; i++) table.wait(20_000);
+    });
+    return table.asked.at(-1) ?? '';
+  };
+  assert.equal(await end(false), 'The auction is over. You own: Item A, Item B. They own: Item C, Item D. Your board is plainly the better one. At the start, they said "I never lose at this". It has just gone wrong: give them their own words back, once.');
+  assert.equal(await end(true), 'The auction is over. You own: Item C, Item D. They own: Item A, Item B. At the start, they said "I never lose at this", and they called it: it stings. One line, eight words or fewer, starting with "I": that you won, or, since they out-built you, that you are beaten. No reasons and no question.');
+});
+
+test('the bit of this game is their first funny line, brought back changed on a later sale to them and once more in the closing line, and no more', async () => {
+  const table = await afterSale(CHAIN);
+  assert.equal(table.game.onJudged!('You bid like a scared accountant.', 'punchline', Date.now()), false);
+  // (A later funny line does not replace it.)
+  table.game.onJudged!('That generator is basically a toaster.', 'punchline', Date.now());
+  const clause = 'Earlier they said "You bid like a scared accountant". If it fits what just happened, bring it back in four words or fewer, changed; if not, leave it.';
+  // Not seconds after the joke: a callback is from a while ago.
+  table.they('Three.');
+  withDice(0.99, () => table.it('Take it.'));
+  assert.equal(table.held('sale'), 'Item A went to them for $3. If they say something, answer it in a few words.');
+  table.next();
+  ahead += 31_000;
+  table.they('Three.');
+  withDice(0.99, () => table.it('Take it.'));
+  // Their second thing: their board by both its parts, with the bit riding on it.
+  assert.equal(table.held('sale'), `Item B went to them for $3. They now own Item A and Item B. Say the two of them as one thing, six words or fewer. ${clause}`);
+  table.next();
+  table.they('Three.');
+  withDice(0.99, () => table.it('Take it.'));
+  assert.doesNotMatch(table.held('sale') ?? '', /Earlier they said/, 'once mid-game');
+  table.next();
+  table.cohostBids(1);
+  withDice(0.1, () => {
+    for (let i = 0; i < 6 && table.state().phase !== 'finished'; i++) table.wait(20_000);
+  });
+  assert.equal(table.state().phase, 'finished');
+  assert.ok((table.asked.at(-1) ?? '').endsWith(` ${clause}`), table.asked.at(-1));
+  // (On a chain the held line is a note, and asked for when nobody says a word: one moment, with the closing line the second.)
+  assert.equal(table.cues.filter((text) => text.includes('Earlier they said')).length, 2);
+  assert.deepEqual(table.notes.filter(([text]) => text.includes('Earlier they said')).map(([text]) => text.slice(0, 7)), ['Item B ']);
+});
+
+test('with no funny line, the bit is their first odd purchase: a thing the cohost would not take for free, at the going rate or more', async () => {
+  const table = await afterSale(CHAIN, { A: 2 });
+  table.they('Six.');
+  withDice(0.99, () => table.it('Take it.'));
+  assert.doesNotMatch(table.held('sale') ?? '', /Earlier they paid/, 'not in its own sale');
+  table.next();
+  ahead += 31_000;
+  table.they('Two.');
+  withDice(0.99, () => table.it('Take it.'));
+  assert.match(table.held('sale') ?? '', / Earlier they paid \$6 for Item A, which you would not have taken for free\. If it fits what just happened, bring it back in four words or fewer; if not, leave it\.$/);
+});
+
+test('its own life with a thing is said once, as the one ask, when it has just won the thing, and kept for the next game', async () => {
+  const life = 'I have watched every single one of those all night';
+  const think = async (system: string, user: string) => {
+    if (/how much THIS player wants/.test(system)) return ['Item A | 9 | it keeps the lights on | ' + `${life}.`, 'Item B | 5 | fine', 'Item C | 5 | fine', 'Item D | 5 | fine'].join('\n');
+    return writers().think(system, user);
+  };
+  const table = await afterSale(LIVE, {}, undefined, { think });
+  table.they('One.');
+  table.it('Two.');
+  withDice(0.99, () => table.they('Take it.'));
+  const cue = table.asked.at(-1) ?? '';
+  assert.match(cue, /^Item A went to you for \$2\. True of you, to bring up once in words of your own that start with "I": you have watched every single one of those all night\./);
+  // It is the why already: no reason and no note ride on it, and nothing quoted.
+  assert.doesNotMatch(cue, /If they ask why|If they push back|You won it after a fight|Nobody fought you/);
+  assert.deepEqual(quoted(cue), ['"I"']);
+  // Kept: the next game's writer is shown it (as the same fact, in new words).
+  assert.equal(table.game.character!().wants['item a']?.lived, life);
+  assert.equal(table.game.character!().wants['item b']?.lived, undefined, 'a thing with none keeps none');
+  // A thing the writer decided nothing about this game keeps the one it came in with.
+  const lived = 'I have one of those at home already.';
+  const before = seat([], deck, { ...LIVE, ...inOrder, character: { who: 'Gremlin.', wants: { 'item a': { want: 6, why: 'fine', lived, at: '2026-11-25T00:00:00.000Z' } }, mood: null } });
+  await settled();
+  withDice(0.99, () => before.begin());
+  before.game.onAction({ kind: 'bid', amount: 1 });
+  before.game.onAction({ kind: 'sold' });
+  assert.equal(before.game.character!().wants['item a']?.lived, lived);
+});
+
+test('after a thing it has bought, when they say nothing, it says one line of its own before the reader: never on two sales running, and twice a game it is its board by two of its parts', async () => {
+  const spoke = { at: 0 };
+  const table = await afterSale(LIVE, {}, undefined, { spokeAt: () => spoke.at, micQuietFor: () => 10_000 });
+  // (A fought win: the reader would not move on at the first breath after it.)
+  const fight = () => {
+    table.they('One.');
+    table.it('Two.');
+    table.they('Three.');
+    table.it('Four.');
+    withDice(0.99, () => table.they('Take it.'));
+  };
+  fight();
+  const sale = table.asked.length;
+  const readBefore = table.read.length;
+  // Its line about the sale is still to come: the reader waits, and nothing more is asked.
+  table.wait(2000);
+  assert.equal(table.asked.length, sale);
+  assert.equal(table.read.length, readBefore);
+  // It has said it, and it has been quiet a moment: one line of its own, marked as one it starts itself.
+  spoke.at = Date.now();
+  table.wait(1300);
+  assert.equal(table.asked.length, sale + 1);
+  assert.equal(table.asked.at(-1), 'Item A is yours and they have said nothing since. One line, eight words or fewer, about what you just bought or what you still need, starting with "I". Not a prod.');
+  // The reader follows its line, not the sale.
+  table.wait(2500);
+  assert.equal(table.read.length, readBefore);
+  table.next();
+  // The very next sale has none.
+  fight();
+  spoke.at = Date.now() + 100;
+  table.wait(1500);
+  assert.ok(!/is yours and they have said nothing since/.test(table.asked.at(-1) ?? ''), table.asked.at(-1));
+  table.next();
+  // The one after: its board by two of its parts.
+  fight();
+  spoke.at = Date.now() + 100;
+  table.wait(1500);
+  assert.match(table.asked.at(-1) ?? '', /^Item C is yours and they have said nothing since\. You now own Item C and Item [AB]\. Say the two of them as one thing, six words or fewer, starting with "I"\.$/);
+});
+
+test('the line of its own is marked as one it starts itself, and is not sent once they have spoken', async () => {
+  const marks: { text: string; unasked?: boolean | number; still?: () => boolean }[] = [];
+  const spoke = { at: 0 };
+  const extra: Partial<Set> = {
+    spokeAt: () => spoke.at,
+    micQuietFor: () => 10_000,
+    cue: (text, respond, _delay, when) => void (respond && marks.push({ text, unasked: when?.unasked, still: when?.stillTrue })),
+  };
+  const table = await afterSale(CHAIN, {}, undefined, extra);
+  table.they('One.');
+  table.it('Two.');
+  table.they('Three.');
+  table.it('Four.');
+  withDice(0.99, () => table.they('Take it.'));
+  ahead += 500;
+  spoke.at = Date.now();
+  table.wait(1300);
+  const own = marks.at(-1)!;
+  assert.match(own.text, /^Item A is yours and they have said nothing since\./);
+  assert.equal(own.unasked, 2500);
+  assert.equal(own.still!(), true);
+  ahead += 100;
+  table.they('Okay, whatever.');
+  assert.equal(own.still!(), false, 'they have spoken since: it is dropped unsent');
+  // They speak first: there is no line of its own.
+  const talked = await afterSale(CHAIN, {}, undefined, { ...extra, cue: (text, respond) => void (respond && marks.push({ text })) });
+  const count = marks.length;
+  talked.they('One.');
+  talked.it('Two.');
+  talked.they('Three.');
+  talked.it('Four.');
+  withDice(0.99, () => talked.they('Take it.'));
+  ahead += 300;
+  talked.they('Fine, have your stupid thing.');
+  ahead += 200;
+  spoke.at = Date.now();
+  talked.wait(1300);
+  assert.ok(marks.slice(count).every((mark) => !/they have said nothing since/.test(mark.text)));
+});
+
+test('a number they take back in the same breath stands, and once a game the cohost holds them to it as a joke, riding on its give-up', async () => {
+  const table = await afterSale(CHAIN, { A: 3 });
+  const began = Date.now();
+  // The ears read "Seven." at their pause, and the line whole a moment later.
+  table.game.onCreatorSaid('Seven.', began);
+  assert.equal(table.state().highBid?.amount, 7);
+  ahead += 600;
+  table.game.onCreatorSaid('Seven. No, six.', began);
+  assert.equal(table.state().highBid?.amount, 7, 'the board keeps what they said');
+  const order = table.held('bid') ?? '';
+  assert.match(order, /^They said seven and took it back, but their \$7 on Item A stands\. You have \$20\. /);
+  assert.match(order, /give it up: say "Take it" and, in the same breath, that they cannot take their number back, as a joke, with no number in it, six words or fewer/);
+  // The joke is its writer's: nothing is handed to the voice without it.
+  assert.equal(table.game.quickRaise!(), null);
+  assert.equal(table.game.quickGiveUp!(), false);
+  assert.deepEqual(table.it('Take it, no take-backs.'), { moved: 'take' });
+  // Once a game.
+  table.next();
+  const again = Date.now();
+  table.game.onCreatorSaid('Five.', again);
+  ahead += 600;
+  table.game.onCreatorSaid('Five. Actually, never mind.', again);
+  assert.doesNotMatch(table.held('bid') ?? '', /took it back/);
+  // Not "Seven? No way.", and not when a number of its own has just failed to count (the muddle may be the game's).
+  const groan = await afterSale(CHAIN, { A: 3 });
+  const at = Date.now();
+  groan.game.onCreatorSaid('Seven.', at);
+  groan.game.onCreatorSaid('Seven? No way.', at);
+  assert.doesNotMatch(groan.held('bid') ?? '', /took it back/);
+  const muddle = await afterSale(CHAIN, { A: 3 });
+  const from = Date.now();
+  muddle.game.onCreatorSaid('Seven.', from);
+  muddle.it('Five.');
+  muddle.game.onCreatorSaid('Seven. No, six.', from);
+  assert.doesNotMatch(muddle.held('bid') ?? '', /took it back/);
+});
+
+test('taken back after the thing has already gone to them, it is the one thing said about that sale; raising their own bid is held to them on the bid it answers with', async () => {
+  const table = await afterSale(CHAIN, { A: 3 });
+  const began = Date.now();
+  table.game.onCreatorSaid('Seven.', began);
+  withDice(0.99, () => table.it('Take it.'));
+  assert.equal(table.state().phase, 'sold');
+  ahead += 600;
+  table.game.onCreatorSaid('Seven. Wait, never mind.', began);
+  assert.equal(table.passing().at(-1), 'They said seven and took it back, but Item A is theirs for $7. Hold them to it, as a joke, with no number in it, six words or fewer.');
+  assert.equal(table.held('sale'), '', 'the line held for the sale gives way');
+  // Their own bid raised by them in a new line, with nothing said by the cohost since.
+  const raised = await afterSale(CHAIN, { A: 9 });
+  raised.game.onCreatorSaid('Five.', Date.now());
+  ahead += 2000;
+  raised.game.onCreatorSaid('Seven.', Date.now());
+  assert.equal(raised.state().highBid?.amount, 7);
+  const order = raised.held('bid') ?? '';
+  assert.match(order, /^Their \$7 on Item A is the high bid\. They raised their own bid, with nobody against them\. You have \$20\. (?:Go|Jump) to \$\d+(?: to scare them off)?: say the number first and, in the same breath, that they just bid against themselves, as a joke, five words or fewer\./);
+  assert.equal(raised.game.quickRaise!(), null);
+  // Not when the cohost has said a line since their first bid: they may be answering something it said.
+  const answered = await afterSale(CHAIN, { A: 9 }, undefined, { spokeAt: () => Date.now() });
+  answered.game.onCreatorSaid('Five.', Date.now());
+  ahead += 2000;
+  answered.game.onCreatorSaid('Seven.', Date.now());
+  assert.doesNotMatch(answered.held('bid') ?? '', /raised their own bid/);
+  // On a live voice it is asked only if the cohost has not answered them in words already.
+  const live = await afterSale(LIVE, { A: 9 });
+  live.game.onCreatorSaid('Five.', Date.now());
+  ahead += 2000;
+  live.game.onCreatorSaid('Seven.', Date.now());
+  assert.match(live.cues.at(-1) ?? '', /^They just raised their own bid to \$7 on Item A, with nobody bidding against them\. Your answer first, and in the same breath, that they just bid against themselves, as a joke, five words or fewer\.$/);
+});
+
+test('a mystery draft the cohost reads out itself is played to the plan made for the thing, not the build-off\'s "make them pay"', async () => {
+  const table = withDice(0.99, () => seat([], { ...deck, style: 'draft', secret: true }, { ...LIVE, ...inOrder, cohostReads: true }, writers({ A: 2 })));
+  await settled();
+  withDice(0.99, () => table.begin());
+  const cue = table.asked.find((text) => text.startsWith('The next item on your laptop is Item A')) ?? '';
+  assert.match(cue, /You do not care for this one: let their first bid have it\. Let them open\./);
+  assert.doesNotMatch(cue, /make them pay|Stop at about \$0/);
+});
+
+// Guessing out loud what is still to come, and collecting on it (rank 42, 2026-11-25), and asking the
+// reader what exactly a thing is (rank 43).
+
+/**
+ * The wants writer (5 for every thing in `items`), and the small model that checks a thing against a
+ * guess at what is still to come: YES for a thing whose name (and card) starts with one in `yes`, NO for
+ * the rest, and no answer at all with `yes` null. What it was asked is kept.
+ */
+const guessing = (yes: string[] | null, items: { name: string }[] = deck.items) => {
+  const asked: string[] = [];
+  return {
+    asked,
+    think: async (system: string, user: string) => {
+      if (!/still to come/.test(system)) return /how much THIS player wants/.test(system) ? items.map((item) => `${item.name} | 5 | it keeps the lights on`).join('\n') : null;
+      asked.push(user);
+      if (!yes) return null;
+      const put = /^The thing just put up: (.+)\.$/m.exec(user)?.[1] ?? '';
+      const answer = yes.some((name) => put.startsWith(name)) ? 'YES' : 'NO';
+      return /Guess 2/.test(user) ? `1: ${answer}\n2: ${answer}` : answer;
+    },
+  };
+};
+/** A table like afterSale's, on any deck, with that small model, and the dice fixed for the game's own throws as it is set up if asked. */
+async function guessTable(voice: GameOptions, judge: { think: Set['think'] }, theDeck: Deck = deck, extra: Partial<Set> = {}, createDice?: number) {
+  const notes: [string, string | undefined][] = [];
+  const make = () => seat([], theDeck, { ...voice, ...inOrder, order: theDeck.items.map((item) => item.id) }, { think: judge.think, aside: (text, name) => void notes.push([text, name]), ...extra });
+  const table = createDice === undefined ? make() : withDice(createDice, make);
+  await settled();
+  withDice(0.99, () => table.begin());
+  table.lines.push('Here we go.');
+  const they = (text: string) => table.game.onCreatorSaid(text, Date.now());
+  const it = (text: string) => {
+    table.lines.push(text);
+    return table.game.onCohostSentence!(text);
+  };
+  const held = (name: string) => notes.findLast(([, kept]) => kept === name)?.[0];
+  /** Notes handed over for one answer only (no name), oldest first. */
+  const passing = () => notes.filter(([text, name]) => !name && text).map(([text]) => text);
+  const next = (dice = 0.99) =>
+    withDice(dice, () => {
+      const item = table.state().itemNumber;
+      for (let i = 0; i < 4 && table.state().itemNumber === item && table.state().phase !== 'finished'; i++) table.wait(20_000);
+    });
+  /** The thing on the block goes to them at a dollar, by hand. */
+  const toThem = () => withDice(0.99, () => (table.game.onAction({ kind: 'bid', amount: 1 }), table.game.onAction({ kind: 'sold' })));
+  return { ...table, notes, they, it, held, passing, next, toThem };
+}
+const GUESS_ASK = /You let this go because you are sure something of the same kind and better is still coming\. Say what kind, in a few words, sure of yourself, starting with "I"\./;
+
+test('after it gives a thing up it says what better kind of thing it is sure is still coming; the small model checks the things after it, and when one comes it says it knew and opens', async () => {
+  const judge = guessing(['Item C']);
+  const table = await guessTable(LIVE, judge);
+  // The first thing it wins: nothing is asked about what is still to come.
+  table.it('One.');
+  withDice(0.99, () => table.game.onAction({ kind: 'sold' }));
+  table.next();
+  // The second it gives up, a thing it scored 5 with two still to come. Nobody says a word: its guess is the line.
+  table.they('Three.');
+  withDice(0.99, () => table.it('Take it.'));
+  withDice(0.99, () => table.wait(2600));
+  assert.match(table.asked.at(-1) ?? '', new RegExp(`^Item B went to them for \\$3 and nobody has said a word\\. ${GUESS_ASK.source}`));
+  // A line that does not name what is coming is not the guess. The one that does is kept as said, and the
+  // small model is asked about the next thing; nothing the cohost is told has named it.
+  table.it('Fine by me.');
+  assert.deepEqual(judge.asked, []);
+  table.it("I know a better one's still coming.");
+  assert.deepEqual(judge.asked, ['The thing just put up: Item C.\nDoes this item satisfy the guess "I know a better one\'s still coming", said as they let Item B go? YES or NO']);
+  assert.ok(table.cues.every((cue) => !cue.includes('Item C')), 'no cue names a thing before it is read');
+  await settled();
+  table.next();
+  // It came: said loud, and it opens, in place of the sound asked for with a thing.
+  assert.match(table.asked.at(-1) ?? '', /^Next: Item C\. You \$19, them \$17\. You own: Item A\. They own: Item B\. It came: this is what you were sure was still coming when you let Item B go\. Say you knew, loudly, in three words, then open at \w+: .+\. Stop at about \$\d+\.$/);
+  assert.equal(table.game.expectsCohostMove!(), true, 'its next line is its opener');
+  // Settled: the small model is asked nothing more about it.
+  table.toThem();
+  table.next();
+  assert.equal(judge.asked.length, 1);
+  // On a chain the guess is the held line, a note for its answer to their next sentence.
+  const chain = await guessTable(CHAIN, guessing([]));
+  chain.it('One.');
+  withDice(0.99, () => chain.game.onAction({ kind: 'sold' }));
+  chain.next();
+  chain.they('Three.');
+  withDice(0.99, () => chain.it('Take it.'));
+  assert.match(chain.held('sale') ?? '', new RegExp(`^Item B went to them for \\$3\\. ${GUESS_ASK.source}$`));
+});
+
+test('a guess that never comes is the line with the last thing, whoever wins it; no answer from the small model counts as no', async () => {
+  const run = async (judge: ReturnType<typeof guessing>, lastToThem: boolean) => {
+    const table = await guessTable(LIVE, judge);
+    table.it('One.');
+    withDice(0.99, () => table.game.onAction({ kind: 'sold' }));
+    table.next();
+    table.they('Three.');
+    withDice(0.99, () => table.it('Take it.'));
+    withDice(0.99, () => table.wait(2600));
+    table.it("I'm saving up for a real one, it's coming.");
+    await settled();
+    table.next();
+    // Not this one: put up as ever, with nothing about the guess in it.
+    assert.match(table.cues.at(-1) ?? '', /^Next: Item C\./);
+    assert.doesNotMatch(table.cues.at(-1) ?? '', /It came/);
+    table.toThem();
+    await settled();
+    table.next();
+    if (lastToThem) {
+      table.toThem();
+      withDice(0.99, () => table.wait(2600));
+    } else {
+      table.it('One.');
+      withDice(0.99, () => table.game.onAction({ kind: 'sold' }));
+    }
+    return table;
+  };
+  const NEVER = 'Earlier you let Item B go, sure that something better of its kind was still coming. It never came: you threw the other one away for nothing. Say so in one line.';
+  const mine = await run(guessing(['Item A']), false);
+  assert.ok((mine.asked.at(-1) ?? '').startsWith(`Item D went to you for $1. ${NEVER}`), mine.asked.at(-1));
+  assert.doesNotMatch(mine.asked.at(-1) ?? '', /Where you stand|Still on your mind|If they push back/, 'the one ask');
+  const theirs = await run(guessing(null), true);
+  assert.ok((theirs.asked.at(-1) ?? '').startsWith(`Item D went to them for $1 and nobody has said a word. ${NEVER}`), theirs.asked.at(-1));
+  assert.ok(theirs.cues.every((cue) => !/It came/.test(cue)), 'no answer is no');
+  // Said once: the end of the game does not say it again.
+  for (const table of [mine, theirs]) {
+    withDice(0.99, () => {
+      for (let i = 0; i < 4 && table.state().phase !== 'finished'; i++) table.wait(20_000);
+    });
+    assert.equal(table.state().phase, 'finished');
+    assert.equal(table.cues.filter((cue) => cue.includes('It never came')).length, 1);
+  }
+});
+
+test('it is asked for its guess twice a game at most, never while one of its own is open, and the second only once the first has come', async () => {
+  const eight: Deck = { ...deck, items: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => ({ id, name: `Item ${id.toUpperCase()}` })) };
+  const judge = guessing(['Item E', 'Item F'], eight.items);
+  const table = await guessTable(LIVE, judge, { ...eight, slots: 8 });
+  const guesses = () => table.asked.filter((cue) => GUESS_ASK.test(cue)).length;
+  /** They bid, it gives the thing up, and once nobody has said a word it says this. Whether its guess was asked for. */
+  const givesUp = async (line: string) => {
+    const before = guesses();
+    table.they('Three.');
+    withDice(0.99, () => table.it('Take it.'));
+    withDice(0.99, () => table.wait(2600));
+    table.it(line);
+    await settled();
+    table.next();
+    return guesses() > before;
+  };
+  table.toThem();
+  table.next();
+  // (Their second thing is their board by its two parts: see recapAsk.)
+  assert.equal(await givesUp('Fine.'), false);
+  assert.equal(await givesUp("I know a better one's coming."), true);
+  assert.equal(await givesUp("I know a better one's coming."), false, 'not while its guess is open');
+  // Item E came, and it went after it: a second guess may now be asked.
+  assert.match(table.asked.find((cue) => cue.startsWith('Next: Item E.')) ?? '', /It came/);
+  assert.equal(await givesUp('I bet a bigger one is still to come.'), true);
+  assert.match(table.asked.find((cue) => cue.startsWith('Next: Item F.')) ?? '', /It came/);
+  assert.equal(await givesUp("I'm waiting for a better one."), false, 'twice a game at most');
+  assert.equal(judge.asked.length, 3, 'one question to the small model for each thing put up while a guess was open');
+});
+
+test('their own guess at what is still to come is held the way a boast is, and given back when it comes and when it never does', async () => {
+  const run = async (yes: string[]) => {
+    const judge = guessing(yes);
+    const table = await guessTable(CHAIN, judge);
+    table.they("I'm waiting for a better one, trust me.");
+    // Not a boast: the game holds it, one a game, and the session tells the cohost nothing about it.
+    assert.equal(table.game.onJudged!("I'm waiting for a better one, trust me.", 'boast', Date.now()), true);
+    assert.equal(table.game.onJudged!("I'm hoping for a dog.", 'boast', Date.now()), true);
+    assert.equal(judge.asked.length, 1);
+    assert.equal(judge.asked[0], 'The thing just put up: Item B.\nDoes this item satisfy the guess "I\'m waiting for a better one, trust me"? YES or NO');
+    for (let at = 0; at < 3; at++) {
+      table.toThem();
+      await settled();
+      table.next();
+    }
+    return table;
+  };
+  const came = await run(['Item C']);
+  assert.match(came.asked.find((cue) => cue.startsWith('Next: Item C.')) ?? '', /Back on Item A, they said "I'm waiting for a better one, trust me", and here it is\. Say they called it, four words or fewer, then wait for their number\. Stop at about \$\d+\.$/);
+  const never = await run([]);
+  never.toThem();
+  assert.equal(never.held('sale'), 'Item D went to them for $1. Back on Item A, they said "I\'m waiting for a better one, trust me". It never came: give them their own words back, once.');
+  // "I'm waiting for you" is about the game, not what is in it, and a guess in a question is no guess:
+  // nothing is held, and the small model is asked nothing.
+  const judge = guessing([]);
+  const notOne = await guessTable(CHAIN, judge);
+  notOne.they("I'm waiting for you to bid, buddy.");
+  notOne.they('Is there gonna be a better one?');
+  notOne.they("I'm waiting for the next one.");
+  assert.deepEqual(judge.asked, []);
+});
+
+test('in the mystery draft a guess that comes is said as the thing is put up, and it goes after the thing', async () => {
+  const judge = { think: async (system: string, user: string) => (/still to come/.test(system) ? (/put up: A hot tub/.test(user) ? 'YES' : 'NO') : bunkerWriters().think(system)) };
+  const table = await guessTable(LIVE, judge, mysteryDeck, {}, 0.99);
+  table.it('One.');
+  withDice(0.99, () => table.game.onAction({ kind: 'sold' }));
+  table.next();
+  table.they('Three.');
+  withDice(0.99, () => table.it('You got it.'));
+  withDice(0.99, () => table.wait(2600));
+  assert.match(table.asked.at(-1) ?? '', new RegExp(`^Wi-Fi went to them for \\$3 and nobody has said a word\\. ${GUESS_ASK.source}`));
+  table.it('I bet a better one is still coming.');
+  await settled();
+  table.next();
+  const put = putUp(table.cues, 'A hot tub');
+  assert.match(put, /^The reader just put up: A hot tub \(Uses most of the water\)\. You have \$19, 1 of 4 slots filled; they have \$17\. It came: this is what you were sure was still coming when you let Wi-Fi go\. Say you knew, loudly, in three words, then open at \w+\. Stop at about \$\d+\.$/);
+  assert.ok(words(put) < 90);
+});
+
+test('the reader has an answer for every thing with a card, recorded before the game, and only in a build-off whose every thing has one', () => {
+  const carded: Deck = { ...bunker, items: [...bunker.items.slice(0, 3), { id: 'd', name: 'A generator', blurb: 'power, as long as the fuel lasts' }] };
+  const { game } = play([], carded, LIVE);
+  assert.ok(game.lines.includes('A real one, with a full kit.'));
+  assert.ok(game.lines.includes('Power, as long as the fuel lasts.'), 'said as a sentence');
+  assert.match(game.rules, /Asked what a thing is, the producer answers in a few words\./);
+  assert.equal(play([], { ...carded, itemsPerGame: 3 }).game.lines.length, 3 + 3 + 3 * 2 + 1);
+  for (const without of [bunker, { ...carded, style: 'draft', secret: true } as Deck]) {
+    const other = play([], without, LIVE).game;
+    assert.ok(!other.lines.includes('A real one, with a full kit.'));
+    assert.doesNotMatch(other.rules, /Asked what a thing is/);
+  }
+});
+
+const carded: Deck = { ...bunker, items: [...bunker.items.slice(0, 3), { id: 'd', name: 'A generator', blurb: 'Power, as long as the fuel lasts.' }] };
+
+test('asked what the thing just read is, before any bid, the reader answers from its card, and the cohost is told the answer', async () => {
+  const chain = await guessTable(CHAIN, guessing([]), carded);
+  chain.they('Wait, how big is it?');
+  assert.equal(chain.read.at(-1), 'A real one, with a full kit.');
+  assert.equal(chain.passing().at(-1), 'They asked what A doctor is, and the reader has answered: "A real one, with a full kit." Leave it at that: the telling word back at most, then wait for their number.');
+  // Once a thing, and the same line heard again whole is the same question.
+  chain.game.onCreatorSaid('Wait, how big is it?', Date.now() - 1);
+  chain.they('Does it come with anything?');
+  assert.equal(chain.read.filter((line) => line === 'A real one, with a full kit.').length, 1);
+  // Not once there is a bid; not six seconds after the thing was read; not a question to the cohost.
+  chain.toThem();
+  chain.next();
+  ahead += 6500;
+  chain.they('What kind is it?');
+  chain.toThem();
+  chain.next();
+  chain.they('You want this one?');
+  chain.they('Are you gonna bid on that?');
+  chain.game.onAction({ kind: 'bid', amount: 2 });
+  chain.they('What is it?');
+  assert.deepEqual(chain.read.filter((line) => !/^(?:The first thing|The next thing)/.test(line)), ['A real one, with a full kit.']);
+  // A live voice is asked, unless it has answered them in words already.
+  const live = await guessTable(LIVE, guessing([]), carded);
+  live.they('What does it come with?');
+  assert.equal(live.read.at(-1), 'A real one, with a full kit.');
+  assert.match(live.asked.at(-1) ?? '', /^They asked what A doctor is, and the reader has answered: "A real one, with a full kit\." Leave it at that/);
+  // Never over them: with their voice still on the microphone the reader waits, then answers.
+  const mic = { quietMs: 0 };
+  const waits = await guessTable(LIVE, guessing([]), carded, { micQuietFor: () => mic.quietMs });
+  waits.they('How big is it?');
+  assert.equal(waits.read.length, 1);
+  mic.quietMs = 400;
+  waits.wait(100);
+  assert.equal(waits.read.at(-1), 'A real one, with a full kit.');
+  // In the mystery draft nothing answers: the card would give the category away.
+  const mystery = await guessTable(LIVE, guessing([]), { ...carded, style: 'draft', secret: true });
+  mystery.they('How big is it?');
+  assert.equal(mystery.read.length, 1);
+});
+
+test('once a game it asks the reader about a thing it is to open, and opens once the reader has answered its question', async () => {
+  const spoke = { at: 0 };
+  const table = await guessTable(CHAIN, { think: async (system: string) => bunkerWriters().think(system) }, carded, { spokeAt: () => spoke.at });
+  table.toThem();
+  table.next(0.1);
+  const cue = table.asked.at(-1) ?? '';
+  assert.match(cue, /^Next: Wi-Fi \(Works\. Nobody else is online\)\. You \$20, them \$19\. You own: nothing yet\. They own: A doctor\. Ask the reader one thing about it, six words or fewer: how big, which kind, or what comes with it\. When the reader has answered, bid at once; you may say the telling word back first\. Stop at about \$\d+\.$/);
+  assert.doesNotMatch(cue, /Open at/);
+  table.it('Does it come with a router?');
+  // The reader waits for its line to be over.
+  table.wait(500);
+  assert.equal(table.read.at(-1), 'The next thing is Wi-Fi.');
+  spoke.at = Date.now();
+  withDice(0.99, () => table.wait(100));
+  assert.equal(table.read.at(-1), 'Works. Nobody else is online.');
+  assert.match(table.asked.at(-1) ?? '', /^The reader answered: "Works\. Nobody else is online\." Two short sentences: the telling word back, then open at \w+: .+\.$/);
+  assert.equal(table.game.expectsCohostMove!(), true);
+  // Once a game.
+  table.toThem();
+  table.next(0.1);
+  assert.doesNotMatch(table.asked.at(-1) ?? '', /Ask the reader/);
+  assert.match(table.asked.at(-1) ?? '', /^Next: A hot tub .* Open at /);
+  // Asked by them first, on the thing it was to ask about: answered once, and it opens with a number,
+  // which on a chain is the whole line (a line cut to its first sentence would lose it).
+  const first = await guessTable(CHAIN, { think: async (system: string) => bunkerWriters().think(system) }, carded);
+  first.toThem();
+  first.next(0.1);
+  first.they('How big is it?');
+  assert.equal(first.read.at(-1), 'Works. Nobody else is online.');
+  assert.match(first.passing().at(-1) ?? '', /^They asked what Wi-Fi is, and the reader has answered: "Works\. Nobody else is online\." Leave it at that: open at \w+: .+\.$/);
+  first.it('Does it come with a router?');
+  first.wait(100);
+  assert.equal(first.read.filter((line) => line === 'Works. Nobody else is online.').length, 1, 'answered once');
+});
+
+test('over many scripted games, guesses and the reader\'s answers keep to their limits, every line is recorded beforehand, and nothing the cohost is told names a thing before it is read', async () => {
+  const six: Deck = {
+    ...carded,
+    items: [...carded.items, { id: 'e', name: 'A flamethrower', blurb: 'Loud, hot, short on fuel.' }, { id: 'f', name: 'A golden retriever', blurb: 'Loyal. Eats a lot.' }],
+  };
+  const WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
+  const say = (n: number) => `${WORDS[n - 1]![0]!.toUpperCase()}${WORDS[n - 1]!.slice(1)}.`;
+  const bare = (name: string) => name.toLowerCase().replace(/^(?:a|an|the) /, '');
+  const counted = { guesses: 0, came: 0, never: 0, answers: 0, asks: 0 };
+  for (const voice of [LIVE, CHAIN]) {
+    for (let g = 0; g < 90; g++) {
+      const secret = g % 3 === 2;
+      const theDeck: Deck = secret ? { ...six, style: 'draft', secret: true, slots: 3 } : six;
+      const read: string[] = [];
+      const asked: string[] = [];
+      const problems: string[] = [];
+      let game: ReturnType<typeof createGame> | null = null;
+      const check = (text: string) => {
+        const heard = read.join(' ').toLowerCase();
+        for (const item of six.items) if (text.toLowerCase().includes(bare(item.name)) && !heard.includes(bare(item.name))) problems.push(`"${item.name}" named before it was read: ${text}`);
+      };
+      const table = seat([], theDeck, voice, {
+        read: (text) => (game && !game.lines.includes(text) && problems.push(`not recorded: ${text}`), read.push(text), 0),
+        cue: (text, respond, _delay, when) => {
+          if (when?.stillTrue && !when.stillTrue()) return;
+          check(text);
+          if (respond) asked.push(text);
+        },
+        aside: (text) => check(text),
+        inform: (text) => check(text),
+        think: async (system, user) =>
+          /still to come/.test(system)
+            ? Math.random() < 0.3 ? 'YES' : Math.random() < 0.5 ? 'NO' : null
+            : /how much THIS player wants/.test(system)
+              ? six.items.map((item) => `${item.name} | ${1 + Math.floor(Math.random() * 10)} | it keeps the lights on`).join('\n')
+              : null,
+      });
+      game = table.game;
+      await settled();
+      table.begin();
+      const they = (text: string) => table.game.onCreatorSaid(text, Date.now());
+      const it = (text: string) => (table.lines.push(text), table.game.onCohostSentence!(text));
+      let guessed = false;
+      for (let at = 0; at < 260 && table.state().phase !== 'finished'; at++) {
+        const s = table.state();
+        const roll = Math.random();
+        if (s.phase === 'bidding' && s.current) {
+          if (!s.highBid && roll < 0.12) they('How big is it?');
+          else if (!s.highBid && roll < 0.18) it('Does it come with anything?');
+          else if (!guessed && roll < 0.22) (guessed = true), they("I'm waiting for a better one.");
+          else if (s.highBid?.by === 'creator' && roll < 0.6) it(Math.random() < 0.6 ? (secret ? 'You got it.' : 'Take it.') : say(Math.min(20, s.highBid.amount + 1)));
+          else if (roll < 0.8 && (s.highBid?.amount ?? 0) < s.players.creator.budget) they(say((s.highBid?.amount ?? 0) + 1));
+          else if (!s.highBid && roll < 0.9) it('One.');
+        } else if (s.phase === 'sold' && roll < 0.4) it("I know a better one's coming.");
+        table.wait(400 + Math.random() * 3000);
+        if (at % 4 === 0) await settled();
+      }
+      for (let at = 0; at < 30; at++) table.wait(5000);
+      assert.deepEqual(problems, [], `game ${g}`);
+      const count = (pattern: RegExp) => asked.filter((text) => pattern.test(text)).length;
+      assert.ok(count(GUESS_ASK) <= 2, `game ${g}: its guess asked ${count(GUESS_ASK)} times`);
+      assert.ok(count(/It came: this is what you were sure/) <= count(GUESS_ASK), `game ${g}`);
+      assert.ok(count(/and here it is\. Say they called it/) + count(/It never came: give them their own words/) <= 1, `game ${g}`);
+      assert.ok(count(/It never came: you threw/) <= 1, `game ${g}`);
+      assert.ok(count(/Ask the reader one thing/) <= (secret ? 0 : 1), `game ${g}`);
+      const answers = read.filter((line) => six.items.some((item) => answerOf(item) === line));
+      assert.equal(new Set(answers).size, answers.length, `game ${g}: an answer read twice`);
+      if (secret) assert.deepEqual(answers, [], `game ${g}: the mystery draft has no answers`);
+      counted.guesses += count(GUESS_ASK);
+      counted.came += count(/It came: this is what you were sure/);
+      counted.never += count(/It never came/);
+      counted.answers += answers.length;
+      counted.asks += count(/Ask the reader one thing/);
+    }
+  }
+  // (The scripted players do enough for every part of it to come up.)
+  for (const [what, n] of Object.entries(counted)) assert.ok(n > 0, `${what} never came up`);
+});
+/** A card as the reader says it (the game's answerLine, for the test above). */
+const answerOf = (item: { blurb?: string }) => {
+  const card = (item.blurb ?? '').replace(/\s+/g, ' ').trim();
+  const said = `${card.charAt(0).toUpperCase()}${card.slice(1)}`;
+  return /[.!?]$/.test(said) ? said : `${said}.`;
+};

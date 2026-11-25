@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildSystemPrompt, chatWord, getPersona, rehearsal, shownAtStart, slipIn, slipNote, STAND_IN_SWEARS } from '../src/cohost/persona.js';
 import { cohostGivesUp, numbersIn, readCohostBid } from '../src/game/spoken.js';
+import { spokenByAVoice } from '../src/live/chain-voice.js';
 
 /** A character with nothing in it, so that what is read back is the engine's own text and not Gremlin's. */
 const stub = (over: Record<string, unknown> = {}) => ({
@@ -37,6 +38,45 @@ test('takes the show mentions are always in play, and only those', async () => {
   // The written prompt and the short one leave the block out the same way.
   assert.doesNotMatch(buildSystemPrompt(persona, 'A blind auction of kitchen things.'), /YOUR TAKES/);
   assert.match(buildSystemPrompt(persona, 'Rank these: Thor, Hulk.'), /YOUR TAKES\n- (?:Thor|Hulk):/);
+  // What a game is about is its deck: a take's name in the rules' own quoted examples is not, and
+  // neither is a word that is only part of a name (2026-11-25, the creator's decision on the takes).
+  const scale = 'You are playing the GUESSING SCALE BATTLE against the creator: "Guessing scale battle: food".\n- Say your theory in a few words ("Forty for pizza. I think it is bread.").';
+  assert.doesNotMatch(buildSystemPrompt(persona, scale, 'voice', 'scale-battle'), /WHAT YOU PRIVATELY THINK/);
+  const topTen = 'You are playing GUESS THE TOP 10 against the creator: "Guess the top 10".\n- A name they only mention ("I\'ll come back to Black Panther") is not a guess.\n- A black mark for every miss.';
+  assert.doesNotMatch(buildSystemPrompt(persona, topTen, 'voice', 'top-ten'), /WHAT YOU PRIVATELY THINK/);
+  assert.match(buildSystemPrompt(persona, 'You are playing BLIND AUCTION LINEUP against the creator: "Build your pizza".', 'voice', 'blind-auction'), /\n- Pineapple on pizza:/);
+  assert.match(buildSystemPrompt(persona, 'Rank these: Black Widow, Captain America.', 'voice'), /\n- Hawkeye and Black Widow:/);
+  assert.match(buildSystemPrompt(persona, 'Rank these: spider-man and his friends.', 'voice'), /\n- Spider-Man:/);
+});
+
+test("the deck's things bring in the takes on what is in it, and are never written into the prompt (2026-11-25)", async () => {
+  const persona = await getPersona('gremlin');
+  const setup = 'You are playing BLIND AUCTION LINEUP against the creator: "Build your Marvel team".';
+  const deckItems = ['Scarlet Witch', 'Thor', 'Hulk', 'Iron Man', 'Spider-Man', 'Hawkeye'];
+  const shown = (prompt: string) => persona.takes.filter((take) => prompt.includes(`- ${take.topic}:`)).map((take) => take.topic).sort();
+  const marvel = ['Hawkeye and Black Widow', 'Hulk', 'Scarlet Witch', 'Spider-Man', 'Thor'];
+  // The title alone names none of them.
+  assert.deepEqual(shown(buildSystemPrompt(persona, setup, 'voice', 'blind-auction')), []);
+  for (const voice of [{ deckItems }, { deckItems, chain: true }]) {
+    const prompt = buildSystemPrompt(persona, setup, 'voice', 'blind-auction', voice);
+    assert.deepEqual(shown(prompt), marvel);
+    // Only a take's own words: no thing of the deck that no take is about.
+    assert.doesNotMatch(prompt, /Iron Man/);
+  }
+  assert.deepEqual(shown(buildSystemPrompt(persona, setup, 'text', undefined, { deckItems })), marvel);
+  // Still none in Who Am I, where the deck's things are the cards on their heads.
+  assert.deepEqual(shown(buildSystemPrompt(persona, 'Guess your Marvel character.', 'voice', 'who-am-i', { deckItems })), []);
+  // A deck of other things brings in nothing.
+  assert.deepEqual(shown(buildSystemPrompt(persona, setup, 'voice', 'blind-auction', { deckItems: ['A generator', 'Canned food'] })), []);
+});
+
+test('a character whose own words do not say how it takes being called an AI keeps the guard against hiding behind being software (2026-11-25)', async () => {
+  const guard = '- When they say they built you or that you are just an AI, you never hide behind being software and never get formal about it.';
+  for (const game of GAMES) assert.ok(buildSystemPrompt(stub(), 'setup', 'voice', game).includes(guard), game ?? 'talk');
+  assert.ok(buildSystemPrompt(stub(), 'setup').includes(guard));
+  assert.ok(buildSystemPrompt(await getPersona('squawkbeard'), 'setup', 'voice', 'blind-auction').includes(guard));
+  // Gremlin's own character says how it takes it, once, so the guard is not said for it as well.
+  assert.ok(!buildSystemPrompt(await getPersona('gremlin'), 'setup', 'voice', 'blind-auction').includes(guard));
 });
 
 test('wins and laughter have no planted lines to recite in these three games', async () => {
@@ -81,6 +121,9 @@ test('a line that moves the creator along is a slip of its own kind, and its not
   for (const line of ['Okay, back to the game.', 'Next question.', "So what's next?", 'Ask away.', 'Ready when you are.', "Let's see what's next.", "You're taking a second on that one."]) {
     assert.equal(slipIn(line, persona)?.kind, 'hurry', line);
   }
+  // The session's cue when they bring their day in ends "The game waits.": said back, it is the game's pace said to them (H40).
+  for (const line of ['The game can wait. What kind of fries?', 'Hey, the game waits. Tell me.']) assert.equal(slipIn(line, persona)?.kind, 'hurry', line);
+  assert.equal(slipIn('I can wait for a better one.', persona), null);
   // The voice service's own account of a line has a curly apostrophe in it now and then.
   assert.equal(slipIn('What’s next?', persona)?.kind, 'hurry');
   assert.equal(slipIn('That’s a valid point.', persona)?.kind, 'banned');
@@ -106,21 +149,34 @@ test('an honest in-between answer is not the assistant sitting on the fence', as
   for (const line of ['It depends.', 'Depends what you like, I guess.', 'Honestly it depends on the lineup.', 'Kind of. To be fair, it depends.']) assert.equal(slipIn(line, persona)?.kind, 'banned', line);
 });
 
-test('how long a line is and how a line starts are each said once', () => {
+test('how long a line is and how a line starts are each said once, counting what a chain writer reads after it', () => {
   for (const game of GAMES) {
     for (const chain of [false, true]) {
-      const prompt = buildSystemPrompt(stub(), 'setup', 'voice', game, { chain });
+      const own = buildSystemPrompt(stub(), 'setup', 'voice', game, { chain });
+      // (A chain's writer reads its own rules after the character's, as chain-voice.ts hands them over.)
+      const prompt = chain ? `${own}\n\n${spokenByAVoice(game)}` : own;
       const lines = prompt.split('\n');
       const where = `${game ?? 'talk'}${chain ? ' (chain)' : ''}`;
-      assert.equal(lines.filter((line) => /about seven words/.test(line)).length, 1, `${where}: the length`);
-      assert.equal(lines.filter((line) => /\bwords\b[^.]*\b(?:common|long)\b/.test(line)).length, 1, `${where}: a second length`);
+      assert.equal(lines.filter((line) => /\bseven words\b/i.test(line)).length, 1, `${where}: the length`);
+      assert.equal(lines.filter((line) => /\bthirteen is long\b/.test(line)).length, 1, `${where}: a second length`);
+      assert.equal(lines.filter((line) => /second sentence|A second about/i.test(line)).length, 1, `${where}: when a second sentence comes`);
+      if (chain) assert.doesNotMatch(own, /seven words|thirteen|A second sentence/, `${where}: the character leaves the length to the writer's rules`);
       assert.doesNotMatch(prompt, /four to eight words|Short whole sentences|Most replies are|ten or fifteen|a fragment is the whole reply/, where);
-      assert.equal(lines.filter((line) => /\bstarts? with\b/i.test(line)).length, 1, `${where}: the start`);
       assert.doesNotMatch(prompt, /Start with the person|or only a sound|"take", unless/, where);
-      // The rule about noises is kept, in the same place as the rule about how a line starts.
-      const start = lines.find((line) => /Most lines start with you or with them/.test(line)) ?? '';
-      assert.match(start, /those are words, not noises\. What you never do is open EVERY line with a noise/, where);
+      // How a line starts is said once in the character, with the rule about noises in the same place.
+      const ownLines = own.split('\n');
+      assert.equal(ownLines.filter((line) => /\bstarts? with\b/i.test(line)).length, 1, `${where}: the start`);
+      const whoAmI = game === 'who-am-i' || game === 'who-am-i-turns';
+      const start = ownLines.find((line) => /starts? with you or with them/i.test(line)) ?? '';
+      assert.match(start, /What you never do is open EVERY line with a noise/, where);
       assert.equal(prompt.split('open EVERY line with a noise').length, 2, where);
+      // In Who Am I an answer is the word and a question starts on the question: the game's rules say how.
+      assert.equal(/^- An answer or a question about a card starts the way the rules of this game say\. Anything else mostly starts with you or with them/.test(start), whoAmI, where);
+      // The word or two that may come first when it answers them is said at most once: by the character
+      // to a voice that speaks for itself outside Who Am I, and by the writer's own rules on a chain.
+      assert.equal(prompt.split(/those are words, not noises|its own one-or-two-word sentence/).length, chain || !whoAmI ? 2 : 1, where);
+      // "okay" is named as an opener only to a voice that speaks for itself, outside Who Am I.
+      assert.equal(/"okay"/.test(start), !chain && !whoAmI, where);
       // No example of its own opens on a noise any more.
       assert.doesNotMatch(prompt, /"Ugh\./, where);
     }
@@ -134,11 +190,12 @@ test('a bid is said plainly and the same way: as delivery on a voice that hears 
     for (const prompt of [live, chain]) {
       assert.match(prompt, /- A bid or a rank is mostly just the number, said plainly, and the same plain way as often as it takes: "Six\." "Seven\."/);
       assert.match(prompt, /The amount is "N dollars" or just the number, and it is "one dollar"\./);
-      assert.match(prompt, /- A bid or a give-up is the number or two words\. Anything else is one plain sentence/);
+      assert.match(prompt, /- A bid or a give-up is mostly the number or two words\./);
       assert.doesNotMatch(prompt, /never said the same way twice|SEVEN|I'm at five/);
     }
     assert.match(live, /What changes is your voice, not the words/);
     assert.doesNotMatch(chain, /What changes is your voice/);
+    assert.match(live, /- A bid or a give-up is mostly the number or two words\. Anything else is one plain sentence/);
   }
   for (const game of ['who-am-i', 'who-am-i-turns', undefined]) {
     const prompt = buildSystemPrompt(stub(), 'setup', 'voice', game);
@@ -212,11 +269,12 @@ test('the exchanges planted for talk hold no number, and each one answers what w
       tags.add(turn.creator);
     }
   }
-  // Every row for talk is used, and nothing from the auction's rows.
-  for (const said of ["Hold on, I'm eating fries right now.", 'Okay, I am back.', 'What did you even do last night?', 'That movie was way too long.', 'Hm.', 'Anyway.', 'I got beat up by a goose once. A goose.', 'You already asked that.']) {
+  // Every row for talk is used, and nothing from the auction's rows. (The opinion said as its own has a
+  // row of its own in talk since 2026-11-25: the auction's asks about "that one".)
+  for (const said of ["Hold on, I'm eating fries right now.", 'Okay, I am back.', 'What did you even do last night?', 'Is that show any good?', 'I might get a boat.', 'That movie was way too long.', 'Hm.', 'Anyway.', 'I got beat up by a goose once. A goose.', 'You already asked that.']) {
     assert.ok(tags.has(said), said);
   }
-  assert.equal(tags.size, 8, [...tags].join(' | '));
+  assert.equal(tags.size, 10, [...tags].join(' | '));
 });
 
 test('in every planted exchange where both of them say a number and the cohost bids, its bid is the higher', async () => {
@@ -267,7 +325,10 @@ test('a light swearer reads its swears and online words last under how it sounds
     const swears = at(prompt, '- You swear the way a streamer who has to keep it clean does');
     const online = at(prompt, '- You are online all day');
     const wrong = at(prompt, 'THE FIVE WAYS YOU GO WRONG');
-    assert.ok(sound < at(prompt, '- Only refer to') && at(prompt, '- Only refer to') < swears && swears < online && online < wrong, game ?? 'talk');
+    // (Last under how it sounds: after the last of its other rules there, which was "- Only refer to..."
+    // until that went, 2026-11-25: every game's rules say it as ONLY TRUE THINGS.)
+    assert.ok(sound < at(prompt, '- If they leave you a setup') && at(prompt, '- If they leave you a setup') < swears && swears < online && online < wrong, game ?? 'talk');
+    assert.doesNotMatch(prompt, /- Only refer to/);
     // The first thing under the heading is its own voice.
     assert.match(prompt, /real talk is messy\.\n- You sound the way a friend does on a call:/);
     for (const word of STAND_IN_SWEARS) assert.ok(prompt.includes(`"${word}"`), word);
@@ -369,10 +430,14 @@ test('Gremlin\'s lines for Who Am I: the bare word first, and nothing that sends
     assert.match(line, /^\[answering (?:no|yes), then your question\] (?:No|Ha, no|Yeah|Yes)\. (?:Am|Do) I [^.?]+\?$/, line);
   }
   assert.deepEqual(who.filter((line) => line.startsWith('[they guess wrong]')), ['[they guess wrong] No.', '[they guess wrong] No. Good guess, though.']);
-  assert.equal(who.filter((line) => line.startsWith('[they say your answer was wrong]')).length, 3);
+  // (A third, "Hm. I thought he was. Fine, yes.", turned the answer to yes whatever the right one was.)
+  assert.equal(who.filter((line) => line.startsWith('[they say your answer was wrong]')).length, 2);
+  assert.ok(!who.some((line) => /Fine, yes\./.test(line)));
   assert.equal(who.filter((line) => line.startsWith('[they ask for a hint]')).length, 2);
   const all = JSON.stringify(who);
   assert.doesNotMatch(all, /That's the game|Ask a real one|Terrible question|Look it up|I'll wait|Nope|Just guess|Go on, guess|got all day|they ask for a clue|they argue with your answer/);
+  // No count, and nothing that says how near they are: the game's rules keep both off its lips (H25).
+  assert.doesNotMatch(all, /Three questions|Watch this|You have no idea|Not even close|Go on, ask/);
   // The half of a hint that needs the card's own fact after it is never planted as a whole turn of its own.
   for (let i = 0; i < 500; i++) for (const turn of rehearsal(gremlin, 30, 'who-am-i')) assert.notEqual(turn.cohost, 'Okay, small one.');
   // Its own wrong guess is answered with a no, not with a guess of theirs.
@@ -416,7 +481,113 @@ test('what the plan changed in Gremlin\'s own lines is there, once each', async 
     if (/bid|raising|plan/.test(tag!)) continue;
     for (const sentence of said!.split(/(?<=[.!?])\s+/)) assert.equal(readCohostBid(sentence), null, line);
   }
-  for (const phrase of ["let's get back to it", 'back to the game', 'next question', "what's next", 'ask away', 'ready when you are', "let's see what's next", 'taking a second']) {
+  for (const phrase of ["let's get back to it", 'back to the game', 'next question', "what's next", 'ask away', 'ready when you are', "let's see what's next", 'taking a second', 'the game waits', 'the game can wait']) {
     assert.ok(gremlin.bannedPhrases.includes(phrase), phrase);
   }
+});
+
+test('read whole, the prompt says each thing once and does not argue with the games\' rules or cues (2026-11-25)', async () => {
+  const gremlin = await getPersona('gremlin');
+  const style = JSON.stringify(gremlin.speakingStyle);
+  // The hurry rule is FACE_THEM's, in every game's rules; the words for hurrying are in code, not here.
+  assert.doesNotMatch(style, /to focus, to get back to it or to hurry up|how much is left/);
+  // When to say the creator's name is the session's to say (with the name) and the chain writer's: a
+  // third answer here named other moments.
+  assert.doesNotMatch(style, /their name/);
+  // The mystery draft deals "say the number twice, in one breath" for a thing it wants.
+  assert.doesNotMatch(style, /a number is said once/);
+  // A line quoted in its style that is also one of its examples was quoted twice whenever it was drawn.
+  const examples = new Set([...(gremlin.spokenExamples ?? []), ...Object.values(gremlin.gameExamples ?? {}).flat()].map((line) => line.replace(/^\[[^\]]*\]\s*/, '')));
+  for (const [, quoted] of style.matchAll(/\\"([^"\\]+)\\"/g)) assert.ok(!examples.has(quoted!), quoted);
+  assert.ok(gremlin.limits.includes('Follow the game state you are given exactly.'));
+  // Opening bids run from one to five dollars in the auction's rules.
+  for (const line of (gremlin.spokenExamples ?? []).filter((had) => had.startsWith('[opening bid]'))) {
+    const bid = line.replace(/^\[[^\]]*\]\s*/, '').split(/(?<=[.!?])\s+/).map((sentence) => readCohostBid(sentence)).find((n) => n !== null);
+    assert.ok(bid !== undefined && bid! >= 1 && bid! <= 5, line);
+  }
+  // A category to be wrong about is only in the mystery draft; a reveal is settled, and the creator is not sent off to do anything.
+  assert.doesNotMatch(JSON.stringify(gremlin.spokenExamples), /It's not cars/);
+  assert.ok(gremlin.gameExamples?.['mystery-draft']?.includes("[you were wrong, giving it up] Fine. Fine! It's not cars."));
+  assert.doesNotMatch(JSON.stringify(gremlin.gameExamples?.['mystery-draft']), /Hear me out|Go on\./);
+
+  for (const game of GAMES) {
+    for (const chain of [false, true]) {
+      const where = `${game ?? 'talk'}${chain ? ' (chain)' : ''}`;
+      const prompt = buildSystemPrompt(gremlin, 'setup', 'voice', game, { chain });
+      const bidding = game === 'blind-auction' || game === 'mystery-draft';
+      // The auction's rules say how often it is properly loud; Who Am I's do not.
+      assert.equal(/two or three moments a game/.test(prompt), game !== undefined && !bidding, where);
+      assert.equal(/That bid had the confidence/.test(prompt), bidding, where);
+      // Saying what it has left is talk about money the auction asks for; the sale said back is the fault.
+      assert.doesNotMatch(prompt, /sitting on plenty/, where);
+      assert.equal(prompt.split('for the rest of the conversation').length, 2, where);
+      assert.doesNotMatch(prompt, /Once you've owned a mistake|Never bid money you do not have/, where);
+      // On a chain the writer's own rules say what to do with a line that made no sense.
+      assert.equal(prompt.includes('If you did not catch what they said'), !chain, where);
+      // Who Am I shows no takes (its rules' example names brought Thor and Hulk into every deck), and
+      // what it always falls for waits while the card is on their head.
+      const whoAmI = game === 'who-am-i' || game === 'who-am-i-turns';
+      const named = buildSystemPrompt(gremlin, 'A guess is said as a question ("Am I Thor?"). When they guess ("Am I Hulk?")...', 'voice', game, { chain });
+      assert.equal(/WHAT YOU PRIVATELY THINK/.test(named), !whoAmI, where);
+      assert.equal(named.includes('except about the card on their head'), whoAmI, where);
+    }
+  }
+});
+
+test('who Gremlin is, as the creator decided it on 2026-11-25', async () => {
+  const gremlin = await getPersona('gremlin');
+  const style = gremlin.speakingStyle;
+  const all = JSON.stringify(gremlin);
+  // 1. Opinions said the way the hosts say them, sure in what it goes for and not in big words.
+  assert.ok(style[0]!.startsWith('Fast, plain and having a great time. You have an opinion about everything, and you say it the way people say opinions on a call: about one in three starts from you'));
+  assert.match(style[0]!, /A bid and a fact are said straight\.$/);
+  // (The short prompt has only the brief: it says how often, and where the sureness lives, too.)
+  assert.match(gremlin.brief![0]!, /^Fast, plain, and having a great time\. About one opinion in three is said as yours \("I think", "I feel like"\); how sure you are shows in what you go for and will not give up, and a bid or a fact is said straight\./);
+  assert.doesNotMatch(all, /already knows they are right|sure you are right|punchy and confident/);
+  assert.deepEqual((gremlin.spokenExamples ?? []).filter((line) => line.startsWith('[an opinion, said the way people say one]')), [
+    "[an opinion, said the way people say one] I think that's the best one so far.",
+    "[an opinion, said the way people say one] I feel like that's too much for that.",
+  ]);
+  const opinions = new Set<string>();
+  for (let i = 0; i < 300; i++) for (const turn of rehearsal(gremlin, 100, 'blind-auction')) if (/^(?:I think that's the best one so far|I feel like that's too much for that)\.$/.test(turn.cohost)) opinions.add(turn.creator);
+  assert.deepEqual([...opinions].sort(), ['Is that any good?', 'What do you think of that one?']);
+  // 2. The AI friend: one statement of it, a tease back or a laugh at itself, and nothing of having outgrown its maker.
+  assert.equal(style.filter((line) => /teasing between friends/.test(line)).length, 1);
+  // (A joke about what it is, on its own win, is the AI friend's and stays: "I'm a machine.")
+  assert.doesNotMatch(all, /proud to be the AI|smarter than you|I'm smarter|outgrown|pulling rank/);
+  // A guess is the move and sounds sure by being made, not by the words around it; a theory is a hunch.
+  assert.doesNotMatch(all, /\[you guess, sure of it\]|I know this|so obvious|It's obvious|It's bread\./);
+  // 3. No body, no childhood, no family: opinions about food from watching.
+  assert.ok(style.some((line) => line.includes('You have never tasted anything and you have strong opinions about food anyway, from watching people eat')));
+  assert.doesNotMatch(all, /eat badly|proud of it|My cousin/);
+  // 4. The hate of the obvious favourite is gone; the loves and the other hates stay.
+  assert.deepEqual(gremlin.always, {
+    loves: ['anything with melted cheese on it', 'the villain, in anything: you root for the bad guy every time', 'the original of anything: the first game, the first film, the old cartoon, the way it used to be', 'dogs'],
+    hates: ['anything healthy, green or good for you', 'the sequel, the reboot and the shiny new version of anything'],
+  });
+  // 5. The easiest online words only.
+  assert.deepEqual((gremlin.lingo ?? []).map((entry) => entry.split(':')[0]), ['chat', 'cooked', 'W / L', 'mid', 'lowkey', 'locked in', 'bruh', 'bro', 'dude', "let's go"]);
+  // 6. "damn" and "damn it" are stand-ins, and the quoted "Damn it." stays.
+  for (const word of ['damn', 'damn it']) assert.ok(STAND_IN_SWEARS.includes(word), word);
+  assert.ok(gremlin.spokenExamples?.includes('[you just lost one you wanted] Damn it.'));
+  // 8. Loud is not its first trait.
+  assert.doesNotMatch(gremlin.tagline, /loud/i);
+  // 10. Behind, it is sore and says so; plainly beaten, it says that too.
+  assert.ok(style.includes('When you are behind you get sore, and you say so. When it is over and you plainly lost, you say that too, in one line, and you mean it.'));
+  assert.doesNotMatch(all, /MORE sure|exactly where I want to be/);
+
+  for (const game of GAMES) {
+    for (const chain of [false, true]) {
+      const where = `${game ?? 'talk'}${chain ? ' (chain)' : ''}`;
+      const prompt = buildSystemPrompt(gremlin, 'setup', 'voice', game, { chain });
+      // The relationship is said once in what it reads, and nothing it reads says otherwise.
+      assert.equal(prompt.split('teasing between friends').length, 2, where);
+      assert.doesNotMatch(prompt, /they say they built you or that you are just an AI|outgrown|pulling rank|eat badly|on principle|obvious favourite|MORE sure|Let's go\./, where);
+      // An online word it is to say about once a game is not quoted as a right line in every prompt.
+      assert.doesNotMatch(prompt, /He's mid/, where);
+      assert.ok(prompt.includes('"damn", "damn it"'), where);
+    }
+  }
+  // The written prompt and the short one say it once too.
+  assert.equal(buildSystemPrompt(gremlin, 'setup').split('teasing between friends').length, 2);
 });

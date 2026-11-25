@@ -696,13 +696,16 @@ function AuctionBoard({ game, cohostName, live, act }: { game: AuctionState; coh
       : phase === 'finished'
         ? game.secret
           ? `The category was: ${game.goal}`
-          : 'Auction over. Whose lineup wins?'
+          : "That's the auction."
         : phase === 'choosing'
           ? game.chooser === 'creator'
             ? `${cohostName} is out of money. Keep it, or dump it on them?`
             : `You are out of money. ${cohostName} decides who gets it.`
           : phase === 'sold' && lastResult
-            ? `${lastResult.winner === 'creator' ? 'Yours' : `${cohostName}'s`} for ${lastResult.price ? `$${lastResult.price}` : 'nothing'}`
+            ? // (In a build-off a thing gone for nothing was handed out, or given away by a player with money to one without: nothing is bid down to $0 there.)
+              !game.secret && !lastResult.price
+              ? `Handed to ${lastResult.winner === 'creator' ? 'you' : cohostName}`
+              : `${lastResult.winner === 'creator' ? 'Yours' : `${cohostName}'s`} for ${lastResult.price ? `$${lastResult.price}` : 'nothing'}`
           : phase === 'sold'
             ? 'No takers. Set aside.'
             : highBid

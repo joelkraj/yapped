@@ -90,9 +90,11 @@ export function createFeelings(): Feelings {
         // stand-in word a game, and the two latest long games had 9 and 8 such words in 40 and 46
         // lines: an order to swear in the cue for its loudest moment says the opposite of its own
         // rule. A character that really swears is told so in its own instructions. 2026-11-25.)
+        // (Losing, it was "so it stays behind your teeth" until 2026-11-25: the creator's decision is that
+        // behind, it gets sore and says so. Still low, and still no explaining.)
         return ahead
           ? { blowing: true, text: 'You just snapped. Loud and fast, straight at them. Let it run.' }
-          : { blowing: true, text: 'You are furious and you are losing, so it stays behind your teeth: speak low, in two or three words at a time, and do not explain why.' };
+          : { blowing: true, text: 'You are furious and you are losing, and you say so: low, not loud, two or three words at a time, and you do not explain why.' };
       }
       if (level.anger >= BUILDING) return { blowing: false, text: 'It is getting to you. There is an edge in your voice now; the jokes have stopped.' };
       if (level.glee >= BUILDING) return { blowing: false, text: 'You are enjoying this far too much. It is hard not to laugh.' };

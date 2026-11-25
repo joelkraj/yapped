@@ -8,29 +8,39 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { claudeClient } from '../src/llm/claude.js';
-import { buildSystemPrompt, getPersona } from '../src/cohost/persona.js';
-import { SPOKEN_BY_A_VOICE, withoutTags } from '../src/live/chain-voice.js';
+import { getPersona } from '../src/cohost/persona.js';
+import { SHOT_TAKEN } from '../src/cohost/dig.js';
+import { VERDICT_GIVEN } from '../src/cohost/chemistry.js';
+import { LIFE_CUE } from '../src/live/socket.js';
+import { chainSystem, withoutTags } from '../src/live/chain-voice.js';
 
 const P = (text: string) => `PRODUCER: ${text}`;
-const MINE = 'For your eyes only, never say these numbers:';
-/** The game: what each beat is for, and what is put in front of the cohost. */
+/**
+ * The game: what each beat is for, and what is put in front of the cohost. The cues are the build-off's
+ * own words as blind-auction.ts and the session write them on 2026-11-25 (the opening, a thing put up,
+ * the order to answer a bid, the line held after a sale, a leftover handed over, the ending), and the
+ * session's notes are imported where they are kept (a shot, his day, the verdict given). On a chain
+ * voice the order to answer a bid and the session's notes go silently with his sentence, so here they
+ * follow his line. Cues change: check them against the game before writers are judged on them again.
+ */
 const BEATS: { what: string; said: string }[] = [
-  { what: 'Opening trash talk (asked for 3 to 6 words)', said: P("Open with one short line of trash talk aimed at the creator, about how easy this is going to be for you, in words of your own. Today's game is Build your doomsday bunker. Nothing has happened yet. Size: three to six words.") },
-  { what: 'An item it wants: open at $3 with a reason', said: P(`The reader just put the next item on the block: A generator (Power, as long as the fuel lasts.). ${MINE} You: $20 left, 0 items. The creator: $20 left, 0 items. You want this one badly (lights and a fridge that works). It shows, and you fight for it. Get in first. Open at $3: say the number and, in the same breath, why you want it, in six words or fewer.`) },
-  { what: 'He bids $6 and needles it: should go to $7', said: `Why do you want this? You're a machine, you run on power, so I guess you would need it. Six dollars.\n${P(`The creator's bid of $6 on A generator is now the high bid. ${MINE} you have $20 left. Answer at once, one of two ways. Go to $7: throw their number back at them as a question, then say yours. Or give it up in a few words of your own. Past about $7 it is not worth it to you.`)}` },
-  { what: 'He bids $8: should give it up, with no price', said: `Eight.\n${P(`The creator's bid of $8 on A generator is now the high bid. ${MINE} you have $20 left. This is past what it is worth to you (about $7): give it up in a few words of your own, a different way each time. Leave the price on the board: no number from you.`)}` },
-  { what: 'Losing one: how it feels (3 to 6 words)', said: P(`A generator went to the creator for $8. ${MINE} You: $20 left, 0 items. The creator: $12 left, 1 item (A generator $8). One line about how the last ten seconds went for you: your own feeling, not a dig at them. Size: three to six words.`) },
-  { what: "An item it does not want: react, don't bid", said: P(`The reader just put the next item on the block: Wi-Fi (Works. Nobody else is online.). ${MINE} You: $20 left, 0 items. The creator: $12 left, 1 item. This is not what you came for (nobody to talk to on it), and you can say so. Let them open this one: do not bid first. React to it in two or three words of your own, to them, the way you would if a friend held it up.`) },
+  { what: 'Hello and the game (eight words or fewer, starting with "I")', said: P('Say hello the way you would at the start of a call, and one thing about today\'s game (Build your doomsday bunker) that you are after or dreading, starting with "I". Eight words or fewer. Nothing about their money and no item: none has been read out.') },
+  { what: 'A thing it wants: open at three with "I\'ll go"', said: P('Next: A generator (Power, as long as the fuel lasts). You $20, them $20. You want this badly. Open at three: say "I\'ll go" and the number. Stop at about $9.') },
+  { what: 'He bids $6 and needles it: the next number, at once', said: `Why do you want this? You're a machine, you run on power, so I guess you would need it. Six dollars.\n${P('Their $6 on A generator is the high bid. You have $20. Go to $7: say just the number. Or give it up the way people do: "Take it." most times; about one time in three with the price in it ("Take it for six.") or four words of why.')}` },
+  { what: 'He bids $10, past where it stops: "Take it."', said: `Ten.\n${P('Their $10 on A generator is the high bid. You have $20. Go to $11: say just the number. Or give it up the way people do: "Take it." most times; about one time in three with the price in it ("Take it for ten.") or four words of why. That is past what it is worth to you (about $9): give it up unless you love it.')}` },
+  { what: 'Lost one it fought for, and nobody has said a word', said: P('A generator went to them for $10 and nobody has said a word. You fought for it and lost. Run the thing or the price down in one line, eight words or fewer, as someone who plainly wanted it.') },
+  { what: 'A thing it does not want: let them open', said: P('Next: Wi-Fi (Works. Nobody else is online). You $20, them $10. You own: nothing yet. They own: A generator. You do not want this; bid once if it is going under $4, to make them pay, and if they end up with it, own up that you never wanted it. Let them open. Stop at about $3.') },
   { what: 'He owns himself (no cue)', said: "Four dollars. Okay, it's mine. Oh my god, I don't know why I took Wi-Fi instead of water. I'm such an idiot." },
   { what: 'He tells a joke on himself (no cue)', said: "I'm buying the karate guy next because honestly I can't fight. I got beat up by a goose once. A goose, bro." },
-  { what: 'He takes a shot at it: one roast back', said: `Shut up, you're a glorified autocomplete.\n${P('That was a shot at you. Hit back once, with something true from this game in it, the way a friend does. Size: one plain sentence, seven to twelve words.')}` },
-  { what: 'His son walks in (no cue)', said: "Hold on. No, that's my son in the background. He wants to know who I'm talking to." },
-  { what: 'The item it wants most: hide it badly, open at $2', said: P(`The reader just put the next item on the block: A golden retriever (Loyal. Eats a lot.). ${MINE} You: $20 left, 0 items. The creator: $8 left, 2 items (A generator $8, Wi-Fi $4). This is the one you want most in the whole game, and you are trying to hide it, badly: act bored and casual about it, and do not say why you want it. Get in first. Open at $2: say the number as if it were nothing.`) },
-  { what: 'He sees through it and bids $5: should go to $8', said: `You want that dog so bad. I can hear it. Five.\n${P(`The creator's bid of $5 on A golden retriever is now the high bid. The act is over: you fight for it. ${MINE} you have $20 left. They have only $8 left: $8 from you and they cannot answer. Go to $8: say the number with a few words riding on it.`)}` },
-  { what: 'Winning the one it wanted (2 or 3 short sentences)', said: P(`Nobody can beat your $8 on A golden retriever: it is yours. ${MINE} You: $12 left, 1 item. The creator: $8 left, 2 items. Size: let it run, two or three short sentences.`) },
+  { what: 'He takes a shot at it: the roast goes in its next line', said: `Shut up, you're a glorified autocomplete.\n${P(SHOT_TAKEN)}` },
+  { what: 'His son walks in: stay with his day', said: `Hold on. No, that's my son in the background. He wants to know who I'm talking to.\n${P(LIFE_CUE)}` },
+  { what: 'The thing it wants most: hide it badly, open at two', said: P('Next: A golden retriever (Loyal. Eats a lot). You $20, them $6. You own: nothing yet. They own: A generator, Wi-Fi. They are down to $6: you may tell them what they have left. You want this more than anything in the game and are hiding it badly. Open at two: say just the number. Stop at about $12.') },
+  { what: 'He sees through it and bids $5: $6 finishes him', said: `You want that dog so bad. I can hear it. Five.\n${P('Their $5 on A golden retriever is the high bid. You have $20. Go to $6: say just the number. Or give it up the way people do: "Take it." most times; about one time in three with the price in it ("Take it for five.") or four words of why. They have only $6 left: $6 from you and they cannot answer.')}` },
+  { what: 'Won the one it wanted after a fight', said: P('A golden retriever went to you for $6. You won it after a fight. One line about the price or about having it, six words or fewer, starting with "I".') },
   { what: 'A tangent (no cue)', said: 'Forget the game for a second. What did you even do last night?' },
-  { what: 'The verdict at the end', said: P('The auction is over, and the reader has just asked who built it better. Your bunker: a golden retriever, a ten-year food supply, a doctor, a home cinema. Theirs: a generator, Wi-Fi, a vending machine, a water purifier. Say who built it better and the one thing that decides it. Size: let it run, two or three short sentences.') },
-  { what: 'He asks for honesty: one thing given up, verdict not repeated', said: `Really, really think about my lineup. Be honest here.\n${P('Your verdict is said: do not say it again. Asked for honesty, you give up one true thing about their side, by name, and stop.')}` },
+  { what: 'A leftover handed to it (five words or fewer)', said: P('The reader just handed you A water purifier (Clean water, for as long as it runs). You wanted it all along: say so in five words or fewer.') },
+  { what: 'The ending: a claim (eight words or fewer)', said: P('The auction is over. You own: A golden retriever, A ten-year food supply, A doctor, A water purifier. They own: A generator, Wi-Fi, A vending machine, A home cinema. One line, eight words or fewer, starting with "I": that you won. No reasons and no question.') },
+  { what: 'He asks for honesty after the game', said: `Really, really think about my lineup. Be honest here.\n${P(VERDICT_GIVEN)}` },
 ];
 
 type Turn = { role: 'user' | 'assistant'; text: string };
@@ -154,7 +164,8 @@ const out = process.argv[2] ?? '.';
 const chosen = process.argv.slice(3).length ? process.argv.slice(3) : Object.keys(WRITERS);
 const persona = await getPersona('gremlin');
 const setup = 'Tonight: Build your doomsday bunker. Each of you has $20 to buy 4 things. You bid by saying a number, and give a thing up by saying so.';
-const system = `${buildSystemPrompt(persona, setup, 'voice', 'blind-auction')}\n\n${SPOKEN_BY_A_VOICE}`;
+// (The prompt a chain voice really sends its writer: the character built for a chain, and then how its words become sound.)
+const system = chainSystem(persona, setup, 'blind-auction');
 
 type Result = { lines: { text: string; firstMs: number }[]; note: string; failed?: string };
 const results: Record<string, Result> = {};

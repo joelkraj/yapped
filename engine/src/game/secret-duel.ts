@@ -29,7 +29,9 @@ const TRY_AT_LATEST = 20_000;
 const PUSH_AFTER = 100_000;
 
 const WANTS_NEXT = /\b(next round|next one|round (?:two|three|four|five|2|3|4|5)|go again|let'?s go again|run it back|new ones?)\b/i;
-const INSULT = /\b(shut up|you suck|you'?re (?:so )?(?:trash|garbage|bad|dumb|stupid|cooked|an idiot|a bot|a robot)|idiot|dumbass|loser|clown|cheater|cheating|liar|lying)\b/i;
+// ("a bot" and "a robot" were in it until 2026-11-25: the creator's decision is that being teased about
+// being an AI is teased back or laughed off, so it builds no anger.)
+const INSULT = /\b(shut up|you suck|you'?re (?:so )?(?:trash|garbage|bad|dumb|stupid|cooked|an idiot)|idiot|dumbass|loser|clown|cheater|cheating|liar|lying)\b/i;
 
 /** A question about a range, which mentions a number without guessing it. */
 const RANGE = /\b(over|under|above|below|between|more|less|older|younger|higher|lower|bigger|smaller|than|at least|at most|around|about|close to|near|or so|ish)\b/i;
@@ -189,7 +191,9 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
     if (lastTry && lastTry.score! <= 10 && roll < 0.5) return `They gave your ${lastTry.text} a ${lastTry.score}. Take that personally for a few words before you name the next one.`;
     if (roll < 0.3) return 'Say it the short way this time: your number, then the name.';
     if (roll < 0.65) return 'After your number, a few words on how far off they are. Then the name.';
-    return 'Before the name, say your theory about THEIR secret out loud in one short sentence, wrong and certain, from the numbers they have given you.';
+    // ("wrong and certain" until 2026-11-25. The creator's decision: a theory is an opinion, so it is said
+    // the way the hosts say one, as the hunch it is. A bid or a fact is still said straight.)
+    return 'Before the name, say your theory about THEIR secret out loud in one short sentence, as a hunch, from the numbers they have given you.';
   }
   /** The cohost's go: the name it is handed, and how to say it. */
   function yourGo(): { result: string; mustSay?: string[]; sayIt?: string } {
@@ -259,23 +263,38 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
     pending = null;
 
     const quick = by ? tries[by].length <= 3 : false;
+    // It is over and it plainly lost. Until 2026-11-25 it was still handed an excuse and then asked for a
+    // biased verdict on the whole game. The creator's decision: then it says so in one line and means it.
+    // Behind with a round still to play, it stays sore and keeps its excuse.
+    const conceding = lastRound && score.creator > score.cohost;
     let beat: string;
     if (by === 'cohost') {
       feelings.feel('glee', 'won', quick ? 0.5 : 0.35);
-      beat = `You got it: their secret was ${dealt.creator.name}. You win the round. Rub it in, to their face, in one line${quick ? ', and make sure they know how few goes it took you' : ''}. They never got yours: you can tell them it was ${dealt.cohost.name}, and how obvious that was.`;
+      // (A round won while the game is lost is not one to rub in: the concession follows it.)
+      beat = conceding
+        ? `You got it: their secret was ${dealt.creator.name}. You win the round, but not the game. They never got yours: it was ${dealt.cohost.name}.`
+        : `You got it: their secret was ${dealt.creator.name}. You win the round. Rub it in, to their face, in one line${quick ? ', and make sure they know how few goes it took you' : ''}. They never got yours: you can tell them it was ${dealt.cohost.name}, and how obvious that was.`;
     } else if (by === 'creator') {
       feelings.feel('anger', 'lost', quick ? 0.5 : 0.35);
-      beat = `They got it: your secret was ${dealt.cohost.name}, and they said it. They win the round. ${scale ? 'Give them the hundred through your teeth' : 'Tell them yes in one word'}, then ONE sore line in your own words. Your excuse this time, and not one you have used before: ${excuses[(history.length - 1) % excuses.length]}. Their secret was ${dealt.creator.name}, and you never got it.${score.creator >= 2 && score.cohost === 0 ? ' You have not won a round yet and it is eating you.' : ''}`;
+      beat = conceding
+        ? `They got it: your secret was ${dealt.cohost.name}, and they said it. They win the round. ${scale ? 'Give them the hundred through your teeth' : 'Tell them yes in one word'}. Their secret was ${dealt.creator.name}, and you never got it.`
+        : `They got it: your secret was ${dealt.cohost.name}, and they said it. They win the round. ${scale ? 'Give them the hundred through your teeth' : 'Tell them yes in one word'}, then ONE sore line in your own words. Your excuse this time, and not one you have used before: ${excuses[(history.length - 1) % excuses.length]}. Their secret was ${dealt.creator.name}, and you never got it.${score.creator >= 2 && score.cohost === 0 ? ' You have not won a round yet and it is eating you.' : ''}`;
     } else {
-      beat = `The round was skipped. Theirs was ${dealt.creator.name} and yours was ${dealt.cohost.name}. One short line about it: you were about to get it.`;
+      beat = `The round was skipped. Theirs was ${dealt.creator.name} and yours was ${dealt.cohost.name}.${conceding ? '' : ' One short line about it: you were about to get it.'}`;
     }
     const feeling = feelings.direction(ahead());
+    const conceded = by === 'creator' ? `after ${scale ? 'giving them the hundred' : 'your yes'}, ` : by === 'cohost' ? 'after your reaction, ' : '';
     const ending = lastRound
-      ? `That was the last round. ${scoreline()} After your reaction, ${VERDICT.charAt(0).toLowerCase()}${VERDICT.slice(1)}`
+      ? conceding
+        ? `That was the last round. ${scoreline()} It is over and you plainly lost: ${conceded}say so in one line, eight words or fewer, and mean it. No excuse in it, no summary, no sign-off.`
+        : `That was the last round. ${scoreline()} After your reaction, ${VERDICT.charAt(0).toLowerCase()}${VERDICT.slice(1)}`
       : `${scoreline()} They can see the score, so do not say it. New secrets are coming, but not while you two are still talking: if they want to argue about that round, argue it properly, with your real reasons${scale ? ', and defend every number you gave' : ''}. Both secrets are out now, so you can say them. Nobody presses anything: the next round comes when either of you says "next round", or when you both go quiet. Never tell THEM to deal or to press a button.`;
     set.sound(by ? 'win' : 'reveal');
     set.publish();
-    return `${beat} ${ending} ${feeling.text ? `${feeling.text} ` : ''}${ANCHOR}`;
+    // (The blow-up is still used up when it concedes, so it does not come out on a later line; only its
+    // words are left out. Review of 2026-11-25: a scale battle lost 0-2 sent "say so in one line, and mean
+    // it" followed by "you are furious and you are losing".)
+    return `${beat} ${ending} ${feeling.text && !conceding ? `${feeling.text} ` : ''}${ANCHOR}`;
   }
 
   /** The creator said the cohost's secret. */
@@ -376,13 +395,16 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
     '- HOW THEIR LINES ARE BUILT: they usually say two things in one breath, a number and then a name ("Thirty-five. Rice."). The number is THEIR rating of the thing YOU named last. The name is the new thing for you to rate. Your number for it is your own judgement of how close it is to your secret, and has nothing to do with the number they just said. Never hand their number back to them.',
     'YOUR GUESSES:',
     '- YOU DO NOT PICK WHAT YOU NAME. Your own secret is the one thing in front of you, so anything you think of drifts towards it, and that tells them exactly where to look. The thing to name is handed to you: it comes with the result of rate_theirs, or from my_next_guess. Name it word for word, and name nothing else.',
-    '- What you say around it is yours. Use their numbers out loud: a high one means you are close, a low one means you are miles off. Say your theory about their secret in a few words, wrong and certain ("Forty for pizza. So it is bread. It is bread.").',
+    // (The theories here and below were "wrong and certain", with the examples said certain, until
+    // 2026-11-25. The creator's decision: a theory is an opinion and is said as the hunch it is. The guess
+    // itself is a move, and stays sure.)
+    '- What you say around it is yours. Use their numbers out loud: a high one means you are close, a low one means you are miles off. Say your theory about their secret in a few words, as a hunch, and play on it ("Forty for pizza. I think it is bread.").',
     '- Accuse them when their numbers do not add up ("Rice got eighty and sushi got thirty? You are lying to me.").',
     '- Never say your own secret.',
     'THE MOVES. ORDER MATTERS: MOVE FIRST, IN SILENCE, THEN SPEAK ONCE.',
     `- When they name a ${deck.noun}: decide your number, and at once, without a word, call rate_theirs with the thing they named and your number. Its result hands you the thing to name next. THEN say your line, once: your number, a few words if you like, and the name you were handed. Then stop.`,
     '- Never say a name before rate_theirs has handed you one: a name you say first is one you made up, and the one you are handed then comes out as a second name nobody asked for.',
-    `- A TURN EACH. They name, you rate; you name, they rate. When they give your thing a number and name nothing, it is still THEIR go to name one: say a few words about their number (your theory, wrong and certain) and wait. Do not name another. Only when you are told it is your go with nothing to rate do you call my_next_guess, silently, and then name what it gives you.`,
+    `- A TURN EACH. They name, you rate; you name, they rate. When they give your thing a number and name nothing, it is still THEIR go to name one: say a few words about their number (your theory, as a hunch) and wait. Do not name another. Only when you are told it is your go with nothing to rate do you call my_next_guess, silently, and then name what it gives you.`,
     '- When they give you 100, you got it; the producer will tell you so.',
     '- If they correct a number ("no, that one was a zero"), take the correction and carry on. The board is fixed for you.',
   ];
@@ -400,7 +422,8 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
     '- If your number is absurd (tiny, or enormous), play it completely straight. That is the joke, and you never point at it.',
     'YOUR QUESTIONS AND GUESSES:',
     '- Ask the kind of question that makes them say something stupid: what they would drive, who would date them, what they could afford, who they could beat in a fight.',
-    '- Say your theory out loud after their answer, wrong and certain ("Three five-year-olds? You are ninety. You are at least ninety.").',
+    // (Said "wrong and certain" until 2026-11-25: see the scale battle's theory above.)
+    '- Say your theory out loud after their answer, as a hunch ("Three five-year-olds? I think you are ninety.").',
     '- Three or four life questions, then range questions that cut what is left in half, then guess. Do not ask for ever: a confident wrong guess is fine.',
     '- Accuse them of lying when their answers do not fit together.',
     'THE MOVES (say it first, then call the move):',

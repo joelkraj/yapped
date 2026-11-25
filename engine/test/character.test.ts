@@ -49,6 +49,9 @@ test('the writer keeps the number and the feeling and never the wording, and quo
   assert.match(WANTS_WRITER, /keep the number within one point and keep what the reason is about, unless it plainly makes no sense in this game\. Never the earlier wording: the earlier reason is shown so that you say it a different way this time, from a different side of the same feeling\./);
   assert.match(WANTS_WRITER, /and the reason says so plainly, in their own words, a different way each game\. Do not stretch it/);
   assert.doesNotMatch(WANTS_WRITER, /It has cheese on it|Everybody says that one|reads like a slogan/);
+  // It has no body (the creator's decision, 2026-11-25): no reason it is shown as right has it eat.
+  assert.match(WANTS_WRITER, /The player has no body, so a reason never has them eat, taste, drink, drive, ride or wear anything, or do anything else a body does: what they think of such a thing comes from watching\./);
+  assert.doesNotMatch(WANTS_WRITER, /I would eat it/);
   // Two things a game get a sentence from its own life, described and with no example of one quoted.
   const life = WANTS_WRITER.split('\n').find((line) => line.startsWith('- TWO OF THE THINGS, AND ONLY TWO'))!;
   assert.match(life, /The sentence starts with "I"/);
@@ -96,9 +99,45 @@ test('two things a game carry a sentence from its own life, and it claims no chi
   for (const fine of ["I've stayed up for every one of them.", 'I still root for the villain every time.', 'I have wanted a dog for years and I am not allowed.', 'I only ever play the first one.', 'I have watched the old-school ones more than the new.']) {
     assert.equal(only(fine).lived, fine.replace(/\.$/, ''), fine);
   }
-  // A reason that claims a childhood or a family is left blank; one about eating is its character's, for now.
+  // A reason that claims a childhood, a family or (since 2026-11-25, the creator's decision) a body is
+  // left blank. Watching someone else eat is how it knows food, and other people eating is fine.
   const reasons = read(['Old cartoons | 10 | my mom put these on every morning', 'A dog | 9 | I grew up with one', 'A salad | 1 | I would never eat that', 'Wi-Fi | 6 | college football streams on it']);
-  assert.deepEqual([reasons['old cartoons']!.why, reasons.dog!.why, reasons.salad!.why, reasons['wi fi']!.why], ['', '', 'I would never eat that', 'college football streams on it']);
+  assert.deepEqual([reasons['old cartoons']!.why, reasons.dog!.why, reasons.salad!.why, reasons['wi fi']!.why], ['', '', '', 'college football streams on it']);
+  const watched = read(['Old cartoons | 10 | a', 'A dog | 9 | b', "A salad | 1 | I've watched people eat it and look sad", 'Wi-Fi | 6 | d']);
+  assert.equal(watched.salad!.why, "I've watched people eat it and look sad");
+  assert.equal(read(['Old cartoons | 10 | a', 'A dog | 9 | b', 'A salad | 1 | nobody is happy eating that', 'Wi-Fi | 6 | d']).salad!.why, 'nobody is happy eating that');
+  assert.equal(read(['Old cartoons | 10 | a', 'A dog | 9 | b', 'A salad | 1 | it makes my stomach turn', 'Wi-Fi | 6 | d']).salad!.why, '');
+  // Nor anything else a body does: driving, riding, wearing. Watching it done, being driven nuts and a
+  // hard drive are not that.
+  const saladWhy = (why: string) => read(['Old cartoons | 10 | a', 'A dog | 9 | b', `A salad | 1 | ${why}`, 'Wi-Fi | 6 | d']).salad!.why;
+  for (const claimed of ['I would drive it daily', "I'd ride it to work", 'I would wear it every day']) assert.equal(saladWhy(claimed), '', claimed);
+  for (const fine of ['It drives me nuts', "I've watched people drive it into a wall", 'My hard drive has room for it', 'Nobody should ever wear that']) assert.equal(saladWhy(fine), fine, fine);
+});
+
+test('a want decided by the hate it no longer has is not held over, and a kept reason that eats is blanked (2026-11-25)', async () => {
+  const at = '2026-11-21T12:00:00.000Z';
+  await saveStanding('gremlin-decided', {
+    wants: {
+      rock: { want: 1, why: 'Everybody loves him, so no thanks', at },
+      'daniel craig': { want: 6, why: "Good, but everyone's favorite, so I stay away", at },
+      'denis villeneuve': { want: 3, why: 'Everybody calls him the best, so no', at },
+      'sean connery': { want: 10, why: 'The original Bond, nobody did it first', at },
+      'water purifier': { want: 7, why: 'Boring, but nobody lives without water', at },
+      'food supply': { want: 6, why: 'Mush, but I would still need to eat', at },
+      'aston martin db5': { want: 9, why: 'The original Bond car, I would drive it daily', at },
+    },
+    mood: null,
+  });
+  const { wants } = await loadStanding('gremlin-decided');
+  assert.deepEqual(Object.keys(wants).sort(), ['aston martin db5', 'food supply', 'sean connery', 'water purifier']);
+  assert.deepEqual(wants['food supply'], { want: 6, why: '', at });
+  assert.deepEqual(wants['aston martin db5'], { want: 9, why: '', at });
+  assert.equal(wants['sean connery']!.why, 'The original Bond, nobody did it first');
+  // Only a want written before the hate left can have come from it: a later one that says what
+  // everyone thinks comes from what it still loves or hates, and is held over like any other.
+  const later = '2026-11-27T00:00:00.000Z';
+  await saveStanding('gremlin-after', { wants: { dog: { want: 10, why: 'Everyone loves a dog and so do I', at: later }, kale: { want: 2, why: 'Everyone says it is healthy, gross', at: later } }, mood: null });
+  assert.deepEqual(Object.keys((await loadStanding('gremlin-after')).wants).sort(), ['dog', 'kale']);
 });
 
 test('a sentence from its own life is put to it turned round, as something true of it and not as a line', async () => {
@@ -199,22 +238,32 @@ test('in an auction it goes for what it wants and pays more for it, and does not
   assert.equal(keen.game.character!().wants['item a']!.want, 10);
 });
 
-const { MURMUR_AFTER_MS, MURMUR_EVERY_MS, loadMurmurs, murmurDue, murmurFor } = await import('../src/cohost/murmurs.js');
+const { MURMUR_AFTER_MS, MURMUR_EVERY_MS, MURMURS_A_GAME, MURMUR_LINES, loadMurmurs, murmurDue, murmurFor, murmurKind, murmurWordsFor } = await import('../src/cohost/murmurs.js');
 
 test('a small sound is made under a long stretch of talk, at a breath, and not often', () => {
   const long = 'so the thing about that movie is that nobody in it ever makes a decision that';
   const now = { talkingMs: MURMUR_AFTER_MS + 500, sinceLastMs: MURMUR_EVERY_MS + 1000, soFar: long, dice: 0.2 };
   assert.ok(murmurDue(now));
+  // (The plan's numbers of 2026-11-25: two seconds of talk, five words, fifteen seconds apart, six a game.)
+  assert.equal(MURMUR_AFTER_MS, 2000);
+  assert.equal(MURMUR_EVERY_MS, 15_000);
+  assert.equal(MURMURS_A_GAME, 6);
   assert.ok(!murmurDue({ ...now, talkingMs: 1500 })); // they have only just started
   assert.ok(!murmurDue({ ...now, sinceLastMs: 4000 })); // it made one a moment ago
+  assert.ok(!murmurDue({ ...now, sinceLastMs: 13_000 }));
   assert.ok(!murmurDue({ ...now, dice: 0.9 })); // and not at every breath
   assert.ok(!murmurDue({ ...now, soFar: 'so what do you think I should do about the doctor then?' })); // a question wants an answer
   assert.ok(!murmurDue({ ...now, soFar: 'okay so listen' })); // a few words are not a stretch of talk
+  assert.ok(murmurDue({ ...now, soFar: 'so I went to the shop' })); // five words are
+  assert.ok(!murmurDue({ ...now, made: MURMURS_A_GAME })); // six a game at most
+  assert.ok(!murmurDue({ ...now, theirMove: true })); // their thinking time is never filled
 });
 
 test('the sound fits what is being said, and is never the one made last', () => {
   const have = ['mm', 'mhm', 'hm', 'ha', 'pff', 'oh'];
-  assert.equal(murmurFor('and it was so funny because he just fell over', have, '', 0), 'ha');
+  // A joke gets none: no recorded laugh (the creator's rule), though one is on disk.
+  assert.equal(murmurFor('and it was so funny because he just fell over', have, '', 0), null);
+  assert.equal(murmurKind('and it was so funny because he just fell over'), null);
   assert.equal(murmurFor('trust me I never lose at this', have, '', 0), 'pff');
   assert.equal(murmurFor('trust me I never lose at this', have, 'pff', 0), 'hm');
   assert.equal(murmurFor('and then guess what happened at the store', have, '', 0), 'oh');
@@ -224,6 +273,22 @@ test('the sound fits what is being said, and is never the one made last', () => 
   assert.equal(murmurFor('I went to the store and bought some bread and', have, '', 0.99), 'hm');
   // A persona with nothing recorded listens in silence.
   assert.equal(murmurFor('I went to the store', [], '', 0), null);
+  // Running down a thing it has, by its name or the last word of it: a protest, once it is recorded.
+  const owns = ['A generator', 'Ten years of food'];
+  assert.equal(murmurKind('honestly that generator of yours is junk and', owns), 'runsDown');
+  assert.equal(murmurKind('all that food is going to be useless in a year', owns), 'runsDown');
+  assert.equal(murmurKind('honestly the hot tub is junk and', owns), 'along'); // not one of its things
+  assert.equal(murmurFor('honestly that generator of yours is junk and', have, '', 0, owns), null); // nothing recorded for it yet
+  assert.equal(murmurFor('honestly that generator of yours is junk and', [...have, 'no'], '', 0, owns), 'no');
+  // A voice that makes its own says words, two of each kind, never the ones said last.
+  assert.equal(murmurWordsFor('trust me I never lose at this', MURMUR_LINES, '', 0), 'Pff.');
+  assert.equal(murmurWordsFor('trust me I never lose at this', MURMUR_LINES, 'Pff.', 0), 'Okay...');
+  assert.equal(murmurWordsFor('honestly that generator of yours is junk and', MURMUR_LINES, '', 0.99, owns), 'Hey.');
+  assert.equal(murmurWordsFor('and then guess what happened at the store', MURMUR_LINES, '', 0.99), 'Wait, what?');
+  assert.equal(murmurWordsFor('I went to the store and bought some bread and', MURMUR_LINES, 'Mm.', 0), 'Yeah.');
+  assert.equal(murmurWordsFor('and it was so funny because he just fell over', MURMUR_LINES, '', 0), null);
+  assert.equal(murmurWordsFor('I went to the store and bought some bread and', [], '', 0), null); // no take made yet
+  assert.equal(MURMUR_LINES.some((words) => /\bha\b|laugh/i.test(words)), false);
 });
 
 test('a persona with no sounds recorded has none', async () => {

@@ -497,7 +497,8 @@ test('their answer to a real question of the cohost is kept as said, and somethi
   assert.equal(same?.open, true);
   // A word or two is not an answer worth knowing tomorrow, and a few a session is enough.
   assert.equal(desk.answered('Why would you pay six for that?', 'Yeah.', start + 70_000), null);
-  assert.notEqual(desk.answered('Have you ever even owned a dog?', 'Two of them, growing up.', start + 80_000), null);
+  // A question asked just after a thing was settled on them is kept with that thing: "Ever had one?" means nothing tomorrow alone.
+  assert.equal(desk.answered('Ever had one?', 'Two of them, growing up.', start + 80_000, 'a dog')?.text, 'You asked Joel about a dog "Ever had one?" and they said: "Two of them, growing up."');
   assert.notEqual(desk.answered('Would you really live on a boat?', 'For about a week, sure.', start + 90_000), null);
   assert.equal(desk.answered('What are you even powering down there?', 'My fridge, obviously, and the lights.', start + 100_000), null);
   // Said a moment ago: not whispered back in this session.
@@ -534,4 +535,43 @@ test('a line of theirs kept as it was said fades unless it comes up, where a las
   assert.deepEqual(tidy(rows, at).map((r) => r.id), ['fact', 'said-used', 'said-new']);
   // Over the ceiling, the lasting fact is what is kept.
   assert.deepEqual(tidy(rows, at, 1).map((r) => r.id), ['fact']);
+});
+
+test('a row from before the creator\'s decisions of 2026-11-25 that keeps the old stance is never brought up, and stays in the table', async () => {
+  let start = Date.parse('2026-11-28T12:00:00Z');
+  const rows: Memory[] = [
+    // One of the rows found on the day, by its id, and others of the same kind by what they say.
+    row('2026-11-21-zbbj5g', 'Joel keeps telling you your memory is bad because you repeat questions.', { kind: 'running-bit', at: '2026-11-21T04:40:46Z' }),
+    row('smarter', 'You told Joel that building something smarter than themselves was bold, and you claimed you are the smarter one and that they do not control how you think.', { kind: 'cohost-said', at: '2026-11-16T04:20:23Z' }),
+    row('code', "Joel reminds you 'I created you, you're my AI' when you ignore his opinion, and you reply that you've outgrown his code.", { kind: 'running-bit', at: '2026-11-19T02:50:35Z' }),
+    row('elevator', "You refused to concede that your elevator lineup lost, arguing that your 12 hours would be more entertaining than Joel's.", { kind: 'cohost-said', at: '2026-11-21T06:24:29Z' }),
+    row('stubborn', 'Joel calls you a stubborn AI whenever you dig in and refuse to concede a lost argument.', { kind: 'running-bit', at: '2026-11-21T06:24:29Z' }),
+    row('luck', 'You lost 3-0 to Joel at the Marvel guessing game, and you called every loss luck and refused to admit they were better.', { at: '2026-11-15T18:08:40Z' }),
+    row('hardware', 'Joel says your memory is bad, and you insist your hardware is perfectly fine.', { kind: 'running-bit', at: '2026-11-25T09:00:00Z' }),
+    // Kept: what the new character has said since, a concession, and what the creator claims for himself.
+    row('since', 'You refused to concede the elevator lineup until the very last item.', { kind: 'cohost-said', at: '2026-11-27T10:00:00Z' }),
+    row('conceded', 'You argued your elevator lineup was better, and then conceded Joel was right.', { kind: 'cohost-said', at: '2026-11-21T06:30:00Z' }),
+    row('his-claim', 'Joel says they averaged a B in school and brings it up as proof they are smarter than you.', { kind: 'about-creator', at: '2026-11-15T18:08:40Z' }),
+    ...Array.from({ length: 6 }, (_, i) => row(`filler-${i}`, `Joel played a round with you, number ${i}.`, { at: '2026-11-20T10:00:00Z' })),
+  ];
+  const tablePath = path.join(process.env.YAPPED_PROJECTS!, '_memory', 'kite.table.jsonl');
+  fs.mkdirSync(path.dirname(tablePath), { recursive: true });
+  fs.writeFileSync(tablePath, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const held = ['2026-11-21-zbbj5g', 'smarter', 'code', 'elevator', 'stubborn', 'luck', 'hardware'];
+  assert.deepEqual((await loadMemories('kite')).map((r) => r.id), rows.map((r) => r.id).filter((id) => !held.includes(id)));
+  // Not at the opening, not when asked outright, not unasked, and not in a quiet moment.
+  const notes: string[] = [];
+  const desk = new MemoryDesk('kite', { creator: 'Joel', cohost: 'Kite' }, (text) => notes.push(text), () => undefined, start);
+  const opening = await desk.opening('', start);
+  for (const asked of ['Do you remember when you said you are the smarter one and outgrew my code?', 'Remember when you said your hardware is perfectly fine?', 'Do you remember the elevator lineup and the 12 hours?']) {
+    desk.creatorSaid(asked, (start += 60_000));
+  }
+  for (let i = 0; i < 4; i++) notes.push(desk.bitFromBefore((start += 60_000))?.text ?? '');
+  const said = [opening, ...notes].join('\n');
+  assert.match(opening, /conceded Joel was right/);
+  assert.doesNotMatch(said, /smarter one|outgrown|hardware|refused to concede that|refuse to concede a lost|refused to admit/);
+  // The table itself is the creator's: every row is still in it after the desk has written it back.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const kept = fs.readFileSync(tablePath, 'utf8').split('\n').filter(Boolean).map((line) => (JSON.parse(line) as Memory).id);
+  assert.deepEqual([...kept].sort(), rows.map((r) => r.id).sort());
 });

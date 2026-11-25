@@ -33,7 +33,8 @@ test('losing, the same anger is bitten back instead of shouted', () => {
   const f = createFeelings();
   f.feel('anger', 'lost', 0.45);
   f.feel('anger', 'stuck', 0.45);
-  assert.match(f.direction(false).text, /behind your teeth/);
+  // (Behind, it is sore and says so, the creator's decision of 2026-11-25: low, not hidden.)
+  assert.equal(f.direction(false).text, 'You are furious and you are losing, and you say so: low, not loud, two or three words at a time, and you do not explain why.');
 });
 
 test('glee peaks without a scripted celebration and fades faster than anger', () => {

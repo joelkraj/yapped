@@ -561,7 +561,8 @@ test('a chain voice is handed the name of the game, the loud yes, and a dealt an
   assert.equal(dealt(/^Answer with the one word and nothing else\.$/), 6);
   assert.equal(dealt(/^The word, then the fact said back in three or four words\.$/), 2);
   assert.equal(dealt(/^Hedge honestly if the checked answers say kind of; otherwise the one word\.$/), 1);
-  assert.equal(dealt(/^If this question is funny against their card, enjoy it first, then the word; otherwise the one word\.$/), 1);
+  // (Two short sentences: on a chain voice a line is cut to one unless its cue asks for two, and the word comes second.)
+  assert.equal(dealt(/^If this question is funny against their card, enjoy it first and then give the word, in two short sentences; otherwise the one word\.$/), 1);
   // A second question before it has answered the first changes nothing about the answer it owes.
   game.onCreatorSaid(deck.openers![10]!, at());
   game.onCreatorSaid(deck.openers![11]!, at());
@@ -958,14 +959,14 @@ test('a wrong name gets the word, the answer it clashes with thrown back, or tha
   await settled();
   // The first clash of a card is thrown back, with the answer it clashes with.
   const thrown = guess(clashing);
-  assert.equal(thrown, 'The answer is no, and it could never have been: you already told them yes when they asked "Am I a guy?". Throw that one fact back, loud and laughing, in six words or fewer.');
+  assert.equal(thrown, 'The answer is no, and it could never have been: you already told them yes when they asked "Am I a guy?". Throw that one fact back, laughing, in six words or fewer.');
   assert.equal(guess(clashing), thrown); // the ears and its own report are one guess, and get one reply
   assert.equal(guess(close), 'The answer is no, but it is close: say it is close, three words.');
   // After that it is dealt, one time in three. A name they have already been told no to is a clash for certain.
   wait(9000);
   assert.equal(guess(plain), 'The answer is no. Say the one word and nothing else.');
   wait(9000);
-  assert.equal(guess(clashing), `The answer is no, and it could never have been: you already told them no to ${clashing}. Throw that one fact back, loud and laughing, in six words or fewer.`);
+  assert.equal(guess(clashing), `The answer is no, and it could never have been: you already told them no to ${clashing}. Throw that one fact back, laughing, in six words or fewer.`);
   wait(9000);
   assert.equal(guess(plain), 'The answer is no. Say the one word and nothing else.'); // never twice running
   assert.equal(shown(game).phase, 'asking');
@@ -1524,4 +1525,60 @@ test('an answer is read wherever it comes in the line, and talk is not one', () 
     ['I mean, kind of.', 'kind of'], ['Hmm, sort of?', 'kind of'],
   ] as const) assert.equal(answerAnywhere(line), answer, line);
   for (const line of ['Hmm, let me think about that one.', 'No idea.', 'Not sure, to be honest.', 'You are very, very angry.', 'That is a good question.', 'What do you mean?']) assert.equal(answerAnywhere(line), null, line);
+});
+
+test('a slip of its own named in so many words is the session\'s to cue: the game asks for nothing more, and a real challenge is still answered', () => {
+  const { set, asked, quiet } = table();
+  const game = turns(set, { dice: () => 0.9 });
+  game.start();
+  game.tick();
+  const before = asked.length;
+  // (The session's caught cue has gone out for this one: see cohost/dig.ts.)
+  game.onCreatorSaid("That's not what I said.", at());
+  quiet.ms = 4100;
+  game.tick();
+  assert.equal(asked.length, before);
+  game.onCreatorSaid('Why would you say yes to that? That is wrong.', at());
+  game.tick();
+  assert.equal(asked.length, before + 1);
+  assert.match(asked.at(-1)!, /^They challenged or corrected you:/);
+});
+
+test('a boast of theirs is the game\'s to give back: held once, and the right guess that makes the board the cohost\'s throws their words back', async () => {
+  const { game, next, says, hears, cues } = await ownCard();
+  assert.equal(game.onJudged!("I'm gonna smoke you at this, easy.", 'boast', Date.now()), true);
+  assert.equal(game.onJudged!('I always win at this.', 'boast', Date.now()), true, 'a second is taken and let go, so the session tells it nothing');
+  assert.equal(game.onJudged!('That one was funny.', 'punchline', Date.now()), false);
+  says(quoted(next().result)); // "Am I green?"
+  hears('Yes.');
+  says(quoted(next('yes').result)); // "Am I Loki?"
+  hears('No.');
+  says(quoted(next('no').result)); // "Am I a guy?"
+  hears('Yes.');
+  // They gave their card up, so a right guess here makes the board its own: the moment their words go back.
+  const guess = next('yes');
+  assert.match(guess.result, /"Am I Hulk\?".* If they say you are right: Earlier in this game they said "I'm gonna smoke you at this, easy", and it has just gone wrong for them: give them their own words back, once, in one line\. No number\.$/);
+  assert.doesNotMatch(guess.result, /I always win/);
+  says('Am I Hulk?');
+  hears('Yes!');
+  assert.match(cues.at(-1)!, /^You were right: you are Hulk\. Earlier in this game they said "I'm gonna smoke you at this, easy", and it has just gone wrong for them: give them their own words back, once, in one line\. No number\./);
+});
+
+test('on a voice that is handed its words, a guess with something in front of it is always a question, so it is said whole', async () => {
+  // (Dice of 0.2: the cards are Groot on the creator and Thor on the cohost, and the guess is dealt flat with two facts in front.)
+  const { spoken, asides, says, hears, log } = await ownCard({ chain: true, dice: () => 0.2 });
+  assert.equal(spoken.at(-1)!.line, 'Am I a guy?');
+  says('Am I a guy?');
+  assert.equal(hears('Yes.'), null);
+  says(`Not Wasp. ${quoted(asides.at(-1)!)}`);
+  assert.deepEqual(hears('No.'), { line: 'Do I fly?' });
+  says('Do I fly?');
+  assert.equal(hears('Yes.'), null);
+  // A chain voice cuts a line to one sentence three times in four: a flat guess after the facts would be the one cut.
+  assert.match(asides.at(-1)!, /^Say what got you there in a few words of your own, from these two: .+\. Then your guess, word for word: "Am I Thor\?" Then stop/);
+  assert.doesNotMatch(asides.at(-1)!, /I'm Thor/);
+  says('No villain, and I fly. Am I Thor?');
+  assert.deepEqual(log().guess, { name: 'Thor', right: true });
+  hears('Yes!');
+  assert.equal(log().guess, null);
 });

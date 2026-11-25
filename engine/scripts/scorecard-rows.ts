@@ -5,11 +5,35 @@
  * Their Shorts are cut and these sessions are not, so a rate per minute flatters them. The talk rows
  * are therefore shares of the lines that are not a bare bid or give-up, which the cut does not change.
  * The hand counts behind the reference numbers are one reader and one pass: a twofold gap is real, a
- * few points are noise.
+ * few points are noise. Each game's number is marked close, off or far against its reference by that
+ * rule (verdictOf), and a second table (SESSION) counts what the session wrote down about itself.
+ *
+ * Rows are found by the game's own events wherever they can be (the boards, who holds the bid, what
+ * was sold to whom, the lineups), and by the reader's words only where nothing else says it: the reveal
+ * by the word "category", a leftover or a read-back line by the thing's name inside it.
  */
 import { median, share, wordsIn, type Board, type GameLog, type Line } from './game-log.js';
 import type { Judged } from './line-judge.js';
-import { advertWords, butOrThough, hedges, isBareMove, opensOnI, saysASum, sentencesIn, sharedRun, startsOnQuestion } from './talk-measures.js';
+import {
+  advertWords,
+  asksHisGuess,
+  asksWhatTheDraftIs,
+  butOrThough,
+  categorySentences,
+  collectsOnAGuess,
+  guessesWhatIsComing,
+  hedges,
+  isBareMove,
+  opensOnI,
+  rushesHim,
+  saidAsAGuess,
+  saidSure,
+  saysASum,
+  sentencesIn,
+  sharedRun,
+  startsOnQuestion,
+  weighsOutLoud,
+} from './talk-measures.js';
 
 export type Mode = 'auction' | 'mystery' | 'who';
 export type Rows = Record<string, number | string>;
@@ -52,16 +76,21 @@ const BUILD_OFF: Rows = {
   'words after a sale': 15, // [scripts]
   'its lines after a sale': 2, // [auction] winner-speaks-first: two lines after a sale at the median, the two hosts together
   'sales with nothing said after %': 17, // [auction] winner-speaks-first: 16 of 92
-  'winner speaks first after a sale %': 79, // [auction] winner-speaks-first: 60 of the 76 sales that get a word ([scripts] had 36 of 41)
-  'he speaks first after his wins %': 79, // the same count, taken on the creator's wins alone (rank 3 of the plan asks for 75 or more)
+  'winner speaks first after a sale %': '79 (aim: 75 or more)', // [auction] winner-speaks-first: 60 of the 76 sales that get a word ([scripts] had 36 of 41); rank 3
+  'he speaks first after his wins %': '79 (aim: 75 or more)', // the same count, taken on the creator's wins alone (rank 3 of the plan asks for 75 or more)
+  'cues asked within 2.5 s of his win': '(aim: 0)', // rank 3: its line after his win is held for him to speak first (a priced-out sale left out)
+  'leans on its bid that land on his move': '(aim: 0)', // rank 25: a line of its own while its bid stands and he is quiet, whose first sound falls within a second of his bid or give-up
   'leftovers read out by name %': 100, // [auction] handouts-one-at-a-time: 18 hand-outs in the fifteen, each read out and reacted to
+  'hand-outs it has a line on %': '100 (aim: 75)', // the same 18, each followed by a line from one host or the other; rank 26 asks a line on every one handed to it and on one in two of his
+  'words in its line on a hand-out': '(aim: 5 or fewer)', // rank 26
+  'things set aside without his say-so': '(aim: 0)', // rank 33: nothing goes unbid ([auction] no Short of 80 sets a thing aside); only his "next" sets one aside
   'one sentence %': 66, // [auction] register: 66% of non-bid lines ([persona] 67)
   'opens on I %': 25, // [auction] register: I, I'm, I'll or my
   'a hedge, lines in 100': 8.2, // [persona] (rank 19 aims at 6 to 10)
-  'advert words, lines in 100': 1.9, // [persona] (rank 18 aims under 3)
-  'but or though, lines in 100': 3, // [auction] agreeing-is-joining-in: 3% of 475 ([persona] 2.8)
+  'advert words, lines in 100': '1.9 (aim: under 3)', // [persona]; rank 18
+  'but or though, lines in 100': '3 (aim: under 4)', // [auction] agreeing-is-joining-in: 3% of 475 ([persona] 2.8); rank 45
   'a question of any kind %': 13, // [auction] target-rates: 62 questions in 475 lines
-  'a real question to him %': '13 (10 less echoes)', // the same 62, of which 12 are the other's number or words thrown back
+  'a real question to him %': '10 (13 with echoes)', // the same 62, of which 12 are the other's number or words thrown back: the judge leaves those out, so 10 is the like number
   'its real questions a minute': 1.5, // [auction] 2.98 a minute between the two hosts, after the cut
   'its questions a minute': 1.6, // [scripts]: every line with a question mark
   'bluff talk %': 7, // [auction] bluff-talk: 33 of 475
@@ -73,11 +102,21 @@ const BUILD_OFF: Rows = {
   'own life or taste %': '3-8', // [auction] own-life-and-taste: its own life in 3.2% of lines, its own taste or life the subject of 8%
   'sums said in passing': '3-4', // [auction] money-out-loud: about 55 in the fifteen, 3.5 a Short
   'contested items it weighs a bid on %': 33, // [auction] talk-inside-the-bidding: one item in three
-  'lines with his name': 1, // [auction] names: once a Short between the two of them, twice at most
+  'lines that weigh a bid out loud': '(aim: 1-3)', // rank 28: a question to itself that starts "Do I", "Is it" or "If I", one to three a game
+  'of those, its move within 4 s %': '(aim: 100)', // rank 28: each followed within 4 s by a number or a give-up
+  'guesses at what is still to come': '1-2', // [auction] about 28 lines in 12 of the 15 Shorts guess what the moderator still has (both hosts); rank 42 asks once or twice a game
+  'guesses it collected on %': '(aim: 100)', // rank 42: it came and it says so, or it never came and it pays for it
+  'things the reader answered a question about': '0.2 (aim: 1 or more)', // [auction] at least 25 such questions in 80 Shorts, 19 of them answered; rank 43 has it ask about once a game
+  'reader answers followed by the first bid %': 84, // [auction] 16 of those 19: the very next line is the opening bid
+  "his question to the reader's answer, s": '(aim: under 2)', // rank 43
+  'its questions to the reader': '(aim: 1)', // rank 43: about once a game
+  'lines with his name': '1 (aim: 2 or fewer)', // [auction] names: once a Short between the two of them; rank 45 asks twice at most
   'his questions answered on the point %': '72 (aim: 90)', // [auction] who-is-talked-to: 72% of 47 answered in words in the very next turn, after the cut
   'its share of the talk %': '50 (44-55)', // [scripts]; the two hosts have 49 and 51 of the words, and its words within a fifth of his is 44 to 55
   'words in its verdict': 6, // [scripts]
-  'words in its last line': 8, // [auction] target-rates: the last line is eight words or fewer
+  'words in its last line': '8 or fewer', // [auction] target-rates: the last line is eight words or fewer
+  'lines that rush him': '(aim: 0)', // the creator's rule: never hurry him, tell him to decide, or count the time at him
+  'cues that name a thing before it is read': '(aim: 0)', // the game's seal: nobody, the cohost's model included, is told a thing before its reveal (rank 42's check)
   'words of cue per asked line': '(aim: under 60)', // rank 6 of the plan; the real sessions ran 295 at the median
   'lines that share four words with their cue': '(aim: 0)', // rank 6
   'his last sound to its first sound, s': 1, // [scripts]: a second from one bid to the next, after the cut
@@ -122,12 +161,31 @@ const MYSTERY: Rows = {
   'its real questions a minute': 1.6, // the same 83 over 26.6 minutes, halved for one player, after the cut
   'hunch lines': '1-3', // theory-as-aside: 20 guesses in ten Shorts, one to three a Short
   'hunches hedged or asked %': 65, // theory-as-aside: 9 hedged and 4 asked of the 20
+  // The same two by its words, free, for a scripted game (talk-measures.ts: it misses a hunch said bare, so it reads low).
+  'hunch lines, by its words': '1-3',
+  'of those, hedged or asked %': 65,
+  'of those, said sure (definitely, clearly)': '(aim: 0)', // rank 15: 10 of its 10 category statements were flat-certain, "definitely" in five
+  'of those, ten words or fewer %': '(aim: 100)', // rank 15: a hunch is said in passing; theirs run 9 words at the median
+  'of those, with a number or a reaction %': '(aim: 100)', // rank 15: in the same breath as a reaction or a number, never a line of its own
+  'words in its answer to "what are we drafting"': '(aim: 10 or fewer)', // rank 15: at once, its hunch and what it comes from, in one line
+  'the same, before the first thing is read': '(aim: 5 or fewer)', // rank 15: with nothing read it has no idea, and says so in five words or fewer
+  'its questions about his guess': '(aim: 1)', // rank 15: one cue a game asks him for his
+  'guesses at what is still to come': '1-2', // rank 42 (the count behind it is the build-off's; the muted drafts give up on "a better one is coming" too)
+  'guesses it collected on %': '(aim: 100)', // rank 42
   'lines with his name': '0-1', // reader-as-host: the players use each other's names in 6 turns of 677
   'his questions answered on the point %': '(aim: 90)', // rank 45 of the plan
   'its share of the talk %': 50,
   'the category line to its first words, s': '(aim: under 2.5)', // reveal-first-reaction: 2.65 s after the START of a seven-word line, after the cut
-  'its lines after the last read-back line': 2, // concede-self-own: two turns after the last read-back line, the two players together
+  'words in its line on the reveal': '(aim: 6 or fewer)', // rank 14: one reaction about one pick, no verdict
+  'read-back lines': 8, // read-back: a median of 8 lines over 34 s
+  'things read back by name %': 100, // read-back: both lineups, a thing at a time, in 10 of 10
+  'read-back lines it reacts to %': '78 (aim: 75)', // read-back: a player reacts at once to 78% (either player); rank 14 asks it of three in four
+  'words in a read-back reaction': 4, // read-back: about four words
+  'read-back lines two running with no word from it': '(aim: 0)', // rank 14: never two silences running
+  'its lines after the last read-back line': '2 (aim: 2 or fewer)', // concede-self-own: two turns after the last read-back line, the two players together
   'words in its last line': '(aim: 6 or fewer)', // rank 14 of the plan; theirs ends on a one-line claim or self-own
+  'lines that rush him': '(aim: 0)', // the creator's rule
+  'cues that name a thing before it is read': '(aim: 0)', // the game's seal (rank 42's check)
   'words of cue per asked line': '(aim: under 60)', // rank 6
   'lines that share four words with their cue': '(aim: 0)', // rank 6
   'his last sound to its first sound, s': 1, // bid-form: a second between bids, after the cut
@@ -141,20 +199,25 @@ const MYSTERY: Rows = {
 const WHO_AM_I: Rows = {
   'words a line': 4, // [persona]
   'lines of 3 words or fewer %': 43, // pace: 302 of 695 turns
-  'first move at, s': 2, // opening: the first question or guess lands at 2.0 to 2.3 s
+  'first move at, s': 2, // opening: the first question or guess lands at 2.0 to 2.3 s (here from the first card being dealt)
   'its answers that are the bare word %': 62, // answers-one-word-mix: 119 of 192
   'words in an answer': 1, // answers-one-word-mix
   'lines that say a count of questions': 0, // never-give-up-hint-ladder: 0 in 860 turns
   'lines that say give up': 0, // never-give-up-hint-ladder: nobody gives up and nobody is told to
   'cards given up': 0, // never-give-up-hint-ladder: 0 of 47
   'lines that invite the next question': 0, // no-prompts-counts-policing
-  'his right guess to its first sound, s': 0.25, // reveal-confirmation (rank 21 aims under 1 on a chain voice)
+  'lines that rush him': '(aim: 0)', // the creator's rule
+  // Hints are free (rank 1) and nobody counts them in the Shorts: shown so a card that went long can be read.
+  'hints he was given': '',
+  'hints it asked for': '',
+  'his right guess to its first sound, s': '0.25 (aim: under 1)', // reveal-confirmation; rank 21 aims under 1 on a chain voice
   'words in its line after his right guess': 2, // reveal-confirmation
-  'its moves to a solve': 5.5, // guess-count-and-form: quartiles 4 and 7
-  'wrong names a card': 0.9, // guess-count-and-form
-  'its questions that start on the question %': 91, // think-aloud: 167 of 184 (rank 22 aims at 80)
+  'its moves to a solve': '5.5 (4-7)', // guess-count-and-form: the median and the quartiles
+  'wrong names a card': '0.9 (aim: under 1)', // guess-count-and-form; rank 45
+  'its questions that start on the question %': '91 (aim: 80 or more)', // think-aloud: 167 of 184; rank 22
   'words in its question': 5, // questions-about-you
   'seconds between cards': '(aim: under 8)', // next-card-wait: every card is on from the first word, and nobody waits for one
+  'cues that name the card on its head': '(aim: 0)', // nobody, the cohost's model included, is told its own card (rank 13)
   'one sentence %': 82, // [persona]
   'opens on I %': 7, // [persona]
   'a hedge, lines in 100': 3.7, // [persona]
@@ -167,6 +230,153 @@ const WHO_AM_I: Rows = {
 };
 
 export const THEIRS: Record<Mode, Rows> = { auction: BUILD_OFF, mystery: MYSTERY, who: WHO_AM_I };
+
+/**
+ * What the session wrote down about itself, counted from its traces and its own events (the
+ * hand-overs of the build stages of 2026-11-25): every voice, every game. The cell is an aim where
+ * the plan set one, and blank where the count is only there to be read.
+ */
+export const SESSION: Rows = {
+  // Gemini Live's own cue handling (session:verdicts).
+  'cues swallowed and asked again': '(aim: 0)', // "the cue was swallowed" should fall to zero
+  'cues held: his voice on the microphone': '',
+  'cues held: a reply of its own arriving': '',
+  'reactions not asked: it had answered in its own words': '',
+  'cues waiting for its answer to his question': '',
+  'lines asked for after 1.2 s of nothing': '',
+  // What the quick model made of his lines.
+  'times he caught it out': '',
+  'times he brought his own life in': '',
+  'boasts of his held': '',
+  // Memory (rank 29): kept about him, handed to it, and whether a handed memory came back word for word.
+  'his answers kept about him': '',
+  'his own life kept about him': '',
+  'memories handed to it': '',
+  'lines that share six words with a memory': '(aim: 0)', // rank 29: a memory is a gist, never said in its words
+  'lines it has said in its earlier sessions on this deck': '(aim: 0)', // rank 35: phrases stay spent
+  // With no game on (rank 23: no silence over about 10 s, and a thread of its own at least once a minute of quiet).
+  'minutes with no game on': '',
+  'silences over 10 s with no game on': '(aim: 0)',
+  'threads it started with no game on': '',
+  // A chain voice's own clock and filters (chain:voice).
+  'chain: first sound after it was asked, ms': '',
+  'chain: first word, ms': '',
+  'chain: first sentence, ms': '',
+  'chain: its first sound waited for its last line, ms': '',
+  'chain: its first sound waited for his voice, ms': '',
+  'chain: sentences left out': '',
+  'chain: his name taken out': '',
+  'chain: notes passed with one answer only': '',
+  'chain: his lines under its own, not answered': '',
+  'chain: lines written again for the board': '',
+};
+
+/** What a row is aimed at, read from its reference cell: about a number, inside a band, at most or at least a number. */
+export type Target = { about: number } | { low: number; high: number } | { most: number; strict: boolean } | { least: number };
+
+/**
+ * The aim in a reference cell. The cell is written for a reader ("72 (aim: 90)", "50 (44-55)", "10 or
+ * more (7 Shorts in 10)"), and this reads it the way the reader would: an aim the plan set wins, then
+ * a band in brackets, then the number or range it starts with. Null for a blank cell or one with no
+ * number to aim at.
+ */
+export function targetOf(cell: number | string | undefined): Target | null {
+  if (typeof cell === 'number') return cell === 0 ? { most: 0, strict: false } : { about: cell };
+  const text = String(cell ?? '').trim();
+  if (!text) return null;
+  const N = '(\\d+(?:\\.\\d+)?)';
+  const read = (part: string): Target | null => {
+    let m: RegExpExecArray | null;
+    if ((m = new RegExp(`^under ${N}`).exec(part))) return { most: Number(m[1]), strict: true };
+    if ((m = new RegExp(`^${N} or fewer`).exec(part))) return { most: Number(m[1]), strict: false };
+    if ((m = new RegExp(`^${N} or more`).exec(part))) return { least: Number(m[1]) };
+    if ((m = new RegExp(`^${N}\\s*-\\s*${N}`).exec(part))) return { low: Number(m[1]), high: Number(m[2]) };
+    if ((m = new RegExp(`^${N}`).exec(part))) return Number(m[1]) === 0 ? { most: 0, strict: false } : { about: Number(m[1]) };
+    return null;
+  };
+  const aim = /\baim:\s*([^)]*)/.exec(text)?.[1];
+  if (aim !== undefined) return read(aim.trim());
+  const band = new RegExp(`\\(${N}\\s*-\\s*${N}\\)`).exec(text);
+  if (band) return { low: Number(band[1]), high: Number(band[2]) };
+  return read(text);
+}
+
+/**
+ * How far off a row may be and still read as close, and how far it must be to read as far, beyond the
+ * ratio rule below. A share is noise within five points (one reader, one pass: see the top of this
+ * file), and within a quarter of the aim only up to ten points (67 against 44 to 55 is not close); a
+ * count of things in one game moves a whole thing at a time, so one off is off and two is far.
+ */
+const tolerance = (row: string): { slack: number; floor: number; ratioUpTo?: number } =>
+  /%$/.test(row)
+    ? { slack: 5, floor: 10, ratioUpTo: 10 }
+    : /lines in 100$/.test(row)
+      ? { slack: 1, floor: 2 }
+      : /, s$/.test(row)
+        ? { slack: 0.25, floor: 0.5 }
+        : /\bms\b/.test(row)
+          ? { slack: 250, floor: 500 }
+          : /(?:a minute|a card)$/.test(row)
+            ? { slack: 0.2, floor: 0.4 }
+            : /^words\b/.test(row)
+              ? { slack: 1, floor: 2 }
+              : { slack: 0, floor: 2 };
+
+/** The number a cell of a game holds: a number, or the middle one of a list ("5, 7, 9"); null for a blank. */
+export function numberIn(value: number | string | undefined): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  const found = String(value ?? '').match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  return found.length ? median(found) : null;
+}
+
+export type Verdict = 'close' | 'off' | 'far' | '';
+const RANK: Record<Exclude<Verdict, ''>, number> = { close: 0, off: 1, far: 2 };
+
+/** How far a value is from what a row aims at (0 inside it), and from which edge, for the verdict and for comparing two games. */
+function gapFrom(target: Target, value: number): { gap: number; edge: number } {
+  const [low, high] =
+    'about' in target ? [target.about, target.about] : 'low' in target ? [target.low, target.high] : 'least' in target ? [target.least, Infinity] : [-Infinity, target.most];
+  // ("Under 60" leaves 60 itself out, by nothing: it reads as close.)
+  if ('most' in target && target.strict && value >= target.most) return { gap: value - target.most, edge: target.most };
+  if (value >= low && value <= high) return { gap: 0, edge: value };
+  return value < low ? { gap: low - value, edge: low } : { gap: value - high, edge: high };
+}
+
+/**
+ * A row read at a glance against the references: close, off or far. Close is inside the aim, or
+ * within a quarter of it, or within the row's own noise; far is twice as much or half as much and more
+ * than the noise; off is between. (The studies' own rule of thumb: "a twofold gap is real, a few
+ * points are noise".) Blank when the row has no aim or the game has no number for it.
+ */
+export function verdictOf(row: string, cell: number | string | undefined, value: number | string | undefined): Verdict {
+  const target = targetOf(cell);
+  const v = numberIn(value);
+  if (!target || v === null) return '';
+  const { gap, edge } = gapFrom(target, v);
+  const { slack, floor, ratioUpTo = Infinity } = tolerance(row);
+  if (gap <= slack) return 'close';
+  const small = Math.min(Math.abs(v), Math.abs(edge));
+  const ratio = small === 0 ? Infinity : Math.max(Math.abs(v), Math.abs(edge)) / small;
+  if (ratio <= 1.25 && gap <= ratioUpTo) return 'close';
+  return ratio >= 2 && gap >= floor ? 'far' : 'off';
+}
+
+/**
+ * Whether a game is nearer the aim of a row than the one it is set against (the first of its kind
+ * in --compare), or further: by the verdict first, then by how far off it is, past the row's noise
+ * and past a tenth of how far off the first one was (315 words of cue against 309 is no change).
+ */
+export function movement(row: string, cell: number | string | undefined, before: number | string | undefined, after: number | string | undefined): 'nearer' | 'further' | '' {
+  const target = targetOf(cell);
+  const [a, b] = [numberIn(before), numberIn(after)];
+  if (!target || a === null || b === null) return '';
+  const [was, now] = [verdictOf(row, cell, before), verdictOf(row, cell, after)];
+  if (was && now && was !== now) return RANK[now] < RANK[was] ? 'nearer' : 'further';
+  const [gapWas, gapNow] = [gapFrom(target, a).gap, gapFrom(target, b).gap];
+  const noise = Math.max(tolerance(row).slack, gapWas / 10, 1e-9);
+  if (Math.abs(gapNow - gapWas) <= noise) return '';
+  return gapNow < gapWas ? 'nearer' : 'further';
+}
 
 const NUMBER = /\b(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b/i;
 const near = (lines: Line[], who: Line['who'], t: number, within = 4) =>
@@ -189,13 +399,21 @@ interface Item {
   bids: { t: number; by: 'creator' | 'cohost'; amount: number }[];
   /** How it ended: null when nobody would bid and it was set aside. */
   sold: { t: number; winner: 'creator' | 'cohost'; price: number } | null;
+  /** When the board first showed it over (sold or set aside), or when the next thing came. */
+  settled: number;
 }
 
-/** Each thing of an auction or a draft, from the boards in the log: its bids as the board showed them, and how it ended. */
+/**
+ * Each thing of an auction or a draft, from the boards in the log: its bids as the board showed them,
+ * and how it ended. A leftover handed out at the end shows as a thing gone for nothing under the last
+ * item's number, marked `handOut` (blind-auction.ts logEntry): those boards are no item's, or the last
+ * item's talk after its sale would take in every hand-out and what was said to it.
+ */
 function itemsOf(game: GameLog): Item[] {
   const groups = new Map<number, Board[]>();
-  for (const board of game.boards) if (board.itemNumber) groups.set(board.itemNumber, [...(groups.get(board.itemNumber) ?? []), board]);
-  const over = game.boards.find((board) => board.phase === 'finished')?.t ?? game.seconds;
+  for (const board of game.boards) if (board.itemNumber && board.handOut !== true) groups.set(board.itemNumber, [...(groups.get(board.itemNumber) ?? []), board]);
+  const handedFrom = game.boards.find((board) => board.handOut === true)?.t ?? Infinity;
+  const over = Math.min(game.boards.find((board) => board.phase === 'finished')?.t ?? game.seconds, handedFrom);
   return [...groups.keys()]
     .sort((a, b) => a - b)
     .map((number) => {
@@ -218,6 +436,7 @@ function itemsOf(game: GameLog): Item[] {
         auctioned: boards.some((board) => board.phase === 'bidding'),
         bids,
         sold: done?.lastResult?.winner ? { t: done.t, winner: done.lastResult.winner, price: done.lastResult.price } : null,
+        settled: done?.t ?? boards.find((board, i) => i > 0 && board.phase === 'sold' && boards.slice(0, i).some((one) => one.phase === 'bidding'))?.t ?? groups.get(number + 1)?.[0]?.t ?? over,
       };
     });
 }
@@ -267,8 +486,8 @@ const cueOf = (text: string): string => {
 const askedCues = (game: GameLog) => game.cues.filter((cue) => cue.kind === 'asked').map((cue) => ({ t: cue.t, text: cueOf(cue.text) })).filter((cue) => cue.text);
 /**
  * Everything it was told in words that it could say back: the cues that asked for a line, and any note
- * the log holds as sent with a kind of its own ('note'). No log has one yet: a chain voice's silent
- * notes reach its writer without a 'sent' event, so a recited note shows here only once they have one.
+ * the log holds as sent with a kind of its own ('note': a chain voice's silent notes, logged from
+ * 2026-11-25 on). Its passing notes are added from their trace (see toldTexts).
  */
 const toldInWords = (game: GameLog) =>
   game.cues
@@ -293,7 +512,7 @@ function namedThings(game: GameLog): string[] {
  * on the table is the line's to say, and so are his own words where the cue quoted them.
  */
 export function recitedLines(game: GameLog): { line: Line; run: string }[] {
-  const told = toldInWords(game);
+  const told = toldTexts(game);
   const creator = game.lines.filter((line) => line.who === 'creator');
   const things = namedThings(game);
   return game.lines.flatMap((line) => {
@@ -425,7 +644,9 @@ function scoreDraft(game: GameLog, mode: 'auction' | 'mystery', judged: Judged |
     // written lines the cohost spoke first after 11 of his 13 wins; one study of 2026-11-25 counted
     // that, and another, by the log's 'you-start', counted the opposite, which on Gemini Live is his
     // words arriving and so counted his give-up lines as the first voice after the sale.)
-    const tail = game.lines.filter((line) => line.who !== 'reader' && line.from > sold.t + 0.2 && line.from < item.next).sort((a, b) => a.from - b.from);
+    // (Up to the reader's next line: the next thing read, or the first leftover handed out.)
+    const until = Math.min(item.next, game.lines.find((line) => line.who === 'reader' && line.t > sold.t + 0.2)?.t ?? Infinity);
+    const tail = game.lines.filter((line) => line.who !== 'reader' && line.from > sold.t + 0.2 && line.from < until).sort((a, b) => a.from - b.from);
     const turns = tail.filter((line, i) => i === 0 || tail[i - 1]!.who !== line.who);
     afterTurns.push(turns.length);
     afterWords.push(tail.reduce((sum, line) => sum + wordsIn(line.text), 0));
@@ -442,24 +663,25 @@ function scoreDraft(game: GameLog, mode: 'auction' | 'mystery', judged: Judged |
     }
   }
   const auctioned = items.filter((item) => item.auctioned);
-  // What was handed over without an auction, and whether the reader said each one's name doing it.
-  const lineups = (game.boards.at(-1)?.lineups ?? {}) as Record<string, { item?: string }[]>;
-  const leftovers = Object.values(lineups)
-    .flatMap((side) => side ?? [])
-    .map((held) => held?.item ?? '')
-    .filter((held) => held && !items.some((item) => same(item.name, held) && item.sold && item.auctioned && bidCount(item) > 0));
-  const readOut = leftovers.filter((held) => {
+  const reader = game.lines.filter((line) => line.who === 'reader');
+  // The reveal of a secret category, found by the word in the reader's line (blind-auction.ts revealLine).
+  const category = reader.find((line) => /\bcategory\b/i.test(line.text));
+  // What was handed over without an auction, and whether the reader said each one's name doing it:
+  // before the category, where there is one (the read-back after it names everything again).
+  const leftovers = finalLineups(game)
+    .map((held) => held.item)
+    .filter((held) => !items.some((item) => same(item.name, held) && item.sold && item.auctioned && bidCount(item) > 0));
+  const handedIn = new Map<string, Line>();
+  for (const held of leftovers) {
     const item = items.find((one) => same(one.name, held));
-    const bare = held.toLowerCase().replace(/^(?:an?|the)\s+/, '');
-    return game.lines.some((line) => line.who === 'reader' && line.t > (item?.from ?? 0) + 0.5 && line.text.toLowerCase().includes(bare));
-  });
+    const line = reader.find((one) => one.t > (item?.from ?? 0) + 0.5 && (!category || one.t < category.t) && saysTheName(one.text, held));
+    if (line) handedIn.set(held, line);
+  }
   const finished = game.boards.find((board) => board.phase === 'finished');
   const verdict = finished ? cohost.find((line) => line.t > finished.t) : undefined;
   const passing = talk.filter((line) => !bidLines.has(line) && saysASum(line.text));
   const said = [...bidLines];
   const gaveUp = mode === 'auction' ? /\b(?:take|have|keep) (?:it|him|her|them|that)\b/i : /\byou got (?:it|him|her|them|that)\b/i;
-  const reader = game.lines.filter((line) => line.who === 'reader');
-  const category = reader.find((line) => /\bcategory\b/i.test(line.text));
   const afterCategory = category ? cohost.find((line) => line.from > category.t) : undefined;
   const rows: Rows = {
     game: `${game.model}${game.real ? '' : ' (scripted)'}`,
@@ -484,7 +706,11 @@ function scoreDraft(game: GameLog, mode: 'auction' | 'mystery', judged: Judged |
     'sales with nothing said after %': pct(silentSales, afterTurns.length),
     'winner speaks first after a sale %': share(winnerFirst, salesHeard),
     'he speaks first after his wins %': pct(heFirst, hisWinsHeard),
-    'leftovers read out by name %': pct(readOut.length, leftovers.length),
+    'leftovers read out by name %': pct(handedIn.size, leftovers.length),
+    ...(mode === 'auction' ? { ...handOutRows(game, handedIn), ...buildOffRows(game, items) } : mysteryRows(game, category, afterCategory)),
+    ...guessRows(game, category),
+    'lines that rush him': cohost.filter((line) => rushesHim(line.text)).length,
+    'cues that name a thing before it is read': namedEarly(game).length,
     ...talkRows(game),
     ...judgedRows(game, judged),
     'its questions a minute': tenth(cohost.filter((line) => /\?/.test(line.text)).length / Math.max(0.1, game.seconds / 60)),
@@ -495,10 +721,261 @@ function scoreDraft(game: GameLog, mode: 'auction' | 'mystery', judged: Judged |
     'words in its last line': cohost.length ? wordsIn(cohost.at(-1)!.text) : '',
     // From the end of the reader's line to its first sound (0 when it was already talking as the line ended).
     'the category line to its first words, s': category && afterCategory ? tenth(Math.max(0, afterCategory.from - (category.to ?? category.t))) : '',
-    'its lines after the last read-back line': category && reader.length ? cohost.filter((line) => line.from > reader.at(-1)!.t).length : '',
     '$ an hour': game.usage ? Math.round((game.usage.cost.usd / game.usage.sessionSec) * 3600 * 100) / 100 : '',
   };
   return rows;
+}
+
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Whether a line names a thing, the way a sentence says it: its article dropped, as a whole word ("a tent" is not in "attention"). */
+const saysTheName = (text: string, name: string): boolean => {
+  const bare = name.toLowerCase().replace(/^(?:an?|the)\s+/, '').trim();
+  return !!bare && new RegExp(`(?:^|[^a-z0-9])${escaped(bare)}(?:$|[^a-z0-9])`, 'i').test(text);
+};
+
+/** Both boards as the game ended: who holds what, and what it cost. */
+function finalLineups(game: GameLog): { owner: 'creator' | 'cohost'; item: string; price: number }[] {
+  const last = [...game.boards].reverse().find((board) => board.lineups);
+  const lineups = (last?.lineups ?? {}) as Record<string, { item?: string; price?: number }[] | undefined>;
+  return (['creator', 'cohost'] as const).flatMap((owner) => (lineups[owner] ?? []).filter((held) => held?.item).map((held) => ({ owner, item: held.item!, price: Number(held.price) || 0 })));
+}
+
+/** The board as it stood at a moment: the last one shown before it. */
+const boardAt = (game: GameLog, t: number): Board | undefined => {
+  let at: Board | undefined;
+  for (const board of game.boards) {
+    if (board.t > t) break;
+    at = board;
+  }
+  return at;
+};
+
+/** The first line of the cohost's to begin after `from` and before `until`. */
+const firstOfItsAfter = (game: GameLog, from: number, until: number) => game.lines.find((line) => line.who === 'cohost' && line.from >= from && line.from < until);
+
+/**
+ * The build-off's leftovers, handed out one at a time at the end (rank 26): of the ones the reader
+ * named, the share it had a line on before the reader's next line, and how long that line was.
+ */
+function handOutRows(game: GameLog, handedIn: Map<string, Line>): Rows {
+  const reader = game.lines.filter((line) => line.who === 'reader');
+  const lines = [...handedIn.values()].flatMap((read) => {
+    const next = reader.find((line) => line.t > read.t + 0.1)?.t ?? (read.to ?? read.t) + 8;
+    const its = firstOfItsAfter(game, read.from + 0.2, next);
+    return its ? [its] : [];
+  });
+  return {
+    'hand-outs it has a line on %': pct(lines.length, handedIn.size),
+    'words in its line on a hand-out': mid(lines.map((line) => wordsIn(line.text))),
+  };
+}
+
+/** The moves on the board, in order: each new high bid and each sale, with who made it. */
+function movesOf(game: GameLog): { t: number; by: 'creator' | 'cohost'; kind: 'bid' | 'gave-up' }[] {
+  const moves: { t: number; by: 'creator' | 'cohost'; kind: 'bid' | 'gave-up' }[] = [];
+  let before: Board | undefined;
+  for (const board of game.boards) {
+    if (board.handOut !== true) {
+      const bid = board.highBid;
+      if (bid && (bid.by !== before?.highBid?.by || bid.amount !== before?.highBid?.amount || board.itemNumber !== before?.itemNumber)) moves.push({ t: board.t, by: bid.by, kind: 'bid' });
+      // A sale gives the thing to the one who held the bid: the other one gave it up (or let the clock do it).
+      const result = board.lastResult;
+      if (board.phase === 'sold' && before?.phase === 'bidding' && result?.winner && before.highBid?.by === result.winner) moves.push({ t: board.t, by: result.winner === 'creator' ? 'cohost' : 'creator', kind: 'gave-up' });
+    }
+    before = board;
+  }
+  return moves;
+}
+
+/**
+ * Its leans on its standing bid while he thinks (rank 25): a line of its own, not a move, once its bid
+ * has stood 2.5 s, and the line of his it landed on, if its first sound fell within a second of his
+ * spoken bid or give-up (4 of 6 such lines did, in the sessions before 2026-11-25).
+ */
+export function leaningLines(game: GameLog): { line: Line; landed: Line | null }[] {
+  const moves = movesOf(game);
+  // His lines that made a move: the board took his bid or his give-up within three seconds of the line being written down.
+  const hisMoves = game.lines.filter((line) => line.who === 'creator' && moves.some((move) => move.by === 'creator' && move.t > line.t - 0.5 && move.t <= line.t + 3));
+  return game.lines.flatMap((line) => {
+    if (line.who !== 'cohost' || isBareMove(line.text)) return [];
+    const board = boardAt(game, line.t);
+    if (board?.phase !== 'bidding' || board.highBid?.by !== 'cohost') return [];
+    const itsBid = moves.filter((move) => move.by === 'cohost' && move.kind === 'bid' && move.t <= line.t).pop();
+    if (!itsBid || line.t - itsBid.t < 2.5 || moves.some((move) => move.by === 'cohost' && move.t > line.t - 0.2 && move.t <= line.t + 2)) return [];
+    return [{ line, landed: hisMoves.find((move) => line.from >= move.from - 1 && line.from <= (move.to ?? move.t) + 1) ?? null }];
+  });
+}
+
+/**
+ * The build-off's own checks on the bidding: its leans that landed on his move (rank 25); a bid
+ * weighed out loud (rank 28) while he holds the bid, and whether its number or its give-up follows
+ * within four seconds of the line's end; a thing set aside that he did not walk away from himself
+ * (rank 33); and the reader's answers about a thing (rank 43).
+ */
+function buildOffRows(game: GameLog, items: Item[]): Rows {
+  const moves = movesOf(game);
+  const his = game.lines.filter((line) => line.who === 'creator');
+  const landed = leaningLines(game).filter((lean) => lean.landed);
+  const weighs = game.lines.filter((line) => line.who === 'cohost' && weighsOutLoud(line.text) && boardAt(game, line.t)?.highBid?.by === 'creator');
+  const answered = weighs.filter((line) => moves.some((move) => move.by === 'cohost' && move.t >= line.t && move.t <= line.t + 4 + wordsIn(line.text) * 0.3));
+  // Set aside: put up, nobody bid, never sold. His "next" (or "skip") in the few seconds before is his say-so.
+  const setAside = items.filter((item) => item.auctioned && !item.sold && bidCount(item) === 0);
+  const unasked = setAside.filter((item) => !his.some((line) => line.t >= item.settled - 8 && line.t <= item.settled + 1 && /\b(?:next|skip)\b/i.test(line.text)));
+  // His wins, and a cue that asked for its line before he had his 2.5 s (rank 3). A thing it could not
+  // afford to answer is left out: there it says so at once (rank 7).
+  const asked = askedCues(game);
+  const early = items.filter((item) => {
+    const sold = item.sold;
+    if (!sold || sold.winner !== 'creator' || !item.auctioned) return false;
+    const budget = Number(((boardAt(game, sold.t)?.budgets ?? {}) as Record<string, number>).cohost);
+    if (Number.isFinite(budget) && budget <= sold.price) return false;
+    return asked.some((cue) => cue.t >= sold.t - 0.05 && cue.t < sold.t + 2.5);
+  });
+  return {
+    'cues asked within 2.5 s of his win': items.some((item) => item.sold?.winner === 'creator') ? early.length : '',
+    'leans on its bid that land on his move': landed.length,
+    'lines that weigh a bid out loud': weighs.length,
+    'of those, its move within 4 s %': pct(answered.length, weighs.length),
+    'things set aside without his say-so': unasked.length,
+    ...readerAnswerRows(game, items),
+  };
+}
+
+/**
+ * The reader answering a question about the thing on the block, in a build-off (rank 43): a reader
+ * line after the thing was read and before it was sold (the answer may well name the thing). Whether
+ * the opening bid follows at once (in 16 of the references' 19, the very next line is the opening
+ * bid), how soon the answer came after his question, and how many of the questions were the cohost's.
+ */
+function readerAnswerRows(game: GameLog, items: Item[]): Rows {
+  const answers: { line: Line; item: Item }[] = [];
+  for (const item of items.filter((one) => one.auctioned)) {
+    const end = Math.min(item.sold?.t ?? item.settled, item.next);
+    for (const line of game.lines) if (line.who === 'reader' && line.t > item.from + 0.5 && line.t < end) answers.push({ line, item });
+  }
+  const opened = answers.filter(({ line, item }) => !item.bids.some((bid) => bid.t < line.t) && item.bids.some((bid) => bid.t >= line.t && bid.t <= (line.to ?? line.t) + 6));
+  const asked = answers.flatMap(({ line }) => {
+    const question = game.lines.filter((one) => one.who !== 'reader' && one.text.includes('?') && one.from < line.t && line.t - (one.to ?? one.t) <= 8).pop();
+    return question ? [{ question, line }] : [];
+  });
+  // (From his last sound by the ears' timing; a typed line is sent whole, at its own time.)
+  const his = asked.filter(({ question }) => question.who === 'creator');
+  return {
+    'things the reader answered a question about': answers.length,
+    'reader answers followed by the first bid %': pct(opened.length, answers.length),
+    "his question to the reader's answer, s": his.length ? tenth(median(his.map(({ question, line }) => Math.max(0, line.t - (question.to ?? question.t))))) : '',
+    'its questions to the reader': answers.length ? asked.filter(({ question }) => question.who === 'cohost').length : '',
+  };
+}
+
+/**
+ * The end of a mystery draft (rank 14): its first words on the reveal, the read-back of both lineups
+ * (each reader line after the category, a thing or its price), its reaction to each, and how much it
+ * says once the reader is done. And its talk about the category before it (rank 15), by its words.
+ */
+function mysteryRows(game: GameLog, category: Line | undefined, afterCategory: Line | undefined): Rows {
+  const cohost = game.lines.filter((line) => line.who === 'cohost');
+  const back = category ? game.lines.filter((line) => line.who === 'reader' && line.t > category.t + 0.1) : [];
+  const held = finalLineups(game);
+  const reactions = back.map((read, i) => firstOfItsAfter(game, read.from + 0.2, back[i + 1]?.t ?? (read.to ?? read.t) + 6));
+  let twoRunning = 0;
+  reactions.forEach((reaction, i) => {
+    if (i > 0 && !reaction && !reactions[i - 1]) twoRunning += 1;
+  });
+  // What it said after the reader was done: after the last read-back line, or after the category line in a game with no read-back.
+  const last = back.at(-1) ?? category;
+  // Before the reveal: what it said about the category, and how.
+  const before = cohost.filter((line) => line.t < (category?.t ?? Infinity));
+  // (Its question for his guess is about the category too, and is no hunch of its own.)
+  const hunches = before.filter((line) => !asksHisGuess(line.text)).map((line) => categorySentences(line.text)).filter((said) => said.length);
+  const theirAsks = game.lines.filter((line) => line.who === 'creator' && line.t < (category?.t ?? Infinity) && asksWhatTheDraftIs(line.text));
+  const firstRead = game.boards.find((board) => board.phase === 'bidding')?.t ?? Infinity;
+  const toTheirAsk = theirAsks.flatMap((ask) => {
+    const next = game.lines.find((line) => line.who === 'creator' && line.from > ask.from + 0.2)?.from ?? Infinity;
+    const its = firstOfItsAfter(game, ask.from + 0.15, Math.min(next, ask.t + 12));
+    return its ? [{ words: wordsIn(its.text), early: ask.t < firstRead }] : [];
+  });
+  // A hunch rides on a number or a reaction: another sentence in the line, or a number in it.
+  const riding = before.filter((line) => !asksHisGuess(line.text) && categorySentences(line.text).length && (sentencesIn(line.text) > categorySentences(line.text).length || NUMBER.test(line.text)));
+  return {
+    'hunch lines, by its words': hunches.length,
+    'of those, hedged or asked %': pct(hunches.filter((said) => said.some(saidAsAGuess)).length, hunches.length),
+    'of those, said sure (definitely, clearly)': hunches.filter((said) => said.some(saidSure)).length,
+    'of those, ten words or fewer %': pct(hunches.filter((said) => said.every((one) => wordsIn(one) <= 10)).length, hunches.length),
+    'of those, with a number or a reaction %': pct(riding.length, hunches.length),
+    'words in its answer to "what are we drafting"': mid(toTheirAsk.map((one) => one.words)),
+    'the same, before the first thing is read': mid(toTheirAsk.filter((one) => one.early).map((one) => one.words)),
+    'its questions about his guess': before.filter((line) => asksHisGuess(line.text)).length,
+    'words in its line on the reveal': afterCategory ? wordsIn(afterCategory.text) : '',
+    'read-back lines': category ? back.length : '',
+    'things read back by name %': back.length ? pct(held.filter((one) => back.some((read) => saysTheName(read.text, one.item))).length, held.length) : '',
+    'read-back lines it reacts to %': pct(reactions.filter(Boolean).length, back.length),
+    'words in a read-back reaction': mid(reactions.flatMap((reaction) => (reaction ? [wordsIn(reaction.text)] : []))),
+    'read-back lines two running with no word from it': back.length ? twoRunning : '',
+    'its lines after the last read-back line': last ? cohost.filter((line) => line.from > last.t).length : '',
+  };
+}
+
+/**
+ * Its guesses out loud at what is still to come, and whether it collected on them (rank 42): a line
+ * that says what it is waiting for, before the game is over, and a later line of its own that says it
+ * came or that it never did. Each later line pays off one guess.
+ */
+function guessRows(game: GameLog, category: Line | undefined): Rows {
+  const over = Math.min(game.boards.find((board) => board.phase === 'finished')?.t ?? Infinity, category?.t ?? Infinity);
+  const cohost = game.lines.filter((line) => line.who === 'cohost');
+  const guesses = cohost.filter((line) => line.t < over && guessesWhatIsComing(line.text));
+  const used = new Set<Line>();
+  const collected = guesses.filter((guess) => {
+    const paid = cohost.find((line) => line.t > guess.t + 0.5 && !used.has(line) && collectsOnAGuess(line.text));
+    if (paid) used.add(paid);
+    return !!paid;
+  });
+  return {
+    'guesses at what is still to come': guesses.length,
+    'guesses it collected on %': pct(collected.length, guesses.length),
+  };
+}
+
+/**
+ * Everything it was told in words, as text that a seal could leak through: the cues that asked for a
+ * line (the producer's part), the notes the log holds as sent, and, in a chain log from before its
+ * notes were logged as sent (2026-11-25), its passing notes from their trace ('chain: with this answer
+ * only: a | b'). A log that has both would count each of those twice.
+ */
+function toldTexts(game: GameLog): { t: number; kind: string; text: string }[] {
+  const notesLogged = game.cues.some((cue) => cue.kind === 'note');
+  const passing = game.traces.flatMap((trace) => {
+    if (notesLogged) return [];
+    const notes = /^chain: with this answer only: (.*)$/s.exec(trace.what)?.[1];
+    return notes ? notes.split(' | ').filter((one) => one.trim()).map((text) => ({ t: trace.t, kind: 'note', text })) : [];
+  });
+  return [...toldInWords(game), ...passing].sort((a, b) => a.t - b.t);
+}
+
+/**
+ * The cues that name a thing of this game before the reader has read it out. The game's own rule is
+ * that nobody, the cohost's model included, is told a thing before its reveal: a guess at what is still
+ * to come is its own (rank 42). A thing counts as read from the first board that shows it (on the block
+ * or on a lineup), or the first reader line that names it, less a second (the cue for a reveal can
+ * leave a moment before the board).
+ */
+export function namedEarly(game: GameLog): { t: number; text: string; name: string }[] {
+  const names = new Map<string, number>();
+  const seen = (name: string, t: number) => names.set(name, Math.min(names.get(name) ?? Infinity, t));
+  for (const board of game.boards) {
+    if (board.item) seen(board.item, board.t);
+    for (const side of Object.values((board.lineups ?? {}) as Record<string, { item?: string }[] | undefined>)) for (const held of side ?? []) if (held?.item) seen(held.item, board.t);
+  }
+  for (const held of finalLineups(game)) seen(held.item, Infinity);
+  for (const [name, at] of names) {
+    const read = game.lines.find((line) => line.who === 'reader' && saysTheName(line.text, name));
+    if (read && read.t < at) names.set(name, read.t);
+  }
+  return toldTexts(game).flatMap((cue) => {
+    const early = [...names].find(([name, at]) => cue.t < at - 1 && saysTheName(cue.text, name));
+    return early ? [{ t: cue.t, text: cue.text, name: early[0] }] : [];
+  });
 }
 
 interface Card {
@@ -558,15 +1035,19 @@ function scoreWho(game: GameLog): Rows {
   }
   // With the card on it, it asks and guesses.
   const asked = cohost.filter((line) => its.some((card) => during(card, line)) && line.text.includes('?'));
+  // Its guesses are counted from the game's own record of them (`guess` on the board), which takes a
+  // guess said flat ("I'm Thor.") as well as asked. A line "Am I X?" is counted besides only when the
+  // board took no guess as it was said (from half a second before the line to two and a half after):
+  // a name that is not in the deck still went to him as a wrong guess.
+  const guessBoards = game.boards.filter((board) => (board.guess as { name?: string } | null | undefined)?.name);
   let wrong = 0;
   for (const card of its) {
     const names = new Set<string>();
-    for (const board of game.boards) {
-      const guess = board.guess as { name?: string; right?: boolean } | null | undefined;
-      if (board.t >= card.dealtAt && board.t <= (card.settledAt ?? game.seconds) && guess?.name && guess.right === false) names.add(guess.name.toLowerCase());
+    for (const board of guessBoards) {
+      const guess = board.guess as { name: string; right?: boolean };
+      if (board.t >= card.dealtAt && board.t <= (card.settledAt ?? game.seconds) && guess.right === false) names.add(guess.name.toLowerCase());
     }
-    // A name it said that never reached the board (one that is not in the deck) was still a wrong guess to him.
-    for (const line of cohost.filter((one) => during(card, one))) {
+    for (const line of cohost.filter((one) => during(card, one) && !guessBoards.some((board) => board.t >= one.t - 0.5 && board.t <= one.t + 2.5))) {
       for (const said of line.text.matchAll(/\b[Aa]m I ((?:the )?[A-Z][\w'.-]*(?: [A-Z][\w'.-]*)*)\s*\?/g)) {
         const guessed = said[1]!.toLowerCase();
         if (card.name && !same(guessed, card.name)) names.add(guessed);
@@ -575,20 +1056,39 @@ function scoreWho(game: GameLog): Rows {
     wrong += names.size;
   }
   const waits = cards.slice(1).flatMap((card, i) => (cards[i]!.settledAt === null ? [] : [tenth(card.dealtAt - cards[i]!.settledAt!)]));
+  // The first question or guess, from the first card going on: in the Shorts every card is on from the first word.
   const firstMove = game.boards.find((board) => Object.values((board.questions ?? {}) as Record<string, number>).some((n) => n > 0));
   const solved = its.filter((card) => card.gaveUp === false && card.moves !== null).map((card) => card.moves!);
   const list = (values: number[]): number | string => (values.length === 0 ? '' : values.length === 1 ? values[0]! : values.join(', '));
+  // Hints on a card are free and are no question (rank 1): the most the board showed on each card, added up.
+  const hinted = game.boards.some((board) => board.hints && typeof board.hints === 'object');
+  const hintsOn = (card: Card) =>
+    Math.max(0, ...game.boards.filter((board) => board.t >= card.dealtAt && board.t <= (card.settledAt ?? game.seconds)).map((board) => Number(((board.hints ?? {}) as Record<string, number>)[card.guesser]) || 0));
+  // A cue that names the card on its own head while it is still guessing: from the deal until six
+  // seconds before it first names the card itself (the engine's picker may hand it its own right guess).
+  const leaks = its.flatMap((card) => {
+    if (!card.name) return [];
+    const guessedAt = Math.min(
+      card.settledAt ?? game.seconds,
+      guessBoards.find((board) => board.t >= card.dealtAt && same((board.guess as { name: string }).name, card.name))?.t ?? Infinity,
+      cohost.find((line) => during(card, line) && saysTheName(line.text, card.name))?.t ?? Infinity,
+    );
+    return toldTexts(game).filter((cue) => cue.t >= card.dealtAt && cue.t < guessedAt - 6 && saysTheName(cue.text, card.name));
+  });
   return {
     game: `${game.model}${game.real ? '' : ' (scripted)'}`,
     'words a line': median(counts),
     'lines of 3 words or fewer %': share(counts.filter((count) => count <= 3).length, counts.length),
-    'first move at, s': firstMove ? firstMove.t : '',
+    'first move at, s': firstMove && cards[0] ? tenth(Math.max(0, firstMove.t - cards[0].dealtAt)) : '',
     'its answers that are the bare word %': pct(answers.filter((line) => BARE_ANSWER.test(line.text)).length, answers.length),
     'words in an answer': mid(answers.map((line) => wordsIn(line.text))),
     'lines that say a count of questions': cohost.filter((line) => COUNT.test(line.text)).length,
     'lines that say give up': cohost.filter((line) => /\bgiv(?:e|ing) up\b/i.test(line.text)).length,
     'cards given up': cards.filter((card) => card.gaveUp === true).length,
     'lines that invite the next question': cohost.filter((line) => INVITES.test(line.text)).length,
+    'lines that rush him': cohost.filter((line) => rushesHim(line.text)).length,
+    'hints he was given': hinted ? his.reduce((sum, card) => sum + hintsOn(card), 0) : '',
+    'hints it asked for': hinted ? its.reduce((sum, card) => sum + hintsOn(card), 0) : '',
     'his right guess to its first sound, s': list(confirmed.map((right) => tenth(right.gap))),
     'words in its line after his right guess': list(confirmed.map((right) => right.words)),
     'its moves to a solve': list(solved),
@@ -596,6 +1096,7 @@ function scoreWho(game: GameLog): Rows {
     'its questions that start on the question %': pct(asked.filter((line) => startsOnQuestion(line.text)).length, asked.length),
     'words in its question': mid(asked.map((line) => wordsIn(line.text))),
     'seconds between cards': list(waits),
+    'cues that name the card on its head': its.length ? leaks.length : '',
     ...talkRows(game),
     '$ an hour': game.usage ? Math.round((game.usage.cost.usd / game.usage.sessionSec) * 3600 * 100) / 100 : '',
   };
@@ -614,4 +1115,77 @@ export function score(game: GameLog, judged?: Judged, name = ''): Rows {
   for (const key of Object.keys(THEIRS[mode])) rows[key] = all[key] ?? '';
   rows['$ an hour'] = all['$ an hour'] ?? '';
   return rows;
+}
+
+/**
+ * One game's column of the session's own record (see SESSION), from its traces and events. A row is
+ * blank where the voice cannot write it: Gemini Live's cue handling on a chain voice, a chain's clock
+ * on Gemini Live. Counted by the words the traces were written with on 2026-11-25 (gemini-live.ts,
+ * socket.ts, chain-voice.ts): reword one and its row reads 0.
+ */
+export function sessionRows(game: GameLog): Rows {
+  const traced = (pattern: RegExp) => game.traces.filter((trace) => pattern.test(trace.what)).length;
+  const judged = (verdict: string) => game.traces.filter((trace) => trace.verdict === verdict).length;
+  const chain = /^chain/i.test(game.model) || game.traces.some((trace) => trace.what.startsWith('chain: '));
+  const gemini = /gemini/i.test(game.model);
+  /** The median of a number a trace carries, over every trace of that kind; blank when there is none. */
+  const ms = (pattern: RegExp, group = 1): number | string => {
+    const values = game.traces.flatMap((trace) => {
+      const m = pattern.exec(trace.what);
+      return m ? [Number(m[group])] : [];
+    });
+    return values.length ? median(values) : '';
+  };
+  const cohost = game.lines.filter((line) => line.who === 'cohost');
+  // What it was handed from memory as something to use in passing (not his words of this session, which it may throw back as said).
+  const handed = game.memories.filter((memory) => ['memory', 'memory-opening', 'memory-summary'].includes(memory.type));
+  const fromMemory = cohost.filter((line) => handed.some((memory) => memory.t <= line.t && sharedRun(line.text, memory.text, [], 6)));
+  // Silences with no game on: more than ten seconds of nobody, before the first board or from ten
+  // seconds after the last one (a cohost line's end is reckoned from its words: the log has its start).
+  const firstBoard = game.boards[0]?.t ?? Infinity;
+  const gameOver = (game.boards.at(-1)?.t ?? -Infinity) + 10;
+  const voiced = [...game.lines].sort((a, b) => a.from - b.from);
+  let heardUntil = -Infinity;
+  let silences = 0;
+  for (const line of voiced) {
+    const [from, to] = [heardUntil, line.from];
+    const noGame = Math.max(0, Math.min(to, firstBoard) - from) + Math.max(0, to - Math.max(from, gameOver));
+    if (Number.isFinite(from) && noGame > 10) silences += 1;
+    heardUntil = Math.max(heardUntil, line.to ?? line.from + 0.3 + wordsIn(line.text) * 0.35);
+  }
+  const kinds = new Map<string, number>();
+  for (const one of game.initiatives) kinds.set(one.kind, (kinds.get(one.kind) ?? 0) + 1);
+  const passing = game.traces.flatMap((trace) => /^chain: with this answer only: (.*)$/s.exec(trace.what)?.[1]?.split(' | ') ?? []);
+  const geminiOnly = (value: number): number | string => (gemini ? value : '');
+  const chainOnly = (value: number | string): number | string => (chain ? value : '');
+  return {
+    game: `${game.model}${game.real ? '' : ' (scripted)'}`,
+    'cues swallowed and asked again': geminiOnly(traced(/^the cue was swallowed/)),
+    'cues held: his voice on the microphone': geminiOnly(traced(/^cue held: their voice was on the microphone/)),
+    'cues held: a reply of its own arriving': geminiOnly(traced(/^cue held: a reply of the service's own is arriving/)),
+    'reactions not asked: it had answered in its own words': geminiOnly(traced(/^it answered them in its own words, so the reaction/)),
+    'cues waiting for its answer to his question': traced(/^a cue waits for the answer to their question to begin/),
+    'lines asked for after 1.2 s of nothing': traced(/^nothing came back in \d+ ms: asking for the line/),
+    'times he caught it out': judged('caught'),
+    'times he brought his own life in': judged('life'),
+    'boasts of his held': judged('boast'),
+    'his answers kept about him': game.memories.filter((memory) => memory.type === 'memory-answer').length,
+    'his own life kept about him': game.memories.filter((memory) => memory.type === 'memory-life').length,
+    'memories handed to it': handed.length,
+    'lines that share six words with a memory': fromMemory.length,
+    'lines it has said in its earlier sessions on this deck': traced(/as it has in earlier sessions on this deck/),
+    'minutes with no game on': tenth((Math.min(firstBoard, game.seconds) + Math.max(0, game.seconds - gameOver)) / 60),
+    'silences over 10 s with no game on': silences,
+    'threads it started with no game on': game.initiatives.length ? `${game.initiatives.length} (${[...kinds].map(([kind, n]) => `${kind} ${n}`).join(', ')})` : 0,
+    'chain: first sound after it was asked, ms': chainOnly(ms(/^chain: first sound (\d+) ms after it was asked/)),
+    'chain: first word, ms': chainOnly(ms(/^chain: first sound \d+ ms after it was asked, first word at (-?\d+) ms/)),
+    'chain: first sentence, ms': chainOnly(ms(/^chain: first sound \d+ ms after it was asked, first word at -?\d+ ms, first sentence at (-?\d+) ms/)),
+    'chain: its first sound waited for its last line, ms': chainOnly(ms(/^chain: its first sound waited (\d+) ms for its last line/)),
+    'chain: its first sound waited for his voice, ms': chainOnly(ms(/^chain: its first sound waited \d+ ms for its last line to be over and (\d+) ms for their voice/)),
+    'chain: sentences left out': chainOnly(traced(/^chain: left out "/)),
+    'chain: his name taken out': chainOnly(traced(/^chain: took their name out of "/)),
+    'chain: notes passed with one answer only': chainOnly(passing.filter((one) => one.trim()).length),
+    'chain: his lines under its own, not answered': chainOnly(traced(/^chain: ".*" came under its own line and is not answered/s)),
+    'chain: lines written again for the board': chainOnly(traced(/^chain: a sentence of it was wrong about the board/)),
+  };
 }

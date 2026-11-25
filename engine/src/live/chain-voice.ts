@@ -1,8 +1,14 @@
+import { createHash } from 'node:crypto';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
 import { LIVE_SAMPLE_RATE, type Persona } from '@yapped/shared';
+import { MURMUR_LINES } from '../cohost/murmurs.js';
 import { buildSystemPrompt, rehearsal } from '../cohost/persona.js';
+import { runsOfThree } from '../cohost/worn.js';
+import { projectsDir } from '../config.js';
 import { env } from '../env.js';
 import { lineAim } from '../game/player.js';
-import { cohostGivesUp, numbersIn, readCohostBid, readSpokenMove } from '../game/spoken.js';
+import { cohostGivesUp, numberInWords, numbersIn, readCohostBid, readSpokenMove } from '../game/spoken.js';
 import { UserError } from '../http-util.js';
 import { claudeClient, claudeCost } from '../llm/claude.js';
 import type { LiveCohost, LiveCohostHandlers, LiveCohostOptions } from './grok-voice.js';
@@ -107,6 +113,28 @@ const SILENT_MS_PER_CHAR = 65;
 const SILENT_FIRST_SOUND_MS = 200;
 const SILENT_PIECE_MS = 100;
 const SILENT_PIECE_EVERY_MS = 20;
+/**
+ * The bare lines of an auction (a number, "Take it.") and its small sounds under the creator's talk
+ * are made once in its voice and kept on this computer, this many takes of each, and played from there
+ * (see keptTakes). Two, so that the same take is never heard twice running: a sound made beforehand
+ * and heard again soon after is what made the recorded laugh sound canned (rank 41 of 2026-11-25).
+ */
+const TAKES_EACH = 2;
+/** A take shorter or longer than this once its silence is cut off is not the words, and is not kept. */
+const TAKE_MIN_MS = 100;
+const TAKE_MAX_MS = 2500;
+/** Quieter than this (about -46 dB) at either end of a take is the voice service's silence, cut off down to this much of it. */
+const TAKE_FLOOR = 160;
+const TAKE_PAD_MS = 30;
+/** After this many takes in a row could not be made, no more are asked for in this session. */
+const TAKE_FAILURES = 3;
+/**
+ * A line begun at their first pause (see heardEarly) is not heard until the final reading has said
+ * that those were their words. The final comes 0.53 s after their last sound on a short line, 0.99 s on
+ * a long one and 1.62 s at the ninetieth percentile (ears replay of 2026-11-25). A line still not
+ * confirmed this long after it was begun is dropped.
+ */
+const EARLY_HOLD_MS = 4000;
 
 /**
  * Whether the voice is the silent one: no request to ElevenLabs, and silence the length the words
@@ -187,6 +215,15 @@ export function spokenByAVoice(game?: string): string {
 /** The build-off's, for a script that tries writers on an auction (scripts/model-bakeoff.ts). */
 export const SPOKEN_BY_A_VOICE = spokenByAVoice('blind-auction');
 
+/**
+ * All a writer is told before the conversation: the character, as for every voice, and then how its
+ * words become sound. The character is built for a chain (2026-11-25): built for a voice that acts its
+ * own lines, it told a writer that a bid changes by "your voice, not the words", and a writer's words
+ * are all it has.
+ */
+export const chainSystem = (persona: Persona, showSetup: string, game?: string, deckItems?: string[]) =>
+  `${buildSystemPrompt(persona, showSetup, 'voice', game, { chain: true, deckItems })}\n\n${spokenByAVoice(game)}`;
+
 /** A sentence's worth of what is being written, as soon as there is one: the voice starts on it while the rest is still coming. */
 export function takeSentences(buffer: string, over: boolean): { sentences: string[]; rest: string } {
   const sentences: string[] = [];
@@ -216,27 +253,18 @@ export const looksFinished = (buffer: string) => /[.!?…]["')\]]*\s*$/.test(buf
 /** The line as it is read and captioned: without the directions to the voice. */
 export const withoutTags = (line: string) => line.replace(/\s*(?:\[[^\]]*\]|\*[^*]{1,30}\*)\s*/g, ' ').replace(/\s+/g, ' ').replace(/\s+([.,!?])/g, '$1').trim();
 
-const SMALL = new Set(['the', 'a', 'an', 'of', 'to', 'for', 'and', 'or', 'but', 'is', 'it', 'its', "it's", 'i', "i'm", 'you', "you're", 'your', 'my', 'me', 'that', "that's", 'this', 'in', 'on', 'at', 'with', 'not', 'no', 'so', 'do', 'got', 'get', 'have', 'what', 'are', 'was', 'be', 'just']);
-
-/** The threes of words in a row in a line that could be a habit: at least two of the three are not small words. */
-function runsOfThree(line: string): Set<string> {
-  const words = line.toLowerCase().replace(/[^a-z0-9' -]/g, ' ').split(/\s+/).filter(Boolean);
-  const runs = new Set<string>();
-  for (let i = 0; i + 3 <= words.length; i++) {
-    const three = words.slice(i, i + 3);
-    if (three.filter((word) => !SMALL.has(word)).length >= 2) runs.add(three.join(' '));
-  }
-  return runs;
-}
-
 /**
- * Whether a sentence leans on three words in a row that two of its last eight lines already had.
+ * Whether a sentence leans on three words in a row that two of its last eight lines already had, or
+ * on one of `earlier`: the runs it wore out in earlier sessions on this deck (see ChainOptions.wornBefore).
  * A note about a habit can only ask ("ten years of food" was in 9 of Haiku's 11 lines in one stretch
- * of its first real game), so such a sentence is not said: see `spare` in reply().
+ * of its first real game, and "Useless without supplies" came back in 8 lines of 4 sessions), so such
+ * a sentence is not said: see `spare` in reply(). (The threes are made by the one rule in
+ * cohost/worn.ts, so a run found in the logs is the same run here.)
  */
-export function wornOut(sentence: string, lines: string[]): boolean {
+export function wornOut(sentence: string, lines: string[], earlier?: ReadonlySet<string>): boolean {
   const mine = runsOfThree(withoutTags(sentence));
   if (!mine.size) return false;
+  if (earlier?.size && [...mine].some((run) => earlier.has(run))) return true;
   const before = lines.slice(-8).map((line) => runsOfThree(withoutTags(line)));
   return [...mine].some((run) => before.filter((had) => had.has(run)).length >= 2);
 }
@@ -262,6 +290,31 @@ export function withoutVocative(sentence: string, name: string): string {
 const ONLY_FILLER = /^(?:okay|ok|alright|all right|interesting|got it|cool|good to know|right|hm+)[.!,…]*$/i;
 /** A question about the card on its own head: its move, in Who Am I. */
 const ASKS_ABOUT_ITSELF = /^(?:am|do|did|does|can|could|would|was|were|is|are|have|has|will|should)\s+(?:i|my|mine)\b[^?]*\?$/i;
+
+/**
+ * The words a note hands it to say as they are, whether the note says to stop after them, and whether
+ * they are to have nothing in front of them. Who Am I hands its question or its guess this way ('Then
+ * ask this, word for word: "..." Then stop and wait for their answer.'), and the session a line the
+ * voice could not take straight away ('Your next line is exactly this, with nothing in front of it:
+ * ...'). Such a sentence is a move: it is always said, however much came before it. (Counted as one
+ * more sentence, the question or a flat guess, "I'm Thor.", came after a one-line reaction and was cut
+ * three times in four.)
+ */
+export function handedIn(note: string): { words: string; stop: boolean; alone: boolean }[] {
+  const out: { words: string; stop: boolean; alone: boolean }[] = [];
+  for (const match of note.matchAll(/\bword for word: "([^"\n]{2,200})"(\s*Then stop\b)?/gi)) out.push({ words: match[1]!, stop: !!match[2], alone: false });
+  for (const match of note.matchAll(/\bwith nothing in front of it: ([^\n]{2,200})$/gim)) out.push({ words: match[1]!.replace(/^"|"$/g, ''), stop: false, alone: true });
+  return out;
+}
+/** A sentence as words alone, for setting it against words it was handed: "I'm Thor." and "I am Thor!" read alike. */
+const asWords = (text: string) => ` ${withoutTags(text).toLowerCase().replace(/[’`]/g, "'").replace(/\bi'm\b/g, 'i am').replace(/[^a-z0-9' ]/g, ' ').replace(/\s+/g, ' ').trim()} `;
+/** Whether a sentence says the words it was handed: all of them, or (for words of more than one sentence) a whole sentence of them. */
+export function saysHanded(sentence: string, words: string): boolean {
+  const mine = asWords(sentence);
+  const handed = asWords(words);
+  if (handed.trim().length < 2 || !mine.trim()) return false;
+  return mine.includes(handed) || (mine.trim().split(' ').length >= 2 && handed.includes(mine));
+}
 /**
  * A sentence that only hands the turn back, wishes them luck or hurries them. Sonnet closed 5 of 41
  * lines of its first real game that way ("Beat it or don't." "Your move."), and the creator's rule is
@@ -331,14 +384,18 @@ export type ChainWritten = Written;
 export type ChainWrite = (shown: ChainTurn[], withTools: boolean, stop: AbortSignal, onText: (delta: string) => void) => Promise<ChainWritten>;
 
 /**
- * What this voice takes beyond what every voice is given: two things the session can tell it that are
- * not in the shared options, and the seams its tests use.
+ * What this voice takes beyond what every voice is given: one thing the session can tell it that is
+ * not in the shared options yet, and the seams its tests use. (The creator's name, read from the
+ * show's setup when it is not passed, and `soundingUntil` are in the shared options.)
  */
 export interface ChainOptions extends LiveCohostOptions {
-  /** The creator's name, so it can be taken out of a line that calls it again too soon. Read from the show's setup when this is missing. */
-  creatorName?: string;
-  /** Until when the studio goes on playing what it has been sent (epoch ms). Later than this file's own reckoning when a line waited behind the reader. */
-  soundingUntil?(): number;
+  /**
+   * Three words in a row it has said in two or more earlier sessions on this deck, lower case (see
+   * cohost/worn.ts, which makes them by the same rule as runsOfThree). A sentence that leans on one is
+   * left out before it is said, as one built on a phrase it has worn out today is. Asked for each
+   * sentence: the runs are read from the logs while the game starts, and arrive late.
+   */
+  wornBefore?(): ReadonlySet<string>;
   /** For tests: the writer, in place of Claude or OpenAI. */
   write?: ChainWrite;
   /** For tests: the dice, 0 to 1. */
@@ -347,6 +404,10 @@ export interface ChainOptions extends LiveCohostOptions {
   silentRush?: number;
   /** For tests: what a free reply is about, when subjects are dealt (see `dealsSubjects`). */
   aim?(): string;
+  /** For tests: the voice, in place of ElevenLabs. It says one sentence, handing over its sound as it comes. */
+  voiceSays?(text: string, before: string, stop: AbortSignal, onAudio: (pcm: Buffer) => void): Promise<void>;
+  /** For tests: where the takes of its bare lines and small sounds are kept, in place of the voice's own folder under projects/_takes. */
+  takesDir?: string;
 }
 
 /** What fetch fails with when it is told to stop: the silent voice fails the same way, so a line cut off in a test goes where one cut off in a game goes. */
@@ -384,15 +445,140 @@ export async function silence(text: string, stop: AbortSignal, onAudio: (pcm: Bu
   }
 }
 
-export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup: string, handlers: LiveCohostHandlers, options: ChainOptions = {}): LiveCohost {
+/**
+ * The words an auction hands straight to the voice with no writer (socket.ts quickAnswer and the
+ * game's own set.say): a raise as the number alone, "I'll go" and the number, the number in dollars or
+ * bucks (quickBidLine's shares), and the words that give a thing up or open at a dollar. In the order
+ * they are made in, the ones said most first. A number said back as a question before the raise
+ * ("Six? Seven.", 3 raises in a hundred) has no take, and goes to the voice as it always did.
+ */
+export const BARE_LINES: string[] = (() => {
+  const word = (n: number) => numberInWords(n).replace(/^./, (first) => first.toUpperCase());
+  const forms = [(n: number) => `${word(n)}.`, (n: number) => `I'll go ${numberInWords(n)}.`, (n: number) => `${word(n)} dollars.`, (n: number) => `${word(n)} bucks.`];
+  const out = ['Take it.', 'You got it.', 'You can have it.', 'One dollar.'];
+  // (A raise is over a bid of theirs, so it is two at the least; past twelve is rare with twenty dollars each.)
+  for (const [from, to] of [[2, 12], [13, 20]] as const) for (const form of forms) for (let n = from; n <= to; n++) out.push(form(n));
+  out.push('One.');
+  return out;
+})();
+
+/** A take with the voice service's silence cut off both ends, down to a few milliseconds of it. */
+export function trimTake(pcm: Buffer): Buffer {
+  const loud = (at: number) => Math.abs(pcm.readInt16LE(at)) > TAKE_FLOOR;
+  let from = 0;
+  let to = pcm.length - 2;
+  while (from < to && !loud(from)) from += 2;
+  while (to > from && !loud(to)) to -= 2;
+  const pad = Math.round(TAKE_PAD_MS * BYTES_PER_MS / 2) * 2;
+  return pcm.subarray(Math.max(0, from - pad), Math.min(pcm.length, to + 2 + pad));
+}
+
+/**
+ * Takes of lines made once in a voice and kept on this computer, as the reader's lines are (see
+ * reader.ts), in a folder of the voice's own. `take` hands one back to be played: never the take of
+ * that line that was played last.
+ */
+export function keptTakes(dir: string, each = TAKES_EACH) {
+  const kept = new Map<string, Buffer[]>();
+  const last = new Map<string, number>();
+  const file = (text: string, take: number) => path.join(dir, `${createHash('sha1').update(text).digest('hex').slice(0, 16)}-${take}.pcm`);
+  const fits = (pcm: Buffer | null): pcm is Buffer => !!pcm && pcm.length / BYTES_PER_MS >= TAKE_MIN_MS && pcm.length / BYTES_PER_MS <= TAKE_MAX_MS;
+  return {
+    dir,
+    /** What is kept already of these lines. */
+    async load(lines: string[]): Promise<number> {
+      let found = 0;
+      for (const text of lines) {
+        for (let take = (kept.get(text) ?? []).length; take < each; take++) {
+          const pcm = await fsp.readFile(file(text, take)).catch(() => null);
+          if (!fits(pcm)) break;
+          kept.set(text, [...(kept.get(text) ?? []), pcm]);
+          found += 1;
+        }
+      }
+      return found;
+    },
+    /** The next take to make of these lines: the first take of every line before a second of any. */
+    next(lines: string[]): { text: string; take: number } | null {
+      for (let take = 0; take < each; take++) for (const text of lines) if ((kept.get(text) ?? []).length === take) return { text, take };
+      return null;
+    },
+    /** Keep a take that has just been made. False when it is not one (too short or too long once its silence is cut off). */
+    async keep(text: string, pcm: Buffer): Promise<boolean> {
+      const take = (kept.get(text) ?? []).length;
+      if (take >= each || !fits(pcm)) return false;
+      await fsp.mkdir(dir, { recursive: true });
+      await fsp.writeFile(file(text, take), pcm);
+      kept.set(text, [...(kept.get(text) ?? []), pcm]);
+      return true;
+    },
+    has: (text: string) => (kept.get(text) ?? []).length > 0,
+    take(text: string): Buffer | null {
+      const takes = kept.get(text) ?? [];
+      if (!takes.length) return null;
+      const at = takes.length > 1 ? ((last.get(text) ?? -1) + 1) % takes.length : 0;
+      last.set(text, at);
+      return takes[at]!;
+    },
+  };
+}
+
+/**
+ * Whether the final reading of a line of theirs is the words a reply was begun on at their first pause
+ * (see heardEarly): four in five of the words of each are in the other, and it is one word longer at
+ * the most.
+ */
+export function sameLine(early: string, final: string): boolean {
+  const wordsOf = (text: string) => (text.toLowerCase().replace(/[’`]/g, "'").match(/[a-z0-9']+/g) ?? []).map((word) => (/^\d+$/.test(word) ? numberInWords(Number(word)) : word));
+  const a = wordsOf(early);
+  const b = wordsOf(final);
+  if (!a.length || !b.length || b.length > a.length + 1) return false;
+  const inA = new Set(a);
+  const inB = new Set(b);
+  return a.filter((word) => inB.has(word)).length / a.length >= 0.8 && b.filter((word) => inA.has(word)).length / b.length >= 0.8;
+}
+
+/** A reply begun on the reading at their first pause: confirmed by the final reading, or dropped. */
+export interface EarlyLine {
+  /** The final reading of the line. True when it is the same words and the reply goes on; otherwise the reply is dropped. */
+  confirm(final: string): boolean;
+  /** Dropped: they went on talking, or the final reading never came or was something else. */
+  drop(why: string): void;
+}
+
+/**
+ * What a chain voice can do that a voice that hears the room cannot. (Not on LiveCohost yet: the
+ * session asks for them by name, see socket.ts.)
+ */
+export interface ChainExtras {
+  /**
+   * Its answer to a line of theirs, begun on the reading made at their first pause and not heard until
+   * the final reading has confirmed it (EarlyLine). Null when it cannot begin one now: a line of its own
+   * is being written or heard, something is already waiting to be answered, or a move by a call may be
+   * wanted. `along` is a note for this answer only (where the game stands), put in front of it only if
+   * it is begun.
+   */
+  heardEarly(text: string, along?: string): EarlyLine | null;
+  /**
+   * Its small sounds under their talk (see cohost/murmurs.ts): the words of them it has a take of. The
+   * first call asks for their takes to be made, in this voice. With the silent voice, all of them.
+   */
+  murmurs(): string[];
+  /** A take of one of those, to play now (never the one played last), or null when there is none. */
+  murmur(words: string): Buffer | null;
+}
+
+export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup: string, handlers: LiveCohostHandlers, options: ChainOptions = {}): LiveCohost & ChainExtras {
   const silent = silentVoice(options);
   const ttsKey = env('ELEVENLABS_API_KEY');
-  if (!ttsKey && !silent) throw new UserError('This voice needs an ELEVENLABS_API_KEY. Add it to the .env file and restart the engine.');
+  if (!ttsKey && !silent && !options.voiceSays) throw new UserError('This voice needs an ELEVENLABS_API_KEY. Add it to the .env file and restart the engine.');
   const who = WRITERS[writer];
   if (who.by === 'openai' && !options.write && !env('OPENAI_API_KEY')) throw new UserError('This voice needs an OPENAI_API_KEY. Add it to the .env file and restart the engine.');
   const voice = options.voice ?? env('ELEVENLABS_VOICE') ?? (persona as { chainVoice?: string }).chainVoice ?? DEFAULT_VOICE;
   const client = who.by === 'claude' && !options.write ? claudeClient({ maxRetries: 1, timeout: 30_000 }) : null;
-  const system = `${buildSystemPrompt(persona, showSetup, 'voice', options.game)}\n\n${spokenByAVoice(options.game)}`;
+  // (With the deck's things, for finding its takes only: a take shows when the game is about its topic,
+  // the creator's decision of 2026-11-25, and the names are never put in what the writer is told.)
+  const system = chainSystem(persona, showSetup, options.game, options.deckItems);
   const tools: CohostToolSpec[] = options.tools ?? [];
   const whoAmI = options.game?.startsWith('who-am-i') ?? false;
   const auction = options.game === 'blind-auction' || options.game === 'mystery-draft';
@@ -441,8 +627,11 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
   /**
    * What the producer has told it and it has not been shown yet. Named ones replace each other. `asks`:
    * it was sent to get a line. `after`: it is for the line after the fixed words it came with (see sayNow).
+   * `shown`: a writer has been handed it. `logged`: it has gone into the log as sent (a note handed back
+   * when a reply begun at their pause is dropped is not logged twice).
    */
-  let notes: { text: string; name?: string; passing: boolean; asks: boolean; after?: boolean }[] = [];
+  type Note = { text: string; name?: string; passing: boolean; asks: boolean; after?: boolean; shown?: boolean; logged?: boolean };
+  let notes: Note[] = [];
   /** What the creator has said and it has not been shown yet. */
   let said: string[] = [];
   /** When it last said the creator's name. */
@@ -471,6 +660,24 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
   /** Something has come in that is to be answered once the line now being said is over, and the timer that waits for that. */
   let wantAnother = false;
   let later: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * A reply begun on the reading at their first pause (see heardEarly), until the final reading says
+   * whether those were their words: the words, the turns and notes the replies begun meanwhile were
+   * handed, and those replies. Every reply begun while it is open (one written again with a cue that
+   * came in, say) waits for it before its first sound. Dropped, all of it is taken back.
+   */
+  type Early = { words: string; at: number; confirmed: boolean; turns: Turn[]; notes: Note[]; replies: Reply[]; timer: ReturnType<typeof setTimeout> };
+  let early: Early | null = null;
+  /**
+   * Its bare lines and small sounds, made in this voice once and kept (see keptTakes): which lines are
+   * wanted (the bare lines in an auction, the small sounds once the session asks for them), and whether
+   * they are being made. Nothing is made, and nothing played from here, with the silent voice.
+   */
+  const takes = silent ? null : keptTakes(options.takesDir ?? path.join(projectsDir, '_takes', `${voice}-${TTS_MODEL}`.replace(/[^\w-]/g, '_')));
+  let takesWanted: string[] = auction ? [...BARE_LINES] : [];
+  let makingTakes = false;
+  let murmursWanted = false;
+  const takesStop = new AbortController();
 
   const fail = (message: string) => {
     if (!closed) handlers.onEvent({ type: 'error', message });
@@ -495,6 +702,7 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
   /** One sentence, said: its sound as it arrives, in the session's own format. */
   async function speak(text: string, before: string, stop: AbortSignal, onAudio: (pcm: Buffer) => void): Promise<void> {
     if (silent) return silence(text, stop, onAudio, options.silentRush);
+    if (options.voiceSays) return options.voiceSays(text, before, stop, onAudio);
     const ask = () =>
       fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}/stream?output_format=pcm_${LIVE_SAMPLE_RATE}`, {
         method: 'POST',
@@ -520,6 +728,67 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       odd = pcm.length % 2 ? Buffer.from(pcm.subarray(pcm.length - 1)) : null;
       if (odd) pcm = pcm.subarray(0, pcm.length - 1);
       if (pcm.length) onAudio(pcm);
+    }
+  }
+
+  /**
+   * Make what is wanted and not kept yet of its bare lines and small sounds, a take at a time, in the
+   * background: never while a line of its own is being written or fetched (the voice service takes a
+   * few requests at once, and the line comes first), and never two requests of its own at once. What
+   * is made is kept for every session after this one in the same voice: 81 bare lines and 8 small
+   * sounds, twice each, about 2,040 characters of speech (8 cents at list price), once.
+   */
+  async function makeTakes(): Promise<void> {
+    if (!takes || makingTakes || closed) return;
+    makingTakes = true;
+    const wait = (ms: number) => new Promise<void>((resolve) => void setTimeout(resolve, ms).unref?.());
+    const loaded = new Set<string>();
+    const refused = new Set<string>();
+    let made = 0;
+    let chars = 0;
+    let failures = 0;
+    try {
+      for (;;) {
+        if (closed) break;
+        // (What became wanted since: looked for on disk first.)
+        const fresh = takesWanted.filter((text) => !loaded.has(text));
+        if (fresh.length) {
+          for (const text of fresh) loaded.add(text);
+          await takes.load(fresh);
+          continue;
+        }
+        const next = takes.next(takesWanted.filter((text) => !refused.has(text)));
+        if (!next) break;
+        while (!closed && current && !current.done) await wait(200);
+        if (closed) break;
+        const pieces: Buffer[] = [];
+        let kept = false;
+        try {
+          await speak(next.text, '', takesStop.signal, (pcm) => pieces.push(pcm));
+          chars += next.text.length;
+          kept = await takes.keep(next.text, trimTake(Buffer.concat(pieces)));
+          if (!kept) handlers.onTrace?.(`chain: a take of "${next.text}" came out ${Math.round(trimTake(Buffer.concat(pieces)).length / BYTES_PER_MS)} ms long, and is not kept`);
+        } catch (err) {
+          if (closed) break;
+          handlers.onTrace?.(`chain: a take of "${next.text}" could not be made (${err instanceof Error ? err.message : err})`);
+          await wait(1000);
+        }
+        if (kept) {
+          made += 1;
+          failures = 0;
+        } else {
+          refused.add(next.text);
+          if ((failures += 1) >= TAKE_FAILURES) {
+            handlers.onTrace?.(`chain: ${TAKE_FAILURES} takes in a row could not be made: no more are asked for in this session, and its bare lines go to the voice as they come`);
+            break;
+          }
+        }
+      }
+    } finally {
+      makingTakes = false;
+      if (made) handlers.onTrace?.(`chain: made ${made} takes of its bare lines and small sounds in this voice, kept in ${takes.dir}`);
+      // (Counted as its lines are: what the voice cost, as the tokens that would cost the same.)
+      if (chars) handlers.onUsage?.({ input_tokens: 0, output_tokens: Math.round(((chars * TTS_USD_PER_CHAR) / who.outUsd) * 1e6), chain: { voice: TTS_MODEL, chars, takes: made } });
     }
   }
 
@@ -630,12 +899,23 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
    * Put what is waiting in front of it. Returns what to add for this one answer only, and what the
    * reply is made from: whether the producer said to let it run or asked for two sentences, whether
    * a cue asked for it, whether nothing rides on it but where the item stands, and the creator's last
-   * sentence. Before fixed words, a note meant for the line after them stays where it is.
+   * sentence, and the words it was handed to say as they are. Before fixed words, a note meant for the
+   * line after them stays where it is.
    */
-  function gather(fixed: boolean): { passing: string[]; long: boolean; two: boolean; cued: boolean; bare: boolean; theirs: string } {
+  function gather(fixed: boolean): { passing: string[]; long: boolean; two: boolean; cued: boolean; bare: boolean; theirs: string; handed: { words: string; stop: boolean; alone: boolean; said: boolean }[] } {
     const mine = fixed ? notes.filter((note) => !note.after) : notes;
     notes = fixed ? notes.filter((note) => note.after) : [];
+    // (A writer is about to be handed these: a cue among them that was to be asked again after a pause has been answered by this reply. See note().)
+    if (!fixed) for (const note of mine) note.shown = true;
     const kept = mine.filter((note) => !note.passing).map((note) => `PRODUCER: ${note.text}`);
+    // A note that asks for nothing goes into the log as it is put in front of the writer, as a cue does
+    // when it is sent: a note said back word for word on a chain voice could not be caught before. (A
+    // passing note is logged in reply(), and only when a writer reads it.)
+    for (const note of mine) {
+      if (note.asks || note.passing || note.logged) continue;
+      note.logged = true;
+      handlers.onSent?.('note', `PRODUCER: ${note.text}`);
+    }
     const passing = mine.filter((note) => note.passing).map((note) => `PRODUCER: ${note.text}`);
     const long = mine.some((note) => /let it run/i.test(note.text));
     const two = mine.some((note) => /\btwo (?:or three )?(?:short )?sentences\b/i.test(note.text));
@@ -646,11 +926,18 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     // with the words (a bid's standing, a boast to hold on to), so the words come first.
     const shown = [...said, ...kept];
     said = [];
-    if (shown.length) turns.push({ role: 'user', content: shown.join('\n') });
+    const turn: Turn | null = shown.length ? { role: 'user', content: shown.join('\n') } : null;
+    if (turn) turns.push(turn);
+    // (Handed to a reply begun at their pause and not yet confirmed: taken back if it is dropped. See heardEarly.)
+    if (early && !early.confirmed && !fixed) {
+      if (turn) early.turns.push(turn);
+      early.notes.push(...mine);
+    }
     // What it has fallen into saying, for this answer only.
     const tics = fixed ? '' : habits(lines, !whoAmI);
     if (tics) passing.push(`PRODUCER: ${tics}`);
-    return { passing, long, two, cued, bare, theirs };
+    const handed = fixed ? [] : mine.flatMap((note) => handedIn(note.text)).map((one) => ({ ...one, said: false }));
+    return { passing, long, two, cued, bare, theirs, handed };
   }
 
   /** Take back what a reply put into the conversation and never said. If it made a move on the way, the move stands. */
@@ -683,10 +970,24 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     if (!gone() && Date.now() - from >= 2 * QUIET_POLL_MS) handlers.onTrace?.(`chain: its first sound waited ${lineOver - from} ms for its last line to be over and ${Date.now() - lineOver} ms for their voice to stop`);
   }
 
+  /**
+   * Before the first sound of a reply begun while a line begun at their pause is open (see heardEarly):
+   * it waits for the final reading to confirm that line. Dropped meanwhile, the reply has been stopped.
+   */
+  async function confirmed(reply: Reply, gate: Early): Promise<void> {
+    const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const from = Date.now();
+    while (!gate.confirmed && early === gate && !reply.stop.signal.aborted && !closed) await wait(QUIET_POLL_MS);
+    if (gate.confirmed && Date.now() - from >= QUIET_POLL_MS) handlers.onTrace?.(`chain: its first sound waited ${Date.now() - from} ms for the final reading of their line`);
+  }
+
   async function reply(overTalk: boolean, fixed?: string): Promise<void> {
     const stop = new AbortController();
     const mine: Reply = { id: ++replyNumber, stop, started: false, text: '', audioBytes: 0, startedAt: 0, done: false, fixed: !!fixed, own: [] };
     current = mine;
+    // Begun while a line begun at their pause is open: not heard until that line is confirmed (see heardEarly).
+    const held = !fixed && !overTalk && early && !early.confirmed ? early : null;
+    if (held) held.replies.push(mine);
     const askedAt = waitingSince;
     const began = Date.now();
     const front = gather(!!fixed);
@@ -708,8 +1009,13 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     const short = free && !whoAmI && theirWords <= SHORT_LINE_WORDS && dice() < SHORT_REPLY_CHANCE;
     if (short) passing.push('PRODUCER: This line: one to three words and nothing more.');
     else if (free && !whoAmI && dealsSubjects && options.game) passing.push(`PRODUCER: ${(options.aim ?? lineAim)()}`);
-    // (What rides on one answer is never sent as a cue, so it is written down here for whoever reads the log.)
-    if (!fixed && passing.length) handlers.onTrace?.(`chain: with this answer only: ${passing.join(' | ').slice(0, 400)}`);
+    // (What rides on one answer is never sent as a cue, so it is written down here for whoever reads the
+    // log, and each note is logged as sent, as it is put in front of the writer. Fixed words have no
+    // writer: what was to ride on them is read by nobody.)
+    if (!fixed && passing.length) {
+      handlers.onTrace?.(`chain: with this answer only: ${passing.join(' | ').slice(0, 400)}`);
+      for (const one of passing) handlers.onSent?.('note', one);
+    }
     // How many sentences of it are said. One, as a rule. Up to three when the producer says to let it
     // run. A second when the producer asked for two, when they asked something, and otherwise about
     // one reply in four.
@@ -720,7 +1026,10 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       while (drop < turns.length && turns[drop]!.role !== 'user') drop += 1;
       turns.splice(0, drop);
     }
-    if (!fixed && turns[turns.length - 1]?.role !== 'user' && !passing.length) turns.push({ role: 'user', content: 'PRODUCER: Go on.' });
+    if (!fixed && turns[turns.length - 1]?.role !== 'user' && !passing.length) {
+      turns.push({ role: 'user', content: 'PRODUCER: Go on.' });
+      handlers.onSent?.('note', 'PRODUCER: Go on.');
+    }
 
     // Sentences go to the voice as they are finished, and are heard in the order they were written.
     let line: Promise<void> = Promise.resolve();
@@ -736,6 +1045,9 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     let chars = 0;
     /** The words a move it has made still has to be heard with (see `mustSay`). */
     let owed: string[] = [];
+    /** Words a note handed it to say as they are (see handedIn), and whether they have been said with a note to stop after them. */
+    const handed = front.handed;
+    let stoppedAfterHanded = false;
     /** The true state of the game, when a sentence of this round contradicted it: the round is over, and the line is written again from this. */
     let refused: string | null = null;
     let quit: AbortController | null = null; // stops the writer of this round, and nothing else
@@ -757,7 +1069,12 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       const before = spoken;
       spoken = `${spoken} ${clean}`.trim();
       wordsSaid += clean.split(/\s+/).length;
-      chars += sentence.length;
+      // Words it was handed that it has a take of in this voice (a bare number, "Take it."): played from
+      // there, with no request to the voice and nothing to pay (see keptTakes). Anything else, and any
+      // take not made yet, is asked of the voice as it always was.
+      const take = mine.fixed && !before ? (takes?.take(clean) ?? null) : null;
+      if (take) handlers.onTrace?.(`chain: "${clean}" is played from a kept take, with no request to the voice`);
+      else chars += sentence.length;
       if (namesThem?.test(clean)) nameSaidAt = Date.now();
       if (owed.some((word) => clean.toLowerCase().includes(word.toLowerCase()))) owed = [];
       const sound: Buffer[] = [];
@@ -790,10 +1107,14 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       // never more than two at once: the plan this was built on allows three requests at a time, and
       // the fourth sentence of one reply was refused.
       const gate = fetches.length >= 2 ? fetches[fetches.length - 2]!.catch(() => undefined) : Promise.resolve();
-      const fetched = gate.then(() => (stop.signal.aborted ? undefined : speak(sentence, before, stop.signal, (pcm) => (live ? out(pcm) : sound.push(pcm)))));
+      const hear = (pcm: Buffer): void => void (live ? out(pcm) : sound.push(pcm));
+      const fetched = gate.then(() => (stop.signal.aborted ? undefined : take ? hear(take) : speak(sentence, before, stop.signal, hear)));
       fetched.catch(() => undefined);
       fetches.push(fetched);
       line = line.then(async () => {
+        if (stop.signal.aborted) return;
+        // Begun at their pause: nothing is heard before their final reading has said those were their words.
+        if (!mine.started && held) await confirmed(mine, held);
         if (stop.signal.aborted) return;
         // The first sound of a reply waits for the floor (see floor). What has been fetched meanwhile is kept.
         if (!mine.started && (waitsForItsLine || waitsForThem)) await floor(mine, waitsForItsLine, waitsForThem);
@@ -819,7 +1140,7 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       const held = spare;
       spare = null;
       if (!held) return;
-      if (drop) leaveOut(held.clean, held.filler ? 'a small word before its question' : 'a phrase it has worn out');
+      if (drop) leaveOut(held.clean, !held.filler ? 'a phrase it has worn out' : ONLY_FILLER.test(held.clean) ? 'a small word before its question' : 'in front of words it was to say with nothing in front of them');
       else voice(held.sentence, held.clean, !(voiced === 0 && held.clean.split(/\s+/).length <= OPENER_WORDS));
     };
     const holdSpare = (sentence: string, clean: string, filler: boolean) => {
@@ -840,10 +1161,16 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       let clean = withoutTags(sentence);
       if (!clean) return void (changed = true);
       // What is always said, however much has been: a bid or a give-up in an auction, its own question
-      // in Who Am I, and the words a move it made by a call still has to be heard with. (A reaction
-      // before the move used up the count, and the move was written and never said.)
+      // in Who Am I, the words a note handed it to say as they are, and the words a move it made by a
+      // call still has to be heard with. (A reaction before the move used up the count, and the move
+      // was written and never said.)
       const move = auction && (readCohostBid(clean) !== null || cohostGivesUp(clean));
-      const must = move || (whoAmI && ASKS_ABOUT_ITSELF.test(clean)) || owed.some((word) => clean.toLowerCase().includes(word.toLowerCase()));
+      const owes = owed.some((word) => clean.toLowerCase().includes(word.toLowerCase()));
+      const handedHere = handed.find((one) => !one.said && saysHanded(clean, one.words));
+      // Told to stop after the words it was handed ("Then stop and wait for their answer."), and they
+      // are said: nothing more of the line is, a second question of its own included.
+      if (stoppedAfterHanded && !move && !owes) return leaveOut(clean, 'it was to stop after the words it was handed');
+      const must = move || owes || !!handedHere || (whoAmI && ASKS_ABOUT_ITSELF.test(clean));
       if (!must && (counted >= room || (!long && wordsSaid >= WORDS_BEFORE_CUT))) return leaveOut(clean, counted >= room ? `more than the ${room === 1 ? 'one sentence' : `${room} sentences`} this line has` : `the line is past ${WORDS_BEFORE_CUT} words`);
       // The creator is never told to hurry, to move or to guess, and a line does not end on a wish.
       if (!must && HANDS_BACK.test(clean)) return leaveOut(clean, 'it hands them the turn');
@@ -869,17 +1196,24 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
         quit?.abort();
         return;
       }
-      // What was held back: a small word goes if this is its question, a worn phrase goes if this is anything.
-      if (spare) settleSpare(spare.filler ? ASKS_ABOUT_ITSELF.test(clean) : true);
+      // What was held back: a small word goes if this is its question (or the words it was handed), a
+      // worn phrase goes if this is anything.
+      if (spare) settleSpare(spare.filler ? ASKS_ABOUT_ITSELF.test(clean) || !!handedHere : true);
       if (!must) {
-        if (whoAmI && !voiced && ONLY_FILLER.test(clean)) return holdSpare(sentence, clean, true);
-        // (Not in Who Am I: its questions are built alike on purpose.)
-        const worn = !whoAmI && (wornOut(clean, lines) || (calledAgain && new RegExp(`^${escaped(creatorName)}[.!?…]*$`, 'i').test(clean)));
+        // (So is anything in front of words it was to say with nothing in front of them.)
+        if (!voiced && ((whoAmI && ONLY_FILLER.test(clean)) || handed.some((one) => one.alone && !one.said))) return holdSpare(sentence, clean, true);
+        // (Not in Who Am I: its questions are built alike on purpose. A run it wore out in earlier
+        // sessions on this deck counts as one worn out today: see ChainOptions.wornBefore.)
+        const worn = !whoAmI && (wornOut(clean, lines, asked<ReadonlySet<string> | undefined>(options.wornBefore, undefined)) || (calledAgain && new RegExp(`^${escaped(creatorName)}[.!?…]*$`, 'i').test(clean)));
         if (worn) return voiced ? leaveOut(clean, 'a phrase it has worn out') : holdSpare(sentence, clean, false);
       }
       // A first sentence of a few words is not counted: the flat no before the reason, their own price
       // thrown back before the jab. A move is.
       voice(sentence, clean, move || !(voiced === 0 && clean.split(/\s+/).length <= OPENER_WORDS));
+      if (handedHere) {
+        handedHere.said = true;
+        if (handedHere.stop) stoppedAfterHanded = true;
+      }
     };
 
     let settle: ReturnType<typeof setTimeout> | undefined;
@@ -938,7 +1272,10 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
         // (While a move made by a call is in the conversation it is shown, the tools go with it: Claude
         // refuses a conversation with a call in it and no tools to match. Not checked against the
         // service; if it is wrong, the cost is the slower first word that tools bring.)
-        const withTools = tools.length > 0 && (called || turns.some((turn) => turn.role === 'tool') || (options.toolsNow?.() ?? true));
+        // (A reply begun at their pause is never offered them: a move made by a call could not be taken
+        // back if the line were dropped. See heardEarly, which only begins one where no call is in the
+        // conversation.)
+        const withTools = tools.length > 0 && (called || turns.some((turn) => turn.role === 'tool') || (!held && (options.toolsNow?.() ?? true)));
         const write = () => (options.write ?? (who.by === 'openai' ? openaiWrites : claudeWrites))(shown, withTools, writing.signal, onText);
         // A connection that drops before a word is written is tried once more: one "fetch failed"
         // ended a whole test game on GPT-6.2 Sol. Once words are out, there is no taking them back.
@@ -969,6 +1306,7 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
             break;
           }
           handlers.onTrace?.(`chain: a sentence of it was wrong about the board, so the line is written once more (${wrong.slice(0, 80)})`);
+          handlers.onSent?.('note', `PRODUCER: ${wrong}`);
           again = wrong;
           continue;
         }
@@ -1078,11 +1416,36 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     overTalkNext = false;
   }
 
+  /**
+   * The line begun at their pause was not the whole of what they said (they went on, the final reading
+   * had other words, or none came): every reply begun on it is stopped before a sound of it is heard,
+   * and what they were shown is taken back. Their words go, and so does whatever was for that one
+   * answer; what the producer had told it to keep goes back, to go with the next thing it is shown. A
+   * cue among that is asked for again now.
+   */
+  function dropEarly(why: string) {
+    const gate = early;
+    if (!gate || gate.confirmed) return;
+    early = null;
+    clearTimeout(gate.timer);
+    for (const one of gate.replies) if (!one.done) one.stop.abort();
+    if (current && gate.replies.includes(current)) current = null;
+    const gone = new Set<Turn>([...gate.turns, ...gate.replies.flatMap((one) => one.own)]);
+    for (let at = turns.length - 1; at >= 0; at--) if (gone.has(turns[at]!)) turns.splice(at, 1);
+    // (Not one that has been replaced since by a newer one of the same name.)
+    const back = gate.notes.filter((note) => !note.passing && !notes.includes(note) && !(note.name && notes.some((other) => other.name === note.name)));
+    notes = [...back, ...notes];
+    handlers.onTrace?.(`chain: dropped the answer begun at their pause on "${gate.words.slice(0, 60)}" (${why}), ${Date.now() - gate.at} ms after it was begun`);
+    if (back.some((note) => note.asks)) respond();
+  }
+
   // Nothing to connect to: it is ready as soon as whoever opened it has taken hold of it.
   setTimeout(() => {
     if (closed) return;
     if (silent) handlers.onTrace?.('chain: the voice is the silent one, so nothing is asked of ElevenLabs and every line is silence of the length its words would take');
     handlers.onEvent({ type: 'ready', voice });
+    // Its bare lines, in an auction, made in this voice if they have not been already (see makeTakes).
+    if (takesWanted.length) void makeTakes();
   }, 0);
 
   return {
@@ -1092,6 +1455,8 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     heard(text, answer = true) {
       const theirs = text.trim();
       if (closed || !theirs) return;
+      // (The session settles a line begun at their pause before it passes on another: see heardEarly.)
+      dropEarly('another line of theirs came in');
       said.push(theirs);
       handlers.onSent?.('asked', theirs);
       if (!answer) return;
@@ -1114,6 +1479,8 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     },
     sayNow(line, after, then) {
       if (closed || !line.trim()) return false;
+      // (Words handed to it are its answer: a line begun at their pause is not.)
+      dropEarly('it was handed words to say');
       if (current && !current.done) {
         // In the middle of a line of its own: that line is its answer.
         if (current.started) return false;
@@ -1138,16 +1505,33 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     },
     sendText(text) {
       if (closed) return;
+      dropEarly('they typed a line');
       creatorStoppedAt = waitingSince = Date.now();
       said.push(text);
       handlers.onSent?.('asked', text);
       respond();
     },
-    note(text, answer = false, delayMs = 0, passes) {
+    note(text, answer = false, delayMs = 0, passes, ifSilent = false) {
       const name = typeof passes === 'string' ? passes : undefined;
       if (name) notes = notes.filter((note) => note.name !== name);
       if (!text) return;
-      notes.push({ text, ...(name ? { name } : {}), passing: passes === true, asks: answer });
+      // A cue that only asks for a reaction to what the creator did (`ifSilent`), coming in while a line
+      // of its own is out that began after their voice was last on the microphone: that line has
+      // answered them in words, and a reaction asked for on top of it is a second line nobody wanted.
+      // What the cue says happened rides with the next answer, marked as dealt with, or is dropped when
+      // it was only for one answer. (The rule Gemini Live keeps, 2026-11-25. A reply not yet sounding
+      // is written again with the cue in it, so only a line already out can have answered them.)
+      if (answer && ifSilent) {
+        const out = current && current.started && !current.done ? current : Date.now() < itsLineEnds() ? sounded : null;
+        const theirVoiceAt = creatorSpeaking ? Date.now() : (asked<number | undefined>(options.creatorLastVoiceAt, undefined) ?? creatorStoppedAt);
+        if (out?.text && out.startedAt >= theirVoiceAt) {
+          if (passes !== true) notes.push({ text: `This was for a moment you have since answered in words of your own. Keep what it tells you, and react to it no further: ${text}`, passing: true, asks: false });
+          handlers.onTrace?.(`chain: it answered them in its own words, so the reaction it was to be asked for is ${passes === true ? 'dropped' : 'only noted'}: ${text.replace(/\s+/g, ' ').slice(0, 120)}`);
+          return;
+        }
+      }
+      const entry: Note = { text, ...(name ? { name } : {}), passing: passes === true, asks: answer };
+      notes.push(entry);
       if (answer) handlers.onSent?.('asked', `PRODUCER: ${text}`);
       if (!answer) return;
       if (delayMs <= 0) return respond();
@@ -1155,8 +1539,10 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       holding += 1;
       setTimeout(() => {
         holding -= 1;
-        // If the creator started talking during the pause, the reply to them covers it.
-        if (!closed && !creatorSpeaking) respond();
+        // If the creator started talking during the pause, the reply to them covers it. And a reply to
+        // anything that began meanwhile has taken it in: asked again, it threw away the reply being
+        // written for the same words, or added a line nobody asked for.
+        if (!closed && !creatorSpeaking && !entry.shown) respond();
       }, delayMs);
     },
     remember(text) {
@@ -1164,6 +1550,7 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     },
     interject(text) {
       if (closed) return;
+      dropEarly('it was to cut in');
       notes.push({ text, passing: false, asks: true });
       overTalkNext = true;
       respond(true);
@@ -1212,11 +1599,82 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     },
     floorBusy: () => creatorSpeaking || (!!current && !current.done) || holding > 0 || Date.now() < playbackEndsAt,
     quietSince: () => Math.max(creatorStoppedAt, lastDoneAt, playbackEndsAt),
+    /**
+     * Its answer begun on the reading made at their first pause (rank 41 of 2026-11-25). Talk was
+     * answered from the final reading, 2.6 to 3.6 s from their last sound to its first in the real
+     * chain games; begun at the pause, the writer has the half second to a second the final takes. It
+     * is not heard until the final reading confirms the words (see sameLine), and it is dropped, with
+     * everything it was shown, if they go on, if the final says something else, or if none comes. Only
+     * from a standing start: nothing of its own being written or heard, nothing else waiting to be
+     * answered, and no move by a call in reach.
+     */
+    heardEarly(text, along) {
+      const theirs = text.trim();
+      if (closed || !theirs || early) return null;
+      // (Its own lines by its own reckoning: what the session says is still sounding may be a small sound
+      // it has just made under them at this same pause, which its first sound waits out anyway: see
+      // floor. A line of its behind the reader the session does not begin one under.)
+      if ((current && !current.done) || wantAnother || holding > 0 || Date.now() < playbackEndsAt || said.length || notes.some((note) => note.asks)) return null;
+      if (tools.length > 0 && (turns.some((turn) => turn.role === 'tool') || asked(options.toolsNow, true))) return null;
+      const gate: Early = { words: theirs, at: Date.now(), confirmed: false, turns: [], notes: [], replies: [], timer: setTimeout(() => dropEarly('no final reading came'), EARLY_HOLD_MS) };
+      gate.timer.unref?.();
+      early = gate;
+      said.push(theirs);
+      if (along?.trim()) notes.push({ text: along.trim(), passing: true, asks: false });
+      handlers.onTrace?.(`chain: began its answer at their first pause, on "${theirs.slice(0, 60)}"`);
+      respond();
+      return {
+        confirm(final) {
+          if (early !== gate || closed) return false;
+          if (!sameLine(gate.words, final)) {
+            dropEarly(`the final reading was "${final.trim().slice(0, 60)}"`);
+            return false;
+          }
+          gate.confirmed = true;
+          early = null;
+          clearTimeout(gate.timer);
+          // (Kept in the conversation as the final reading has them, which is the better account.)
+          for (const turn of gate.turns) if (turn.role === 'user') turn.content = turn.content.replace(gate.words, final.trim());
+          handlers.onSent?.('asked', final.trim());
+          // Something for this answer came in with the final reading (the game's word on their line, an
+          // argument to answer, say): the answer is written again with it, as any not yet heard is, with
+          // what was only for this answer handed to it again.
+          const writing = current && gate.replies.includes(current) && !current.started ? current : null;
+          if (writing && notes.length) {
+            notes = [...gate.notes.filter((note) => note.passing && !notes.includes(note)), ...notes];
+            handlers.onTrace?.(`chain: the final reading is the line it began at their pause, and something came in with it: its answer is written again, ${Date.now() - gate.at} ms on`);
+            respond();
+            return true;
+          }
+          handlers.onTrace?.(`chain: the final reading is the line it began at their pause, ${Date.now() - gate.at} ms on: its answer goes out`);
+          return true;
+        },
+        drop(why) {
+          if (early === gate) dropEarly(why);
+        },
+      };
+    },
+    murmurs() {
+      // (Asked for by the session when they are switched on: made at once, if they have not been already.)
+      if (!murmursWanted) {
+        murmursWanted = true;
+        takesWanted = [...MURMUR_LINES, ...takesWanted];
+        void makeTakes();
+      }
+      return silent ? [...MURMUR_LINES] : MURMUR_LINES.filter((words) => takes?.has(words));
+    },
+    murmur(words) {
+      // (The silent voice's is silence of the length the words would take, as its lines are.)
+      if (silent) return Buffer.alloc(Math.round((Math.max(1, words.length) * SILENT_MS_PER_CHAR * BYTES_PER_MS) / 2) * 2);
+      return takes?.take(words) ?? null;
+    },
     close() {
       if (closed) return;
       closed = true;
       clearInterval(watch);
       clearTimeout(later);
+      if (early) clearTimeout(early.timer);
+      takesStop.abort();
       current?.stop.abort();
     },
   };

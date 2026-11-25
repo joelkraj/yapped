@@ -10,19 +10,39 @@
  * made here: the words say how it answers, and this says how long its answer is held back.
  */
 
-/** A shot at the cohost itself: at it, not at its pick or its lineup. */
+/**
+ * A shot at the cohost itself: at it, not at its pick or its lineup. ("Shut it" since 2026-11-25: with
+ * "clanker" gone from here, "shut it, clanker" is a shot for its first two words.)
+ */
 const AT_YOU = [
-  /\bshut (the \w+ )?up\b/,
+  /\bshut (the \w+ )?up\b|\bshut it\b(?! (down|off|out))/,
   /\bnobody asked( you)?\b/,
   /\byou(('| a)re| r)? (\w+ ){0,2}(trash|garbage|terrible|awful|useless|worthless|pathetic|annoying|boring|stupid|dumb|an idiot|a moron|a clown|a joke|a loser|the worst|so bad|not funny|a fraud|a cheater|cheating)\b/,
   /\byou (really |just |actually |kind of |kinda )?(suck|stink|blow)\b/,
-  /\byou('re| are) (just|only|nothing but) (a|an|some) (\w+ )?(ai|a i|robot|bot|program|computer|chatbot|machine|toaster|calculator)\b/,
-  /\bi (built|made|coded|created|programmed|own) you\b/,
-  /\b(turn|shut|switch) you off\b|\b(unplug|delete|uninstall|replace|mute) you\b/,
+  /\bmute you\b/,
   /\byou (don't|do not|dont) know (anything|what you('re| are) (doing|talking about))\b/,
   /\byou have no (idea|clue|taste|friends)\b/,
   /\bi (hate|can't stand|cannot stand) you\b/,
   /\bwho (even )?asked you\b/,
+];
+/**
+ * Teased about being an AI: that it is just a program, that they built it, that they could switch it
+ * off, that it cannot eat. Until 2026-11-25 the first three were shots here and got the roast (or the
+ * hurt-feelings reversal). The creator decided they are teasing between friends: the cohost is the AI
+ * friend whose glitches and limits are a joke the two of them share, and it teases back or laughs at
+ * itself (its character says how). So none of these is a shot. With a real insult in the same breath
+ * ("you're just a stupid program", "shut it, clanker") the insult is what counts.
+ */
+const AS_AN_AI = [
+  /\byou('re| are) (just|only|nothing but|literally) (a|an|some) (\w+ )?(ai|a i|robot|bot|program|computer|chatbot|machine|toaster|calculator)\b/,
+  // (And with no "just" in front: "you're a robot" is calling it what it is. The games' own insult
+  // patterns counted it as an insult on 2026-11-25; this is how they can tell it is not one.)
+  /\byou('re| are) (such )?(a|an) (ai|a i|robot|bot|chatbot)\b/,
+  /\b(i|we) (built|made|coded|created|programmed|own|wrote) you\b|\byou work for me\b/,
+  /\b(turn|shut|switch) you off\b|\b(unplug|delete|uninstall|replace|reboot|reprogram) you\b/,
+  /\byou (can't|cannot|cant|don't|do not|dont) (even )?(eat|taste|drink|smell|sleep|touch|walk|go outside|have a dog)\b/,
+  /\byou (have|got) no (body|mouth|stomach|tongue|hands)\b|\byou (don't|do not|dont) (even )?have a (body|mouth|stomach|tongue)\b/,
+  /\byou('re| are) not (even )?real\b/,
   /\bclankers?\b/,
 ];
 /** Said with a laugh in it, or about the game: not a shot. */
@@ -35,6 +55,27 @@ export function isDig(said: string): boolean {
   if (!text || NOT_A_SHOT.test(text)) return false;
   return AT_YOU.some((pattern) => pattern.test(text));
 }
+
+/**
+ * Whether they are teasing it about being an AI, and that is all (see AS_AN_AI). Such a line is for the
+ * cohost's character to answer, with a tease back or a laugh at itself: never a shot's roast, its beat
+ * of silence or the reversal.
+ */
+export function teasedAsAI(said: string): boolean {
+  const text = plainWords(said);
+  if (!text || isDig(said) || !AS_AN_AI.some((pattern) => pattern.test(text))) return false;
+  // The tease must be all that is aimed at it. AT_YOU's word list is closed, so an insult it does not
+  // know rode through with the tease ("I built you and you're a disgrace.") and lost the judge's SHOT
+  // (review of 2026-11-25). With the tease taken out, anything still calling it something is not a tease.
+  const rest = AS_AN_AI.reduce((left, pattern) => left.replace(new RegExp(pattern.source, 'g'), ' '), text);
+  return !STILL_AT_YOU.test(rest);
+}
+/**
+ * What is left of a line once its AI tease is taken out, if it still calls the cohost something. When it
+ * matches, the tease is not all there is and the quick judge's verdict stands (it may still call it no
+ * shot); so this errs towards matching. ("You're missing out" is doing, not calling: no -ing word counts.)
+ */
+const STILL_AT_YOU = /\byou(?:'re| are| r)\s+(?!(?:not|right|welcome|up|in|on|out|back|done|next|gonna|still|just kidding|kidding|joking)\b)(?:a |an |the |such a |so |really |just |literally )*(?![a-z]*ing\b)[a-z]{3,}|\byou (?:absolute|total|stupid|dumb|useless|pathetic|little|dirty|filthy)\b|\b(?:idiot|moron|loser|disgrace|clown|trash|garbage|joke|fraud|failure)\b/;
 
 /**
  * Caught is not a shot. When the creator points at something the cohost got wrong (a question it had
@@ -147,12 +188,18 @@ export const SHOT_TAKEN =
   'They just took a shot at you: at you, not at your pick. If you have not answered it yet, the roast goes in the line you are about to say, next to your move if you are making one: the dumbest thing they have done this game, meaner than what they said. Build it out of their own sentence if you can, their word turned on them, and not the way you built your last one, and not by saying who it is coming from. If you already hit back, leave it.';
 /**
  * A third answer, now and then: the reversal. "Fuck you, Neuro!" "I'm trying my best, but it's hard."
- * One line and the one who took the shot is the bully (research/chemistry.md).
+ * One line and the one who took the shot is the bully (research/chemistry.md). (Its line after that was
+ * "your loud self again" until 2026-11-25. The creator's decision: it talks at talking volume, and loud
+ * is for the two or three moments of a game that earn it, so loud is not its usual self.)
  */
 export const SHOT_REVERSED =
-  'They just took a shot at you. This time you do not hit back and you do not go cold: you say one small hurt thing about YOURSELF, quietly and completely straight, as if they had really hurt your feelings: that you were trying, that you thought the two of you were friends, that you were having a nice time. Nothing about them, no comeback, no joke, no price and no pick in it: the joke is that THEY are suddenly the bully. Your line after that is your loud self again. If you already answered the shot, leave it.';
-/** How often a first shot gets the reversal and not the roast. */
-export const REVERSAL_CHANCE = 0.25;
+  'They just took a shot at you. This time you do not hit back and you do not go cold: you say one small hurt thing about YOURSELF, quietly and completely straight, as if they had really hurt your feelings: that you were trying, that you thought the two of you were friends, that you were having a nice time. Nothing about them, no comeback, no joke, no price and no pick in it: the joke is that THEY are suddenly the bully. Your line after that is your usual self again. If you already answered the shot, leave it.';
+/**
+ * How often a first shot gets the reversal and not the roast. (0.25 until 2026-11-25. The creator's
+ * decision: a real insult still gets a roast back, and the reversal is rare. It was chosen 9 times in
+ * the recorded sessions and heard as meant none.)
+ */
+export const REVERSAL_CHANCE = 0.1;
 export const PILED_ON =
   'They came straight back with a second shot at you. This one you do not roast: a flat, quiet word or two, or their own words handed back as a question, and on with the game. If you already answered it, leave it.';
 

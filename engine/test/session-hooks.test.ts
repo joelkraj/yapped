@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { GameItem, GameState } from '@yapped/shared';
 import { HEARD_JUDGE, verdictOf } from '../src/cohost/laughs.js';
 import { cohostGivesUp, readCohostBid } from '../src/game/spoken.js';
+import { heardAmI } from '../src/game/who-am-i.js';
 import {
   asksItSomething,
   asksThemSomething,
@@ -13,7 +14,6 @@ import {
   createSlangCount,
   hangingQuietMs,
   hasBigWord,
-  heardAmI,
   LIFE_CUE,
   LIFE_PAUSE_MS,
   namesOnTable,
@@ -23,6 +23,7 @@ import {
   quickBidLine,
   quickWords,
   saysACount,
+  settledOn,
   stateInAClause,
   voicedStep,
   whoAmIPlay,
@@ -111,14 +112,16 @@ test('words that only make a thing bigger are caught in code, and the cohost is 
   assert.equal(plain.said('Completely fair.'), true);
 });
 
-test('its online words and stand-in swears are counted by the line, as they are meant and not as plain talk', () => {
+test('its online words and stand-in swears are counted by the line, as they are meant and not as plain talk, and the note is due from the second', async () => {
   const lingo = ['chat: the people watching', "cooked: finished, done for", 'W / L: a win or a loss', 'mid: not bad, not good', 'cap / no cap: a lie / I am not lying', 'bet: fine, deal', 'ate: did it perfectly', 'aura: how cool someone looks', 'six seven: said for no reason', 'clanker: what people call a machine'];
   const count = createSlangCount({ lingo, swears: 'soft' });
   // Plain talk that happens to hold the letters.
   for (const line of ['I bet you want it.', 'I ate lunch already.', 'Six? Seven.', 'We chat about this later.', "Let's chat!", 'That needs no cooking.', 'A lot of money.', 'Capital idea.']) assert.equal(count.said(line), 0, line);
-  assert.equal(count.said('Bet.'), 1);
+  // The first line that carries one is let by: about once a game and three at most leaves room for a
+  // second before it is told it has had them (the creator's decision, 2026-11-25).
+  assert.equal(count.said('Bet.'), 0);
   assert.equal(count.said('Ha! Heard that one. Chat, he said the bad word.'), 2);
-  assert.equal(createSlangCount({ lingo }).said('Is this real, chat?'), 1);
+  assert.equal(createSlangCount({ lingo }).said('Is this real, chat?'), 0);
   assert.equal(count.said("You're cooked."), 3);
   assert.equal(count.said('That is a massive W for me.'), 4);
   assert.equal(count.said('He ate that.'), 5);
@@ -128,15 +131,32 @@ test('its online words and stand-in swears are counted by the line, as they are 
   assert.equal(count.said('Dang it.'), 9);
   assert.equal(count.said("That's an effing robbery."), 10);
   assert.equal(count.said('Fine. Take it.'), 0);
-  assert.equal(count.spent, 'You have had your one online word or stand-in swear for this game. None for the rest of it.');
+  assert.equal(count.spent, 'You have had your online words and stand-in swears for this game. None for the rest of it.');
   // A character that swears for real has no stand-ins to count, and one with no slang has nothing to say about slang.
   const sweary = createSlangCount({ lingo, swears: true });
   assert.equal(sweary.said('Dang it.'), 0);
   assert.equal(sweary.said('Bruh.'), 0); // not one of this list's words
-  assert.equal(sweary.said('That is mid.'), 1);
-  assert.equal(sweary.spent, 'You have had your one online word for this game. None for the rest of it.');
-  assert.equal(createSlangCount({ swears: 'soft' }).said('That is mid, what the heck.'), 1);
+  assert.equal(sweary.said('That is mid.'), 0); // the first
+  assert.equal(sweary.said("You're cooked."), 2);
+  assert.equal(sweary.spent, 'You have had your online words for this game. None for the rest of it.');
+  const soft = createSlangCount({ swears: 'soft' });
+  assert.equal(soft.said('That is mid, what the heck.'), 0);
+  // "damn" and "damn it" are stand-ins since 2026-11-25 (the creator's decision).
+  assert.equal(soft.said('Damn it.'), 2);
+  assert.equal(soft.spent, 'You have had your stand-in swears for this game. None for the rest of it.');
   assert.equal(createSlangCount({}).said('Chat, what the heck, bet.'), 0);
+
+  // Gremlin's own words since 2026-11-25: the easiest common ones, its stand-ins with "damn" among them.
+  const { getPersona } = await import('../src/cohost/persona.js');
+  const gremlin = createSlangCount(await getPersona('gremlin'));
+  assert.equal(gremlin.said('No cap, that aura is delulu.'), 0); // none of its words any more
+  assert.equal(gremlin.said('Let’s go!'), 0); // the first, and a curly apostrophe is still the word
+  for (const line of ['Bro. What was that.', 'Dude, no.', 'That is mid.', 'I am cooked.', 'Bruh.', 'Lowkey I wanted that.', 'Damn.']) assert.ok(gremlin.said(line) >= 2, line);
+  // As they are said, drawn out; and "let's go" as the cheer, not as the way to the next one.
+  const drawn = createSlangCount(await getPersona('gremlin'));
+  for (const line of ["Let's go to the next one.", 'Lets go with that.', 'Brother, no.', 'A broken one.']) assert.equal(drawn.said(line), 0, line);
+  assert.equal(drawn.said('Brooo.'), 0); // the first
+  for (const line of ['Lets gooo!', "Let's go, that's mine.", 'Duuude.', 'Okay bro']) assert.ok(drawn.said(line) >= 2, line);
 });
 
 test('a raise handed straight to the voice is dealt in the forms the reference hosts use, and the game reads every one', () => {
@@ -379,6 +399,23 @@ test('a real question of the cohost to them is told from a number said back and 
   assert.equal(asksThemSomething("You’re really keeping the dog?"), "You’re really keeping the dog?");
   for (const line of ['Six?', 'Wait, what kind?', 'Am I a villain?', 'Is it from a movie or a show?', 'I wanted that one.', 'Would you live on a boat? I would not.', ''])
     assert.equal(asksThemSomething(line), null, line);
+  // Just after a thing was settled on them, the question the game deals is short and often has no "you" in it.
+  for (const line of ['Ever had one?', 'Nice. Ever actually used one?', 'Wait, what kind?', 'Seen the movie, though?']) assert.equal(asksThemSomething(line, true), line.split(/(?<=[.!?])\s+/).at(-1), line);
+  // Still not a price said back, a word or two, or a question about its own card or its own things.
+  for (const line of ['Six for that?', 'Seriously, $6?', 'Six dollars, really?', 'Why?', 'Really?', 'Am I next?', 'Is my bunker better?', 'Ready for the next one?']) assert.equal(asksThemSomething(line, true), null, line);
+});
+
+test('what has just been settled on them is the thing sold to them, or their own card once it is turned over', () => {
+  const item = (name: string): GameItem => ({ id: name, name });
+  const sold = { format: 'blind-auction', phase: 'sold', lastResult: { item: item('a generator'), winner: 'creator', price: 6 } } as unknown as GameState;
+  assert.equal(settledOn(sold), 'a generator');
+  assert.equal(settledOn({ ...sold, lastResult: { item: item('a generator'), winner: 'cohost', price: 6 } } as unknown as GameState), '');
+  assert.equal(settledOn({ ...sold, phase: 'bidding' } as unknown as GameState), '');
+  const solved = { format: 'who-am-i', phase: 'solved', lastResult: { winner: 'creator', cards: { creator: item('Thor') } } } as unknown as GameState;
+  assert.equal(settledOn(solved), 'Thor');
+  assert.equal(settledOn({ ...solved, lastResult: { winner: 'cohost', cards: { cohost: item('Hulk') } } } as unknown as GameState), '');
+  assert.equal(settledOn({ ...solved, phase: 'asking' } as unknown as GameState), '');
+  assert.equal(settledOn(undefined), '');
 });
 
 test('with no game on it is told it is half of the conversation, not that it reacts to whatever comes', () => {

@@ -135,6 +135,12 @@ export interface LiveCohostOptions {
   instantPlayback?: boolean;
   /** The format of the game being played, so the cohost is shown how it sounds in that game. */
   game?: string;
+  /**
+   * The names of the things in the deck being played, for finding the takes in play only, and never put
+   * in front of the cohost (see VoicePromptOptions.deckItems in cohost/persona.ts). Read by the Gemini
+   * voice and the chain.
+   */
+  deckItems?: string[];
   /** Whether the creator is talking right now, by the microphone. The voice service only says so once they have stopped. */
   creatorTalking?(): boolean;
   /** What the producer's own ears heard the creator say since this moment (epoch ms), or '' for nothing. */

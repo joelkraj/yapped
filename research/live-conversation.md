@@ -436,12 +436,122 @@ On a replay of the fast-food ranking: "One. Those sandwiches are the best." "It'
 
 Tried and taken back out: letting its argument notes use what a real person or brand is famous for. The notes writer and the filters behind it were made for things you can own, and they drop exactly what such an argument runs on ("never won a title" has a "never" the card does not). Arguing about real people from real facts wants a writer of its own; until then those arguments stay as general as they were ("He scores points and wins championships.").
 
+## Eighth pass: the most watched Shorts, game by game (2026-11-25)
+
+The creator asked for this before he plays again: "We need to get this as close to the references as possible before I attempt any tests." So nothing in this pass has met him or a microphone. It was studied, planned and built, and checked by unit tests and by scripted runs of the real game code against stand-ins. Once he plays, `scripts/ref-scorecard.ts` puts the game beside the references.
+
+**What was measured.** Eight studies, each read again by a second reader: 80 Makeshift Project auction Shorts by hand for how they open, hand out and end (15 of them already labelled turn by turn); ten of The Last Picks' muted mystery drafts; eleven card-on-the-head Shorts (Full Squad, Barely Friends); Gremlin's 496 real lines from the sessions of 14 to 25 November; and an audit of every cue, rule and timer in the code. The gaps that mattered most:
+
+| | The references | Gremlin, live |
+|---|---|---|
+| Lines a friend would not say, and lines one would | | 37% and 17% of 496 |
+| Real questions to the other one | about 1.6 a minute (one host) | 0.09 a minute |
+| Saying what it is doing with a price | 6.9% of lines | 0.7% |
+| Conceding and countering in one breath | 6% | 21% |
+| Silences it ended itself | | 4 of 214 |
+| How a game opens | the moderator naming the first thing (65 of 80); the title in one breath (10 of 11) | a line of trash talk from a dealt subject, said back nearly as dealt; first bid 16 to 22 s in |
+| Who Am I cards ended in a give-up it had dared | 0 of 47 | 3 of 9 |
+| Wait between cards | | 26 to 79 s |
+| Bare answers to a question about a card | 62% | 8% |
+| First reaction to the mystery reveal | 2.65 s | 4.5 to 38.6 s |
+| Words of cue for each line asked | | about 300 |
+
+Its free replies were friend-lines 19% of the time, the ones a cue led 7%: most of the distance was the engine in the way. On the chain voices 16 of 22 cut-offs were its own next reply, and the ears ran four times slower live than in replays.
+
+The plan was fifty changes, ranked by how much of that each would close. Fourteen engineers built most of it at once (commit `8b4e5b1`), and a second round of seven finished what they had handed each other. By where it lives:
+
+**Every cue.** One clause of what just happened and one ask; nothing quoted that it could say back; no shape or subject dealt onto a line in the auction or Who Am I. A cue was 280 words at the median over 210 scripted games; a game's cues now come to about 1,300 words on a live voice and 1,060 on a chain, an own win's sale cue to 20 words at the median (it was 74 to 81) and the ending to 31 to 61 (about 400). A cue can carry three marks the session acts on: `stillTrue` (dropped if it is no longer true when it leaves), `ifSilent` (not asked once the voice has answered him in words of its own, and kept as a note instead) and `unasked` (a line it starts itself, only after 2.5 to 4 s of quiet).
+
+**The build-off.**
+
+| The references | Gremlin | Now |
+|---|---|---|
+| Open on the moderator naming the first thing, first bid at 3.4 s | Trash talk from a dealt subject | A hello and one thing it is after or dreading, eight words, nothing dealt; then the reader's first line, "The first thing going in your doomsday bunker is a doctor." (rank 39) |
+| "Take it." in 12 give-ups of 33; "I'll go" in four bids of ten; three bids an item, both hosts together | Restated in several places | Said once: a dealt pack of fourteen ways to bid, "Take it." with the price in words one time in three, two bids from it as the rule and a third only for what it wants most (rank 37) |
+| Their money and plan out loud ("I have $7 left") | Its numbers for its eyes only, since a number said is read as a bid | Money is talk; a line when either is down to a third; "if I go eight" and "I've got seven left" are read as talk (49 of the audit's 54 sentences read right). A bluff of its own announced, or his called out, once a game (ranks 16, 17) |
+| The winner speaks first after 36 sales in 41; one in five gets nothing | A cue at once after every sale, his included | After his win its line is held for him (2.5 s) and asked only if nobody has spoken; each sale to him carries one small beat from a table (owning up to a bluff, stuck with it, sore, a real question about him, credit); its own win, one line about the price or having it (ranks 3, 8, 27) |
+| An argument is a line or two each | Told to bring a new reason each time, it argued past the settled point | Two lines each; its true points go to it on his first pushback only; a point given is the whole line (rank 4) |
+| | "You're bidding against yourself"; a bid it could not beat sold in silence | It says it cannot beat it, sore, in six words; asked where it stands, it says only that; a sentence that contradicts the board is written again before it is said (rank 7) |
+| | A needle at 3 s that landed on his move four times in six | The lean at 5 s and its own standing bid sold at 8 s of quiet, never while his microphone was live in the last 1.5 s; the reader waits on a voice of his that has not been answered (rank 25). Near its limit, half the time, it thinks a bid out loud first (rank 28) |
+| No reference sets a thing aside | 5 of 31 real things were | Nothing goes unbid: it opens at a dollar; a thing is set aside only when he says next (rank 33) |
+| 18 hand-outs in 15 Shorts, each with a line; 11 of 80 end on one | "The rest get handed out." | Each leftover by name with a five-word line; "That's the auction."; the last beat dealt as a claim, a tease about one of his things, or nothing new, and always the claim (or being beaten) when one board is plainly the better by two and a half points a thing of what it wanted (rank 26) |
+| A host asks the moderator what a thing is | | The reader answers from the thing's card; Gremlin asks it once a game (rank 43) |
+| "The problem is I don't know if there's going to be another rice." | | After a give-up it may say what it thinks is still coming, twice a game at most; a small model checks each later thing against it, and it is said back when it comes or never does (rank 42) |
+| A boast thrown back, a running joke, a build named as one thing | | One boast of his a game is kept by the game and handed back when it fails, or owned when it comes true; his first funny line comes back twice at most; his second buy and two of its own are named as one thing; after its own buy, when nobody speaks, one line of its own; a thing it wins may carry a line from its small life; once a game it holds him to a number he took back (ranks 23, 29, 30, 50) |
+
+**The mystery draft** has its own rules (rank 31). No opening line: the first thing is read 0.8 s in. Each thing comes in a cue of 90 words at most, with a line of what it is worth before its first number about six times in ten (The Last Picks: 97% of things). The theory said out loud and held to is now a hunch said in passing, twice a game, with a straight answer when he asks what they are drafting and one question about his guess (rank 15). The wrongness went into the money: one big spend on its hunch in 60% of games ($10 to $14, one jump), a bait once, zero as an opening bid on both sides, and "You got it" as a give-up (rank 32). A sale beat is about the price, never a verdict on the thing, and it does not think a bid out loud here (its raises are a dollar a second apart). The end is a sequence (rank 14): whose list is done, each leftover by name, the category with its reaction asked as the line starts, a careful model's judgement of both boards, both lineups read back a thing at a time (the flattered board first, the worst overpay's price once, a reaction to about three lines in four), and one line to concede or claim. What he reads out himself is left out of the reader's. About 83 reader lines a deck, recorded before the game.
+
+**Who Am I, a turn at a time.**
+
+| Before | Now |
+|---|---|
+| Counts said out loud, a dare at 90 s, a hint and a wrong name each cost a question, it gave up at twelve | No number in anything it is told; hints are free and are offered when he is stuck, at a pause after its own answer; on its own card it asks for a hint instead of giving up (rank 1) |
+| 26 to 79 s between cards, the reader announcing turns | The next card at 3 s (12 s at most unless they argue); nothing is read; Gremlin says the title over the first card, "Guess your Marvel character. Fewest questions wins." (ranks 2, 39) |
+| 8% bare answers | The word at once, from a dealt mix (six bare in ten); a wrong name gets "no", the answer it clashes with, or "close" (rank 12) |
+| A silent creator ruled on its guess after 6 s | His right guess gets one loud word, then a line about how it was got; silence is no ruling; the game ends on the reaction (rank 21) |
+| A picker that guessed after three questions, two names running | A table of answers per deck written before the game (`game/who-table.ts`), never two names running, one question in five said with what the last answer ruled out, no arguing about a fact (rank 22) |
+| On a chain the writer was handed moves to call | The engine makes the moves and the writer only talks; "and my" at a sentence start is heard as "Am I" (rank 20) |
+
+A boast of his ("I'm gonna smoke you at this") is kept by the game and handed back when Gremlin's own card puts it ahead. The game with both cards on (`style: together`) has had the same done to it, but has no checked answers and is still not the default: that, and one Short per game, are the creator's to decide (rank 46).
+
+**Around the games.**
+- Caught is not a shot (rank 5). A slip he points at ("you already asked that") is owned in one line, laughing at itself; a shot at it still gets the roast. The quick judge reads CAUGHT, then LIFE, then BOAST, then SHOT, and the words are also read in code.
+- His own life (rank 9). When he lets it into his day the game is held (25 s at most, let go at 4 s of quiet) and Gremlin stays on it for two or three lines. What he said is kept, and asked after once in a session within a week.
+- Starting things (rank 23). With no game on, after 8 to 10 s of nobody sounding, it brings something up: something of his still open, its own small life, a topic of the week, the chat, a running bit. The same clock runs from 15 s after a game ends.
+- Memory (ranks 8, 13, 29, 30). Every memory is handed over as a gist, "never in these words"; a running bit comes back on its own deck; its answer to his real question is kept about him; three-word runs it said in two or more earlier sessions on a deck are known; the memory desk never whispers a card still on a head.
+- Gemini Live's delivery (rank 24). No cue in the 1.9 s after his voice, when it is about to answer him; a wordless reply is asked again when a move is owed; a question of his holds the next cue until its answer begins.
+- Plain words and light slang, counted in code (ranks 18, 40), with a note that names no word.
+- Small sounds under his talk (rank 44), still off unless `murmurs=on`: after 2 s and five words, 15 s apart, six a game, none under a joke, and now in the recording.
+
+**The chain voices.**
+- It no longer cuts itself off: what he says under its line is answered once the line ends, a short scrap under it rides with its next line, and its first sound waits for 450 ms of his quiet (rank 10).
+- One plain sentence; two when the cue says "two short sentences", three for "let it run"; a cut at twelve words; his name taken out if said again within 90 s; its habits filtered in code (rank 38). Words a cue hands it are always said, a "Then stop" after them is kept, and nothing goes in front of words handed "with nothing in front of it".
+- The volley without a writer (rank 41): a bare bid is answered with the game's next number straight to the voice, played from two kept takes of each line in its own voice; the writer starts at his first pause and is heard only if the final reading agrees.
+- A cue for a moment it has since answered in words of its own is only noted, as on Gemini; a delayed cue a reply has already taken in is not asked again; silent notes are logged, so a recited note can be caught. A sentence leaning on three words in a row it wore out in earlier sessions on the deck is left out before it is said, once the session hands it those runs (not wired yet: see below).
+
+**The ears** (rank 11). The reading at his pause is made before more sound is read, and is used as the final when nothing followed and its model was sure; a second, small model (small.en) makes the quick readings. On his recorded track with a stand-in load on the graphics card, the final now lands about half a second after his last sound for most lines (long lines: 1.62 s at the 90th percentile, was 2.21 s). The session now waits 2.0 s for it, not 2.7.
+
+**The cut** (rank 48). A build-off's Short starts on the reader's first line and ends within eight seconds, as it will play, of "That's the auction." (the reference auctions run on a median 7.6 s after the moderator's last line); the hand-outs are kept, each with the line said to it. A mystery draft's ends within about eight seconds of its last line read back. A Who Am I card's starts on the title line, or where the card goes on, and ends within six seconds of the reveal. The edit already takes out every pause over about a second. The talk that goes on after a game (9 to 84 s after the last card in the real Who Am I sessions) is no longer in the Short.
+
+**The scorecard** (rank 45). A table per game (47, 42 and 26 rows), every number marked close, off or far against its reference, `--compare` for before and after, and a table of the session's own traces. Rows that need a judgement are asked of the small model once and kept; the answers for the four real build-offs and the mystery draft of 21 November are in `scripts/scorecard-baseline`, so the baseline prints again for nothing.
+
+What this reverses, and why:
+
+| Earlier | Now | Why |
+|---|---|---|
+| Fourth pass: a catch to admit and a question to press, so it does not make one point five times | Its true things on his first pushback only, two lines each | Every ending on 21 Nov pushed it to argue after the point was settled; the references argue a line or two |
+| Second pass: the reader closes with a question, so the game ends ("Who built it better?") | "That's the auction." and a dealt last beat | None of 80 reference auctions asks; the ending cue still goes out, so the game still ends |
+| Third pass: a dozen opener angles in six shapes | No dealt subject at all | They were recited as dealt ("Joel, you panic every time a price goes up, don't you?") |
+| 25 Nov: having bid on a thing, it never calls it junk | Once a thing has gone it may run it down, once | The loser does after one thing in four on camera; while the bidding is open the rule stands |
+| what-works.md and personality.md: a theory held to, confidently wrong | A hunch, mostly hedged | Turn by turn in ten drafts: of 20 guesses 9 hedged, 4 asked and 7 sure, and nobody holds on; the wrongness is in the money now |
+| Who Am I a turn at a time: a wrong name and a hint cost a question; it gives up at twelve | No counts, free hints, and it asks for a hint instead | It dared three give-ups in nine cards against none in 47, and a count said aloud hurries him |
+| 19 Nov: line shapes dealt from a pack, one a dropped sentence | No shape dealt on auction or Who Am I cues; the dropped sentence gone | It came out staged four times in seven |
+| 25 Nov: three bids an item from it | Two as the rule, a third for what it wants most | The reference's three is both hosts together |
+| 19 Nov: swearing put first and last in the prompt | In the light mode it is said once, late | A rule stated first and last over-corrects; first and last stays for real swearing |
+| The small sounds: 3.5 s, eight words, a laugh among them | 2 s, five words, no laugh | The creator's rule: no recorded laugh |
+
+Not known yet, in the order to look:
+- Nothing here has been heard. Every cue, threshold and wait comes from the studies or from scripted runs with a typed or synthetic creator, which understate collisions, mishearing and lateness.
+- Whether Gemini Live keeps proportions that only the rules state (how often it starts on "I", the answer mix on its own card).
+- Whether a line held 2.5 s after his win feels like a friend leaving him the first word, or like dead air.
+- The mystery draft's end: 83 reader lines to record on a deck's first load, a cue every 3 to 4 s through the read-back on Gemini, and a judge of the boards that has never met a real model. The referee of its guesses at what is still to come has not either.
+- On the chain: an answer begun at his pause costs a writer call each time he goes on, and two takes of "Take it." may sound canned in a long game.
+- The together Who Am I answers his card from memory, with no checked answers.
+- What loads the graphics card during a session, which sets how late the ears are.
+
+Left for the creator, or not built: who Gremlin is (ranks 19 and 49, nine questions for him); both cards at once as the Shorts version of Who Am I, and one Short per game (rank 46); the muted mystery draft (rank 47); marks and captions on a Who Am I Short (rank 48, which needs frames from the reference Shorts first); instant bids on Gemini from recorded takes (rank 50, judged unsafe: the muted reply can hold a different move, and the takes leak into the microphone); a rundown for long streams (rank 35); holding the open-talk clock while he is away from the microphone (needs a switch in the studio); microphone blocks of 40 ms (rank 24: the session's tests of a voice assume 100 ms blocks).
+
+Built and waiting on the shared types (`engine/src/live/grok-voice.ts`, `engine/src/game/game.ts`): the worn runs reach the chain only once the cohost's options carry them (`wornBefore`); the chain's early answer and its small sounds are reached through a cast until the cohost interface has them; the game with both cards on says "your cohost" on screen until it is handed the cohost's name.
+
 ## How to check it
 
 - Replays are best run against an engine of their own, so that editing the code (which restarts the usual one) does not cut them off: `YAPPED_PORT=4750 YAPPED_PROJECTS=<an empty folder> npx tsx src/main.ts` in `engine/`, then `YAPPED_PORT=4750 pnpm replay-test <sessionId>`. Its logs are in that folder's `_live-logs`.
 - `pnpm replay-test <sessionId>` in `engine/` plays a recorded session's real microphone into a new live game and prints what the voice service heard next to what the producer's ears heard, what the cohost said, and what the board did. The two sessions that started this are `2026-11-17-15-44-25-37c146` (desktop auction) and `2026-11-17-15-41-53-cae512` (phone ranking). The recorded creator is answering lines that are no longer being said, so read it for hearing, moves and manner, not as a conversation.
-- `pnpm game-test draft-bunker` plays a whole typed auction and checks the money adds up.
-- Every cue is now in the session's log (`> asked: …`), with what was dropped or asked again.
+- `pnpm game-test draft-bunker` plays a whole typed auction and checks the money adds up; `pnpm game-test mystery-7c2e` a mystery draft, waiting out its read-back. `YAPPED_TEST_MODEL=chain-sonnet` plays it on a chain voice, and `YAPPED_TEST_SILENT=1` makes that voice silence of the right length, so the chain's timing costs no voice. `npx tsx scripts/who-turns-test.ts who-marvel` is the same for Who Am I. All of these call the real writer or voice service and are billed.
+- `npx tsx scripts/ref-scorecard.ts --compare <a real log> <the new log> --lines` puts a log beside the references and beside the game before (logs are in the projects folder's `_live-logs`); `--judge` asks the small model about the rows that need one, once a line, and keeps the answers. `npx tsx scripts/as-transcript.ts <log>` prints a game as plain dialogue.
+- `python scripts/ears-replay.py <creator-mic.wav>` plays a recorded microphone into the ears and says how late each line was read; nothing leaves the machine. `--burn` in other terminals stands in for a busy graphics card.
+- `npx tsx scripts/whole-game.ts <sessionId>` prints the Short a session cuts to, and where it starts and ends.
+- Every cue is now in the session's log (`> asked: …`), with what was dropped or asked again; on a chain voice the silent notes are logged too.
 
 ## What a replay cannot show
 
