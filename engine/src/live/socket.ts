@@ -777,6 +777,31 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
    * finished, only when nobody else is sounding (so it cannot be the cohost's own "Four." in a phone's
    * microphone), and the game takes no notice when the final says it again.
    */
+  /**
+   * A bid that is a number and nothing else, answered with a number and nothing else, at once: the game
+   * says what the cohost would raise to, and its voice is handed the words with no writer in between.
+   * In the Shorts this is measured against a contested item goes "$6." "$7." "$8." "Take it." in three
+   * seconds; with a writer in the loop each of those took the cohost two. Only for a cohost whose voice
+   * can be handed words (see chain-voice.ts), and only while the item is worth the next number to it:
+   * giving up, and anything said with more than a number in it, is still written.
+   */
+  let quickAnswered: { text: string; at: number } | null = null;
+  const BARE_BID = /^(?:(?:i'?ll (?:go|say|do)|make it|okay|ok|yeah|uh|um|fine|and)[,\s]+)*\$?\s*(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s+(?:dollars?|bucks?))?[.!]*$/i;
+  const quickRaise = (said: string): boolean => {
+    if (ended || !cohost?.sayNow || !game?.quickRaise || !BARE_BID.test(said.trim())) return false;
+    const quick = game.quickRaise();
+    if (!quick) return false;
+    const word = (n: number) => numberInWords(n).replace(/^./, (first) => first.toUpperCase());
+    const roll = Math.random();
+    const line = roll < 0.55 ? `${word(quick.to)}.` : roll < 0.75 ? `${word(quick.to)} dollars.` : `${word(quick.over)}? ${word(quick.to)}.`;
+    // The standing order to answer their bid is answered by this.
+    cohost.note('', false, 0, 'bid');
+    if (!cohost.sayNow(line, said)) return false;
+    cueAskedAt = Date.now();
+    quickAnswered = { text: said, at: Date.now() };
+    log({ type: 'trace', what: `answered "${said.slice(0, 30)}" at once with "${line}" (no writer)` });
+    return true;
+  };
   const moveAtPause = (text: string) => {
     if (!game) return;
     const all = sentencesOf(text);
@@ -786,6 +811,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     if (now < audibleUntil || now < readerUntil || isEcho(only, speechStartedAt)) return;
     log({ type: 'trace', what: `took "${only.slice(0, 40)}" at their first pause, ahead of the final reading` });
     game.onCreatorSaid(only, Math.max(speechStartedAt, now - 2500));
+    quickRaise(only);
   };
   /**
    * They have been talking for a while and have just taken a breath: now and then the cohost makes a
@@ -921,6 +947,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
                 : `${name} is on the block and THEY hold the high bid, $${board.highBid.amount}. It is yours to beat or give up.`;
         cohost.note(`Where it stands, for your eyes only: ${where}`, false, 0, true);
       }
+      // Answered already, the moment they paused (see quickRaise): the same words are not answered twice.
+      if (quickAnswered && now - quickAnswered.at < 5000 && sameWords(said, quickAnswered.text)) return;
+      if (moved && quickRaise(said)) return;
       cohost.heard(said, moved || !(game && words <= 8 && asksForNext(said)));
       return;
     }
@@ -1570,7 +1599,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       game?.onSpokenTurn?.('creator', text, Date.now());
       game?.onCreatorSaid(text, Date.now());
       tookAShot(text, true);
-      cohost?.sendText(text);
+      // (A typed bare bid gets the same instant bare answer a spoken one does.)
+      if (!quickRaise(text)) cohost?.sendText(text);
     } else if (command.type === 'interrupted' && Number.isFinite(command.playedMs)) {
       const heardMs = Math.max(0, command.playedMs);
       const reply = Number.isInteger(command.reply) ? command.reply! : currentReply;

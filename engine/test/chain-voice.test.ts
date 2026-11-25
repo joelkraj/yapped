@@ -60,3 +60,8 @@ test('its habits are caught from its own last lines', async () => {
   assert.equal(looksFinished('Take it. And'), false);
   assert.equal(looksFinished('[laughs]'), false);
 });
+
+test('a writer with a free hand gives an item up by naming it', () => {
+  for (const line of ['You can have the tub.', "I'm out on the tub.", 'Keep the cinema.', 'Enjoy your movies.', "Fine, it's yours.", "He's all yours."]) assert.equal(cohostGivesUp(line), true, line);
+  for (const line of ['Five? For Wi-Fi?', 'You can have the tub when I am done with it, maybe?', 'I want the tub.']) assert.equal(cohostGivesUp(line), false, line);
+});

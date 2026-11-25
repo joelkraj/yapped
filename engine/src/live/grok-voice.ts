@@ -53,6 +53,12 @@ export interface LiveCohost {
    */
   heard?(text: string, answer?: boolean): void;
   /**
+   * For a cohost whose voice can be handed words: say exactly this, now, with no writer in between,
+   * as its answer to `after` (the creator's words, if it has not been shown them). Returns false when
+   * it cannot (it is in the middle of a line of its own).
+   */
+  sayNow?(line: string, after?: string): boolean;
+  /**
    * The producer's ears have heard the creator finish a move, and their microphone has gone quiet: stop
    * waiting to be sure they have stopped. Returns false when nothing was sent (the cohost has the floor,
    * or the service has no such thing).

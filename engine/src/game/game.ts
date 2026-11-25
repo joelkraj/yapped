@@ -114,6 +114,13 @@ export interface Game {
   onCohostSentence?(sentence: string): { moved: string } | { refused: string } | null;
   /** In a game where the cohost moves by speaking: whether its next line is expected to be a move (it has a bid to answer, or was told to open). Such a line is not cut off by the creator's voice. */
   expectsCohostMove?(): boolean;
+  /**
+   * The bid the cohost would make over the creator's standing one if it answered with a number and
+   * nothing else, or null when it would rather not (the item is not worth that to it, or it cannot pay).
+   * For a cohost whose voice can be handed words directly: in the Shorts this is measured against, a
+   * contested item is a volley of bare numbers half a second apart, and no writer answers that fast.
+   */
+  quickRaise?(): { over: number; to: number } | null;
 }
 
 /** How this session wants a game played. */

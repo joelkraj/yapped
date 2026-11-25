@@ -289,6 +289,12 @@ export function cohostGivesUp(sentence: string): boolean {
   const text = sentence.toLowerCase().trim();
   if (!text || text.endsWith('?') || NOT_GIVING.test(text)) return false;
   if (handoverPrices(text).length) return true;
+  // Naming the thing and not "it", as a writer with a free hand does: "You can have the tub." "Keep the
+  // cinema." "I'm out on the tub." "Enjoy your movies." (Each went unread in a test game on GPT-6.2 Sol,
+  // and five seconds later it had to be asked again and gave the item up a second time.)
+  const bare = text.replace(/,/g, '');
+  if (/^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just)\s+)*(?:you can |go ahead and )?(?:take|have|keep) (?:the|this) [\w' -]{2,40}[.!]*$/.test(bare)) return true;
+  if (/^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah)\s+)*(?:i'?m out(?: on [\w' -]{2,40})?|enjoy (?:your|the) [\w' -]{2,40})[.!]*$/.test(bare)) return true;
   // With something riding on it after a comma or an "and": "Take it, have fun." "Take it and choke."
   // (It went unread, and the item sat on the creator's bid for twenty seconds.) Not "Take it or leave it".
   if (new RegExp(`^(?:(?:fine|okay|ok|alright|all right|nah|no|ugh|whatever|well|then|so|yeah|just)[, ]+)*(?:you (?:can )?|go ahead and )?(?:take|have|keep) (?:it|him|her|them)(?: then)?(?: for \\$?(?:${NUMBER}))?(?: (?:dollars?|bucks?))?\\s*(?:[,;:\\u2014-]\\s*(?!or\\b|if\\b|unless\\b|but\\b|i dare\\b)\\S|\\s+and\\b)`).test(text)) return true;

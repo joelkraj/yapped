@@ -32,10 +32,11 @@ export type ChainWriter = 'sonnet' | 'haiku' | 'sol';
  * and when the producer has said to let it run.
  */
 const WRITERS: Record<ChainWriter, { model: string; by: 'claude' | 'openai'; inUsd: number; outUsd: number; most: [usual: number, long: number] }> = {
-  sonnet: { model: 'claude-sonnet-5-5', by: 'claude', inUsd: 2, outUsd: 10, most: [3, 4] },
+  // (Sonnet's lines ran to a median of nine words in its first real game, against five in the Shorts this is measured against.)
+  sonnet: { model: 'claude-sonnet-5-5', by: 'claude', inUsd: 2, outUsd: 10, most: [2, 3] },
   // (Haiku wrote a line of 46 words in its first game, and was talking for 58% of its first real one.)
   haiku: { model: 'claude-haiku-5-5', by: 'claude', inUsd: 0.1, outUsd: 0.5, most: [2, 3] },
-  sol: { model: 'gpt-6.2-sol', by: 'openai', inUsd: 2, outUsd: 10, most: [3, 4] },
+  sol: { model: 'gpt-6.2-sol', by: 'openai', inUsd: 2, outUsd: 10, most: [2, 3] },
 };
 /** The creator's first choice of voice for the cohost (2026-11-24). A persona's own `chainVoice`, or ELEVENLABS_VOICE, comes first. */
 const DEFAULT_VOICE = 'QCOsaFukRxK1IUh7WVlM';
@@ -62,7 +63,15 @@ HOW MUCH YOU SAY
 One or two short sentences, and most of your lines are under twelve words. Three sentences only when the producer says to let it run. A size the producer gives you is a limit, not a suggestion: "three to six words" is at most six words.
 A number said out loud is a bid. Say one only as your own bid. Never say their price or yours in passing ("you paid eight for that"), and never start a line with a number unless you are bidding it.
 Their name is for the moments that matter: about one line in eight. A name on every line is a tic.
-A thing you have said twice is spent. Make the point a new way or make a new point.`;
+A thing you have said twice is spent. Make the point a new way or make a new point.
+
+HOW TWO PEOPLE PLAY THIS ON CAMERA
+Watch two friends do it and most of what they say is tiny: "Six." "Seven." "Take it." "Oh, come on." "No it's not!" A full sentence is the exception, and it earns its place.
+When you raise in the middle of a bidding war, it is the number and nothing else, most of the time.
+A line that answers their bid has one of two things in it: a higher number, or the words that give the thing up ("take it", "keep it", "it's yours", "I'm out"). "Take it. Enjoy your movies." A line with neither leaves the item hanging and the game waiting.
+You have an opinion of every thing the moment it is read out, and it comes before any number: "Great course. Two dollars."
+When an item has gone, one short line that gives something away: what you were up to ("I was trying to get you to eight."), how it feels ("I wanted that."), or what you make of what they just bought. If they say something back, answer that, in a few words.
+You disagree out loud and you laugh out loud. "Mushroom Gorge blows." "No it does not!"`;
 
 /** A sentence's worth of what is being written, as soon as there is one: the voice starts on it while the rest is still coming. */
 export function takeSentences(buffer: string, over: boolean): { sentences: string[]; rest: string } {
@@ -351,7 +360,7 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     return { passing: passing.join('\n'), long };
   }
 
-  async function reply(overTalk: boolean): Promise<void> {
+  async function reply(overTalk: boolean, fixed?: string): Promise<void> {
     const stop = new AbortController();
     const mine = { id: ++replyNumber, stop, started: false, text: '', audioBytes: 0, startedAt: 0, done: false };
     current = mine;
@@ -365,7 +374,7 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       while (drop < turns.length && turns[drop]!.role !== 'user') drop += 1;
       turns.splice(0, drop);
     }
-    if (turns[turns.length - 1]?.role !== 'user' && !passing) turns.push({ role: 'user', content: 'PRODUCER: Go on.' });
+    if (!fixed && turns[turns.length - 1]?.role !== 'user' && !passing) turns.push({ role: 'user', content: 'PRODUCER: Go on.' });
 
     // Sentences go to the voice as they are finished, and are heard in the order they were written.
     let line: Promise<void> = Promise.resolve();
@@ -427,7 +436,13 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
 
     let settle: ReturnType<typeof setTimeout> | undefined;
     try {
-      for (let round = 0; round < 4; round++) {
+      if (fixed) {
+        // Words it was handed, with no writer in between: said as they are, and kept as its own line.
+        wroteAt = began;
+        say(fixed);
+        turns.push({ role: 'assistant', content: fixed });
+      }
+      for (let round = 0; round < (fixed ? 0 : 4); round++) {
         const shown: Turn[] = passing ? [...turns, { role: 'user', content: passing }] : turns;
         let buffer = '';
         kept = [];
@@ -540,6 +555,23 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     },
     unheard(text) {
       this.heard?.(text, true);
+      return true;
+    },
+    sayNow(line, after) {
+      if (closed || !line.trim()) return false;
+      if (current && !current.done) {
+        // In the middle of a line of its own: that line is its answer.
+        if (current.started) return false;
+        current.stop.abort();
+        const last = turns[turns.length - 1];
+        if (last?.role === 'assistant' && !last.calls?.length) turns.pop();
+        current = null;
+      }
+      if (after?.trim()) {
+        said.push(after.trim());
+        handlers.onSent?.('asked', after.trim());
+      }
+      void reply(false, line.trim());
       return true;
     },
     sendText(text) {

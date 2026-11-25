@@ -1590,6 +1590,19 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
 
     expectsCohostMove: () => spoken && phase === 'bidding' && !!current && (highBid ? highBid.by === 'creator' : jumped),
 
+    quickRaise() {
+      if (!spoken || phase !== 'bidding' || !current || highBid?.by !== 'creator' || !canBid('cohost')) return null;
+      const over = highBid.amount;
+      const want = wantOf(current);
+      // What it does not care for it answers once, while it is cheap, and no further (see reveal()).
+      const limit = want && want.want <= 3 && !theirLastSlot() ? Math.min(walkAway(), cheapUnder()) : walkAway();
+      if (over >= limit) return null; // past what it is worth: giving it up takes words of its own
+      const to = raiseOver(over);
+      // (A bid they cannot answer ends the item: that is a line worth writing, not a bare number.)
+      if (to > players.cohost.budget || to > limit + 1 || players.creator.budget <= to) return null;
+      return { over, to };
+    },
+
     onCohostSaid(line) {
       // "Take it for four." with no move made: the item sat unsold for 45 seconds while they talked
       // about something else. Said to a creator who holds the bid, giving it up is giving it up.
