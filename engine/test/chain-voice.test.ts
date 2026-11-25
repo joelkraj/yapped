@@ -28,3 +28,13 @@ test('"you take it" gives an item up', () => {
   assert.equal(cohostGivesUp('You take it or leave it.'), false);
   assert.equal(cohostGivesUp('Would you take it?'), false);
 });
+
+test('the creator giving an item up is read from one unbroken breath of it', async () => {
+  const { readSpokenMove } = await import('../src/game/spoken.js');
+  // As the ears wrote it in the first game on the chain (2026-11-24).
+  assert.deepEqual(readSpokenMove('Let it pass I let it go you just take it'), { kind: 'let-go' });
+  assert.deepEqual(readSpokenMove('I let it go.'), { kind: 'let-go' });
+  assert.deepEqual(readSpokenMove('You just take it.'), { kind: 'let-go' });
+  assert.equal(readSpokenMove('Should I let it go?'), null);
+  assert.equal(readSpokenMove('I was just trying to bid you up.'), null);
+});

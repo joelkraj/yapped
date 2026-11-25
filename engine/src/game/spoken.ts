@@ -185,6 +185,9 @@ export function readSpokenMove(said: string): SpokenMove {
   const gives = sentences.some((sentence) => {
     const one = sentence.trim();
     if (one.endsWith('?') || NOT_GIVING.test(one)) return false;
+    // (As the ears wrote one breath of it, with no stops: "Let it pass I let it go you just take it".
+    // It went unread, the item sat for 35 seconds, and the two of them argued over who had it.)
+    if (/\b(?:i(?:'ll| will)? let it go|let it pass|you (?:just |can |could )?(?:take|have) it)\b/.test(one)) return true;
     return LET_GO_PATTERN.test(one) || (/\bpass\b/.test(one) && one.split(/\s+/).length <= 4);
   });
   if (gives) return { kind: 'let-go' };

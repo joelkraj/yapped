@@ -901,7 +901,27 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     // is written down. A call for the next item was said to the producer: it is shown that and does
     // not answer it.
     if (cohost?.heard) {
-      if (!ended) cohost.heard(said, moved || !(game && words <= 8 && asksForNext(said)));
+      if (ended) return;
+      // It reads their words with nothing else in front of it but the conversation, and a few lines
+      // on it has lost who holds the bid: holding a generator at $6 it told the creator "Take it. It's
+      // yours." and then that they had paid six for it. Where the item stands goes with every sentence.
+      const board = game?.state();
+      const onBlock = board?.format === 'blind-auction' ? (board.current?.name ?? board.lastResult?.item.name) : undefined;
+      if (board?.format === 'blind-auction' && onBlock && (board.phase === 'bidding' || board.phase === 'sold')) {
+        const name = onBlock;
+        const where =
+          board.phase === 'sold'
+            ? board.lastResult
+              ? `${name} has gone to ${board.lastResult.winner === 'cohost' ? 'YOU' : 'THEM'} for $${board.lastResult.price}. That is settled.`
+              : `Nobody took ${name}.`
+            : !board.highBid
+              ? `${name} is on the block and nobody has bid.`
+              : board.highBid.by === 'cohost'
+                ? `${name} is on the block and YOU hold the high bid, $${board.highBid.amount}. It is theirs to beat or let go. If they let it go it is YOURS: never tell them to take it.`
+                : `${name} is on the block and THEY hold the high bid, $${board.highBid.amount}. It is yours to beat or give up.`;
+        cohost.note(`Where it stands, for your eyes only: ${where}`, false, 0, true);
+      }
+      cohost.heard(said, moved || !(game && words <= 8 && asksForNext(said)));
       return;
     }
     // Did the voice service hear it at all? If it has written nothing down and has not answered, pass

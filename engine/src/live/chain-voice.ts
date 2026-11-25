@@ -225,6 +225,10 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
         for (const pcm of sound.splice(0)) out(pcm);
         await fetched;
       });
+      // A reply that is stopped part way leaves this to fail with nobody waiting on it, and a failure
+      // nobody is waiting on stops the whole engine: it did, in the first game played on this
+      // (2026-11-24), when a cue arrived on top of an answer whose voice had been asked for.
+      line.catch(() => undefined);
     };
 
     try {
