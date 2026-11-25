@@ -35,7 +35,7 @@ const TURNS_DROPPED = 40;
 
 export const chainReady = () => !!env('ELEVENLABS_API_KEY') && !!(env('ANTHROPIC_API_KEY') || env('ANTHROPIC_AUTH_TOKEN'));
 
-const SPOKEN_BY_A_VOICE = `HOW YOUR WORDS BECOME SOUND
+export const SPOKEN_BY_A_VOICE = `HOW YOUR WORDS BECOME SOUND
 Whatever you write is said out loud by a voice the moment you write it, so write only the words you say: no stage directions, no asterisks, no emoji, no quotation marks round your own line, no "Gremlin:" in front of it.
 The voice can act. Now and then, where a person really would, put ONE of these in square brackets where it happens: [laughs] [chuckles] [sighs] [gasps] [groans] [whispers] [sarcastically] [excited] [annoyed] [deadpan]. Most lines have none. Never two in a line, and never one to decorate a line that is not felt.
 You are not hearing the creator's voice: their words reach you written down by a transcriber. It mishears now and then, and it cannot tell you their tone. If a line of theirs makes no sense, say "Huh?" or "What?" the way anyone would.
