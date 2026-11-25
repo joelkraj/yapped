@@ -68,6 +68,21 @@ async function answer(question: string, card: string): Promise<string> {
   return said && said.split(/\s+/).length <= 4 && !deck.items.some((i) => namesCard(said, i)) ? said : 'No.';
 }
 
+/** A hint about the card on the cohost's head, the way a friend gives one: a few words, never the name. */
+async function hint(card: string): Promise<string> {
+  const item = deck.items.find((i) => i.name === card);
+  const result = llm
+    ? await llm
+        .complete('anthropic/claude-haiku-5.5', [
+          { role: 'system', content: 'Two friends are playing Who Am I. You can see the card on the other player\'s head and they asked you for a hint. Give one real hint in four to eight words, like a friend would: what kind of thing it is, or what it is best known for. Never say the name or any word of it.' },
+          { role: 'user', content: `The card: ${card}${item?.blurb ? ` (${item.blurb})` : ''}.` },
+        ])
+        .catch(() => null)
+    : null;
+  const said = result?.text.trim().split('\n')[0]?.replace(/["*]/g, '') ?? '';
+  return said && !deck.items.some((i) => namesCard(said, i)) ? `Okay, hint. ${said}` : 'Okay, hint: you have a famous weapon.';
+}
+
 /** The scripted creator's next line on its own card: questions, a wrong name once, then the right one or giving up. */
 function myMove(): string {
   const mine = turn!;
@@ -97,9 +112,12 @@ async function onCohostLine(line: string) {
     later(1500 + Math.random() * 2500, () => say(myMove()));
     return;
   }
-  // The card is on the cohost's head: a guess at a name gets a straight yes or no, a question a true answer.
+  // The card is on the cohost's head: a guess at a name gets a straight yes or no, a question a true answer,
+  // and a request for a hint a hint, the way a person gives one. (Until 2026-11-25 a hint request was taken
+  // for a question and answered "No.", or got nothing, and the card stalled.)
   const guessed = /\b(am i|i'm|i am|is it)\b/i.test(line) ? deck.items.find((i) => namesCard(line, i)) : undefined;
-  const reply = guessed ? (guessed.name === now.card ? 'Yes! How did you get that?' : 'No. Not even close.') : line.includes('?') ? await answer(line, now.card) : '';
+  const wantsHint = !guessed && /\b(?:hint|clue|help me)\b/i.test(line);
+  const reply = guessed ? (guessed.name === now.card ? 'Yes! How did you get that?' : 'No.') : wantsHint ? await hint(now.card) : line.includes('?') ? await answer(line, now.card) : '';
   if (reply) later(1200 + Math.random() * 2000, () => say(reply));
 }
 

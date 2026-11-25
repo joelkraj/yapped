@@ -166,6 +166,13 @@ const NEEDLE_AGAIN_AFTER = 20_000;
 /** Nobody is asking anything on the cohost's card. */
 const NOBODY_ASKING_AFTER = 8000;
 /**
+ * The cohost asked them for a hint and nothing has come in this long of quiet: it takes that as no hint
+ * and carries on with its own card. (With no such end the card waited for ever: a scripted game of
+ * 2026-11-25 asked twice, 39 s apart, and was still waiting when it was stopped at eight minutes.) It is
+ * its own card, so going on is no push on them.
+ */
+const HINT_NOT_COMING = 12_000;
+/**
  * The cohost has guessed a name. After this long the screen says what it guessed; silence is not a
  * ruling. (6 s, with "Please answer ... yes or no", until 2026-11-25: they may be holding back for the
  * reveal, and nothing tells them to decide.)
@@ -426,6 +433,8 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
   let awaitingHint = false;
   let hintAskedAt = 0;
   let hintVoiced = false;
+  /** When its request for a hint was said (see HINT_NOT_COMING). */
+  let hintVoicedAt = 0;
   let hintGiven: { q: string; a: string; startedAt: number; before: string } | null = null;
   /**
    * They have said something to its request since it was said: the hint, or a no to one. Its next move
@@ -1645,6 +1654,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
         const latest = set.recentLines().at(-1) ?? '';
         if (!hintVoiced && latest !== lastLineSeen && ASKS_FOR_HINT.test(latest)) {
           hintVoiced = true;
+          hintVoicedAt = Date.now();
           if (!hintGiven) {
             last = { by: 'cohost', asked: true, text: latest };
             hintAnswered = false;
@@ -1834,6 +1844,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
         // (A line of theirs before it was said is not an answer to it. Asked again later, a no they gave stands.)
         if (!hintVoiced && !hintGiven) hintAnswered = false;
         hintVoiced = true;
+        hintVoicedAt = Date.now();
         if (!hintGiven) {
           last = { by: 'cohost', asked: true, text: line };
           prodded = 0;
@@ -1951,6 +1962,14 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
             }
           }
         }
+      } else if (awaitingHint && hintVoiced && !hintGiven && last.by === 'cohost' && quiet >= HINT_NOT_COMING * pace && now - hintVoicedAt >= HINT_NOT_COMING * pace && !set.earsBusy?.() && (set.creatorVoicedSinceItsLine?.() ?? 0) < UNANSWERED_VOICE_MS) {
+        // No hint is coming (see HINT_NOT_COMING): the card goes on, as it does after a no.
+        awaitingHint = false;
+        hintVoiced = false;
+        hintGiven = null;
+        prodded = 1;
+        if (chain) deliver(chainMove(null));
+        else set.cue('No hint came. Carry on with your own card: call my_next_question and ask what it gives you.', true);
       } else if (last.by === 'cohost' && last.asked) {
         // They are thinking about its question, and the silence is theirs. Nothing is sent at the first
         // wait (a note to keep quiet is only delivered with the next thing the cohost is told, where

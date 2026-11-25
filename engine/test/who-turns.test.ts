@@ -1627,6 +1627,26 @@ test('on a voice that calls its moves, the hint it asked for, or a no to it, get
   assert.equal(waiting.next('none').result, 'You have asked them for a hint. Wait silently for it.');
 });
 
+test('a hint it asked for that never comes is taken as none after twelve seconds of quiet, and its own card goes on', async () => {
+  // (A scripted game of 2026-11-25 asked twice, 39 s apart, and was still waiting at eight minutes.)
+  const waiting = await toTheHint();
+  waiting.says('Give me a hint.');
+  const before = waiting.asked.length;
+  waiting.game.tick(); // (sets down that the request was said)
+  waiting.quiet.ms = 60_000;
+  wait(11_000);
+  waiting.game.tick();
+  assert.equal(waiting.asked.length, before, 'still theirs at eleven seconds');
+  wait(1_500);
+  waiting.game.tick();
+  assert.equal(waiting.asked.length, before + 1);
+  assert.match(waiting.asked.at(-1)!, /No hint came\. Carry on with your own card: call my_next_question/);
+  assert.match(waiting.next('none').result, /^(?:Nothing is prepared this time|Your next question)/);
+  // Once: the next quiet does not ask again.
+  waiting.game.tick();
+  assert.equal(waiting.asked.length, before + 1);
+});
+
 test('on a voice that calls its moves, an answer the ears cannot read on its first word is taken from its report once they have spoken since the question', async () => {
   const { next, says, hears, log } = await ownCard({ noTable: true });
   says(quoted(next().result));
