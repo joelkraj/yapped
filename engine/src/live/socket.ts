@@ -46,7 +46,7 @@ import { getChannel, writeSessionInfo } from '../channels.js';
 import { produceLater } from '../produce.js';
 import { createReader } from './reader.js';
 import type { Deck } from '@yapped/shared';
-import { openCohost } from './cohost.js';
+import { isChain, openCohost } from './cohost.js';
 import type { LiveCohost } from './grok-voice.js';
 
 const DEFAULT_SETUP = 'No game is running. This is open conversation: react to whatever the creator brings up.';
@@ -897,6 +897,13 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
     game?.onCreatorSaid(said, startedAt);
     // A move the game took from these words (a bid, a rank, a pass) is real speech by definition.
     const moved = !!game && JSON.stringify(game.logEntry()) !== board;
+    // A cohost that does not hear for itself (see chain-voice.ts) is told every sentence, the moment it
+    // is written down. A call for the next item was said to the producer: it is shown that and does
+    // not answer it.
+    if (cohost?.heard) {
+      if (!ended) cohost.heard(said, moved || !(game && words <= 8 && asksForNext(said)));
+      return;
+    }
     // Did the voice service hear it at all? If it has written nothing down and has not answered, pass
     // the words on as text, so the cohost answers them. (Whisper invents "Thank you." out of a quiet
     // room, so a short scrap that moved nothing does not count.)
@@ -1174,7 +1181,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       },
     };
     const model = url.searchParams.get('model') || 'grok';
-    movesFirst = model === 'gemini';
+    movesFirst = model === 'gemini' || isChain(model);
     if (deckId) {
       deckUsed = await getDeck(deckId);
       // Automated tests ask for no memory, so a scripted game never becomes something the cohost "remembers" about the creator.
@@ -1211,7 +1218,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
             .slice(-6)
             .map((row) => `- ${row.text}`);
       const who = `${characterOf(persona)}${argued.length ? `\nWhat ${persona.name} has argued in earlier games (written to it as "you"):\n${argued.join('\n')}` : ''}`;
-      game = createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, ...(url.searchParams.get('who') === 'together' || url.searchParams.get('who') === 'turns' ? { whoStyle: url.searchParams.get('who') as 'together' | 'turns' } : {}), moveFirst: model === 'gemini', spokenMoves: model === 'gemini' && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
+      game = createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, ...(url.searchParams.get('who') === 'together' || url.searchParams.get('who') === 'turns' ? { whoStyle: url.searchParams.get('who') as 'together' | 'turns' } : {}), moveFirst: model === 'gemini' || isChain(model), spokenMoves: (model === 'gemini' || isChain(model)) && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
       log({ type: 'reads', who: cohostReads ? 'cohost' : 'reader' });
       log({ type: 'remembered', memories: recalled.map((m) => m.text) });
       // Record the reader's lines before anyone is on air. The first game on a deck waits a few seconds for this.
@@ -1491,6 +1498,11 @@ export async function handleLiveSocket(ws: WebSocket, url: URL): Promise<void> {
       {
         tools: game?.tools, voice, instantPlayback: url.searchParams.get('playback') === 'instant', game: voiceGame,
         creatorTalking: () => Date.now() - micLoudAt < 600, creatorSaidSince, holdsFloor: () => game?.expectsCohostMove?.() === true,
+        // In an auction played by saying the bids, the one move made by a call is keeping or giving an item that is someone's to decide.
+        toolsNow: () => {
+          const board = game?.state();
+          return !(board?.format === 'blind-auction' && env('YAPPED_SPOKEN_BIDS') !== 'off') || board.phase === 'choosing';
+        },
         handoverPrice: () => {
           const auction = game?.state();
           if (auction?.format !== 'blind-auction') return null;

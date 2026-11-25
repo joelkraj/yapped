@@ -735,7 +735,7 @@ export type GameAction =
 
 /** A realtime voice model the cohost can run on, and whether its key is set up. */
 export interface LiveModelInfo {
-  id: 'grok' | 'openai' | 'gemini';
+  id: 'grok' | 'openai' | 'gemini' | 'chain-sonnet' | 'chain-haiku';
   label: string;
   ready: boolean;
   /** The .env key it needs. */

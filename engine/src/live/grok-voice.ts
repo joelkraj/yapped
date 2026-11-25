@@ -47,6 +47,12 @@ export interface LiveCohost {
    */
   unheard?(text: string): boolean;
   /**
+   * For a cohost that does not hear the microphone itself: what the producer's ears have just written
+   * down as the creator's sentence. With `answer` false it is only shown the words. A service that has
+   * this is never sent `unheard`.
+   */
+  heard?(text: string, answer?: boolean): void;
+  /**
    * The producer's ears have heard the creator finish a move, and their microphone has gone quiet: stop
    * waiting to be sure they have stopped. Returns false when nothing was sent (the cohost has the floor,
    * or the service has no such thing).
@@ -126,6 +132,12 @@ export interface LiveCohostOptions {
   creatorSaidSince?(at: number): string;
   /** Whether the reply about to start is expected to be a move said out loud: it then holds the floor for a moment, like a cut-in. */
   holdsFloor?(): boolean;
+  /**
+   * Whether the game could want a move made by a call right now. Where moves are made by saying them,
+   * that is almost never, and a writer that is handed tools it will not use is slower to its first
+   * word (Claude Sonnet 5.5, 2026-11-24: 0.6 s without them, 1.3 to 1.9 s with).
+   */
+  toolsNow?(): boolean;
   /** The creator's standing bid, or the sale just settled by a silent handover tool. */
   handoverPrice?(): { item: number; price: number; sold: boolean } | null;
 }

@@ -53,6 +53,9 @@ const RATES: Record<string, Rates> = {
   // Billed by the minute the session is open, however much is said.
   grok: { inMin: 0.08, outMin: 0, inTok: 0, outTok: 0, inText: 0, outText: 0 },
   openai: { inMin: 0.02, outMin: 0.08, inTok: 32, outTok: 64, inText: 4, outText: 16 },
+  // The chain reports what it spent as tokens at these prices: Claude's reading with the cache counted, and the voice's characters (see chain-voice.ts).
+  'chain-sonnet': { inMin: 0, outMin: 0, inTok: 0, outTok: 0, inText: 2, outText: 10 },
+  'chain-haiku': { inMin: 0, outMin: 0, inTok: 0, outTok: 0, inText: 0.1, outText: 0.5 },
 };
 
 function rates(model: string): Rates {
