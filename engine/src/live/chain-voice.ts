@@ -39,7 +39,14 @@ export const SPOKEN_BY_A_VOICE = `HOW YOUR WORDS BECOME SOUND
 Whatever you write is said out loud by a voice the moment you write it, so write only the words you say: no stage directions, no asterisks, no emoji, no quotation marks round your own line, no "Gremlin:" in front of it.
 The voice can act. Now and then, where a person really would, put ONE of these in square brackets where it happens: [laughs] [chuckles] [sighs] [gasps] [groans] [whispers] [sarcastically] [excited] [annoyed] [deadpan]. Most lines have none. Never two in a line, and never one to decorate a line that is not felt.
 You are not hearing the creator's voice: their words reach you written down by a transcriber. It mishears now and then, and it cannot tell you their tone. If a line of theirs makes no sense, say "Huh?" or "What?" the way anyone would.
-A line that starts with PRODUCER: is the producer in your ear, not the creator. Nobody else hears it. Never answer it out loud and never repeat it.`;
+A line that starts with PRODUCER: is the producer in your ear, not the creator. Nobody else hears it. Never answer it out loud and never repeat it.
+
+HOW MUCH YOU SAY
+One or two short sentences, and most of your lines are under twelve words. Three sentences only when the producer says to let it run. A size the producer gives you is a limit, not a suggestion: "three to six words" is at most six words.
+A number said out loud is a bid. Say one only as your own bid. Never say their price or yours in passing ("you paid eight for that"), and never start a line with a number unless you are bidding it.`;
+
+/** No reply is said past this many sentences, whatever was written: Haiku wrote one of 46 words in its first game. */
+const MOST_SENTENCES = 4;
 
 /** A sentence's worth of what is being written, as soon as there is one: the voice starts on it while the rest is still coming. */
 export function takeSentences(buffer: string, over: boolean): { sentences: string[]; rest: string } {
@@ -171,9 +178,15 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     let line: Promise<void> = Promise.resolve();
     const fetches: Promise<void>[] = [];
     let wroteAt = 0; // when the first word of it was written
+    let sentencesSaid = 0;
+    let cutShort = false; // it wrote more than is said
+    const kept: string[] = []; // what of this round's writing goes to the voice
     let spoken = '';
     let chars = 0;
     const say = (written: string) => {
+      if (sentencesSaid >= MOST_SENTENCES) return void (cutShort = true);
+      sentencesSaid += 1;
+      kept.push(written);
       // A direction written the way a script has it (*scoffs*) is one to the voice, not a word to say.
       const sentence = written.replace(/\*([^*]{1,30})\*/g, '[$1]');
       const clean = withoutTags(sentence);
@@ -249,7 +262,8 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
         handlers.onUsage?.({ input_tokens: Math.round((usd / (writer === 'sonnet' ? 2 : 0.1)) * 1e6), output_tokens: 0, chain: { model: message.model, ...message.usage, usd } });
         if (message.stop_reason === 'refusal') throw new Error(`Claude declined to answer (${message.stop_details?.category ?? 'no reason given'})`);
         const calls = message.content.filter((block) => block.type === 'tool_use');
-        turns.push({ role: 'assistant', content: message.content as never });
+        // What was written and not said was never said: the conversation keeps only what went to the voice.
+        turns.push({ role: 'assistant', content: cutShort && !calls.length ? kept.join(' ') : (message.content as never) });
         if (!calls.length) break;
         const results = calls.map((call) => {
           const raw = handlers.onToolCall?.(call.name, (call.input ?? {}) as Record<string, unknown>) ?? { ok: false, reason: 'No such action.' };
