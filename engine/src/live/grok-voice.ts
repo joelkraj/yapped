@@ -173,6 +173,8 @@ export interface LiveCohostOptions {
   creatorName?: string;
   /** Until when the studio goes on playing what the cohost has been sent (epoch ms): later than the cohost's own reckoning when a line waited behind the reader. */
   soundingUntil?(): number;
+  /** For a cohost whose words pass through the engine: runs of three words it wore out in earlier sessions on this deck (cohost/worn.ts), to leave out before a sentence is said. They arrive a moment after the game starts. */
+  wornBefore?(): ReadonlySet<string>;
 }
 
 const BYTES_PER_MS = (LIVE_SAMPLE_RATE * 2) / 1000;

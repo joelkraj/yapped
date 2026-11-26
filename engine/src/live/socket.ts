@@ -820,6 +820,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   const plainWords = createPlainWords();
   /** And a third, read from the logs of earlier sessions on this deck as the session starts: three words in a row it has worn out there (see cohost/worn.ts). */
   let worn: ReturnType<typeof createWorn> | null = null;
+  /** The same runs, for a chain voice to leave out before a sentence is said (see LiveCohostOptions.wornBefore). */
+  let wornRuns: ReadonlySet<string> = new Set();
   let chainVoice = false; // the cohost is a writer and a voice (see chain-voice.ts), not a voice that hears the room
   /**
    * Tell the cohost something about how it has been talking, without asking it for a line. In a game it
@@ -2546,6 +2548,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
           .then((sessions) => {
             const runs = wornIn(sessions, plainOnDeck(named));
             worn = createWorn(runs);
+            wornRuns = runs;
             log({ type: 'trace', what: `${runs.size} runs of three words that it has said in two or more of its ${sessions.length} earlier sessions on this deck are known` });
           })
           .catch(() => undefined);
@@ -3036,6 +3039,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         // later than that, by as much of it as is still waiting (see queuedAudioMs), and the next reply
         // must not be timed from the earlier end. (Nor from before the end of a small sound of its own
         // under their talk: see murmurAtBreath.)
+        // (Its phrases worn out on this deck in earlier sessions: until 2026-11-25 the chain had a place for
+        // them and nothing handed them over, so only Gemini's note after the fact knew of them.)
+        wornBefore: () => wornRuns,
         soundingUntil: () => Math.max(queuedAudioMs > 0 ? Math.max(audibleUntil, heldUntil(), Date.now()) + queuedAudioMs : audibleUntil, murmurPlayed?.ends ?? 0),
         // A chain voice that makes no sound (silence the length of the line, nothing paid for: see
         // chain-voice.ts), for a scripted test session that asks for it with silent=on. The engine's
