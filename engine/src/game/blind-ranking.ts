@@ -529,6 +529,8 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
       set.publish();
     },
 
+    takesRequest: (text) => advanceWhenQuiet && asksForNext(text),
+
     onCreatorSaid(text, startedAt) {
       if (wantsAnswer(text) && !asksForNext(text)) {
         owedAt = Date.now();

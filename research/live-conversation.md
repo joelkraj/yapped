@@ -556,6 +556,27 @@ Built and waiting on the shared types (`engine/src/live/grok-voice.ts`, `engine/
 
 **What the rounds could not settle, and why the creator has to play it now.** A scripted creator plays the same hand every game, and a replayed one answers lines that are no longer being said, so whether a roast, a laugh or a tease lands is beyond them; the judges of round two said so too. Two habits are Gemini's own and no cue has moved them: words that make a thing sound bigger or surer (8 to 33 lines in 100 against the references' 1.5 to 1.9) and, when the talk drifts, handing him the turn ("What's your next question?"). On the chain both are stopped in code before the voice; Gemini speaks for itself. The creator then chose (2026-11-27): a second jab in a row gets a tease back, quick and lighter than the first (their own word handed back as a question, or a few words grinning), with the same short beat as the first instead of 3.2 s of silence; five more small, bodiless facts for its life (an old cartoon from the eighties one episode a night, a villain ranking it redoes every week, a pizza oven it wants for the studio though it will never taste a slice, every flag in the world with Chad and Romania mixed up, speedruns it is sure it could beat); and whether it names its soreness ("I'm sore") or only shows it is left as it is until he has heard it.
 
+## Tenth pass: the producer that would not move (2026-11-27)
+
+**What he played.** Three mystery drafts on the chain (Sonnet). He said the producer and the talk felt slow and off, and ended the third early so the logs could be read. The first game was in a quiet room (median mic level 0.001). In the second and third, music was playing in the house (0.024 to 0.048, bass notes at 82 and 123 Hz). He said real recordings will be in quiet slots, so test-room noise is not the thing to tune for.
+
+**What the logs showed.**
+- With the music on, the producer's loudness-only test took the room for him talking. Nobody was ever quiet, so it waited out its longest clock after each sale (69 and 77 s), and Whisper wrote the music down as "you" and "Thank you." (25 of his 76 lines).
+- In any room, his requests to move on were not understood: "What's the next item?" waited 35 s, "what are we waiting on?" 58 s, "Okay, who else?" 9 s. Gremlin's own "next one" moved nothing.
+- In the quiet game the end of the draft crawled: 16 to 19 s between hand-out and read-back lines, because each waited for silence that lively talk never left, and four of them came in over him.
+- The memory desk gave a hidden category away in both drafts, from rows kept after earlier plays of the same deck ("stuck in an elevator for 12 hours", "flowers for meeting the in-laws"). Every mystery draft has the same title, so rows could not tell the decks apart.
+
+**What was built.**
+- The producer listens on the speech band (`engine/src/live/mic-voice.ts`): a 250 Hz high-pass, and a room level taken from the quietest tenth of the last 6 s. `whisper-live.py` has the same gate. In the quiet game it finds the same lines as before (42 of 42, 84% of tenths against 83%). An unsure stock phrase with no voice under it is dropped as the room.
+- Requests in many more words (`asksForNext`, with "who else?" during a hand-out), and a one-word quick-model judge for short lines the words miss. A request goes on half a second of quiet, or 2.5 s on whatever the mic says once the ears say nobody is mid-sentence. Gremlin's "next one" counts, but gives way once he answers it.
+- One reaction a line at the end of a draft: once one of them reacts and the other answers, the next line comes on a 0.8 s breath. "Who else?" still waits for the judge's picks before the reveal.
+- The desk holds rows from an earlier play of the same deck, and any row naming the category, until the reveal. Rows now keep the deck's id.
+- Backstops: 60 s after a sale in a quiet room, as before. 20 s only where the mic is loud and the ears say nobody is talking. No last resort ever comes in over Gremlin or the reader.
+
+**Replays.** Of the quiet game against the final code: 0 of 17 reader lines began inside his recorded speech (4 of 14 in the original). "Alright, let's see what's next." and "Got the rock who else" each brought the reader 1.1 s later. Read-back lines came 3 to 7 s apart where the two of them reacted briefly, and later only where he talked on. Of the music game (before the review's fixes): no noise word became his line, and Whisper wrote 25 lines of real speech where before it wrote 70.
+
+**Open.** The studio's own talk-over test (`studio/src/live-session.ts`) still uses raw loudness. Bidding still waits 8 s of quiet on an unanswered bid. About 1 judge call in 10 times out at 4 s and counts as a no. A short noise with voice-band sound under it can still come out as a "you" subtitle (one in the quiet replay; it is not shown to the writer).
+
 ## How to check it
 
 - Replays are best run against an engine of their own, so that editing the code (which restarts the usual one) does not cut them off: `YAPPED_PORT=4750 YAPPED_PROJECTS=<an empty folder> npx tsx src/main.ts` in `engine/`, then `YAPPED_PORT=4750 pnpm replay-test <sessionId>`. Its logs are in that folder's `_live-logs`.

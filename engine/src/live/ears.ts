@@ -36,8 +36,10 @@ const SCRIPT = path.join(repoRoot, 'engine', 'scripts', 'whisper-live.py');
  * been quiet when it began, and the sound waiting unread behind it. `quiet` plus `behind` is how long
  * after the creator's last sound the reading arrived. `by` is the model that made it, and `logprob`
  * how sure that model said it was (the average log-probability of its words: 0 is certain, and a
- * pause's reading under -0.6 is not taken as final: the line is read again when it is over). `reused`
- * marks a final reading that is the pause's reading over again, with no second run (so `ms` is 0).
+ * pause's reading under -0.6 is not taken as final: the line is read again when it is over; and one of
+ * Whisper's stock phrases under -0.5, "you" or "Thank you.", is the room and not the creator: see
+ * roomScrap in socket.ts). `reused` marks a final reading that is the pause's reading over again, with
+ * no second run (so `ms` is 0).
  */
 export interface EarsTiming {
   ms: number;

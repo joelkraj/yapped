@@ -57,6 +57,13 @@ export interface Set {
   creatorVoicedSinceItsLine?(): number;
   /** Whether the producer's ears are in the middle of a line of the creator's: a voice heard and not yet written down. */
   earsBusy?(): boolean;
+  /** Whether the producer has ears at all: without them (switched off, or no transcriber here) earsBusy is always false, and says nothing. */
+  earsOn?(): boolean;
+  /**
+   * Whether the reader or the cohost can still be heard: a line being made, held behind the reader, or
+   * still playing (its sound arrives faster than it plays). What quietFor folds in besides the creator's microphone.
+   */
+  voicesSounding?(): boolean;
   /** Give the cohost context for an ongoing conversation without asking it to take a turn. */
   inform?(text: string): void;
   /**
@@ -109,6 +116,12 @@ export interface Game {
   start(): void;
   /** The creator said something (in a line they began at `startedAt`); it may contain a move. */
   onCreatorSaid(text: string, startedAt: number): void;
+  /**
+   * Whether a line of theirs, said now, is a request the game would move on for ("Hurry up.", "Why is
+   * the game so slow?"): said to the producer, so the cohost is not asked to answer it. Missing where no
+   * producer acts on one, and then only a plain call for the next one is (see asksForNext).
+   */
+  takesRequest?(text: string): boolean;
   /** A complete spoken turn. Unlike onCreatorSaid, this excludes provisional transcript fragments. */
   onSpokenTurn?(by: Player, text: string, startedAt: number): void;
   /** The cohost made a move. The return value is what it is told happened. */

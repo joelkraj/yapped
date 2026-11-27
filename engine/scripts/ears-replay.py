@@ -60,6 +60,16 @@ def same_words(a: str, b: str) -> bool:
     return sum(1 for w in wa if w in sb) / len(wa) >= 0.8 and sum(1 for w in wb if w in sa) / len(wb) >= 0.8
 
 
+def speech_gate(rate: int):
+    """The ears script's own test for a voice (SpeechGate in whisper-live.py, beside this one)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("whisper_live", os.path.join(os.path.dirname(os.path.abspath(__file__)), "whisper-live.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.SpeechGate(rate)
+
+
 def resample(audio, rate: int, to: int):
     if rate == to or not len(audio):
         return audio.astype(np.float32)
@@ -78,10 +88,12 @@ def read_track(path: str, start: float, end: float, squeeze: float):
     audio = resample(audio, rate, RATE_IN)
     if squeeze <= 0:
         return audio
-    # Shorten the long silences. A silence is anything quieter than the script's own lowest bar for a voice.
+    # Shorten the long silences. A silence is anything the script's own test does not take for a voice.
     tenth = RATE_IN // 10
     count = len(audio) // tenth
-    loud = [float(np.sqrt(np.mean(audio[i * tenth : (i + 1) * tenth] ** 2))) > 0.008 for i in range(count)]
+    gate = speech_gate(RATE_IN)
+    band = gate.band(audio)
+    loud = [gate.hear(band[i * tenth : (i + 1) * tenth]) for i in range(count)]
     keep = np.ones(count, dtype=bool)
     most = int(squeeze * 10)
     i = 0
@@ -101,19 +113,16 @@ def read_track(path: str, start: float, end: float, squeeze: float):
 def lines_spoken(audio24) -> list:
     """Where his lines are on the track, by the ears script's own test for a voice."""
     audio = resample(audio24, RATE_IN, RATE)
-    floor = 0.003
+    gate = speech_gate(RATE)
+    band = gate.band(audio)
     talking = False
     loud_frames = 0
     quiet_frames = 0
     spoken = []
     line = {}
     for i in range(len(audio) // FRAME):
-        frame = audio[i * FRAME : (i + 1) * FRAME]
-        level = float(np.sqrt(np.mean(frame * frame)))
-        loud = level > max(0.008, floor * 3)
+        loud = gate.hear(band[i * FRAME : (i + 1) * FRAME])
         if not talking:
-            if not loud:
-                floor = floor * 0.95 + level * 0.05
             loud_frames = loud_frames + 1 if loud else 0
             if loud_frames >= 2:
                 talking, quiet_frames = True, 0

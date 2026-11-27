@@ -28,7 +28,7 @@ import { getSession } from '../project.js';
 import { LiveRecording } from './recording.js';
 import { LiveUsage, saveUsage } from './usage.js';
 import { characterOf, loadStanding, moodLine, moodNow, saveStanding, WANTS_WRITER, type Standing } from '../cohost/character.js';
-import { loadMemories, MemoryDesk, rememberSession } from '../cohost/memory.js';
+import { loadMemories, MemoryDesk, rememberSession, withoutCategory, type DeckSeal } from '../cohost/memory.js';
 import { loadMurmurs, murmurDue, murmurFor, murmurWordsFor } from '../cohost/murmurs.js';
 import type { ChainExtras, EarlyLine } from './chain-voice.js';
 import { chatGate, videoIdFrom, watchYouTubeChat } from './chat.js';
@@ -46,7 +46,8 @@ const SEE_EVERY_MS = 12_000;
 
 // (How long nobody has to have spoken before the cohost brings something up by itself, and what it
 // then brings up, is the open-talk clock's to say: see cohost/initiative.ts and `openTalk` below.)
-import { openEars, whoAmIHotwords, type Ears } from './ears.js';
+import { openEars, whoAmIHotwords, type Ears, type EarsTiming } from './ears.js';
+import { micVoice } from './mic-voice.js';
 import { getChannel, writeSessionInfo } from '../channels.js';
 import { produceLater } from '../produce.js';
 import { createReader } from './reader.js';
@@ -192,6 +193,28 @@ const STOCK_PHRASE = /^(thank you( so much| very much)?( for watching)?|thanks( 
  */
 const STOCK_SCRAP = /^(this|if|it|we|end|your|to me)[.!?,]*$/i;
 export const onlyStockPhrase = (said: string) => STOCK_PHRASE.test(said.trim()) || STOCK_SCRAP.test(said.trim());
+/** How sure the ears must say they were of a stock phrase (its average log-probability) for it to be theirs. */
+export const STOCK_SURE = -0.5;
+/**
+ * A reading of the ears that is the room and not the creator: only a stock phrase, from a stretch the
+ * model was unsure of (or heard no words in). A fan's rumble on his microphone came out as 30 of them in
+ * one game, every one but one at -0.54 to -0.99, and each went out as his line: on his subtitle, to the
+ * game, to the cohost (2026-11-27T19-46-20). His own "Okay." read at -0.25 and -0.26, and a sure one
+ * is still his. (The one rumble at -0.38 had no voice in it, and the microphone's own test drops that:
+ * see heardLocally.) `voiced`: the microphone, which now hears speech and not the room (see
+ * mic-voice.ts), carried a voice in the stretch the reading covers (see readFrom). Then an unsure one is
+ * his too: small.en read his "Okay" at -0.53 between the studio's you-start and you-stop, and it was
+ * lost with the room (2026-11-27T21-11-16 t=63). A reading so far, with no word on that, goes by how sure.
+ */
+export const roomScrap = (said: string, timing?: Pick<EarsTiming, 'logprob' | 'nothing'>, voiced = false) =>
+  onlyStockPhrase(said) && (timing?.nothing === true || (!voiced && typeof timing?.logprob === 'number' && timing.logprob < STOCK_SURE));
+/**
+ * Roughly when the stretch of sound the ears read for a line began: the reading arrives `quiet` +
+ * `behind` after the line's last sound, and read `audio` of sound, the half second of quiet that ended
+ * the line among it (as scripts/mic-voice-check.ts reckons it), with 0.3 s to spare.
+ */
+export const readFrom = (now: number, timing?: Pick<EarsTiming, 'audio' | 'quiet' | 'behind'>) =>
+  now - (timing?.quiet ?? 500) - (timing?.behind ?? 400) - Math.max(300, (timing?.audio ?? 1500) - 600) - 300;
 
 /**
  * The names on a board that the memory desk may go by: only what both players can see. The desk whispers
@@ -213,6 +236,28 @@ export function namesOnTable(entry: {
   if (!hidden) return [entry.item ?? '', ...Object.values(entry.cards ?? {}).map((name) => name ?? ''), ...Object.values(entry.secrets ?? {})].filter(Boolean);
   if (entry.phase !== 'solved' && entry.phase !== 'finished') return [];
   return [entry.lastResult?.creator ?? '', entry.lastResult?.cohost ?? ''].filter(Boolean);
+}
+
+/**
+ * The formats whose deck's things are sealed until they are put on the table: the auction and the
+ * ranking read them one at a time, the duels and Who Am I deal them as secrets, the top ten hides its
+ * lists. (See `sealedFormats` where the cohost is opened, for the takes.)
+ */
+export const SEALED_FORMATS = new Set(['blind-auction', 'blind-ranking', 'scale-battle', 'guess-number', 'who-am-i', 'top-ten']);
+
+/**
+ * What a deck keeps from the players until it is out, for the memory desk (see MemoryDesk.keepDeck):
+ * its things, and a mystery draft's category, which the desk gave away three times on 2026-11-27. Null for a
+ * deck that hides nothing.
+ */
+export function deckSeal(deck: Deck): DeckSeal | null {
+  if (!SEALED_FORMATS.has(deck.format)) return null;
+  return { deckId: deck.id, game: deck.format, title: deck.title, things: deck.items.map((item) => item.name), category: deck.format === 'blind-auction' && deck.secret ? deck.goal : '' };
+}
+
+/** Whether what the deck hid is out: a hidden category once it is read (the board is not sent it before), anything else once the game is over. */
+export function secretOut(seal: DeckSeal, board: { phase?: string; goal?: string } | undefined): boolean {
+  return seal.category ? !!board?.goal : board?.phase === 'finished';
 }
 
 // (In Who Am I the transcriber writes the creator's "Am I" as "and my" ("and my door." for a guess at
@@ -1001,7 +1046,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       const unanswered = lastSaid;
       // (Not when they were asking the producer for the next item: saying nothing to that is right.)
       const answerOwed = !!unanswered && (expectsSpokenAnswer(unanswered.text) || game?.expectsCohostMove?.() === true);
-      if (!cohostSaid.trim() && !laughedInReply && answerOwed && unanswered && !unanswered.nudged && Date.now() - unanswered.at < 8000 && cueAskedAt < unanswered.at && !(game && asksForNext(unanswered.text))) {
+      if (!cohostSaid.trim() && !laughedInReply && answerOwed && unanswered && !unanswered.nudged && Date.now() - unanswered.at < 8000 && cueAskedAt < unanswered.at && !toProducer(unanswered.text)) {
         unanswered.nudged = true;
         log({ type: 'trace', what: `said nothing in answer to "${unanswered.text.slice(0, 80)}"; asking again` });
         cohost?.note(`They just said to you: "${unanswered.text.slice(0, 200)}". You gave them nothing back, and they are waiting. Answer it now, to their face, in one short sentence.`, true);
@@ -1546,12 +1591,20 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   /** The producer's own ears on the creator's microphone, when this computer has a transcriber. */
   let ears: Ears | null = null;
   let game: Game | null = null;
+  /**
+   * Whether a line of theirs was said to the producer and not to the cohost: a request the game moves on
+   * for now (see Game.takesRequest), or a plain call for the next one. ("Hurry up." or "Why is it taking
+   * so long?" in Who Am I, or mid-bid, is said to the cohost, and it answers: review of 2026-11-27.)
+   */
+  function toProducer(said: string): boolean {
+    return !!game && (game.takesRequest?.(said) === true || asksForNext(said, { plain: true }));
+  }
   let ticker: NodeJS.Timeout | undefined;
   let creatorStartedAt = Date.now();
   let pace = 1;
   let readerUntil = 0; // the reader is speaking until then
   let micLoudAt = 0; // when the creator's mic last carried a voice
-  let micFloor = 0.004; // the level of the room when nobody is talking
+  const mic = micVoice(); // whether it does: speech above the room, not the room (see mic-voice.ts)
   let micLoudMs = 0;
   let voicedSinceItsLine = 0; // how long their voice has been on the mic since the cohost last began a line (see Set.creatorVoicedSinceItsLine)
   let theirVoiceAt = 0; // when the mic last carried a voice that was theirs: not the cohost's own line coming back in through a phone's speaker
@@ -1586,33 +1639,20 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   let earsLineAt = 0;
   /** When the ears last finished a sentence at all, taken for the creator's or not (see Set.earsBusy). */
   let earsFinalAt = 0;
-  /** How loud the creator's own voice runs: learnt as they talk, and slow to forget. */
-  let voiceLevel = 0.05;
+  /** How loud the creator's own voice runs, in the speech band: learnt as they talk, and slow to forget. */
+  let voiceLevel = mic.voiceLevel();
+  /** The quietest sound that counts as the creator's voice (see MicVoice.voiceAt). */
+  const voiceAt = () => mic.voiceAt();
   /**
-   * The quietest sound that counts as the creator's voice: a tenth of how loud they usually are, never
-   * above 0.03 and never below 0.008. So a quiet microphone is not taken for silence, and a phone's
-   * room noise (which reaches 0.013) is not taken for someone talking: on the phone the producer never
-   * found three seconds of "silence" in which to read the next item, and waited out its longest clock.
+   * Note whether this stretch of mic audio has a voice in it: speech clearly above the room for a tenth
+   * of a second. Returns its level in the speech band. (A fan's rumble used to read as talk: see mic-voice.ts.)
    */
-  const voiceAt = () => Math.min(0.03, Math.max(0.008, voiceLevel * 0.1));
-  /** Note whether this stretch of mic audio has a voice in it: clearly above the room for a tenth of a second. */
   const hearMic = (pcm: Buffer): number => {
-    const samples = pcm.length >> 1;
-    if (!samples) return 0;
-    let sum = 0;
-    for (let i = 0; i < samples; i++) {
-      const s = pcm.readInt16LE(i * 2) / 32768;
-      sum += s * s;
-    }
-    const level = Math.sqrt(sum / samples);
-    const ms = (samples / LIVE_SAMPLE_RATE) * 1000;
-    // The room level follows the quietest the mic gets: down at once, up only very slowly, and never
-    // past what a room can be. It used to creep up under a long sentence until the sentence itself read
-    // as silence, and the game dealt the next round over someone in full flow.
-    if (level < micFloor) micFloor = micFloor * 0.8 + level * 0.2;
-    else micFloor = Math.min(0.012, micFloor + (level - micFloor) * Math.min(1, ms / 60_000));
-    voiceLevel = Math.max(level, voiceLevel * 0.9995);
-    if (level < Math.max(0.012, micFloor * 4, voiceAt())) {
+    const heard = mic.hear(pcm);
+    if (!heard) return 0;
+    const { level, ms } = heard;
+    voiceLevel = mic.voiceLevel();
+    if (!heard.loud) {
       micLoudMs = 0;
       return level;
     }
@@ -1731,7 +1771,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     // (With a card on a head in Who Am I, a question is the game being played whoever asks it, and the
     // game's own cue is what answers it: that cue is never held.)
     const play = board?.format === 'who-am-i' && board.phase === 'asking';
-    if (asksItSomething(said, { moved, play, forNext: !!game && asksForNext(said) })) questionAt = answersFrom();
+    if (asksItSomething(said, { moved, play, forNext: toProducer(said) })) questionAt = answersFrom();
   };
   const questionOpen = () => questionAt > 0 && replyStartedAt < questionAt && Date.now() - questionAt < QUESTION_FIRST_MS;
   /**
@@ -1955,7 +1995,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     if (now < audibleUntil || now < readerUntil || heldOutput.length > 0) return;
     const board = game?.state();
     if (sentencesOf(said).some(isMove) || isMove(said) || onlyStockPhrase(said) || isEcho(said, speechStartedAt)) return;
-    if (game && asksForNext(said)) return;
+    if (toProducer(said)) return;
     if (board?.format === 'who-am-i' && deckUsed?.format === 'who-am-i' && whoAmIPlay(said, board, deckUsed.items)) return;
     // (Nor with a card on its own head: there the game reads each final line of theirs for a hint, or
     // for its question thrown back, and hands its writer a word about it then. See Game.quickLine.)
@@ -2039,9 +2079,15 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
    * and they go on hearing when the service has gone deaf. So the game takes its moves from here too,
    * and the memory desk takes its account of the talk from here.
    */
-  const heardLocally = (text: string) => {
+  const heardLocally = (text: string, timing?: EarsTiming) => {
     const said = text.trim();
     if (!said) return;
+    // Nor a stock phrase the ears were unsure of, with no voice on the microphone while it was "said": no
+    // subtitle, no move, no line to answer (see roomScrap).
+    if (roomScrap(said, timing, micLoudAt >= readFrom(Date.now(), timing))) {
+      log({ type: 'trace', what: `ears: took "${said.slice(0, 60)}" for the room, not the creator (${timing?.nothing ? 'no words' : `logprob ${timing?.logprob}`})` });
+      return;
+    }
     const now = Date.now();
     const words = said.split(/\s+/).length;
     // Roughly when this sentence began: not before the mic's stretch of speech did.
@@ -2130,7 +2176,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       }
       whereItStands();
       if (!early && quickAnswer(said, moved) === 'said') return;
-      cohost.heard(said, !!early || moved || !(game && words <= 8 && asksForNext(said)));
+      cohost.heard(said, !!early || moved || !(words <= 8 && toProducer(said)));
       return;
     }
     // Did the voice service hear it at all? If it has written nothing down and has not answered, pass
@@ -2139,7 +2185,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     // Nor does a call for the next item: that was said to the producer, and the producer heard it.
     // ("Oh my god." and "Oh, I don't know." are not waiting for an answer either: talk has to be five
     // words, or a question.)
-    if (!moved && ((words < 5 && !/\?\s*$/.test(said)) || STOCK_PHRASE.test(said) || (game && words <= 8 && asksForNext(said)))) return;
+    if (!moved && ((words < 5 && !/\?\s*$/.test(said)) || STOCK_PHRASE.test(said) || (words <= 8 && toProducer(said)))) return;
     // Passed on to it already, at their pause, under its own line (see moveAtPause): not a second time.
     if (passedAtPause && now - passedAtPause.at < 5000 && sameWords(said, passedAtPause.text)) {
       passedAtPause = null;
@@ -2295,7 +2341,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
           .then(() => fs.promises.writeFile(path.join(recording.dir!, 'events', 'memory.json'), JSON.stringify(note, null, 2)))
           .catch(() => undefined);
       }
-      void rememberSession(personaUsed.id, desk.transcript, sessionId, new Date().toISOString(), deckUsed ? { game: deckUsed.format, deck: deckUsed.title } : {})
+      // (With the deck's id: every mystery draft has the same title. See MemoryDesk.keepDeck.)
+      void rememberSession(personaUsed.id, desk.transcript, sessionId, new Date().toISOString(), deckUsed ? { game: deckUsed.format, deck: deckUsed.title, deckId: deckUsed.id } : {})
         .then((added) => added.length && console.log(`[memory] ${personaUsed!.name} will remember ${added.length} thing${added.length === 1 ? '' : 's'} from this session`))
         .catch(() => undefined);
     }
@@ -2454,6 +2501,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       // 2026-11-25, against 2.21 s before). So two seconds: the old slow end in the same proportion to
       // the new ninetieth. A cough they never write down stops counting after that.
       earsBusy: () => !!ears && micLoudAt > earsFinalAt && Date.now() - micLoudAt < EARS_FINAL_WITHIN_MS,
+      // (Without ears, YAPPED_EARS=off or no transcriber here, earsBusy is never true and says nothing.)
+      earsOn: () => !!ears,
+      // (quietFor's test of the voices, without the creator's microphone in it.)
+      voicesSounding: () => (!!cohost && (cohost.floorBusy() || heldOutput.length > 0)) || Date.now() < readerUntil || Date.now() < audibleUntil,
       aside: (text, name) => cohost?.note(text, false, 0, name ?? true),
       inform: (text) => {
         if (cohost?.remember) cohost.remember(text);
@@ -2528,9 +2579,11 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       // it wants here is decided with them in view (it had ranked mind reading low, and argued for
       // that, before it was ever asked how much it wanted it).
       const things = deckUsed.items.map((item) => item.name.toLowerCase());
+      // (Not in a mystery draft, where they were argued knowing the category: "the samurai sword is a
+      // respectful gift for the in-laws" would have its wants written knowing it too. See MemoryDesk.keepDeck.)
       const argued = isTest
         ? []
-        : (await loadMemories(persona.id).catch(() => []))
+        : (await withoutCategory(await loadMemories(persona.id).catch(() => []), deckSeal(deckUsed)))
             .filter((row) => row.kind === 'cohost-said' && things.some((name) => row.text.toLowerCase().includes(name.replace(/^(?:a|an|the)\s+/, ''))))
             .slice(-6)
             .map((row) => `- ${row.text}`);
@@ -2599,6 +2652,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         const cards = deckUsed.items;
         desk.keepSecret((text) => cards.filter((card) => namesCard(text, card)).map((card) => card.name), () => (game?.state() as { phase?: string } | undefined)?.phase === 'asking');
       }
+      // A deck that hides something (a mystery draft's category, the things still to come) is kept from
+      // what it remembers until it is out (see MemoryDesk.keepDeck).
+      const seal = deckUsed ? deckSeal(deckUsed) : null;
+      if (seal) desk.keepDeck(seal, () => secretOut(seal, game?.state() as { phase?: string; goal?: string } | undefined));
       // What it remembers that matters here goes in with the instructions, so it is there from the first word.
       const about = deckUsed ? [deckUsed.title, (deckUsed as { topic?: string }).topic, (deckUsed as { noun?: string }).noun].filter(Boolean).join(' ') : '';
       // (With the deck's title: in a game, one running joke that was made on this same deck comes back.)
@@ -2644,10 +2701,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
           earsFinalAt = Date.now();
           hearing = { text: '', done: 0 };
           moveHeard = null; // by the time the sentence is final the service is about to move by itself
-          heardLocally(text);
+          heardLocally(text, timing);
           // (An answer begun at their pause that this did not confirm is dropped: see talkAtPause.)
           if (earlyLine) dropEarlyLine('the final reading did not go on to it');
         } else {
+          // (Nor is the sentence so far when it is only the room: see roomScrap.)
+          if (roomScrap(text, timing)) return void endEarly();
           earsSaying = { text, at: Date.now() };
           if (timing?.pause) tookAShot(text);
           desk?.hearing(text);
@@ -2785,7 +2844,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     // handed every take before the game, so a Thor take is in how much it wants Thor when Thor is read.
     // So no items are passed for any game now; a format whose things are all on the table from the start
     // would pass them here. (Review of 2026-11-25.)
-    const sealedFormats = new Set(['blind-auction', 'blind-ranking', 'scale-battle', 'guess-number', 'who-am-i', 'top-ten']);
+    // (The same formats the memory desk keeps sealed: see SEALED_FORMATS.)
+    const sealedFormats = SEALED_FORMATS;
     const deckItems = deckUsed && !sealedFormats.has(deckUsed.format) && voiceGame !== 'mystery-draft' ? deckUsed.items.map((item) => item.name) : [];
     // The examples an earlier session recited are its own: this one is shown the whole set again (see
     // retireExample in cohost/persona.ts, and recited below).

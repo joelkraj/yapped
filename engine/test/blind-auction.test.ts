@@ -4,6 +4,7 @@ import type { AuctionState, Deck } from '@yapped/shared';
 import { createAsker } from '../src/cohost/chemistry.js';
 import { createGame, type GameOptions, type Set } from '../src/game/game.js';
 import { spokenByAVoice } from '../src/live/chain-voice.js';
+import { MOVES_ON_JUDGE } from '../src/game/player.js';
 
 const deck: Deck = {
   id: 'test',
@@ -1058,7 +1059,8 @@ test('the reader does not come in while they are still talking after a sale', ()
   assert.equal(state().phase, 'sold');
   const before = read.length;
   quiet.ms = 0; // an argument is going
-  wait(30_000);
+  // (Fifteen seconds: past twenty from the sale the reader takes the first breath, see NEXT_ITEM_AT_LATEST.)
+  wait(15_000);
   assert.equal(read.length, before, 'the reader waited');
   quiet.ms = 1000; // a breath is not the end of it
   wait(1000);
@@ -2986,7 +2988,7 @@ const CREATOR_BETTER = { better: 'A', best: { A: 'A doctor', B: 'A generator' },
  * Wi-Fi for $7), so that the hot tub and the generator are left to hand to the cohost. The careful
  * model answers with `judge` (null: no answer), and what it was asked is kept.
  */
-async function endTable(voice: GameOptions, judge: Record<string, unknown> | null, createDice?: number, theDeck: Deck = mysteryDeck) {
+async function endTable(voice: GameOptions, judge: Record<string, unknown> | null, createDice?: number, theDeck: Deck = mysteryDeck, extra: Partial<Set> = {}) {
   const judgeAsked: string[] = [];
   const notes: [string, string | undefined][] = [];
   const make = () =>
@@ -2994,6 +2996,7 @@ async function endTable(voice: GameOptions, judge: Record<string, unknown> | nul
       ...bunkerWriters(),
       thinkWell: async (_system, user) => (judgeAsked.push(user), judge ? `Here it is: ${JSON.stringify(judge)}` : null),
       aside: (text, name) => void notes.push([text, name]),
+      ...extra,
     });
   const table = createDice === undefined ? make() : withDice(createDice, make);
   await settled();
@@ -4988,4 +4991,352 @@ test('asked who won after a build-off that called nothing, it is told the boards
   const before = claimed.context.length;
   claimed.game.onCreatorSaid("Who's winning now, huh?", Date.now());
   assert.equal(claimed.context.length, before);
+});
+
+// ---------- Moving the game on (2026-11-27: a fan on the microphone, and a draft whose end crawled) ----------
+
+/** The producer's ears as a live set has them, and not on a line: where the room is loud they say whether anyone is mid-sentence (see requestDue). */
+const earsOff = { earsOn: () => true, earsBusy: () => false };
+
+test('asked for the next one in a room that never goes quiet, the reader comes 2.5 s on, whatever the microphone says; asked again, on the first breath', () => {
+  const { game, state, read, cohostBids, wait, quiet } = play([], deck, {}, earsOff);
+  cohostBids(7);
+  game.onAction({ kind: 'let-go' });
+  assert.equal(state().phase, 'sold');
+  const before = read.length;
+  quiet.ms = 0; // a fan's rumble: the room is never quiet (2026-11-27T19-46-20)
+  wait(5000);
+  assert.equal(read.length, before);
+  game.onCreatorSaid("What's the next item?", Date.now() - 1200);
+  wait(2000);
+  assert.equal(read.length, before, 'it gives the room a moment first');
+  wait(600);
+  assert.equal(read.length, before + 1, 'and then goes');
+  assert.equal(state().phase, 'bidding');
+
+  // While the ears are on a line it does not come in: that may be them going on in the same breath, and
+  // the reader does not talk over anyone mid-sentence. Ten seconds on it goes whatever the ears say...
+  const busy = play([], deck, {}, { earsOn: () => true, earsBusy: () => true, micQuietFor: () => 0 });
+  busy.cohostBids(7);
+  busy.game.onAction({ kind: 'let-go' });
+  busy.quiet.ms = 0;
+  const from = busy.read.length;
+  busy.game.onCreatorSaid('The producer is stuck.', Date.now() - 1000);
+  busy.wait(4600);
+  assert.equal(busy.read.length, from, 'not over someone the ears may still be hearing');
+  busy.wait(5600);
+  assert.equal(busy.read.length, from + 1, 'and never past ten seconds');
+  // ...and once they are off it, with the room as loud as ever, 2.5 s on.
+  const ears = { on: true };
+  const off = play([], deck, {}, { earsOn: () => true, earsBusy: () => ears.on, micQuietFor: () => 0 });
+  off.cohostBids(7);
+  off.game.onAction({ kind: 'let-go' });
+  off.quiet.ms = 0;
+  const at = off.read.length;
+  off.game.onCreatorSaid('The producer is stuck.', Date.now() - 1000);
+  ears.on = false;
+  off.wait(2000);
+  assert.equal(off.read.length, at);
+  off.wait(600);
+  assert.equal(off.read.length, at + 1);
+
+  // Asked a second time, in a line of its own: on the first half second of quiet, with no second's wait.
+  const twice = play();
+  twice.cohostBids(7);
+  twice.game.onAction({ kind: 'let-go' });
+  twice.quiet.ms = 0;
+  const first = twice.read.length;
+  twice.game.onCreatorSaid('Why is the game so slow?', Date.now() - 1000);
+  twice.wait(300);
+  assert.equal(twice.read.length, first);
+  // (The same line heard again whole is not a second request.)
+  twice.game.onCreatorSaid('Why is the game so slow?', Date.now() - 1300);
+  twice.wait(100);
+  assert.equal(twice.read.length, first);
+  twice.game.onCreatorSaid('Next item please.', Date.now() - 100);
+  twice.wait(100);
+  assert.equal(twice.read.length, first, 'not while the room is still loud: they may be going on in the same breath');
+  twice.quiet.ms = 600;
+  twice.wait(100);
+  assert.equal(twice.read.length, first + 1);
+
+  // A second request heard from the middle of a line still going on is not a pause: "Come on. Next one.
+  // I'm bored of this sword..." (the ears pass on each sentence they settle, as they hear it).
+  const breath = { busy: false };
+  const going = play([], deck, {}, { earsOn: () => true, earsBusy: () => breath.busy, micQuietFor: () => 0 });
+  going.cohostBids(7);
+  going.game.onAction({ kind: 'let-go' });
+  going.quiet.ms = 0;
+  const goingFrom = going.read.length;
+  going.game.onCreatorSaid('Next one.', Date.now() - 600);
+  going.wait(300);
+  breath.busy = true;
+  going.game.onCreatorSaid('Next one.', Date.now() - 100);
+  going.wait(100);
+  assert.equal(going.read.length, goingFrom, 'not over them mid-sentence');
+  // Once the ears say they are done, it goes.
+  breath.busy = false;
+  going.game.onCreatorSaid("Come on. Next one. I'm bored of this sword.", Date.now() - 2500);
+  going.wait(1000);
+  assert.equal(going.read.length, goingFrom, 'their words were written a moment ago');
+  going.wait(600);
+  assert.equal(going.read.length, goingFrom + 1);
+});
+
+test("the cohost's own call for the next one moves a thing that is settled, and never one still up for a bid", () => {
+  const { game, state, read, cohostBids, wait, quiet } = play([], deck, {}, earsOff);
+  cohostBids(3);
+  const open = read.length;
+  quiet.ms = 0;
+  game.onCohostSaid!("Let's keep going.");
+  wait(3000);
+  assert.equal(state().phase, 'bidding', 'mid-bidding it is talk');
+  assert.equal(read.length, open);
+  // (And so is theirs: the session has the cohost answer "Hurry up." mid-bid, see Game.takesRequest.)
+  assert.equal(game.takesRequest!('Hurry up.'), false);
+  game.onAction({ kind: 'let-go' });
+  assert.equal(state().phase, 'sold');
+  assert.equal(game.takesRequest!('Hurry up.'), true);
+  wait(4000);
+  assert.equal(read.length, open, 'the room is not quiet: nothing yet');
+  game.onCohostSaid!("I'm ready for the next one.");
+  wait(2600);
+  assert.equal(read.length, open + 1);
+  assert.equal(state().phase, 'bidding');
+  // Its call after theirs is a second request: on the first breath after it, with no second's wait.
+  cohostBids(4);
+  game.onAction({ kind: 'let-go' });
+  const settledNow = read.length;
+  game.onCreatorSaid('Next one.', Date.now() - 600);
+  wait(200);
+  assert.equal(read.length, settledNow);
+  game.onCohostSaid!('Yeah, next one.');
+  quiet.ms = 600;
+  wait(100);
+  assert.equal(read.length, settledNow + 1);
+});
+
+test("the cohost's call for the next one gives way to their answer: the reader waits as it would have, and never on the first breath after them", () => {
+  // A quiet room, ears on. (In a check of the fix it came in 0.6 s after their three-second answer to
+  // "Enjoy watching me win that one. Next one.", before the ears had written it down.)
+  const room = { voiced: 0, micQuiet: 60_000, busy: false };
+  const { game, read, cohostBids, wait, quiet } = play([], deck, {}, { earsOn: () => true, earsBusy: () => room.busy, micQuietFor: () => room.micQuiet, creatorVoicedSinceItsLine: () => room.voiced });
+  cohostBids(7);
+  game.onAction({ kind: 'let-go' });
+  const before = read.length;
+  quiet.ms = 0;
+  game.onCohostSaid!('Enjoy watching me win that one. Next one.');
+  wait(300);
+  // They answer it at once, for three seconds.
+  for (let i = 0; i < 30; i++) {
+    Object.assign(room, { voiced: room.voiced + 100, micQuiet: 0, busy: true });
+    wait(100);
+  }
+  assert.equal(read.length, before);
+  // They stop. The ears are still on it for half a second, and their room is quiet.
+  for (let ms = 100; ms <= 500; ms += 100) {
+    Object.assign(room, { micQuiet: ms });
+    quiet.ms = ms;
+    wait(100);
+  }
+  assert.equal(read.length, before, 'not on the first half second of quiet after them');
+  room.busy = false;
+  game.onCreatorSaid('No way, that was a steal for you.', Date.now() - 3600);
+  quiet.ms = room.micQuiet = 1500;
+  wait(1000);
+  assert.equal(read.length, before, 'their answer is owed its own');
+  // It answers them; then a pause, and the next thing.
+  Object.assign(room, { voiced: 0, micQuiet: 6000 });
+  quiet.ms = 0;
+  wait(2500);
+  quiet.ms = 2600;
+  wait(100);
+  assert.equal(read.length, before + 1);
+});
+
+test('a line the words do not take for a request is put to the quick model while the game waits on nobody, and its yes moves the game', async () => {
+  const judged: string[] = [];
+  const table = play([], deck, {}, {
+    ...earsOff,
+    think: async (system, user) => (system === MOVES_ON_JUDGE ? (judged.push(user), /"What's the next item you're not/.test(user) ? 'YES' : 'NO') : null),
+  });
+  const { game, state, read, cohostBids, wait, quiet } = table;
+  quiet.ms = 0;
+  // Up for a bid, nothing is put to it.
+  game.onCreatorSaid('Can you pass or bid?', Date.now());
+  cohostBids(7);
+  game.onAction({ kind: 'let-go' });
+  const before = read.length;
+  // Trash talk with the word in it is asked about, and is no request.
+  game.onCreatorSaid('What are you going to hack next?', Date.now() - 1500);
+  await settled();
+  wait(3000);
+  assert.equal(read.length, before);
+  // A noise the transcriber made of the room is not asked about at all.
+  game.onCreatorSaid('Thank you.', Date.now() - 800);
+  game.onCreatorSaid("What's the next item you're not making a bid are you can you pass or bet bid", Date.now() - 4000);
+  await settled();
+  assert.deepEqual(judged, ['The creator said: "What are you going to hack next?"', `The creator said: "What's the next item you're not making a bid are you can you pass or bet bid"`]);
+  wait(2600);
+  assert.equal(read.length, before + 1);
+  assert.equal(state().phase, 'bidding');
+});
+
+test('after a sale in a room that never goes quiet the next item comes 20 s on, unless the ears say someone is still mid-sentence', () => {
+  const noisy = { earsOn: () => true, earsBusy: () => true, micQuietFor: () => 0 };
+  const { game, read, cohostBids, wait, quiet } = play([], deck, {}, noisy);
+  cohostBids(7);
+  game.onAction({ kind: 'let-go' });
+  const before = read.length;
+  quiet.ms = 0;
+  wait(19_000);
+  assert.equal(read.length, before);
+  wait(1500);
+  assert.equal(read.length, before + 1, 'it was 60 s, and then a breath that never came');
+
+  // With words of theirs still being written down, it waits for them to stop.
+  const talking = play([], deck, {}, noisy);
+  talking.cohostBids(7);
+  talking.game.onAction({ kind: 'let-go' });
+  talking.quiet.ms = 0;
+  const from = talking.read.length;
+  for (let s = 0; s < 24; s++) {
+    talking.game.onCreatorSaid('So my cousin has a bunker like that one.', Date.now() - 1500);
+    talking.wait(1000);
+  }
+  assert.equal(talking.read.length, from, 'never over someone mid-sentence');
+  // (The ears still on a line twenty seconds after their last words is the room: his own have run 14 s.)
+  talking.wait(18_500);
+  assert.equal(talking.read.length, from);
+  talking.wait(1500);
+  assert.equal(talking.read.length, from + 1);
+
+  // In a quiet room an argument runs its course: 20 s on, a breath after a line of the cohost's is not
+  // the end of it (his comeback can be 0.7 s away), as it was not before 2026-11-27.
+  const room = { micQuiet: 60_000 };
+  const arguing = play([], deck, {}, { earsOn: () => true, earsBusy: () => false, micQuietFor: () => room.micQuiet });
+  arguing.cohostBids(7);
+  arguing.game.onAction({ kind: 'let-go' });
+  const was = arguing.read.length;
+  arguing.quiet.ms = 0;
+  arguing.wait(21_000);
+  arguing.quiet.ms = 700;
+  arguing.wait(100);
+  assert.equal(arguing.read.length, was);
+  arguing.quiet.ms = 2600;
+  arguing.wait(100);
+  assert.equal(arguing.read.length, was + 1, 'a real pause');
+});
+
+test('without ears (switched off, or no transcriber here) a loud microphone is someone talking: nothing is read over it, asked for or not', () => {
+  // (A session always has the earsBusy hook, and without ears it is only ever false: that said nobody
+  // was mid-sentence while he argued, and the reader came in 20 s after the sale.)
+  const deaf = { earsOn: () => false, earsBusy: () => false, micQuietFor: () => 0 };
+  const { game, read, cohostBids, wait, quiet } = play([], deck, {}, deaf);
+  cohostBids(7);
+  game.onAction({ kind: 'let-go' });
+  const before = read.length;
+  quiet.ms = 0; // he argues without a pause, and the voice service writes his turn only when it ends
+  wait(30_000);
+  assert.equal(read.length, before);
+  game.onCreatorSaid("What's the next item?", Date.now() - 1000);
+  wait(9000);
+  assert.equal(read.length, before, 'a request waits for quiet where nothing can say he has stopped');
+  quiet.ms = 600;
+  wait(100);
+  assert.equal(read.length, before + 1);
+});
+
+test('the end of a mystery draft is one reaction a line: once one of them has reacted and the other answered, the next comes on a short breath, and "who else?" brings it at once', async () => {
+  const spoke = { at: 0 };
+  const table = await endTable(LIVE, CREATOR_BETTER, undefined, mysteryDeck, { spokeAt: () => spoke.at });
+  table.buys(3);
+  table.buys(7);
+  assert.equal(table.read.at(-1), 'Joel, your list is done.');
+  await settled();
+  table.quiet.ms = 0;
+  table.wait(1500);
+  // Its reaction, and then theirs to it.
+  spoke.at = Date.now();
+  table.wait(1500);
+  assert.equal(table.read.at(-1), 'Joel, your list is done.');
+  table.they('Yeah, and you get the leftovers.');
+  table.quiet.ms = 900;
+  table.wait(1000);
+  assert.equal(table.read.at(-1), 'Joel, your list is done.', 'not while their words may still be going on');
+  table.wait(600);
+  // (It waited for 1.6 s of quiet, or 3 s after a line of theirs, before: 16 to 19 s a line in 2026-11-27T19-39-08.)
+  assert.equal(table.read.at(-1), "Gremlin, you're left with a hot tub.", 'a short breath after the answer');
+  // "Who else?" asks for the next leftover.
+  table.quiet.ms = 600;
+  table.wait(100);
+  table.they('Okay, who else?');
+  table.wait(1100);
+  assert.equal(table.read.at(-1), '...and a generator.');
+  // A reaction and nobody answering it: the next once they have had their chance to.
+  table.wait(100);
+  spoke.at = Date.now();
+  table.quiet.ms = 1400;
+  table.wait(100);
+  assert.equal(table.read.at(-1), '...and a generator.');
+  table.quiet.ms = 2100;
+  withDice(0.5, () => table.wait(2100));
+  assert.equal(table.read.at(-1), 'The category was: surviving a zombie outbreak.');
+});
+
+test('in a room that never goes quiet the end of a mystery draft is not held on the microphone: the ears say when nobody is mid-sentence', async () => {
+  const table = await endTable(LIVE, CREATOR_BETTER, undefined, mysteryDeck, { earsOn: () => true, earsBusy: () => true, micQuietFor: () => 0 });
+  table.buys(3);
+  table.buys(7);
+  await settled();
+  table.quiet.ms = 0;
+  const started = Date.now();
+  const over = () => /^Both lineups have been read\./.test(table.asked.at(-1) ?? '');
+  // Nine lines: the old clock gave each eighteen seconds in such a room.
+  withDice(0.5, () => {
+    for (let i = 0; i < 200 && table.read.at(-1) !== 'Gremlin, you got a generator.'; i++) table.wait(250);
+  });
+  assert.equal(table.read.at(-1), 'Gremlin, you got a generator.');
+  // Their words are being written down: nothing is read over them.
+  const reads = table.read.length;
+  for (let s = 0; s < 8; s++) {
+    table.they('So we have the doctor and the Wi-Fi and honestly that is a team.');
+    withDice(0.5, () => table.wait(1000));
+  }
+  assert.equal(table.read.length, reads);
+  withDice(0.5, () => {
+    for (let i = 0; i < 200 && !over(); i++) table.wait(250);
+  });
+  assert.ok(over(), table.read.join('\n'));
+  assert.ok(Date.now() - started < 60_000, `${Date.now() - started} ms`);
+});
+
+test('"who else?" at the end of a mystery draft does not jump the wait for the judge: the category waits for its picks, as the read-back for its order', async () => {
+  // (In a check of the fix, "Okay, who else?" a second after each line read five lines in nine seconds,
+  // the reveal naming no picks and the read-back in the boards' order: "I got the rock who else",
+  // 2026-11-27T19-39-08 t=248.1, came at exactly that point.)
+  const table = await endTable(LIVE, null);
+  table.buys(3);
+  table.buys(7);
+  assert.equal(table.read.at(-1), 'Joel, your list is done.');
+  const asked = Date.now(); // the judge was asked as that was read, and has not answered
+  table.quiet.ms = 0;
+  const whoElse = () => {
+    table.wait(100);
+    table.they('Okay, who else?');
+    table.quiet.ms = 600;
+    table.wait(1100);
+    table.quiet.ms = 0;
+  };
+  whoElse();
+  assert.equal(table.read.at(-1), "Gremlin, you're left with a hot tub.");
+  whoElse();
+  assert.equal(table.read.at(-1), '...and a generator.');
+  whoElse();
+  assert.ok(Date.now() - asked < 5000);
+  assert.equal(table.read.at(-1), '...and a generator.', 'the category waits for the judge');
+  table.quiet.ms = 600;
+  for (let i = 0; i < 30 && Date.now() - asked < 5100; i++) table.wait(100);
+  withDice(0.5, () => table.wait(100));
+  assert.match(table.read.at(-1) ?? '', /^The category was: /, 'and the request then brings it');
 });

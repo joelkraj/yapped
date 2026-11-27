@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AuctionState, Deck, RankingState } from '@yapped/shared';
 import { createGame, type Set } from '../src/game/game.js';
-import { ANCHOR, ANSWER_ROOM_CHAIN, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, givingGround, nextIsLastWord, nextItemDue } from '../src/game/player.js';
+import { ANCHOR, ANSWER_ROOM_CHAIN, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, givingGround, judgedMovesOn, madeOfNoise, mayAskMovesOn, nextIsLastWord, nextItemDue, requestDue } from '../src/game/player.js';
 
 // The games read the clock, so the tests own it: time only moves when a test says so.
 const realNow = Date.now;
@@ -69,9 +69,11 @@ test('the reader comes in at the first breath when asked, and never over someone
   // Left alone, it waits for a real silence.
   assert.equal(nextItemDue({ ...base, since: 10_000, quiet: 1000, askedAt: 0 }), false);
   assert.equal(nextItemDue({ ...base, since: 10_000, quiet: 2600, askedAt: 0 }), true);
-  // Asked, half a second of quiet is enough, however soon after the sale.
-  assert.equal(nextItemDue({ ...base, since: 1000, quiet: 300, askedAt: 1 }), false);
-  assert.equal(nextItemDue({ ...base, since: 1000, quiet: 600, askedAt: 1 }), true);
+  // Asked, half a second of quiet is enough, however soon after the sale. (A request a second and a half
+  // old: one 2.5 s old goes whatever the room, see requestDue.)
+  const asked = Date.now() - 1500;
+  assert.equal(nextItemDue({ ...base, since: 1000, quiet: 300, askedAt: asked }), false);
+  assert.equal(nextItemDue({ ...base, since: 1000, quiet: 600, askedAt: asked }), true);
   // Someone is talking: not even at its latest moment. It takes the first breath after that, and only
   // stops waiting for one a good while later.
   assert.equal(nextItemDue({ ...base, since: 61_000, quiet: 0, askedAt: 0 }), false);
@@ -79,7 +81,7 @@ test('the reader comes in at the first breath when asked, and never over someone
   assert.equal(nextItemDue({ ...base, since: 81_000, quiet: 0, askedAt: 0 }), true);
   // The first item: after the opening line and a pause, or as soon as there is a breath once told to start.
   assert.equal(firstItemDue({ since: 3000, quiet: 800, pace: 1, askedAt: 0, opened: true, atLatest: 12_000 }), false);
-  assert.equal(firstItemDue({ since: 3000, quiet: 800, pace: 1, askedAt: 1, opened: true, atLatest: 12_000 }), true);
+  assert.equal(firstItemDue({ since: 3000, quiet: 800, pace: 1, askedAt: asked, opened: true, atLatest: 12_000 }), true);
   assert.equal(firstItemDue({ since: 13_000, quiet: 0, pace: 1, askedAt: 0, opened: true, atLatest: 12_000 }), false);
   assert.equal(firstItemDue({ since: 13_000, quiet: 650, pace: 1, askedAt: 0, opened: true, atLatest: 12_000 }), true);
 });
@@ -362,7 +364,7 @@ test('asked for the next one and then still talking, the reader waits for a real
   assert.ok(nextIsLastWord('All right, next one.'));
   assert.ok(nextIsLastWord('I messed up there, but whatever. Next one.'));
   assert.ok(!nextIsLastWord("Alright, let's go next. You lost the plot. There's no way that vending machine beats 10 years of food."));
-  const base = { pace: 1, after: 3000, gap: 2500, atLatest: 60_000, since: 2000, askedAt: 1 };
+  const base = { pace: 1, after: 3000, gap: 2500, atLatest: 60_000, since: 2000, askedAt: Date.now() - 1500 };
   // A plain request: the first half second of quiet.
   assert.equal(nextItemDue({ ...base, quiet: 600 }), true);
   // A request followed by more talk: not on a breath in the middle of their case...
@@ -486,4 +488,94 @@ test('now and then it can lose an argument or dig in: never the first of a game,
   assert.match(plan.next(), /personal favourites/);
   assert.equal(plan.next(), ''); // and dug in once
   assert.equal(plan.next(), '');
+});
+
+test("the requests of 2026-11-27 are heard as requests, the cohost's calls too, and trash talk with the words in it is not", () => {
+  for (const said of [
+    "What's the next item?",
+    "What's the next item? You're not making a bid, are you? Can you pass or bid?",
+    "All right, let's see what's the last item what do we wait what are we waiting on?",
+    'What are we waiting for?',
+    'Why is the game so slow?',
+    'The producer is stuck.',
+    'Can we go?',
+    'Hurry up.',
+    'Next item please.',
+    "What is going on with the producer I can't wait here all day I might have to end the game",
+    // The cohost's own, when it moves the game (see onCohostSaid in blind-auction.ts).
+    'Next one.',
+    "Let's keep going.",
+    "I'm ready for the next one.",
+    "Let's see the next one.",
+  ]) {
+    assert.ok(asksForNext(said), said);
+  }
+  // "Who else?" only while things are being handed out or read back.
+  assert.ok(asksForNext('I got the rock who else', { handOut: true }));
+  assert.ok(!asksForNext('I got the rock who else'));
+  for (const said of ['You are next.', 'What are you going to hack next?', 'what are you going to do with a flamethrower next to all that food', 'What are you waiting for?', "Yeah, let's just wait a second.", "No worries, we've got plenty of time.", "We're gonna get it, just hang on.", 'Okay, make a bid.', 'Who else would pay that?', 'Can we go back to the pizza?']) {
+    assert.ok(!asksForNext(said, { handOut: true }), said);
+  }
+  // Said last, a request is a plain one; "who else" too.
+  assert.ok(nextIsLastWord('Why is the game so slow?'));
+  assert.ok(nextIsLastWord('I got the rock who else', { handOut: true }));
+  // What the quick model is shown: a short line, or one with a word a request rides on, and never a noise.
+  assert.ok(madeOfNoise('you') && madeOfNoise('Thank you.') && !madeOfNoise('Okay, make a bid.'));
+  assert.ok(mayAskMovesOn('Uh, hello? Are you there?'));
+  assert.ok(mayAskMovesOn("What's the next item you're not making a bid are you can you pass or bet bid"));
+  assert.ok(!mayAskMovesOn('you') && !mayAskMovesOn('Nice.') && !mayAskMovesOn('I really think the pizza guy is the best person to have with you all day'));
+  assert.ok(judgedMovesOn('YES') && judgedMovesOn('Yes.') && !judgedMovesOn('NO') && !judgedMovesOn(null));
+});
+
+test('a request is not held by a room that never goes quiet: 2.5 s on, two more while the ears are on a line, at once when asked again, never over its own voice', () => {
+  const ago = (ms: number) => Date.now() - ms;
+  // (Where the ears say nobody is mid-sentence: inFlow false.)
+  const room = { quiet: 0, inFlow: false };
+  assert.equal(requestDue({ ...room, askedAt: ago(2000) }), false);
+  assert.equal(requestDue({ ...room, askedAt: ago(2600) }), true);
+  assert.equal(requestDue({ ...room, askedAt: ago(2600), earsBusy: true }), false);
+  assert.equal(requestDue({ ...room, askedAt: ago(4600), earsBusy: true }), true);
+  assert.equal(requestDue({ ...room, askedAt: ago(5000), sounding: true }), false);
+  // Not even its last resort over a voice of the set's: the cohost's line still playing.
+  assert.equal(requestDue({ ...room, askedAt: ago(10_100), sounding: true }), false);
+  assert.equal(requestDue({ ...room, askedAt: ago(100), again: true }), true);
+  // Asked again with them still mid-sentence by the ears, or in a room that cannot say, it waits for a breath.
+  assert.equal(requestDue({ quiet: 0, inFlow: true, askedAt: ago(100), again: true }), false);
+  assert.equal(requestDue({ quiet: 0, askedAt: ago(100), again: true }), false);
+  assert.equal(requestDue({ quiet: 600, inFlow: true, askedAt: ago(100), again: true }), true);
+  // A soft one leaves the cohost room to answer the case, counted from their last words.
+  assert.equal(requestDue({ ...room, askedAt: ago(7000), soft: true, wordsAt: ago(3000) }), false);
+  assert.equal(requestDue({ ...room, askedAt: ago(7000), soft: true, wordsAt: ago(6100) }), true);
+  // Someone the ears say is mid-sentence is not read over: a request and then more talk in one breath.
+  assert.equal(requestDue({ quiet: 0, inFlow: true, askedAt: ago(4600), earsBusy: true }), false);
+  assert.equal(requestDue({ quiet: 0, inFlow: true, askedAt: ago(10_100) }), true, 'short of a last resort');
+  // A game that cannot tell (it says nothing of its ears or its voices) waits for quiet, as before 2026-11-27.
+  assert.equal(requestDue({ quiet: 0, askedAt: ago(30_000) }), false);
+  assert.equal(requestDue({ quiet: 600, askedAt: ago(1500) }), true);
+  // Past its latest moment the next item no longer waits on the level: only on someone mid-sentence by
+  // the ears, or its own voice. A set that cannot tell waits for a breath, as it always did.
+  const base = { pace: 1, after: 3000, gap: 2500, atLatest: 20_000, askedAt: 0 };
+  assert.equal(nextItemDue({ ...base, since: 21_000, quiet: 0 }), false);
+  assert.equal(nextItemDue({ ...base, since: 21_000, quiet: 0, inFlow: true }), false);
+  assert.equal(nextItemDue({ ...base, since: 21_000, quiet: 0, inFlow: false }), true);
+  assert.equal(nextItemDue({ ...base, since: 21_000, quiet: 0, inFlow: false, sounding: true }), false);
+  assert.equal(nextItemDue({ ...base, since: 4000, sold: 21_000, quiet: 0, inFlow: false }), true, 'counted from the sale');
+  // Its last resort, twenty seconds after that, is never taken over the cohost's own line.
+  assert.equal(nextItemDue({ ...base, since: 4000, sold: 41_000, quiet: 0 }), true);
+  assert.equal(nextItemDue({ ...base, since: 4000, sold: 41_000, quiet: 0, sounding: true }), false);
+  // A sooner moment for the ears alone: where the level cannot say, they decide from it; where it can (a
+  // quiet room, no `inFlow`), a breath 20 s into an argument is not its end, and the old backstop holds.
+  const auction = { ...base, atLatest: 60_000, earsLatest: 20_000, since: 4000, sold: 21_000 };
+  assert.equal(nextItemDue({ ...auction, quiet: 0, inFlow: false }), true);
+  assert.equal(nextItemDue({ ...auction, quiet: 0, inFlow: true }), false);
+  assert.equal(nextItemDue({ ...auction, quiet: 700 }), false);
+  assert.equal(nextItemDue({ ...auction, quiet: 700, sold: 61_000 }), true);
+});
+
+test('where no producer acts on a request, only a plain call for the next one is said to it: "Hurry up." and a complaint are talk', () => {
+  for (const said of ['Next one.', "What's next?", "Let's keep going.", "What's the next item?", 'Next item please.']) assert.ok(asksForNext(said, { plain: true }), said);
+  // (2026-11-21T01-07-14 t=86.7 in Who Am I, answered "Relax, I'm putting it on.")
+  for (const said of ['Pull your card put your card on your head. Hurry up', 'Next next card. Why is it taking so long?', 'Can we go?', 'Bid already, I can\'t wait all day.', "Let's get going.", 'I got the rock who else']) {
+    assert.ok(!asksForNext(said, { plain: true }), said);
+  }
 });

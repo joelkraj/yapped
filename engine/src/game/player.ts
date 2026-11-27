@@ -140,19 +140,50 @@ export const WANTS_NEXT =
 export const CALLS_NEXT =
   /^(?:\W*(?:all ?right|alright|okay|ok|yeah|yep|well|so|fine|buddy|just|and|now|come on)\W+)*(?:next(?: one| item| please)?|move on|let'?s move on|(?:let'?s )?(?:go|have|grab)(?: on)?(?: to)?(?: the)? next(?: one)?|skip(?: it| this(?: one)?| that(?: one)?| to the next(?: one)?)?)\W*$/i;
 /**
- * Whether the creator is asking for the next item. The words only count in a short sentence: "Next
- * one." is a request, and "what are you going to do with a flamethrower next to all that food" is not.
+ * Whether the creator is asking for the next item, or for the game to get on with it. The words only
+ * count in a short sentence: "Next one." is a request, and "what are you going to do with a flamethrower
+ * next to all that food" is not. A complaint about the game itself counts anywhere in one. `handOut`:
+ * something is being handed out or read back, where "who else?" asks for the next of those. `plain`:
+ * only a plain call for the next one, for where no producer acts on more (see Game.takesRequest).
+ * (Words will always miss some phrasings: a quick model reads the rest, see MOVES_ON_JUDGE.)
  */
-export function asksForNext(text: string): boolean {
+export function asksForNext(text: string, o: { handOut?: boolean; plain?: boolean } = {}): boolean {
+  const asks = o.plain ? plainCall : (sentence: string) => asksIn(sentence, o.handOut);
+  const tail = o.plain ? plainCall : (sentence: string) => ASKS_NEXT.test(sentence);
   // (The request is often the tail of a sentence: "Sorry for the sidetrack, let's keep going.")
-  return text.split(/(?<=[.!?])\s+/).some((sentence) => ASKS_NEXT.test(sentence.trim()) || (!sentence.trim().endsWith('?') && sentence.includes(',') && ASKS_NEXT.test(sentence.split(',').at(-1)!.trim())));
+  return text.split(/(?<=[.!?])\s+/).some((sentence) => asks(sentence.trim()) || (!sentence.trim().endsWith('?') && sentence.includes(',') && tail(sentence.split(',').at(-1)!.trim())));
 }
+const asksIn = (sentence: string, handOut = false) => !!sentence && (ASKS_NEXT.test(sentence) || WAITING.test(sentence) || (handOut && HAND_OUT_ASK.test(sentence)));
+/**
+ * The words of a request that are as often said to the other player: "Hurry up.", "Can you go?", "Let's
+ * get going." (added to ASKS_NEXT on 2026-11-27). Where no producer acts on them they are talk to the
+ * cohost, and it answers them, as it answered "Pull your card put your card on your head. Hurry up" in
+ * Who Am I with "Relax, I'm putting it on." (2026-11-21T01-07-14 t=86.7).
+ */
+const EITHER_WAY = /\b(?:hurry|can|could|get (?:going|moving|a move on|on with it))\b/i;
+const plainCall = (sentence: string) => !!sentence && ASKS_NEXT.test(sentence) && !EITHER_WAY.test(sentence);
 /**
  * A sentence that is a request for the next item and nothing else. The word alone is not one: "You
- * are next." and "What are you going to hack next?" are trash talk.
+ * are next." and "What are you going to hack next?" are trash talk. (Since 2026-11-27 also "What's the
+ * next item?", "Next item please", "Can we go?", "Hurry up", "I'm ready for the next one": said in his
+ * third game that day, or by the cohost, and none of them moved the game.)
  */
 const ASKS_NEXT =
-  /^(?:\W*(?:all ?right|alright|okay|ok|yeah|yep|well|so|fine|buddy|just|and|now|come on|but|whatever|let'?s(?= let))\W+)*(?:next(?: one| item| please)?|move on|let'?s move on|(?:let'?s |let us )?(?:just )?(?:go|see|do|hear|get|have|grab|bring)(?: on)?(?: to)?(?: the| what'?s)? next(?: one| item| game)?|give me the next(?: one| item)?|what'?s next|what do we have next|keep it moving|(?:let'?s|we can|let us) (?:keep going|carry on|continue)|skip(?: it| this(?: one)?| that(?: one)?| to the next(?: one)?)?)\W*(?:buddy|man|bro)?\W*$/i;
+  /^(?:\W*(?:all ?right|alright|okay|ok|yeah|yep|well|so|fine|buddy|just|and|now|come on|but|whatever|please|bro|man|dude|let'?s(?= let))\W+)*(?:next(?: one| item| thing)?|move on|let'?s move on|(?:let'?s |let us )?(?:just )?(?:go|see|do|hear|get|have|grab|bring)(?: on| out| up)?(?: to)?(?:(?: the| what'?s)? next(?: one| item| thing)?|(?: the| what'?s(?: the)?) last(?: one| item| thing)| the next game)|(?:give|show|read)(?: me| us)? the next(?: one| item| thing)?|(?:on ?to|onto) the next(?: one| item| thing)?|what'?s (?:the )?next(?: one| item| thing)?|what'?s the last(?: one| item| thing)|what do we have next|(?:let'?s )?keep it moving|(?:let'?s )?get (?:going|moving|a move on|on with it)|(?:let'?s|we can|let us) (?:keep going|carry on|continue)|(?:i'?m |we'?re )?ready for the next(?: one| item| thing)?|(?:can|could) (?:we|you) (?:please )?(?:just )?(?:go(?: on)?|move on|keep going|get going|start|(?:go to|have|get|see|do|hear|read|bring(?: out)?) the next(?: one| item| thing)?)(?: now)?|hurry(?: it)? up|skip(?: it| this(?: one)?| that(?: one)?| to the next(?: one)?)?)\W*(?:please|now)?\W*(?:buddy|man|bro|dude)?\W*$/i;
+/**
+ * A complaint that the game is waiting, anywhere in a sentence: it names the game, the producer or the
+ * waiting itself, so it is never trash talk. All of these are his, in his third game of 2026-11-27,
+ * while a fan on his microphone kept the producer from moving: "Why is the game so slow?", "The producer
+ * is stuck.", "...what do we wait what are we waiting on?", "What is going on with the producer I can't
+ * wait here all day". ("What are you waiting for?" is not one: that is to the cohost, about its bid.)
+ */
+const WAITING =
+  /\bwhat (?:are|r|re) we (?:even |still |all )?waiting (?:on|for)\b|\bwhat(?:'s| is) the (?:hold[- ]?up|delay)\b|\bwhy (?:is|'s|does) (?:the |this )?(?:game|producer|reader|it|this|everything)(?:'s| is)? (?:so |this |being so |that )?(?:slow|stuck|frozen|taking (?:so |this )?long)\b|\b(?:the|this) (?:producer|reader|game)(?:'s| is| has| got| seems| looks)? (?:\w+ )?(?:stuck|frozen|broken|asleep|lagging|not (?:moving|working|reading|responding|doing anything))\b|\bwhat(?:'s| is) (?:going on|happening|up|wrong) with the (?:producer|reader|game)\b|\b(?:i|we) can'?t wait (?:here )?all day\b|\b(?:are we|is it|is the game) (?:stuck|frozen)\b/i;
+/**
+ * While the leftovers are handed out or the boards read back: "who else?", "what's left?", "and?". ("I
+ * got the rock who else", 2026-11-27T19-39-08 t=248.1, and the next leftover came nine seconds later.)
+ */
+const HAND_OUT_ASK = /\b(?:who|what)(?:'s| is)? else\W*$|^\W*(?:(?:and|so|okay|ok|all ?right|alright)\W+)*(?:who|what)(?:'s| is) (?:next|left)\W*$|^\W*(?:and|then)\W*(?:what|who)?\W*\??$/i;
 /**
  * The creator winding an argument down: a line that is nothing but "whatever", "all right", "okay".
  * Said a while after an item has settled, it is as good as asking for the next one.
@@ -160,6 +191,35 @@ const ASKS_NEXT =
 export const WINDS_DOWN = /^\W*(?:(?:all ?right|alright|okay|ok|fine|sure|whatever|so|well)\W+)*(?:anyway|anyways|moving on|(?:all ?right|alright|okay|ok|fine) then)\W*(?:buddy|man|bro|dude)?\W*$/i;
 /** The creator asking for the game to begin, before anything has been read out. */
 export const WANTS_START = /\b(?:let'?s (?:go|start|play|begin|do (?:this|it)|get (?:into it|started|it))|go ahead|start (?:it|the game)|i'?m ready|bring it(?: on)?|first one)\b/i;
+
+/**
+ * The quick model's one question about a line of theirs that the words above did not take for a
+ * request, asked only while nothing waits on a move of either of them. Its YES is a request. (In his
+ * stalled game of 2026-11-27: "What's the next item you're not making a bid are you can you pass or bet
+ * bid", "Uh, hello? Are you there?") It is not the cohost and tells it nothing (see Set.think).
+ */
+// (The quoted lines are for this judge, which says one word; never for the voice. "You are next." was
+// a YES without them, in a check of the real lines of 2026-11-27 against the quick model.)
+export const MOVES_ON_JUDGE =
+  'Two friends are playing a party game on a call, and a producer (a third voice) reads out each next thing. Right now nothing is up for a bid and nobody owes a move. You are given one line the creator just said. Answer YES if any part of it asks the producer to move the game on (the next thing, the next line, to keep going, "what\'s next?"), or complains that the game is slow, stuck or waiting ("hello? are you there?"), even when the rest of it is said to the other player. Answer NO when all of it is about or to the other player: trash talk ("you are next", "what will you buy next?"), a joke, an opinion, an argument, a reaction to a thing. Reply YES or NO and nothing else.';
+/** A line of theirs as MOVES_ON_JUDGE is shown it (so the session's record of the thought says what it was asked). */
+export const movesOnAsk = (line: string) => `The creator said: "${line.replace(/\s+/g, ' ').trim().slice(0, 300)}"`;
+/** Whether the quick model's reply to MOVES_ON_JUDGE is a yes. No reply is a no. */
+export const judgedMovesOn = (reply: string | null | undefined) => /^\W*yes\b/i.test(reply ?? '');
+/** A word a request can be carried by: a line with one of these, or a short line, is put to the quick model. */
+const MOVING_WORD = /\b(?:next|last|else|left|wait\w*|slow|stuck|frozen|producer|reader|go|going|move|moving|hurry|skip|continue|carry|keep|ready|start|item|done|long|happening|hello)\b/i;
+/** Whether a line of theirs that is not a request by the words is worth the quick model's look: two to six words, or a word above, and not a noise. */
+export function mayAskMovesOn(text: string): boolean {
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  return !madeOfNoise(text) && ((words >= 2 && words <= 6) || MOVING_WORD.test(text));
+}
+/**
+ * A line the transcriber makes of a noise, not words of theirs: the sentences Whisper writes into a
+ * room ("you", "Thank you."). A fan on his microphone came out as 25 of his 76 lines in one game
+ * (2026-11-27T19-46-20). A line like this says nothing about whether anyone is talking.
+ */
+export const madeOfNoise = (text: string) =>
+  /^\W*(?:thank you(?: so much| very much)?(?: for watching)?|thanks(?: for watching)?|bye(?: bye)?|you|so|okay|this|if|it|we|end|your|to me|uh+|um+|hm+|mm+)\W*$/i.test(text.trim());
 
 /** How long nobody has to have spoken before the reader comes in when it has been asked to. */
 const ON_REQUEST_GAP = 500;
@@ -171,43 +231,107 @@ const ON_REQUEST_GAP = 500;
  * item had been read.)
  */
 const ON_REQUEST_WAIT = 1000;
-/** Whether a request made at `askedAt` (0 for none) can be acted on now. */
-const asked = (askedAt: number, quiet: number, soft = false) => askedAt > 0 && Date.now() - askedAt >= ON_REQUEST_WAIT && quiet >= (soft ? SOFT_REQUEST_GAP : ON_REQUEST_GAP);
 /**
  * "Let's go next. You lost the plot. There's no way that vending machine beats ten years of food..." asks
  * for the next one and then goes on making a case. That is a soft request: the reader waits for the
  * case to be finished and answered, and comes in on a real pause, not on the first breath.
  */
 const SOFT_REQUEST_GAP = 1500;
+/**
+ * Past this long a request no longer waits for the room to go quiet. In his third game of 2026-11-27 a
+ * fan's rumble on the microphone read as his voice, the half second of quiet a request waited for never
+ * came, and "What's the next item?" waited 35 s, "what are we waiting on?" 58. It still never comes in
+ * over the reader or the cohost, nor over someone the producer's ears say is mid-sentence (`inFlow`: a
+ * request and then more talk in one breath is talk, not a room), and a line of theirs the ears are
+ * still on gets REQUEST_EARS_GRACE more.
+ */
+export const REQUEST_AT_LATEST = 2500;
+const REQUEST_EARS_GRACE = 2000;
+/** A soft request leaves the cohost room to answer the case first: its voice starts 2.2 to 3.3 s after them (see ANSWER_ROOM), and says a line. */
+const SOFT_REQUEST_AT_LATEST = 6000;
+/** And nothing keeps a request waiting longer than this, but the reader or the cohost still sounding. */
+const REQUEST_LAST_RESORT = 10_000;
+/** A request for the next one, as the producer holds it. */
+export interface Request {
+  /** When it was heard: 0 for none. */
+  askedAt: number;
+  /** More talk came after it: the reader waits for a real pause (see nextIsLastWord). */
+  soft?: boolean;
+  /** Asked again, in a line of its own, by either of them: the reader comes in on the first half second of quiet, or once the ears say nobody is mid-sentence. */
+  again?: boolean;
+  /** The producer's ears are on a line of theirs: a voice heard and not yet written down (see Set.earsBusy). */
+  earsBusy?: boolean;
+  /** The reader or the cohost is sounding, or may still be. */
+  sounding?: boolean;
+  /** When words of theirs were last written down: a soft request's latest moment runs from them. */
+  wordsAt?: number;
+  /**
+   * Whether the producer's ears say someone is mid-sentence. Left out where a game cannot tell (it says
+   * nothing of its voices either), and then a request waits for quiet, as every request did before
+   * 2026-11-27: without it, 2.5 s on, the reader came in over the cohost's answer and over a case still
+   * being made.
+   */
+  inFlow?: boolean;
+}
+/**
+ * Whether a request can be acted on now. Asked, the reader takes the first half second of quiet (a
+ * second and a half for a soft one), a second on; and REQUEST_AT_LATEST on, whatever the microphone says,
+ * once the ears say nobody is mid-sentence.
+ */
+export function requestDue(o: Request & { quiet: number }): boolean {
+  if (o.askedAt <= 0) return false;
+  const now = Date.now();
+  const waited = now - o.askedAt;
+  // (A soft one's clock runs from their last words: they are still making their case.)
+  const from = o.soft ? Math.max(o.askedAt, o.wordsAt ?? 0) : o.askedAt;
+  const canTell = o.inFlow !== undefined;
+  if (o.sounding) return false;
+  if (canTell && now - from >= REQUEST_LAST_RESORT) return true;
+  // (Asked again, it skips the second's wait, not the room: a second "Next one." heard from the middle
+  // of a line still going on, "Come on. Next one. I'm bored of this sword...", is not a pause.)
+  if (o.again && (o.quiet >= ON_REQUEST_GAP || o.inFlow === false)) return true;
+  if (waited >= ON_REQUEST_WAIT && o.quiet >= (o.soft ? SOFT_REQUEST_GAP : ON_REQUEST_GAP)) return true;
+  return canTell && !o.inFlow && now - from >= (o.soft ? SOFT_REQUEST_AT_LATEST : REQUEST_AT_LATEST) + (o.earsBusy ? REQUEST_EARS_GRACE : 0);
+}
 /** Whether a request for the next item is the last thing in what they said (and not followed by more talk). */
-export function nextIsLastWord(text: string): boolean {
+export function nextIsLastWord(text: string, o: { handOut?: boolean } = {}): boolean {
   const sentences = text.split(/(?<=[.!?])\s+/).filter((sentence) => sentence.trim());
-  return ASKS_NEXT.test((sentences.at(-1) ?? '').trim());
+  return asksIn((sentences.at(-1) ?? '').trim(), o.handOut);
 }
 /** The shortest breath the reader takes once it has waited as long as it is going to. */
 const SHORT_BREATH = 600;
+/**
+ * Past its latest moment the room's level no longer holds the reader back: only someone mid-sentence
+ * by the producer's ears (`inFlow`, left out where a game cannot tell) or a voice of the set's does.
+ * (2026-11-27: the fan's rumble kept the next item 69 and 77 s from the sale before it.)
+ */
+const pastTheLevel = (o: { inFlow?: boolean; sounding?: boolean }) => o.inFlow === false && !o.sounding;
 
 /**
  * Whether the reader may read the first item now. It waits for the cohost's opening line and a pause
  * after it. Told to start by the creator, it takes the first half second of quiet. And it never reads
- * over anyone: past its latest moment it still waits for a breath, and only gives up on one a good
- * while later.
+ * over anyone: past its latest moment it still waits for a breath or for the ears to say nobody is
+ * mid-sentence, and only gives up on that a good while later.
  */
-export function firstItemDue(o: { since: number; quiet: number; pace: number; askedAt: number; soft?: boolean; opened: boolean; atLatest: number }): boolean {
-  if (asked(o.askedAt, o.quiet, o.soft)) return true;
+export function firstItemDue(o: Request & { since: number; quiet: number; pace: number; opened: boolean; atLatest: number; inFlow?: boolean }): boolean {
+  if (requestDue(o)) return true;
   if (o.opened && o.quiet >= 1500 * o.pace) return true;
-  if (o.since >= o.atLatest * o.pace) return o.quiet >= SHORT_BREATH || o.since >= (o.atLatest + 10_000) * o.pace;
+  if (o.since >= o.atLatest * o.pace) return o.quiet >= SHORT_BREATH || pastTheLevel(o) || o.since >= (o.atLatest + 10_000) * o.pace;
   return false;
 }
 
 /**
  * Whether the reader may read the next item now. Left alone it waits for the two of them to stop: an
  * argument runs as long as they keep it going. Asked for the next one, it takes the first half second
- * of quiet. Past its latest moment it takes the first breath, and it never reads over anyone until a
- * good while after that.
+ * of quiet (see requestDue). Past its latest moment it takes the first breath, or goes once the ears
+ * say nobody is mid-sentence, and it never reads over anyone until a good while after that. `sold` is
+ * how long ago the thing before was settled: the latest moment runs from that, where `since` starts
+ * again whenever they speak. `earsLatest`, where given, is a sooner latest moment for where the room's
+ * level cannot say (a loud microphone, `inFlow` given): past it the reader goes once the ears say nobody
+ * is mid-sentence, and a breath still waits for `atLatest`.
  */
-export function nextItemDue(o: { since: number; quiet: number; pace: number; askedAt: number; soft?: boolean; after: number; gap: number; atLatest: number; owed?: boolean; room?: number }): boolean {
-  if (asked(o.askedAt, o.quiet, o.soft)) return true;
+export function nextItemDue(o: Request & { since: number; quiet: number; pace: number; after: number; gap: number; atLatest: number; earsLatest?: number; owed?: boolean; room?: number; inFlow?: boolean; sold?: number }): boolean {
+  if (requestDue(o)) return true;
   // The creator has just said something and the cohost has not answered yet. The voice takes a second
   // and a half to two seconds to start, and the reader used to come in after 0.6 to 0.9: "What
   // hallways? Why are you making up these hallway scenarios?" was answered by "Next: Wi-Fi."
@@ -215,7 +339,11 @@ export function nextItemDue(o: { since: number; quiet: number; pace: number; ask
   const room = o.room ?? ANSWER_ROOM;
   const gap = o.owed ? Math.max(o.gap * o.pace, room) : o.gap * o.pace;
   if (o.since >= o.after * o.pace && o.quiet >= gap) return true;
-  if (o.since >= o.atLatest * o.pace) return o.quiet >= (o.owed ? room : SHORT_BREATH) || o.since >= (o.atLatest + 20_000) * o.pace;
+  const late = Math.max(o.since, o.sold ?? 0);
+  if (o.earsLatest !== undefined && late >= o.earsLatest * o.pace && pastTheLevel(o)) return true;
+  // (The last resort is never taken over the cohost's own line: in a replay of 2026-11-27T19-39-08,
+  // forty seconds of argument after a sale, it came in 0.9 s into one.)
+  if (late >= o.atLatest * o.pace) return o.quiet >= (o.owed ? room : SHORT_BREATH) || pastTheLevel(o) || (late >= (o.atLatest + 20_000) * o.pace && !o.sounding);
   return false;
 }
 /**

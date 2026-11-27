@@ -114,13 +114,21 @@ interface Said {
   nothing?: boolean;
 }
 
+// (A voice is a tone in the speech band the ears listen to, above 250 Hz: see SpeechGate in the script.
+// The 220 Hz this was before 2026-11-27, stopped dead, rang on in that band into the next tenth.)
 const sound = (seconds: number, loud: boolean): Buffer => {
   const pcm = Buffer.alloc(Math.round(seconds * LIVE_SAMPLE_RATE) * 2);
-  if (loud) for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.round(Math.sin((i * 2 * Math.PI * 220) / LIVE_SAMPLE_RATE) * 9000), i * 2);
+  if (loud) for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.round(Math.sin((i * 2 * Math.PI * 440) / LIVE_SAMPLE_RATE) * 9000), i * 2);
   return pcm;
 };
 const voice = (seconds: number) => sound(seconds, true);
 const quiet = (seconds: number) => sound(seconds, false);
+/**
+ * Talk that goes on longer than the five and a half seconds a sound with no gaps in it takes to become
+ * the room (see SpeechGate): a voice with the gaps between syllables that real talk has, 0.24 s on and
+ * 0.06 s off.
+ */
+const talk = (seconds: number) => Buffer.concat(Array.from({ length: Math.round(seconds / 0.3) }, () => Buffer.concat([voice(0.24), quiet(0.06)])));
 
 /** Run the transcriber on sound written to it: a buffer is written at once, a number is a wait in ms. */
 function listen(steps: (Buffer | number)[], args: string[] = [], env: Record<string, string> = {}): Promise<Said[]> {
@@ -198,7 +206,7 @@ test('a line of 1.6 s or less at its pause is the small model’s, a longer one 
 });
 
 test('the cap on a reading goes by how much sound there is, and never past 96', ears, async () => {
-  const said = await listen([Buffer.concat([quiet(0.5), voice(12), quiet(1)])]);
+  const said = await listen([Buffer.concat([quiet(0.5), talk(12), quiet(1)])]);
   assert.deepEqual(finals(said).map((line) => line.text), ['medium 12.3s cap96']);
 });
 

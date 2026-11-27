@@ -6,7 +6,7 @@ import { isDig, teasedAsAI } from '../cohost/dig.js';
 import { alike } from '../cohost/worn.js';
 import type { CueWhen, Game, GameOptions, Set } from './game.js';
 import { boastWords, createAsker } from '../cohost/chemistry.js';
-import { ANSWER_ROOM, ANSWER_ROOM_CHAIN, CALLS_NEXT, FACE_THEM, PRODUCER_ANSWERS, PRODUCER_VOICE, UNANSWERED_VOICE_MS, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, nextIsLastWord, nextItemDue, wantsAnswer, talkingPast } from './player.js';
+import { ANSWER_ROOM, ANSWER_ROOM_CHAIN, CALLS_NEXT, FACE_THEM, MOVES_ON_JUDGE, PRODUCER_ANSWERS, PRODUCER_VOICE, UNANSWERED_VOICE_MS, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, judgedMovesOn, madeOfNoise, mayAskMovesOn, movesOnAsk, nextIsLastWord, nextItemDue, requestDue, wantsAnswer, talkingPast, type Request } from './player.js';
 import { cohostGivesUp, numberInWords, readCohostBid, readSpokenMove, numbersIn, saysYouGotIt, weighsABid, wrongHandoverPrice, type SpokenMove } from './spoken.js';
 import { NOTES_RULE, firstNote, notesFor, prepareArguments } from './arguments.js';
 
@@ -63,8 +63,36 @@ const SOLD_AT_LATEST = 60_000;
 const NEXT_ITEM_AFTER = 3000;
 /** ...and then for this much unbroken silence. While they are still going at each other, it waits. */
 const NEXT_ITEM_GAP = 2500;
-/** A backstop only: the reader never talks over an argument sooner than this. */
+/** A backstop only, counted from the sale: the reader never talks over an argument sooner than this, and past it takes the first breath. */
 const NEXT_ITEM_AT_LATEST = 60_000;
+/**
+ * ...but where the microphone cannot say whether anyone is talking (it is loud: see earsSay), past this
+ * the reader goes once the producer's ears say nobody is mid-sentence (see inFlow). On 2026-11-27 a fan
+ * on the microphone held the next item 69 and 77 s after a sale while he asked what they were waiting
+ * on. In a quiet room an argument still runs its course: there the first 0.6 s breath 20 s on would
+ * come before his comeback to a line of the cohost's (review of 2026-11-27).
+ */
+const NEXT_ITEM_BY_EARS = 20_000;
+/** A line held for them after a sale to them waits on their quiet this long at most, then on the ears (see saleHeld in tick). */
+const HELD_AT_LATEST = 8000;
+/**
+ * Whether someone is mid-sentence is the producer's ears' to say, not the microphone's level (see
+ * inFlow). Words of theirs written this recently may still be going on: the ears write a short line
+ * 0.53 s after it, 1.62 s at the ninetieth percentile (see Set.earsBusy)...
+ */
+const IN_FLOW_MS = 1500;
+/**
+ * ...a line the ears have been on this long with nothing of theirs written is the room. (A fan's rumble
+ * kept them on one for minutes, 2026-11-27T19-46-20. His own lines run on past the 10 s this was: 11.4 s
+ * of sound read at 2026-11-21T06-18-50 t=298.2, 14.4 s at 2026-11-25T03-13-11 t=189.9.)...
+ */
+const EARS_TRUSTED_MS = 20_000;
+/** ...and they are off a line once they have been off it this long: in a noisy room they are back on one within a tick. */
+const EARS_OFF_MS = 300;
+/** Their microphone quiet this long, the room's own quiet is the reader's and the cohost's to break (as Set.quietFor reckons it)... */
+const MIC_QUIET_MS = 400;
+/** ...and with it loud, on a set that cannot say whether its voices are still heard (see Set.voicesSounding), a line of the cohost's may still be playing this long after its words were all handed over. */
+const LINE_TAIL_MS = 2000;
 /** The first item waits for the cohost's opening line to be said, or this long if it never comes. */
 const FIRST_ITEM_AT_LATEST = 12_000;
 /** With no opening line (a secret category) the reader's first item is the first sound, this long after the game starts. */
@@ -224,13 +252,25 @@ const finallyLine = (item: GameItem) => `And finally, ${inASentence(item.name)}.
  */
 const priceLine = (price: number) => `For ${numberInWords(price)} dollars.`;
 const PRICE_LINES_FROM = 5;
-/** A leftover is handed over once nobody has made a sound for this long (theirs come 1.5 to 2 s apart, after the cut)... */
+/** A leftover nobody has said a word about is handed over once nobody has made a sound for this long (theirs come 1.5 to 2 s apart, after the cut)... */
 const BLIND_HAND_GAP = 1600;
 /** ...the category is said no sooner than this after the last of them... */
 const CATEGORY_AFTER = 2000;
-/** ...and a line of the read-back comes this long after the last voice, or this long after a line nobody was asked about. */
+/**
+ * ...and a line of the read-back this long after the cohost's reaction to the last one, for their
+ * answer to it to start, or this long after a line nobody was asked about.
+ */
 const READ_BACK_GAP = 1500;
 const READ_BACK_UNASKED = 1800;
+/**
+ * One reaction a line, then the next (2026-11-27). Once a line of the reader's has had a reaction from
+ * one of them and the other's answer to it, the next comes on this short a breath. In the muted drafts a
+ * player reacts at once to 78% of the lines read back, in about four words, and the next line follows
+ * (eight lines over 34 s, after the cut). Here every line waited for the room to be quiet for 1.5 to 3 s
+ * more, and in a quiet room the hand-out and read-back of 2026-11-27T19-39-08 came 16 to 19 s apart.
+ * (After a line of theirs, the ears' word that they have finished counts too: see inFlow.)
+ */
+const NEXT_LINE_BREATH = 800;
 /** The price follows the thing it is the price of at the reader's own breath. */
 const PRICE_AFTER = 500;
 /**
@@ -319,10 +359,12 @@ const HUNCH_NOW = 'They asked what you think this draft is. Answer at once with 
 const handOutLine = (item: GameItem, name: string) => `${item.name} goes to ${name}.`;
 // ("The rest get handed out." covered all of it with the category a secret, and named nothing. Each
 // leftover is handed by name now, there too: see startBlindEnd.)
-/** After a hand-out the reader waits for this much quiet before the next one... */
+/** After a hand-out nobody has said a word about the reader waits for this much quiet before the next one (once it has had its reaction and answer, NEXT_LINE_BREATH)... */
 const HAND_OUT_GAP = 2500;
-/** ...and past this long it takes the first breath. */
+/** ...and past this long it takes the first breath, or goes once the ears say nobody is mid-sentence (the end of a mystery draft too)... */
 const HAND_OUT_AT_LATEST = 8000;
+/** ...and only this long after that does it stop waiting on someone the ears still hear talking. */
+const LINE_LAST_RESORT = 15_000;
 /** A line asked of the cohost about a hand-out is given this long to begin before the quiet counts. */
 const HAND_OUT_LINE_WITHIN = 4000;
 /**
@@ -868,9 +910,16 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   /** When the last item was settled (or the game began): the clock the next reveal runs on. */
   let settledAt = Date.now();
   let advanceWhenQuiet = false;
-  /** When the creator asked the producer, out loud, for the next item (or to start). 0 if they have not. */
+  /** When the creator (or the cohost) asked the producer, out loud, for the next item (or to start). 0 if they have not. */
   let nextAskedAt = 0;
   let nextSoft = false; // the request for the next one was followed by more talk
+  let nextAgain = false; // and it was asked again, in a line of its own (see heardRequest)
+  let nextByCohost = false; // and it was the cohost's own call, which gives way to their answer (see heardRequest)
+  /** When the ears last wrote down words of theirs that were not a noise (see madeOfNoise and inFlow). */
+  let realWordsAt = 0;
+  /** Since when the ears have been on a line of theirs (0 while they are not), and since when they have been off it (see watchEars). */
+  let earsOnSince = 0;
+  let earsOffSince = 0;
   /** The cohost's last plain bid and what it changed, in case its line is never said and it has to be taken back. */
   let lastCohostBid: { item: number; amount: number; highBid: AuctionState['highBid']; openers: number; wasIn: boolean } | null = null;
   /** The cohost's bid cannot be answered (the creator has not the money, or the room). It is said first and sold a beat later. */
@@ -2539,6 +2588,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   function reveal() {
     advanceWhenQuiet = false;
     nextAskedAt = 0;
+    nextAgain = false;
     lastCohostBid = null;
     openingPass = null;
     unbeatable = false;
@@ -3250,18 +3300,17 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
 
   /**
    * The clock of the end of a mystery draft (see startBlindEnd). Each line waits for the last one to
-   * end, for a line the cohost was asked for with it to begin, and then for quiet: a leftover 1.6 s, the
-   * category 2 s (and for the judge, five seconds at most from when it was asked; the first line of
-   * the read-back for it thirteen), a line of the read-back 1.5 s, or 1.8 s after one nobody was asked
-   * about; a price comes at the reader's own breath. Asked for the next one, it takes the first breath.
-   * Past its latest moment it takes the first breath too, and it never reads over anyone until a good
-   * while after that.
+   * end, then for its one reaction and the answer to it (see talkedOut): with both, the next comes on a
+   * short breath; with nobody saying a word, a leftover after 1.6 s of quiet, the category after 2 s
+   * (and for the judge, five seconds at most from when it was asked; the first line of the read-back
+   * for it thirteen), a line of the read-back after 1.5 s, or 1.8 s after one nobody was asked about; a
+   * price comes at the reader's own breath. Asked for the next one ("who else?"), it comes at once, but
+   * for the category and the read-back's wait on the judge.
    */
   function blindTick(now: number, quiet: number, pace: number) {
     const end = blindEnd!;
     const since = now - end.until;
     if (since < 0) return; // the reader is still saying it
-    if (end.asked && since < REACTION_WITHIN * pace && set.spokeAt && set.spokeAt() <= end.at) return;
     const next = end.queue[0];
     if (next?.kind === 'price') {
       if (since >= PRICE_AFTER * pace && (quiet >= 300 || since >= 3000 * pace)) blindStep();
@@ -3269,13 +3318,14 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     }
     const category = end.stage === 'handing' && !next;
     const latest = HAND_OUT_AT_LATEST * pace;
-    if (category && !judged && now - end.judgeAt < JUDGE_WAIT * pace && since < latest) return;
+    if (category && (since < CATEGORY_AFTER * pace || (!judged && now - end.judgeAt < JUDGE_WAIT * pace && since < latest))) return;
     // (The read-back waits for the judge too, which orders it, while the reveal is talked about.)
     if (end.stage === 'reveal' && !judged && now - end.judgeAt < JUDGE_LATEST * pace && since < latest) return;
+    // (A request goes after those waits, not before: "who else?" at the last leftover read the reveal and
+    // the read-back without the judge's picks or order, five lines in nine seconds, in a check of the fix.)
+    if (requestDue({ ...asking(now), quiet })) return blindStep();
     const gap = category ? CATEGORY_AFTER : end.stage === 'handing' ? BLIND_HAND_GAP : end.asked ? READ_BACK_GAP : READ_BACK_UNASKED;
-    const room = unanswered(now) ? answerRoom : 0;
-    const askedFor = nextAskedAt > end.at && now - nextAskedAt >= 1000 && quiet >= 500;
-    if (askedFor || (since >= (category ? CATEGORY_AFTER : 0) * pace && quiet >= Math.max(gap * pace, room)) || (since >= latest && (quiet >= Math.max(600, room) || since >= latest + 10_000 * pace))) blindStep();
+    if (talkedOut({ at: end.at, until: end.until, asked: end.asked, within: REACTION_WITHIN, gap, latest: HAND_OUT_AT_LATEST, now, quiet, pace })) blindStep();
   }
 
   /** A list being read out: "you got", "then", "finally". (A thing named in an argument is not a reading.) */
@@ -4308,7 +4358,169 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     if ((set.creatorVoicedSinceItsLine?.() ?? 0) < UNANSWERED_VOICE_MS) return false;
     if (!lastWords || (set.micQuietFor?.() ?? Infinity) <= now - lastWords.at) return true; // a voice since their last words were read
     const move = readSpokenMove(lastWords.text);
-    return !(move?.kind === 'let-go' || (move?.kind === 'bid' && move.sure) || asksForNext(lastWords.text));
+    return !(move?.kind === 'let-go' || (move?.kind === 'bid' && move.sure) || asksForNext(lastWords.text, { handOut: !!handing || !!blindEnd }));
+  }
+
+  /**
+   * The producer's ears, a tick at a time (see inFlow): since when they have been on a line of theirs.
+   * In a noisy room they are back on one a moment after each line they write, so being off one counts
+   * only once it has lasted EARS_OFF_MS.
+   */
+  function watchEars(now: number) {
+    if (set.earsBusy?.() === true) {
+      earsOffSince = 0;
+      if (!earsOnSince) earsOnSince = now;
+    } else {
+      if (!earsOffSince) earsOffSince = now;
+      if (now - earsOffSince >= EARS_OFF_MS) earsOnSince = 0;
+    }
+  }
+  /**
+   * Whether someone is still mid-sentence, by the ears and not the microphone's level: words of theirs
+   * were written down a moment ago, or the ears are on a line of theirs. A line they have been on for
+   * EARS_TRUSTED_MS with nothing of theirs written is the room: a fan's rumble kept them "on a line" for
+   * minutes, writing only "you" (2026-11-27T19-46-20).
+   */
+  function inFlow(now: number): boolean {
+    if (now - realWordsAt < IN_FLOW_MS) return true;
+    return set.earsBusy?.() === true && earsOnSince > 0 && now - Math.max(earsOnSince, realWordsAt) < EARS_TRUSTED_MS;
+  }
+  /** Whether their microphone is loud: then the room's level cannot say whether anyone is talking, and the ears say it instead. */
+  const micLoud = () => (set.micQuietFor?.() ?? 0) <= MIC_QUIET_MS;
+  /**
+   * Whether the reader or the cohost is sounding, or may still be. With their microphone quiet the room's
+   * quiet says so exactly; with it loud, the set says whether its voices are still heard (a line held
+   * behind the reader, or still playing after its words were handed over), or on a set that cannot, a
+   * line of the cohost's handed over within LINE_TAIL_MS may still be playing.
+   */
+  function sounding(now: number): boolean {
+    if (!micLoud()) return set.quietFor() === 0;
+    return set.voicesSounding ? set.voicesSounding() : now - (set.spokeAt?.() ?? 0) < LINE_TAIL_MS;
+  }
+  /**
+   * Whether the producer has ears to ask: a session always has the earsBusy hook, and without ears
+   * (switched off, or no transcriber) it is only ever false, which would say nobody is mid-sentence while
+   * he talks.
+   */
+  const hasEars = () => set.earsOn?.() === true;
+  /**
+   * Whether a loud microphone is the room and not anyone talking: the ears say nobody is mid-sentence and
+   * neither voice of the set's is sounding. Where the microphone is quiet, or the set has no ears, the
+   * room's level still decides.
+   */
+  const quietByEars = (now: number) => hasEars() && micLoud() && !inFlow(now) && !sounding(now);
+  /** The ears' word on whether someone is mid-sentence, only where the level cannot say it (see inFlow, quietByEars); undefined elsewhere. */
+  const earsSay = (now: number) => (hasEars() && micLoud() ? inFlow(now) : undefined);
+
+  /** The moment a request moves the game from, while one can (the start, a thing settled, the leftovers, the end of a draft); null while the game waits on a move. */
+  function requestFrom(): number | null {
+    if (blindEnd) return blindEnd.at;
+    if (handing) return handing.at;
+    return advanceWhenQuiet ? 0 : null;
+  }
+  /** Whether a request has been made since the reader's last line, and not yet acted on. */
+  const requestOpen = () => {
+    const from = requestFrom();
+    return from !== null && nextAskedAt > from;
+  };
+  /** The words of the line the open request was heard in, so that line heard again is not more talk after it. */
+  let requestWords = '';
+  const plainWords = (text: string) => text.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  /**
+   * A request for the next one (2026-11-27): their words (see asksForNext), the quick model's yes (see
+   * judgeMovesOn), or the cohost's own line (see onCohostSaid). Made while one is open, in a line begun
+   * after that one was heard, it is a second request, and goes at once; the same line heard again (in
+   * pieces, then whole) only says whether more talk came after it. It ends a hold on the game (see pause).
+   * The cohost's own call is weaker than theirs: once they answer it, it is dropped (see dropCohostCall).
+   */
+  function heardRequest(startedAt: number, soft: boolean, at = Date.now(), text = '', byCohost = false) {
+    if (requestFrom() === null) return;
+    pausedUntil = 0;
+    if (requestOpen()) {
+      if (startedAt > nextAskedAt) nextAgain = true;
+      else nextSoft = soft;
+      if (!byCohost) nextByCohost = false; // asked by them too: theirs now
+      return;
+    }
+    nextAskedAt = at;
+    nextSoft = soft;
+    nextAgain = false;
+    nextByCohost = byCohost;
+    requestWords = plainWords(text);
+  }
+  /**
+   * A call for the next one that only the cohost has made gives way once they have said something since
+   * its line (see UNANSWERED_VOICE_MS): the reader then waits as it would have, an answer owed its room.
+   * Taken as theirs, the reader came in on the first half second of quiet after their answer to it,
+   * before the ears had even written that down ("Enjoy watching me win that one. Next one.": in a
+   * check of the fix, 2026-11-27). Gremlin never gets the last word by the producer.
+   */
+  function dropCohostCall() {
+    if (nextByCohost && requestOpen() && (set.creatorVoicedSinceItsLine?.() ?? 0) >= UNANSWERED_VOICE_MS) {
+      nextAskedAt = 0;
+      nextByCohost = false;
+    }
+  }
+  /**
+   * A line of theirs, not a request, written down after one: they went on talking, and the reader waits
+   * for a real pause (see nextIsLastWord). Counted by when it was written, not when it is reckoned to
+   * have begun: the ears' start for a line is a guess.
+   */
+  function talkedOnAfter(text: string, noise: boolean) {
+    if (requestOpen() && !noise && plainWords(text) !== requestWords) nextSoft = true;
+  }
+  /** The open request, for requestDue, with the ears and the set's voices as they are now. */
+  const asking = (now: number): Request => ({ askedAt: requestOpen() ? nextAskedAt : 0, soft: nextSoft, again: nextAgain, earsBusy: set.earsBusy?.() === true, sounding: sounding(now), wordsAt: realWordsAt, inFlow: earsSay(now) });
+  /** Where the game is: a yes that comes back after it has moved on is not a request for the thing after. */
+  const stepMark = () => `${index}:${phase}:${handing?.at ?? 0}:${blindEnd?.at ?? 0}`;
+  /** The last line put to the quick model about moving on: one line heard twice is asked about once. */
+  let movesOnAsked = { key: '', at: 0 };
+  /**
+   * A line of theirs the words did not take for a request, while one would move the game: short, or with
+   * a word a request is carried by (see mayAskMovesOn), and not a move. It is put to the quick model, and
+   * its yes is a request from that line. (Words will always miss some: "What's the next item you're not
+   * making a bid are you can you pass or bet bid", 2026-11-27T19-46-20.)
+   */
+  function judgeMovesOn(text: string, startedAt: number) {
+    if (!set.think || requestFrom() === null || requestOpen() || !mayAskMovesOn(text) || readSpokenMove(text)) return;
+    const now = Date.now();
+    const key = plainWords(text);
+    if (key === movesOnAsked.key && now - movesOnAsked.at < 5000) return;
+    movesOnAsked = { key, at: now };
+    const mark = stepMark();
+    void set
+      .think(MOVES_ON_JUDGE, movesOnAsk(text))
+      .then((reply) => {
+        if (judgedMovesOn(reply) && stepMark() === mark) heardRequest(startedAt, false, now, text);
+      })
+      .catch(() => undefined);
+  }
+
+  /**
+   * Whether the talk about a line the reader has just read is over (2026-11-27): one reaction a line. The
+   * line began at `at` and ended at `until`; `asked` says the cohost was asked to react, and has
+   * `within` to begin. Once one of them has reacted and the other answered, the next line comes on
+   * NEXT_LINE_BREATH (unless their last word was a question it has not answered); with only their
+   * reaction, it waits for its answer; with only its, for theirs to start (`gap`); with nothing, `gap`.
+   * Where the room never goes quiet, the ears decide (see inFlow); past `latest` it takes the first
+   * breath, or goes once nobody is mid-sentence, and only LINE_LAST_RESORT on does it stop waiting.
+   */
+  function talkedOut(o: { at: number; until: number; asked: boolean; within: number; gap: number; latest: number; now: number; quiet: number; pace: number }): boolean {
+    const { now, quiet, pace } = o;
+    const since = now - o.until;
+    if (since < 0) return false; // the reader is still saying it
+    const spokeAt = set.spokeAt?.() ?? 0;
+    const its = spokeAt > o.at;
+    const theirs = realWordsAt > o.at;
+    // A line asked of the cohost is given the time to begin before the quiet counts (on a set that can tell).
+    if (o.asked && set.spokeAt && !its && since < o.within * pace) return false;
+    const flow = inFlow(now);
+    // (Never the last resort over a line of the cohost's: see nextItemDue.)
+    if (since >= o.latest * pace) return (!flow && quiet >= 600) || quietByEars(now) || (since >= (o.latest + LINE_LAST_RESORT) * pace && !sounding(now));
+    // (A question of theirs it has not answered yet is owed its answer: the voice takes ANSWER_ROOM to start.)
+    const asksIt = theirs && !!lastWords && lastWords.at > spokeAt && /\?\s*$/.test(lastWords.text.trim());
+    const need = its && theirs ? (asksIt ? answerRoom : NEXT_LINE_BREATH * pace) : theirs ? answerRoom : o.gap * pace;
+    return (!flow && quiet >= need) || (since >= need && quietByEars(now));
   }
 
   /**
@@ -4621,15 +4833,25 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       set.publish();
     },
 
+    // (Only while a request moves the game: mid-bid "Hurry up." is said to the cohost.)
+    takesRequest: (text) => requestFrom() !== null && asksForNext(text, { handOut: !!handing || !!blindEnd }),
+
     onCreatorSaid(text, startedAt) {
+      // (Words of theirs, not a noise the transcriber made of the room: see inFlow.)
+      const noise = madeOfNoise(text);
+      if (!noise) realWordsAt = Date.now();
       if (phase === 'finished') {
-        // A mystery draft is still being read back (see startBlindEnd): what they say is waited out, a
-        // request for the next one takes the first breath, and a board they read out themselves is
-        // left out of the reader's.
+        // A mystery draft is still being read back (see startBlindEnd): what they say is its one
+        // reaction or the answer to one, a request for the next one ("who else?") brings it at once,
+        // and a board they read out themselves is left out of the reader's.
         if (blindEnd) {
           lastWords = { text, at: Date.now(), began: startedAt };
-          if (asksForNext(text)) nextAskedAt = Date.now();
-          else readsHimself(text);
+          if (asksForNext(text, { handOut: true })) heardRequest(startedAt, !nextIsLastWord(text, { handOut: true }), Date.now(), text);
+          else {
+            talkedOnAfter(text, noise);
+            readsHimself(text);
+            judgeMovesOn(text, startedAt);
+          }
         }
         // A build-off ends on the lineups by name (see endBuildOff). A thing on a board that they then
         // name gets its card back, once, with no line asked for.
@@ -4679,15 +4901,21 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         // What was decided on a piece of this line, before the rest of it came (see tookBack).
         relook(text, startedAt);
       }
-      // Asked for the next one, the producer takes the first breath instead of waiting out a silence.
-      // (While the leftovers are being handed out, the next one is the next of those: see tick.)
-      if ((advanceWhenQuiet || handing || blindEnd) && (asksForNext(text) || (phase === 'intro' && WANTS_START.test(text)))) {
-        nextAskedAt = Date.now();
+      // Asked for the next one, the producer takes the first breath instead of waiting out a silence, and
+      // does not wait on the room for long (see requestDue). (While the leftovers are being handed out,
+      // the next one is the next of those, and "who else?" asks for it: see tick.)
+      const handOut = !!handing || !!blindEnd;
+      if ((advanceWhenQuiet || handOut) && (asksForNext(text, { handOut }) || (phase === 'intro' && WANTS_START.test(text)))) {
         // Asked for, and then they went on talking: the reader waits for a real pause (see nextIsLastWord).
-        nextSoft = phase !== 'intro' && !nextIsLastWord(text);
+        heardRequest(startedAt, phase !== 'intro' && !nextIsLastWord(text, { handOut }), Date.now(), text);
       }
       // "Whatever." "All right, buddy." A while into an argument, that is them done with it.
-      else if (advanceWhenQuiet && phase === 'sold' && Date.now() - soldAt >= 8000 && WINDS_DOWN.test(text)) (nextAskedAt = Date.now()), (nextSoft = false);
+      else if (advanceWhenQuiet && phase === 'sold' && Date.now() - soldAt >= 8000 && WINDS_DOWN.test(text)) heardRequest(startedAt, false, Date.now(), text);
+      else if (advanceWhenQuiet || handOut) {
+        talkedOnAfter(text, noise);
+        // What the words miss, the quick model may not (see judgeMovesOn).
+        judgeMovesOn(text, startedAt);
+      }
       // (With the category a secret two more things are moves: "Zero." opens a thing nobody has bid on,
       // and "You got it." gives up a thing the cohost holds the bid on, said with no number in it. In
       // the muted drafts 28% of openers are zero and 31 of 55 give-ups are "You got it."; as plain
@@ -4988,6 +5216,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       const now = Date.now();
       const quiet = set.quietFor();
       const pace = set.pace();
+      watchEars(now);
+      dropCohostCall();
       // The creator has brought their own life in, and the game waits (see Game.pause): nothing is
       // read, handed out or asked for until the hold is over, or four seconds of quiet end it (for
       // good: what they say after that is the game again, until it is held anew).
@@ -5002,18 +5232,12 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       }
       // The end of a mystery draft, a line at a time (see startBlindEnd).
       if (blindEnd) return blindTick(now, quiet, pace);
-      // The leftovers of a build-off, one at a time: the next is handed once the two of them have gone
-      // quiet about the last (see handNext). Past its latest moment it takes the first breath, and it
-      // never reads over anyone until a good while after that.
+      // The leftovers of a build-off, one at a time: the next is handed once the last has had its one
+      // reaction and the answer to it, or nobody has said a word (see talkedOut and handNext). Asked for
+      // the next one ("who else?") since this one was handed, it comes at once (see requestDue).
       if (handing) {
-        const since = now - handing.until;
-        if (since < 0) return; // the reader is still saying who got it
-        // A line asked of the cohost about this one is given the time to begin before the quiet counts.
-        if (handing.asked && since < HAND_OUT_LINE_WITHIN && set.spokeAt && set.spokeAt() <= handing.at) return;
-        const room = unanswered(now) ? answerRoom : 0;
-        // (Asked for the next one since this one was handed, the reader takes the first breath, a second on.)
-        const askedFor = nextAskedAt > handing.at && now - nextAskedAt >= 1000 && quiet >= 500;
-        if (askedFor || quiet >= Math.max(HAND_OUT_GAP * pace, room) || (since >= HAND_OUT_AT_LATEST * pace && (quiet >= Math.max(600, room) || since >= (HAND_OUT_AT_LATEST + 10_000) * pace))) handNext();
+        if (now < handing.until) return; // the reader is still saying who got it
+        if (requestDue({ ...asking(now), quiet }) || talkedOut({ at: handing.at, until: handing.until, asked: handing.asked, within: HAND_OUT_LINE_WITHIN, gap: HAND_OUT_GAP, latest: HAND_OUT_AT_LATEST, now, quiet, pace })) handNext();
         return;
       }
       // A sale to the creator: the first word is theirs (see sell). The cohost's line is held until
@@ -5043,7 +5267,11 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
             askHeld(held);
             settledAt = now;
           } else if (!chain) set.cue(held.went, false);
-        } else return;
+        }
+        // A room that never goes quiet does not hold the game on this: past HELD_AT_LATEST, once the ears
+        // say nobody is mid-sentence, nothing is asked and the fact is left (a fan, 2026-11-27).
+        else if (now - held.at >= HELD_AT_LATEST * pace && quietByEars(now)) dropHeld();
+        else return;
       }
       if (questionDue) {
         // (Not once it has asked them something of its own accord, not after they have asked for the
@@ -5095,16 +5323,20 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         // to a voice at their microphone that it has not answered (see `unanswered`).
         const owed = unanswered(now) || (!!lastWords && wantsAnswer(lastWords.text) && !asksForNext(lastWords.text) && lastWords.at > spokeAt) || (answeredAt > spokeAt && now - answeredAt < 6000);
         // The first item waits for the opening line. After that the reader waits for them to finish talking.
+        // (Asked for it, it does not wait on the room for long; past its latest moment, the ears say
+        // whether anyone is mid-sentence: see requestDue and inFlow.)
+        const request = asking(now);
+        const flow = earsSay(now); // (only where the level cannot say: see quietByEars)
         const due =
           phase === 'intro'
             ? openingCue
-              ? firstItemDue({ since, quiet, pace, askedAt: nextAskedAt, soft: nextSoft, opened: set.recentLines().length > 0, atLatest: FIRST_ITEM_AT_LATEST })
+              ? firstItemDue({ since, quiet, pace, ...request, opened: set.recentLines().length > 0, atLatest: FIRST_ITEM_AT_LATEST, inFlow: flow })
               : // No opening line to wait for (a secret category): the reader's first item is the first
                 // sound, at the first breath. Never over anyone, as ever.
-                (since >= FIRST_ITEM_UNOPENED * pace && quiet >= 600) || firstItemDue({ since, quiet, pace, askedAt: nextAskedAt, soft: nextSoft, opened: false, atLatest: FIRST_ITEM_AT_LATEST })
+                (since >= FIRST_ITEM_UNOPENED * pace && quiet >= 600) || firstItemDue({ since, quiet, pace, ...request, opened: false, atLatest: FIRST_ITEM_AT_LATEST, inFlow: flow })
             : // A cheap win of the cohost's that nobody fought it for, or nothing left to bid on (the next
               // thing is the hand-out): one line each and on, not an argument to wait out.
-              nextItemDue({ since, quiet, pace, askedAt: nextAskedAt, soft: nextSoft, after, gap, atLatest: NEXT_ITEM_AT_LATEST, owed, room: answerRoom });
+              nextItemDue({ since, quiet, pace, ...request, after, gap, atLatest: NEXT_ITEM_AT_LATEST, earsLatest: NEXT_ITEM_BY_EARS, owed, room: answerRoom, inFlow: flow, ...(phase === 'sold' && soldAt ? { sold: now - soldAt } : {}) });
         if (due) reveal();
         else if (phase === 'intro' && openingCue && !openingAskedAgain && since >= 5000 && quiet > 0 && set.recentLines().length === 0) {
           // The opening line can get lost in the first second of a session (a cough into the mic is enough).
@@ -5454,6 +5686,12 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     },
 
     onCohostSaid(line) {
+      // The cohost can move the game too: with the thing settled (sold or set aside, a leftover handed
+      // out, a line of the end read), its own call for the next one is a request, as theirs is. Never
+      // while anything is up for a bid. ("Let's keep going." and "I'm ready for the next one." moved
+      // nothing on 2026-11-27T19-46-20 t=121.2 and 123.5, and it covered for the stalled game after.)
+      // (Until they answer it: see dropCohostCall.)
+      if (((phase === 'sold' && advanceWhenQuiet) || !!handing || !!blindEnd) && asksForNext(line, { handOut: !!handing || !!blindEnd })) return heardRequest(Date.now(), false, Date.now(), '', true);
       // "Take it for four." with no move made: the item sat unsold for 45 seconds while they talked
       // about something else. Said to a creator who holds the bid, giving it up is giving it up.
       // (Where it moves by speaking, each sentence has already been read for that: see onCohostSentence.)

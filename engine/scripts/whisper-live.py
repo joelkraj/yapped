@@ -86,6 +86,93 @@ def card_room_mb():
         return None
 
 
+# The test for a voice is the producer's own (engine/src/live/mic-voice.ts, where the measurements
+# are): speech, not the room. It used to be loudness against a room level that moved only while nobody
+# talked. From the second game of 2026-11-27 a low rumble on his microphone (a fan, or air on it, below
+# 300 Hz) was over that bar nearly all the time: a line ran on until the rumble dipped, and Whisper wrote
+# the rumble down as "you" and "Thank you." 30 times in one game (2026-11-27T19-46-20). So the level is
+# taken above 250 Hz, against the quietest tenth of the last six seconds and a tenth of his own voice.
+SPEECH_FROM_HZ = 250
+ROOM_WINDOW = 0.02  # s: the gaps between words are this short, and they keep the room's level honest under talk
+ROOM_SPAN = 6.0  # s
+ROOM_SHARE = 0.1
+ABOVE_ROOM = 4
+QUIETEST_VOICE = 0.006
+VOICE_AT_MOST = 0.02
+
+
+class SpeechGate:
+    """Whether a tenth of a second of the microphone is his voice. Sound goes through `band` as it
+    arrives (the filter keeps its state from piece to piece), and each frame of that is judged by `hear`
+    in turn; `voice` judges one ahead without counting it."""
+
+    def __init__(self, rate: int):
+        import math
+
+        import numpy as np
+
+        self.np = np
+        # A fourth-order Butterworth high-pass: two second-order sections (RBJ's cookbook), as in mic-voice.ts.
+        # Run in plain Python, under a millisecond a tenth of a second. (scipy's took a second to load, and
+        # loaded, it changed how the sound sent in reached this script: an ears test that rests on that
+        # timing failed 7 runs in 30 with it, and 1 in 30 without, as before.)
+        self.sections = []
+        for q in (0.5412, 1.3066):
+            w = 2 * math.pi * SPEECH_FROM_HZ / rate
+            alpha = math.sin(w) / (2 * q)
+            cos = math.cos(w)
+            a0 = 1 + alpha
+            self.sections.append(((1 + cos) / 2 / a0, -(1 + cos) / a0, (1 + cos) / 2 / a0, -2 * cos / a0, (1 - alpha) / a0))
+        self.state = [[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]  # x1, x2, y1, y2 of each section
+        self.window = max(1, int(round(rate * ROOM_WINDOW)))
+        # It starts as a quiet room, so the first seconds are not taken for silence whatever is said in them.
+        self.windows = np.full(int(round(ROOM_SPAN / ROOM_WINDOW)), 0.002)
+        self.next = 0
+        self.partial = np.zeros(0)
+        self.room = 0.002
+        self.voice_level = 0.04
+
+    def band(self, audio):
+        """The speech band of the next piece of sound."""
+        np = self.np
+        if not len(audio):
+            return audio
+        out = audio.astype(np.float64).tolist()
+        for (b0, b1, b2, a1, a2), state in zip(self.sections, self.state):
+            x1, x2, y1, y2 = state
+            for i, x in enumerate(out):
+                y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+                x2, x1, y2, y1 = x1, x, y1, y
+                out[i] = y
+            state[:] = [x1, x2, y1, y2]
+        return np.array(out, dtype=np.float32)
+
+    def voice_at(self) -> float:
+        """The quietest sound that is his voice: a tenth of how loud he runs, between 0.006 and 0.02."""
+        return min(VOICE_AT_MOST, max(QUIETEST_VOICE, self.voice_level * 0.1))
+
+    def level(self, band) -> float:
+        return float(self.np.sqrt(self.np.mean(band * band))) if len(band) else 0.0
+
+    def voice(self, band) -> bool:
+        return self.level(band) >= max(QUIETEST_VOICE, self.room * ABOVE_ROOM, self.voice_at())
+
+    def hear(self, band) -> bool:
+        np = self.np
+        joined = np.concatenate([self.partial, band])
+        whole = len(joined) // self.window
+        for at in range(whole):
+            piece = joined[at * self.window : (at + 1) * self.window]
+            self.windows[self.next] = float(np.sqrt(np.mean(piece * piece)))
+            self.next = (self.next + 1) % len(self.windows)
+        self.partial = joined[whole * self.window :]
+        level = self.level(band)
+        self.voice_level = max(level, self.voice_level * 0.9995)
+        share = int(len(self.windows) * ROOM_SHARE)
+        self.room = float(np.partition(self.windows, share)[share])
+        return self.voice(band)
+
+
 def main() -> None:
     find_nvidia()
     import numpy as np
@@ -157,9 +244,10 @@ def main() -> None:
         positions = np.arange(0, len(audio), rate_in / RATE)
         return np.interp(positions, np.arange(len(audio)), audio).astype(np.float32)
 
-    floor = 0.003  # how loud the room is when nobody is talking
+    gate = SpeechGate(RATE)  # whether a frame is his voice
     utterance = np.zeros(0, dtype=np.float32)
     pending = np.zeros(0, dtype=np.float32)
+    pending_band = np.zeros(0, dtype=np.float32)  # the speech band of the same sound, frame for frame
     talking = False
     loud_frames = 0
     quiet_frames = 0
@@ -291,13 +379,14 @@ def main() -> None:
             taken = bytes(incoming)
             incoming.clear()
         if taken:
-            pending = np.concatenate([pending, resample(taken)])
+            fresh = resample(taken)
+            pending = np.concatenate([pending, fresh])
+            pending_band = np.concatenate([pending_band, gate.band(fresh)])
         while len(pending) >= FRAME:
             frame, pending = pending[:FRAME], pending[FRAME:]
-            level = float(np.sqrt(np.mean(frame * frame)))
-            loud = level > max(0.008, floor * 3)
+            band, pending_band = pending_band[:FRAME], pending_band[FRAME:]
+            loud = gate.hear(band)
             if not talking:
-                floor = floor * 0.95 + level * 0.05 if not loud else floor
                 lead = np.concatenate([lead, frame])[-FRAME * 3 :]
                 loud_frames = loud_frames + 1 if loud else 0
                 if loud_frames >= 2:
@@ -347,8 +436,8 @@ def main() -> None:
             # Running behind, the sound after this pause may already be here. If it shows they went on,
             # the pause is over: a reading of it would be thrown away, and would put everything queued
             # behind it later still.
-            ahead = [pending[at : at + FRAME] for at in range(0, min(len(pending), FRAME * 3) - FRAME + 1, FRAME)]
-            if not any(float(np.sqrt(np.mean(frame * frame))) > max(0.008, floor * 3) for frame in ahead):
+            ahead = [pending_band[at : at + FRAME] for at in range(0, min(len(pending_band), FRAME * 3) - FRAME + 1, FRAME)]
+            if not any(gate.voice(frame) for frame in ahead):
                 last_read_at, last_len = time.time(), len(utterance)
                 began = time.time()
                 # A line of 1.6 s or less is the small model's, and a longer one the main model's. A bid

@@ -68,6 +68,12 @@ export interface Memory {
   /** The kind of game it came from ("blind-auction"), and the deck, when it came from a game. */
   game?: string;
   deck?: string;
+  /**
+   * The deck's own id ("mystery-b94d"). Its title is not enough to know it by: every mystery draft is
+   * titled "Mystery $20 draft", whatever its hidden category (see MemoryDesk.keepDeck). Rows written
+   * before 2026-11-27 have none, and are placed by their session's folder instead (see decksOfRows).
+   */
+  deckId?: string;
   /** Who it is about, when that is not the creator: a name from the chat, exactly as it is written there. */
   who?: string;
   /** Something left hanging that is worth asking after ("has exams this week"; for the creator, something from their own day). Asked once, then closed. */
@@ -151,6 +157,48 @@ export async function loadMemories(persona: string): Promise<Memory[]> {
   return (await readTable(persona)).filter((row) => !heldBack(row));
 }
 
+/** A session's id is the moment it began, in UTC to the second, and a few letters: "2026-11-27-19-46-20-6b90ef". */
+const SESSION_ID = /^(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})-(\d{2})-[a-z0-9]+$/;
+/** The longest a session runs (a stream is two to five hours): a row written later than this after the last one began is not from it. */
+const SESSION_LONGEST_MS = 6 * 3_600_000;
+
+/**
+ * Which decks each row came from, by id, for rows that do not say (see Memory.deckId): the decks kept
+ * in its session's folder. A row kept as it was said carries no session (see MemoryDesk.lifeSaid), so it
+ * goes by the session that had begun when it was written. A row left out could not be placed: its
+ * session's folder is gone, or it was written outside any session. A row about a person in the chat is
+ * never placed: it is about them, not the game (mergeMemories gives it no deck id either), and held
+ * with a deck it kept a regular from being greeted for the whole session.
+ */
+export async function decksOfRows(rows: Memory[], root = projectsDir): Promise<Map<string, string[]>> {
+  const sessions = (await fsp.readdir(root).catch(() => [] as string[]))
+    .flatMap((id) => {
+      const at = SESSION_ID.exec(id)?.slice(1).map(Number);
+      return at ? [{ id, from: Date.UTC(at[0]!, at[1]! - 1, at[2]!, at[3]!, at[4]!, at[5]!) }] : [];
+    })
+    .sort((a, b) => a.from - b.from);
+  const known = new Set(sessions.map((one) => one.id));
+  const decksIn = new Map<string, Promise<string[]>>();
+  const decksOf = (id: string) => {
+    if (!decksIn.has(id)) decksIn.set(id, fsp.readdir(path.join(root, id, 'deck')).then((files) => files.filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)), () => []));
+    return decksIn.get(id)!;
+  };
+  const out = new Map<string, string[]>();
+  await Promise.all(
+    rows.map(async (row) => {
+      if (row.deckId || row.kind === 'about-person') return;
+      let id = row.sessionId;
+      if (!id) {
+        const at = Date.parse(row.at);
+        const began = sessions.filter((one) => one.from <= at).at(-1);
+        if (began && at - began.from <= SESSION_LONGEST_MS) id = began.id;
+      }
+      if (id && known.has(id)) out.set(row.id, await decksOf(id));
+    }),
+  );
+  return out;
+}
+
 async function saveMemories(persona: string, rows: Memory[]) {
   await fsp.mkdir(path.dirname(file(persona)), { recursive: true });
   await fsp.writeFile(file(persona), rows.map((row) => JSON.stringify(row)).join('\n') + (rows.length ? '\n' : ''));
@@ -193,6 +241,92 @@ const GAME_WORDS = new Set('round rounds game games card cards question question
 /** The words of a sentence that can identify what it is about. */
 export function keywords(text: string): string[] {
   return [...new Set(text.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').split(/\s+/).map((w) => w.replace(/^'+|'+$|'s$/g, '')).filter((w) => w.length >= 3 && !STOP.has(w)))];
+}
+
+/**
+ * What a deck keeps from the players until it is out, for the memory desk (see MemoryDesk.keepDeck).
+ * `things` are the names of what is put on the table one at a time (items, cards, secrets); `category`
+ * is what neither player is told until the reveal (a mystery draft's), or ''.
+ */
+export interface DeckSeal {
+  deckId: string;
+  game: string;
+  title: string;
+  things: string[];
+  category: string;
+}
+
+/**
+ * Words a category is put in that say nothing about which one it is ("things to bring to ...", "stuck
+ * in ...": in the table of 2026-11-27 "stuck" was also "the producer was stuck" and "you stuck to it").
+ */
+const CATEGORY_FILLER = new Set(
+  'thing stuff item people person player someone something everyone anyone best worst good bad great ultimate perfect ideal top want need bring take have get make use keep put own buy pack carry wear give choose pick stuck day hour minute week year time night life ever'.split(' '),
+);
+/** One thing in two words, both ways round: a category written in one is remembered in the other ("lift", "elevator": 2026-11-27). */
+const SAME_AS = [['lift', 'elevator'], ['inlaw', 'parent'], ['flat', 'apartment'], ['holiday', 'vacation'], ['film', 'movie'], ['mum', 'mom']];
+const NUMBER_WORDS = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'.split(' ');
+/** A word without its ending ("meeting", "meet"; "parents", "parent"): a cheap stem, good enough to tell a category by. */
+const stem = (word: string) =>
+  word.length > 4 && word.endsWith('ies') ? `${word.slice(0, -3)}y`
+  : word.length > 4 && /(?:ch|sh|ss|x)es$/.test(word) ? word.slice(0, -2)
+  : word.length > 3 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1)
+  : word.length > 5 && word.endsWith('ing') ? word.slice(0, -3)
+  : word.length > 4 && word.endsWith('ed') ? word.slice(0, -2)
+  : word;
+/** A text's words as they are, and stemmed, with numbers as digits ("twelve hours" is "12 hour"). */
+const wordsOf = (text: string) =>
+  text.toLowerCase().replace(/\bin[\s-]+laws?\b/g, ' inlaw ').replace(/['’]s\b/g, '').replace(/['’]/g, '').split(/[^a-z0-9]+/).filter(Boolean)
+    .map((raw) => ({ raw, stem: NUMBER_WORDS.includes(raw) ? String(NUMBER_WORDS.indexOf(raw)) : stem(raw) }));
+
+/**
+ * The marks a hidden category is known by in a memory of a game on it, each a set of forms that say
+ * the same: its content words, stemmed, with another word for the same thing, and a number only with
+ * what it counts (a lone 12 is a price). "people to be stuck in a lift with for twelve hours" is known
+ * by lift or elevator, and by "12 hour". Instant and the same every time, so no model is asked.
+ */
+export function categoryMarks(category: string): string[][] {
+  const words = wordsOf(category);
+  return words.flatMap(({ raw, stem: word }, i) => {
+    if (/^\d+$/.test(word)) return words[i + 1] ? [[`${word} ${words[i + 1]!.stem}`]] : [];
+    if (raw.length < 3 || plainWord(raw, word)) return [];
+    return [SAME_AS.find((same) => same.includes(word)) ?? [word]];
+  });
+}
+/** A word that says nothing by itself, as it is written or as its stem ("knows", "know"). */
+const plainWord = (raw: string, word: string) => STOP.has(raw) || STOP.has(word) || GAME_WORDS.has(raw) || GAME_WORDS.has(word) || CATEGORY_FILLER.has(word);
+
+/** The marks a thing of a deck is known by in a memory: the words of its name that say what it is ("samurai", "sword"). */
+export const thingMarks = (name: string): string[][] => wordsOf(name).filter(({ raw, stem: word }) => raw.length >= 4 && !plainWord(raw, word)).map(({ stem: word }) => [word]);
+
+/** Whether a text bears any of these marks. */
+export function bearsMark(text: string, marks: string[][]): boolean {
+  const said = wordsOf(text).map((word) => word.stem);
+  const joined = ` ${said.join(' ')} `;
+  return marks.some((forms) => forms.some((form) => (form.includes(' ') ? joined.includes(` ${form} `) : said.includes(form))));
+}
+
+/**
+ * Whether a row comes from an earlier game on this deck: by its own deck id, by the decks its session
+ * kept (`decks`, see decksOfRows), or, where neither is known, by its game and deck title.
+ */
+export function fromDeck(row: Memory, seal: DeckSeal, decks?: string[]): boolean {
+  if (row.deckId) return row.deckId === seal.deckId;
+  if (decks) return decks.includes(seal.deckId);
+  return !!row.game && row.game === seal.game && row.deck?.trim().toLowerCase() === seal.title.trim().toLowerCase();
+}
+
+/**
+ * Of these rows, the ones that do not give a hidden category away: none from an earlier game on the
+ * deck, where the reveal told both of them what it was, and none that names it. For what is decided
+ * before a game from what it remembers (its wants: see live/socket.ts). Every row, for a deck with no
+ * hidden category.
+ */
+export async function withoutCategory(rows: Memory[], seal: DeckSeal | null): Promise<Memory[]> {
+  if (!seal?.category) return rows;
+  const decks = await decksOfRows(rows).catch(() => new Map<string, string[]>());
+  const marks = categoryMarks(seal.category);
+  return rows.filter((row) => !fromDeck(row, seal, decks.get(row.id)) && !bearsMark(row.text, marks));
 }
 
 /**
@@ -283,7 +417,7 @@ export type Found = { kind?: string; text?: string; who?: string; open?: boolean
  * (two sessions in one evening left two rows about the same argument, a day apart in wording).
  * Returns the rows that are new or changed.
  */
-export function mergeMemories(rows: Memory[], found: Found[], at: string, tags: { sessionId?: string; game?: string; deck?: string } = {}): Memory[] {
+export function mergeMemories(rows: Memory[], found: Found[], at: string, tags: { sessionId?: string; game?: string; deck?: string; deckId?: string } = {}): Memory[] {
   const changed: Memory[] = [];
   for (const entry of found) {
     const text = String(entry.text ?? '').trim().replace(/\s+/g, ' ').slice(0, 240);
@@ -299,14 +433,17 @@ export function mergeMemories(rows: Memory[], found: Found[], at: string, tags: 
     // (A joke between them too: it comes back at the opening of a game on the deck it was made on.
     // See MemoryDesk.opening. Until 2026-11-25 a running bit carried no deck, and 3 of 28 ever came back.)
     const fromGame = kind === 'happened' || kind === 'cohost-said' || kind === 'running-bit' ? { ...(tags.game ? { game: tags.game } : {}), ...(tags.deck ? { deck: tags.deck } : {}) } : {};
+    // (The deck's id goes on whatever was learned over it but a person in the chat: "Joel guessed comfort
+    // items, which you said was wrong" gives a mystery draft away as well as a row of what happened. See MemoryDesk.keepDeck.)
+    const overDeck = tags.deckId && kind !== 'about-person' ? { deckId: tags.deckId } : {};
     if (old) {
       // Said the same way again, there is nothing to bring up to date.
       if (old.text === text) continue;
-      Object.assign(old, { text, at, ...(tags.sessionId ? { sessionId: tags.sessionId } : {}), ...fromGame, ...(kind === 'about-person' && entry.open === true ? { open: true } : {}) });
+      Object.assign(old, { text, at, ...(tags.sessionId ? { sessionId: tags.sessionId } : {}), ...fromGame, ...overDeck, ...(kind === 'about-person' && entry.open === true ? { open: true } : {}) });
       if (!changed.includes(old)) changed.push(old);
       continue;
     }
-    const row: Memory = { id: newId(at), kind, text, at, ...(tags.sessionId ? { sessionId: tags.sessionId } : {}), uses: 0, ...fromGame, ...(kind === 'about-person' ? { who, ...(entry.open === true ? { open: true } : {}) } : {}) };
+    const row: Memory = { id: newId(at), kind, text, at, ...(tags.sessionId ? { sessionId: tags.sessionId } : {}), uses: 0, ...fromGame, ...overDeck, ...(kind === 'about-person' ? { who, ...(entry.open === true ? { open: true } : {}) } : {}) };
     rows.push(row);
     changed.push(row);
   }
@@ -343,7 +480,7 @@ async function findMemories(lines: string[]): Promise<Found[]> {
 }
 
 /** Write what is worth keeping from a finished session into the table. Returns the rows added or brought up to date. */
-export async function rememberSession(persona: string, lines: string[], sessionId?: string, at = new Date().toISOString(), tags: { game?: string; deck?: string } = {}): Promise<Memory[]> {
+export async function rememberSession(persona: string, lines: string[], sessionId?: string, at = new Date().toISOString(), tags: { game?: string; deck?: string; deckId?: string } = {}): Promise<Memory[]> {
   const found = await findMemories(lines);
   if (!found.length) return [];
   const rows = await readTable(persona);
@@ -401,20 +538,22 @@ export async function rememberRecording(
   words: SaidWord[],
   names: { creator: string; cohost: string },
   sessionId: string,
-  tags: { game?: string; deck?: string } = {},
+  tags: { game?: string; deck?: string; deckId?: string } = {},
   skip: { startSec: number; endSec: number }[] = [],
 ): Promise<{ removed: Memory[]; written: Memory[] } | null> {
   const found = await findMemories(linesFromWords(words, names, skip));
   // Nothing found is not a reason to forget what there is: the writer may be out of reach.
   if (!found.length) return null;
   const rows = await readTable(persona);
+  // (The deck's id, when the recording's note does not give it, is the one the session's rows were written with.)
+  const deckId = tags.deckId ?? rows.find((row) => row.sessionId === sessionId && row.deckId)?.deckId;
   // (Nor something from the creator's own life that is still left open to ask after: see MemoryDesk.lifeSaid.)
   const stale = (row: Memory) => row.sessionId === sessionId && row.uses === 0 && row.kind !== 'about-person' && !row.open;
   const removed = rows.filter(stale);
   const kept = rows.filter((row) => !stale(row));
   // Dated when the session was, not when its recording was read.
   const at = removed.map((row) => row.at).sort()[0] ?? rows.filter((row) => row.sessionId === sessionId).map((row) => row.at).sort()[0] ?? new Date().toISOString();
-  const written = mergeMemories(kept, found.filter((entry) => entry.kind !== 'about-person'), at, { sessionId, ...tags });
+  const written = mergeMemories(kept, found.filter((entry) => entry.kind !== 'about-person'), at, { sessionId, ...tags, ...(deckId ? { deckId } : {}) });
   await saveMemories(persona, tidy(kept, Date.now()));
   return { removed, written };
 }
@@ -507,6 +646,10 @@ export class MemoryDesk {
   /** In a game with hidden cards: which cards of the deck a text names, whether one is on a head right now, and the cards turned over so far. */
   private secret: { named: (text: string) => string[]; on: () => boolean } | null = null;
   private turned = new Set<string>();
+  /** In a game whose deck hides something: what it hides and whether it is out yet (see keepDeck), what has been on the table, and the decks of rows that do not name theirs. */
+  private seal: (DeckSeal & { out: () => boolean; marks: string[][]; hides: { name: string; marks: string[][] }[] }) | null = null;
+  private shown = new Set<string>();
+  private decks = new Map<string, string[]>();
   /** How many things from the creator's own life have been kept as they were said in this session (see lifeSaid). */
   private lifeKept = 0;
   /** And how many of their answers to a question of the cohost's (see answered). */
@@ -542,11 +685,50 @@ export class MemoryDesk {
   }
 
   /**
+   * A game whose deck hides something until it is out: a mystery draft its category until the reveal,
+   * and every sealed game the things it puts on the table one at a time until it is finished. In the
+   * three mystery drafts of 2026-11-27 the desk gave the category away three times, each with a memory
+   * of an earlier game on the same deck: "In a draft game about who you'd want stuck in an elevator for
+   * 12 hours, ..." with the first item (2026-11-27T19-39-08 t=21.7; the cohost then guessed "a 'who's
+   * good in an elevator' draft" and the creator asked if it was looking at the card), one naming
+   * "meeting the in-laws" (19-46-20 t=13.6), and "a respectful gift for the in-laws" with the last thing
+   * handed out, 17 s before the reveal (t=327.7). That session opened with the same deck's old guess,
+   * "the draft was a combat draft", and its first line was "Is this a combat draft?".
+   *
+   * So until `out()`, nothing is brought up (at the opening, with an item, or when asked) that:
+   * - comes from an earlier game on a deck with a hidden category: the reveal told both of them what it
+   *   was, and whatever was kept from that game was written knowing it;
+   * - names the category, by its words (see categoryMarks), from whichever game it came;
+   * - is from a game on this deck (or one of the same title) and names a thing of it not yet put on the
+   *   table: it would tell the cohost what is coming. ("On the table: A pizza delivery guy" brought one
+   *   naming the mime, Shrek, the bagpipe player and the baby still to come: 19-39-08 t=53.5.)
+   * A running joke from an earlier game on a deck that hides only its things, and names none of them,
+   * still opens the game (the decision of 2026-11-25: see opening).
+   */
+  keepDeck(seal: DeckSeal, out: () => boolean) {
+    this.seal = { ...seal, out, marks: categoryMarks(seal.category), hides: seal.things.map((name) => ({ name: name.trim().toLowerCase(), marks: thingMarks(name) })) };
+  }
+
+  /** Why this row would give away what the deck still hides, or '' when it does not (see keepDeck). */
+  private givesAway(row: Memory): string {
+    const seal = this.seal;
+    if (!seal || seal.out()) return '';
+    const ours = fromDeck(row, seal, this.decks.get(row.id));
+    if (seal.category && ours) return 'an earlier game on this deck';
+    if (seal.category && bearsMark(row.text, seal.marks)) return 'it names the category';
+    // (Not a row from any other game that happens to share a word with a thing: "a vending machine" in
+    // a bunker is no clue to "a fog machine" in a draft.)
+    const kin = ours || (row.game === seal.game && row.deck?.trim().toLowerCase() === seal.title.trim().toLowerCase());
+    return kin && seal.hides.some((thing) => !this.shown.has(thing.name) && bearsMark(row.text, thing.marks)) ? 'it names a thing not yet on the table' : '';
+  }
+
+  /**
    * Of these rows, the ones that may be brought up now: none held back since the creator's decisions of
-   * 2026-11-25 (see heldBack), and none that gives a card away.
+   * 2026-11-25 (see heldBack), none that gives away what the deck still hides (see keepDeck), and none
+   * that gives a card away.
    */
   private safe(all: Memory[], opening = false): Memory[] {
-    const rows = all.filter((row) => !heldBack(row));
+    const rows = all.filter((row) => !heldBack(row) && !this.givesAway(row));
     const secret = this.secret;
     if (!secret) return rows;
     const hidden = opening || secret.on();
@@ -577,7 +759,8 @@ export class MemoryDesk {
     if (this.lifeKept >= LIFE_KEPT_A_SESSION) return null;
     this.lifeKept += 1;
     const at = new Date(now).toISOString();
-    const row: Memory = { id: newId(at), kind: 'about-creator', text: `${this.names.creator} brought this up about their own day while you two were ${this.inGame ? 'playing' : 'talking'}: "${line}"`, at, uses: 0, open: true, asSaid: true };
+    // (With the deck it was said over: a line said in a game can give that deck away. See keepDeck.)
+    const row: Memory = { id: newId(at), kind: 'about-creator', text: `${this.names.creator} brought this up about their own day while you two were ${this.inGame ? 'playing' : 'talking'}: "${line}"`, at, uses: 0, open: true, asSaid: true, ...this.deckTag };
     this.rows.push(row);
     this.used.add(row.id);
     void saveMemories(this.persona, this.rows).catch(() => undefined);
@@ -602,7 +785,8 @@ export class MemoryDesk {
     if (!asked || line.split(' ').length < 3 || this.answersKept >= ANSWERS_KEPT_A_SESSION) return null;
     this.answersKept += 1;
     const at = new Date(now).toISOString();
-    const row: Memory = { id: newId(at), kind: 'about-creator', text: `You asked ${this.names.creator}${thing ? ` about ${thing}` : ''} "${asked}" and they said: "${line}"`, at, uses: 0, asSaid: true };
+    // (2026-11-27T19-46-20 t=60.3 kept "What do you think this draft is?" and their hunch, over a thing of a mystery draft.)
+    const row: Memory = { id: newId(at), kind: 'about-creator', text: `You asked ${this.names.creator}${thing ? ` about ${thing}` : ''} "${asked}" and they said: "${line}"`, at, uses: 0, asSaid: true, ...this.deckTag };
     this.rows.push(row);
     this.used.add(row.id);
     void saveMemories(this.persona, this.rows).catch(() => undefined);
@@ -656,6 +840,13 @@ export class MemoryDesk {
    */
   async opening(about = '', now = Date.now(), deck = ''): Promise<string> {
     this.rows = await readTable(this.persona);
+    // (In a game whose deck hides something, nothing that gives it away: see keepDeck. Which deck an
+    // older row came from is looked up once, here.)
+    if (this.seal) {
+      this.decks = await decksOfRows(this.rows).catch(() => new Map<string, string[]>());
+      const held = this.rows.filter((row) => !heldBack(row) && this.givesAway(row));
+      if (held.length) this.log({ type: 'memory-sealed', deck: this.seal.deckId, held: held.map((row) => ({ id: row.id, why: this.givesAway(row) })) });
+    }
     // (In a game with hidden cards, nothing that names one of them: see keepSecret.)
     const rows = this.safe(this.rows, true);
     const picked: Memory[] = [];
@@ -691,6 +882,8 @@ export class MemoryDesk {
     if (!about) return;
     // (In a game with hidden cards a name only gets here once its card is turned over: see keepSecret.)
     if (this.secret) for (const name of names) for (const card of this.secret.named(name)) this.turned.add(card);
+    // (Nor does a thing of a sealed deck before it is put up: from now on it is no secret. See keepDeck.)
+    for (const name of names) this.shown.add(name.trim().toLowerCase());
     // What they said about it earlier in this session, if they committed themselves to something.
     const back = this.throwBack(about, now);
     if (back) return void this.note(back);
@@ -726,6 +919,11 @@ export class MemoryDesk {
     const text = `Something they said about ${minutes < 90 ? `${minutes} minute${minutes === 1 ? '' : 's'}` : `${Math.round(minutes / 60)} hours`} ago, which you have not forgotten: "${claim.line.slice(0, 200)}". If what is happening now goes against it, or proves it, throw it back at them, once, in your own words${this.inGame ? ', saying what they said so that someone who was not there follows' : ''}. If it does not fit, leave it alone.`;
     this.log({ type: 'memory-callback', minutes, line: claim.line.slice(0, 200), for: about.slice(0, 80) });
     return text;
+  }
+
+  /** The deck a row kept in this session was said over, when the game's deck is known (see keepDeck). */
+  private get deckTag(): { deckId?: string } {
+    return this.seal ? { deckId: this.seal.deckId } : {};
   }
 
   /** How many memories this session may be whispered, and which ones may come up unasked. */
@@ -773,8 +971,14 @@ export class MemoryDesk {
     seen.lastAt = now;
     this.here.set(key, seen);
     if (seen.greeted || (this.inGame && !gift) || now - this.greetedAt < GREET_GAP_MS) return;
-    const theirs = this.rows.filter((row) => row.kind === 'about-person' && sameName(row.who, name)).sort((a, b) => b.at.localeCompare(a.at));
-    if (!theirs.length) return void (seen.greeted = true); // nobody it knows: nothing to greet them with
+    const aboutThem = this.rows.filter((row) => row.kind === 'about-person' && sameName(row.who, name));
+    const theirs = this.safe(aboutThem).sort((a, b) => b.at.localeCompare(a.at));
+    if (!theirs.length) {
+      // Nobody it knows: nothing to greet them with. (Someone it knows only from what is held for now,
+      // see keepDeck, is greeted once it is out.)
+      if (!aboutThem.length) seen.greeted = true;
+      return;
+    }
     seen.greeted = true;
     this.greetedAt = now;
     // What is settled about them goes with the greeting; what is open is kept for a quiet moment,

@@ -192,7 +192,11 @@ async function session(
     setup: () => setup,
     set: () => set!,
     started: () => started,
-    ears: () => ({ final: (text: string) => earsHeard!(text, true, 0, { ms: 0 }), pause: (text: string) => earsHeard!(text, false, 0, { ms: 0, pause: true }), options: earsOptions }),
+    ears: () => ({
+      final: (text: string, timing: Partial<EarsTiming> = {}) => earsHeard!(text, true, 0, { ms: 0, ...timing }),
+      pause: (text: string, timing: Partial<EarsTiming> = {}) => earsHeard!(text, false, 0, { ms: 0, pause: true, ...timing }),
+      options: earsOptions,
+    }),
     /** What the cohost was asked to say. */
     asked: () => calls.filter((call) => call[0] === 'note' && call[2] === true).map((call) => call[1] as string),
     /** What it was told under a name. */
@@ -796,6 +800,48 @@ test("with no game on, a transcriber's scrap of a noise is not their answer: the
     run.ears().final('Not much, just working on the app today.');
     await run.pass(15_000);
     assert.equal(run.asked().length, 2);
+  } finally {
+    run.close();
+  }
+});
+
+test('a stock phrase the ears were unsure of, with no voice on the microphone while it was read, is the room: not their subtitle, nothing the game or the cohost goes by; a sure one is theirs, and so is an unsure one over a voice (2026-11-27T19-46-20)', async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'sold', players: { cohost: { lineup: [] } } } };
+  const run = await session(t, { deck: 'draft-bunker', model: 'chain-sonnet' }, script, { chain: true });
+  const subtitles = () =>
+    run.studio.received
+      .filter((one): one is string => typeof one === 'string')
+      .map((one) => JSON.parse(one) as { type: string; text?: string })
+      .filter((one) => one.type === 'you-text')
+      .map((one) => one.text);
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    // The rumble on his microphone, read as "you" so far and "Thank you." in the end, at -0.9 and -0.81.
+    // (His last word was a while before, outside the stretch it read: the rumble is no voice to the
+    // microphone's own test, see mic-voice.ts.)
+    run.studio.speak(800);
+    await run.pass(2500);
+    run.ears().pause('you', { logprob: -0.9 });
+    run.ears().final('Thank you.', { logprob: -0.81, audio: 1200, quiet: 300, behind: 200 });
+    await run.pass(3000);
+    assert.deepEqual(subtitles(), []);
+    assert.deepEqual(script.said, []);
+    assert.equal(run.options().creatorSaidSince?.(0), '');
+    assert.ok(run.traces().includes('ears: took "Thank you." for the room, not the creator (logprob -0.81)'));
+    // His soft "Okay", read unsurely by small.en, with his voice on the microphone as it was said
+    // (2026-11-27T21-11-16 t=63: it was lost with the room).
+    run.studio.speak(800);
+    await run.pass(200);
+    run.ears().final('Okay', { logprob: -0.53, audio: 1000, quiet: 500, behind: 0 });
+    assert.deepEqual(subtitles(), ['Okay']);
+    await run.pass(3000);
+    // Their own, read surely.
+    run.studio.speak(800);
+    await run.pass(200);
+    run.ears().final('Thank you.', { logprob: -0.2 });
+    assert.deepEqual(subtitles(), ['Okay', 'Thank you.']);
+    assert.deepEqual(script.said, ['Okay', 'Thank you.']);
+    assert.match(run.options().creatorSaidSince?.(0) ?? '', /Thank you\.$/);
   } finally {
     run.close();
   }
