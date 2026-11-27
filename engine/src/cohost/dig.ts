@@ -160,12 +160,15 @@ export const caughtCue = (state: string, twice: boolean, sure = true) =>
 // Most shots do not use the words above ("just stick to reading the price tags", "you rank everything
 // by how loud you sound"), so a sentence the patterns pass is put to the quick model, which answers in
 // about the time the voice model takes to start its reply: HEARD_JUDGE in laughs.ts.
-/** How long the first shot is answered with nothing, and how long a second one in a row is. */
+/**
+ * How long a shot there is no doubt about is answered with nothing. A second one in a row gets the same
+ * beat: it had 3.2 s of silence and then a flat word until 2026-11-27, when the creator chose the tease
+ * back the reference hosts give ("whatever feels like the refs"), and a tease back comes quickly.
+ */
 export const BEAT_MS = 1300;
-export const LONG_SILENCE_MS = 3200;
 /** A second shot counts as piling on if it comes this soon after the first. */
 const PILING_ON_MS = 45_000;
-/** The long silence is a moment, not a habit. */
+/** The lighter answer to piling on is a moment, not a habit: until this long has passed, a shot is a shot. */
 const LONG_AGAIN_AFTER_MS = 4 * 60_000;
 /** The same sentence is heard more than once (as it is said, when it ends, by the service): one shot. */
 const SAME_SHOT_MS = 5000;
@@ -210,7 +213,7 @@ export function createColdShoulder() {
       lastSureAt = now;
       if (pilingOn && now - lastLongAt > LONG_AGAIN_AFTER_MS) {
         lastLongAt = now;
-        return { beat: LONG_SILENCE_MS, piledOn: true, sure: true };
+        return { beat: BEAT_MS, piledOn: true, sure: true };
       }
       return { beat: BEAT_MS, piledOn: false, sure: true };
     },
@@ -263,8 +266,10 @@ export const REVERSAL_CHANCE = 0.1;
  */
 export const reversalAllowed = (session: { roasted: number; reversed: boolean }, moveDue: boolean) => session.roasted >= 1 && !session.reversed && !moveDue;
 /** (It ended "and on with the game" until 2026-11-25: its character never tells them to get back to the game, and a voice can say that as "Anyway. Next.") */
+// (The creator's choice of 2026-11-27, over the flat word or two it had: every judge of the test games,
+// the blind one too, read "Okay." to a second jab as a bot, and no reference host answers one that way.)
 export const PILED_ON =
-  'They came straight back with a second shot at you. This one you do not roast: a flat, quiet word or two, or their own words handed back as a question, and that is all. If you already answered it, leave it.';
+  'They came straight back with a second shot at you. Tease back, lighter than your first answer: their own word handed back as a question, or two to four words of your own, grinning. Never a bare okay, never hurt. If you already answered it, leave it.';
 
 /**
  * Which of the three a shot gets. The reversal only for a shot there is no doubt about (played on a

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AI_TEASED, BEAT_MS, caughtAt, caughtCue, createColdShoulder, isDig, LONG_SILENCE_MS, PILED_ON, REVERSAL_CHANCE, reversalAllowed, SHOT_REVERSED, SHOT_TAKEN, shotNote, teasedAsAI } from '../src/cohost/dig.js';
+import { AI_TEASED, BEAT_MS, caughtAt, caughtCue, createColdShoulder, isDig, PILED_ON, REVERSAL_CHANCE, reversalAllowed, SHOT_REVERSED, SHOT_TAKEN, shotNote, teasedAsAI } from '../src/cohost/dig.js';
 import { news } from '../src/game/deck-writer.js';
 import { parseTrends, trendFor, trendNotes } from '../src/trends.js';
 
@@ -40,19 +40,19 @@ test('teased about being an AI is not a shot: it is left to the cohost to tease 
   assert.equal(verdictOf('PUNCHLINE', "You're just a toaster with opinions."), 'punchline');
 });
 
-test('one shot gets a beat; a second in a row gets the long silence, once', () => {
+test('one shot gets a beat; a second in a row is piling on, once, with the same short beat (the tease back, 2026-11-27)', () => {
   const shoulder = createColdShoulder();
   const t = 1_000_000;
   assert.equal(shoulder.heard('Nice pick.', t), null);
   assert.deepEqual(shoulder.heard("You're trash.", t), { beat: BEAT_MS, piledOn: false, sure: true });
   // The same sentence heard again a moment later (as it ends, by the service) is the same shot.
   assert.equal(shoulder.heard("You're trash.", t + 900), null);
-  assert.deepEqual(shoulder.heard('Shut up.', t + 12_000), { beat: LONG_SILENCE_MS, piledOn: true, sure: true });
-  // Still piling on: back to a beat, the long silence is not a habit.
-  assert.equal(shoulder.heard('You suck.', t + 30_000)?.beat, BEAT_MS);
+  assert.deepEqual(shoulder.heard('Shut up.', t + 12_000), { beat: BEAT_MS, piledOn: true, sure: true });
+  // Still piling on: a shot again, the lighter answer is not a habit.
+  assert.deepEqual(shoulder.heard('You suck.', t + 30_000), { beat: BEAT_MS, piledOn: false, sure: true });
   // Much later, alone: a beat.
   assert.equal(shoulder.heard('Nobody asked you.', t + 600_000)?.beat, BEAT_MS);
-  assert.equal(shoulder.heard("You're trash at this.", t + 610_000)?.beat, LONG_SILENCE_MS);
+  assert.deepEqual(shoulder.heard("You're trash at this.", t + 610_000), { beat: BEAT_MS, piledOn: true, sure: true });
   // Teased about being an AI is not a shot, and starts no count (2026-11-25).
   assert.equal(shoulder.heard("You're just a program.", t + 900_000), null);
 });
@@ -113,12 +113,12 @@ test('a shot only the quick model saw holds nothing, and is piling on only after
   assert.equal(shoulder.shot(t + 900, false), null); // the same sentence, heard twice
   assert.deepEqual(shoulder.shot(t + 10_000, false), { beat: 0, piledOn: false, sure: false }); // two doubtful ones in a row are not piling on
   assert.deepEqual(shoulder.heard("You're trash.", t + 60_000), { beat: BEAT_MS, piledOn: false, sure: true }); // nor do they make a sure one the second
-  assert.deepEqual(shoulder.shot(t + 70_000, false), { beat: 0, piledOn: true, sure: false }); // after a sure one, it is: the flat word, and still no silence
-  // The long silence is still there for a second one the patterns are sure of.
-  assert.deepEqual(shoulder.heard('Shut up.', t + 80_000), { beat: LONG_SILENCE_MS, piledOn: true, sure: true });
+  assert.deepEqual(shoulder.shot(t + 70_000, false), { beat: 0, piledOn: true, sure: false }); // after a sure one, it is: the tease back, and still no silence
+  // A second one the patterns are sure of is piling on, with the same short beat.
+  assert.deepEqual(shoulder.heard('Shut up.', t + 80_000), { beat: BEAT_MS, piledOn: true, sure: true });
 });
 
-test('which word in its ear a shot gets: the flat one for piling on, the reversal only for a sure shot with no move to carry', () => {
+test('which word in its ear a shot gets: the tease back for piling on, the reversal only for a sure shot with no move to carry', () => {
   const sure = { beat: BEAT_MS, piledOn: false, sure: true };
   const judged = { beat: 0, piledOn: false, sure: false };
   // Rare: one sure shot in ten at most, since 2026-11-25 (it was one in four). A real insult still gets the roast.
@@ -130,7 +130,7 @@ test('which word in its ear a shot gets: the flat one for piling on, the reversa
   assert.deepEqual(shotNote(sure, false, 0), { note: SHOT_TAKEN, reversed: false });
   // Never on the quick model's word alone: on a fair complaint it would be sulking at being corrected.
   assert.deepEqual(shotNote(judged, true, 0), { note: SHOT_TAKEN, reversed: false });
-  assert.deepEqual(shotNote({ beat: LONG_SILENCE_MS, piledOn: true, sure: true }, true, 0), { note: PILED_ON, reversed: false });
+  assert.deepEqual(shotNote({ beat: BEAT_MS, piledOn: true, sure: true }, true, 0), { note: PILED_ON, reversed: false });
   assert.deepEqual(shotNote({ beat: 0, piledOn: true, sure: false }, true, 0), { note: PILED_ON, reversed: false });
   // After the reversal it is itself again, and loud is not its usual self (2026-11-25).
   assert.match(SHOT_REVERSED, /Your line after that is your usual self again\./);
@@ -344,4 +344,15 @@ test('a number with only a groan round it is a bid, question mark and all', asyn
   // Asking about a price is still talk.
   for (const line of ['Should I take it for six?', 'Why would I pay six?', 'You went six?', 'Is it worth six?']) assert.notEqual((readSpokenMove(line) as { sure?: boolean } | null)?.sure, true, line);
   assert.deepEqual(readSpokenMove('Take it for six.'), { kind: 'let-go' });
+});
+
+test('a second jab in a row gets a tease back, quick and light, never a bare okay (the creator, 2026-11-27)', () => {
+  assert.match(PILED_ON, /Tease back, lighter than your first answer/);
+  assert.match(PILED_ON, /their own word handed back as a question/);
+  assert.match(PILED_ON, /Never a bare okay/);
+  assert.doesNotMatch(PILED_ON, /flat|quiet|do not roast/);
+  // And no long silence first: the same short beat as the first.
+  const shoulder = createColdShoulder();
+  shoulder.heard('Shut up.', 1_000);
+  assert.deepEqual(shoulder.heard("You're trash.", 10_000), { beat: BEAT_MS, piledOn: true, sure: true });
 });
