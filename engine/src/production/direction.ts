@@ -3,6 +3,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Deck, DirectorCue, EditorialMarker, GameState, KnowledgeLevel, LiveCommand, LiveEvent, MarkerKind, Participation, ProductionBrief, ProductionPolicy, Proposal, ShowState } from '@yapped/shared';
 import type { Game } from '../game/game.js';
+import { contextBlock, playsToTheCount } from '../cohost/context.js';
+import { createStoryKeeper, storyText, type ShowStory } from '../cohost/story.js';
 import type { LiveCohost } from '../live/grok-voice.js';
 import { createDirector, type Director } from './director.js';
 import { forRecipient, revealedOf } from './knowledge.js';
@@ -56,6 +58,14 @@ export interface DirectionDeps {
   thinkMs?: number;
   createDirector?: typeof createDirector;
   now?: () => number;
+  /**
+   * The show's story so far, for a connection opened with `show=` (cohost/story.ts): kept up to date from
+   * this connection's entries and saved with `saveStory`, so the next segment or connection carries it on.
+   */
+  story?: ShowStory;
+  saveStory?: (story: ShowStory) => Promise<void>;
+  /** The creator's name, for the story told to the cohost. */
+  creatorName?: string;
 }
 
 /** How many words a cue may have: one glance during a performance. */
@@ -77,6 +87,11 @@ const MARKS_BY_CREATOR: ReadonlySet<MarkerKind> = new Set(['mark', 'bad-take', '
 const RANK = { low: 0, normal: 1, high: 2 } as const;
 /** Entries this module writes itself: never read back as something that happened. */
 const OWN = new Set(['ledger', 'proposal', 'marker', 'direction', 'show', 'health', 'participation', 'hold']);
+
+/** Direction outcomes kept for editorial.json: a five-hour show must not grow this without end (each is in the log too). */
+const OUTCOMES_KEPT = 2000;
+/** A changed story is saved this long after the change, so a burst of changes is one write. */
+const STORY_SAVE_MS = 3000;
 
 const words = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
 
@@ -115,6 +130,8 @@ export function checkProposal(p: Proposal, at: ProposalCheck): string | null {
     if (at.leaks(`${action.cue.text}\n${action.cue.context ?? ''}`, p.knowledge)) return 'it would give the creator something they may not know yet';
   }
   if (action.kind === 'cohost-context' && at.leaks(action.text, p.knowledge)) return 'it would give the cohost something it may not know yet';
+  // (Not how an earlier moment did with an audience, and no push to turn the heat up: see cohost/context.ts.)
+  if (action.kind === 'cohost-context' && playsToTheCount(action.text)) return 'the cohost is never told how a moment did with an audience, or pushed to escalate';
   return null;
 }
 
@@ -137,6 +154,8 @@ export interface Direction {
   ticks(): boolean;
   /** A memory summary or a story so far, with anything the cohost may not know yet taken out. */
   forCohost(text: string): string;
+  /** The show's story so far, under its own heading, as this cohost may be told it now; '' when there is none. */
+  storyForCohost(): string;
   /** The project the session is recorded into, and when its camera started. */
   attach(dir: string, startedAtEpochMs: number): void;
   state(): ShowState;
@@ -156,6 +175,8 @@ export function createDirection(deps: DirectionDeps): Direction {
   const ledger = createLedger(deps.connectionId, now);
   const markers: EditorialMarker[] = [];
   const outcomes: Record<string, unknown>[] = [];
+  /** How many outcomes were let go to keep the list a size (every one is in the log as well). */
+  let outcomesDropped = 0;
   const parts: { at: number; mode: Participation }[] = [];
   let participation: Participation = policy?.participation ?? 'active';
   let directionMuted = false;
@@ -179,6 +200,19 @@ export function createDirection(deps: DirectionDeps): Direction {
   /** The reply now arriving is one nobody may hear. */
   let dropping: number | null = null;
   let directorDown = false;
+  /** The show's story so far, when this connection belongs to a show; saved a moment after it changes. */
+  const keeper = deps.story ? createStoryKeeper(deps.story, { segmentId, names: { creator: deps.creatorName?.trim() || 'the creator', cohost: deps.cohostName }, now }) : null;
+  let storyTimer: NodeJS.Timeout | undefined;
+  let storySaving: Promise<void> = Promise.resolve();
+  const saveStory = () => {
+    clearTimeout(storyTimer);
+    storyTimer = undefined;
+    if (!keeper || !deps.saveStory) return storySaving;
+    const story = keeper.story();
+    // (One write after another: two at once could leave the older story as the last one written.)
+    storySaving = storySaving.then(() => deps.saveStory!(story)).catch((err) => deps.log({ type: 'trace', what: `the show's story could not be saved: ${err instanceof Error ? err.message : String(err)}` }));
+    return storySaving;
+  };
 
   const game = () => deps.game();
   const board = (): GameState | null => {
@@ -225,6 +259,7 @@ export function createDirection(deps: DirectionDeps): Direction {
       ...extra,
     };
     outcomes.push({ ...entry, at: now() });
+    if (outcomes.length > OUTCOMES_KEPT) outcomesDropped += outcomes.splice(0, outcomes.length - OUTCOMES_KEPT).length;
     deps.keep(entry);
   };
 
@@ -392,6 +427,10 @@ export function createDirection(deps: DirectionDeps): Direction {
         }
       }
       for (const one of added) deps.keep({ type: 'ledger', entry: one });
+      if (keeper && keeper.observe(entry, added) && !storyTimer) {
+        storyTimer = setTimeout(() => void saveStory(), STORY_SAVE_MS);
+        storyTimer.unref?.();
+      }
       if (showing && showing.revision !== revision()) clearCue('the board moved on');
       if (!directionMuted) ask('observe', (d) => d.observe(entry, added));
       pump();
@@ -538,6 +577,16 @@ export function createDirection(deps: DirectionDeps): Direction {
       if (!policy || !deps.deck) return text;
       return forRecipient(text, deps.deck, policy.knowledge.cohost, revealedOf(board(), deps.deck)).kept;
     },
+    storyForCohost() {
+      if (!keeper) return '';
+      const told = storyText(keeper.story());
+      if (!told) return '';
+      // The story was written about earlier games, and this one may deal the same things: checked
+      // against this deck at the cohost's level, or as blind when no production says (a show's segment
+      // of an ordinary game must not hand it what a retake of the same deck is about to deal).
+      const kept = deps.deck ? forRecipient(told, deps.deck, policy?.knowledge.cohost ?? 'blind', revealedOf(board(), deps.deck)).kept : told;
+      return contextBlock('show', kept);
+    },
     attach(dir, startedAtEpochMs) {
       project ??= { dir, startedAt: startedAtEpochMs };
       if (production) announce();
@@ -551,6 +600,7 @@ export function createDirection(deps: DirectionDeps): Direction {
       clearInterval(ticker);
       clearTimeout(showingTimer);
       pending = null;
+      if (keeper) await saveStory();
       // An ordinary session gets the file only if the creator marked something in it.
       if (!project || (!production && !markers.length)) return;
       const record = {
@@ -565,6 +615,7 @@ export function createDirection(deps: DirectionDeps): Direction {
         markers: markers.map((marker) => ({ ...marker, atSec: sessionSec(marker.at) })),
         exclusions: exclusions().map((one) => ({ ...one, fromSec: sessionSec(one.from), toSec: one.to === null ? null : sessionSec(one.to) })),
         direction: outcomes,
+        ...(outcomesDropped ? { directionDropped: outcomesDropped } : {}),
         participation: parts,
       };
       const file = path.join(project.dir, 'editorial.json');

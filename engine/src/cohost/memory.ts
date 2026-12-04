@@ -604,6 +604,14 @@ const HERE_FOR_MS = 30 * 60_000;
 const SUMMARY_AFTER_MS = 8 * 60_000;
 const SUMMARY_EVERY_MS = 5 * 60_000;
 /**
+ * The most lines of a session held in memory. The memories written when it ends are read from the last
+ * WRITE_PIECES pieces of WRITE_LINES lines (findMemories), so nothing older was ever used there; and
+ * "what did I say earlier?" reaches back this far, more than five hours of talk.
+ */
+const LINES_KEPT = WRITE_LINES * WRITE_PIECES;
+/** People from the chat held in memory for greeting: the ones heard from longest ago go first. */
+const PEOPLE_KEPT = 500;
+/**
  * What the creator says about their own day in the middle of a session (a child in the background,
  * what they are eating) is kept the moment it is said, as something left open: a friend asks after it
  * the next time. He brought his own life in 11 times in 15 sessions and none got a question back
@@ -631,7 +639,12 @@ export class MemoryDesk {
   private lastAt = 0;
   private lastId = '';
   private summarisedAt = 0;
+  /** How many lines had been said when the summary was last made (counted over the whole session, not what is still held). */
   private summarisedTo = 0;
+  /** Every line said this session, including those no longer held. */
+  private linesEver = 0;
+  /** Who writes the story so far: the quick model. (A test hands in its own.) */
+  summarise: (system: string, user: string) => Promise<string | null> = (system, user) => think(system, user, 12_000);
   private summary = '';
   private busy = false;
   /** Everything said, with when: the stream's own log, for "what did I say earlier?". */
@@ -950,6 +963,10 @@ export class MemoryDesk {
   private keep(line: string, now: number) {
     this.lines.push(line);
     this.said.push({ at: now, line });
+    this.linesEver += 1;
+    // (Cut a stretch at a time, not a line at a time: splicing the front of a long list on every line is slow.)
+    if (this.lines.length > LINES_KEPT + 100) this.lines.splice(0, this.lines.length - LINES_KEPT);
+    if (this.said.length > LINES_KEPT + 100) this.said.splice(0, this.said.length - LINES_KEPT);
   }
 
   cohostSaid(text: string, now = Date.now()) {
@@ -970,6 +987,10 @@ export class MemoryDesk {
     const seen = this.here.get(key) ?? { name, lastAt: now, greeted: false };
     seen.lastAt = now;
     this.here.set(key, seen);
+    if (this.here.size > PEOPLE_KEPT) {
+      const longest = [...this.here.entries()].sort((a, b) => a[1].lastAt - b[1].lastAt)[0];
+      if (longest) this.here.delete(longest[0]);
+    }
     if (seen.greeted || (this.inGame && !gift) || now - this.greetedAt < GREET_GAP_MS) return;
     const aboutThem = this.rows.filter((row) => row.kind === 'about-person' && sameName(row.who, name));
     const theirs = this.safe(aboutThem).sort((a, b) => b.at.localeCompare(a.at));
@@ -1088,24 +1109,56 @@ export class MemoryDesk {
    * dropped the early turns by then; this is what stands in for them.
    */
   private maybeSummarise(now: number) {
-    if (this.busy || now - this.startedAt < SUMMARY_AFTER_MS || now - this.summarisedAt < SUMMARY_EVERY_MS || this.lines.length - this.summarisedTo < 12) return;
+    if (this.busy || now - this.startedAt < SUMMARY_AFTER_MS || now - this.summarisedAt < SUMMARY_EVERY_MS || this.linesEver - this.summarisedTo < 12) return;
     this.busy = true;
-    const fresh = this.lines.slice(this.summarisedTo);
-    const upTo = this.lines.length;
-    void think(
+    // (Counted over the whole session: the front of `lines` is let go in a long one, see keep.)
+    const fresh = this.lines.slice(-Math.min(this.linesEver - this.summarisedTo, this.lines.length));
+    const upTo = this.linesEver;
+    void this.summarise(
       `You keep an AI cohost up to date during a long live session with a creator. Write the story so far for the cohost, addressed as "you", in at most 70 words: what has happened, who is winning, any claim or bet still open, any joke that is running. Only what is below. No advice.`,
       `${this.summary ? `The story before this:\n${this.summary}\n\n` : ''}What was said since:\n${fresh.slice(-120).join('\n')}`,
-      12_000,
     )
       .then((reply) => {
-        const text = reply?.trim();
-        if (!text) return;
-        this.summary = text.slice(0, 600);
+        const written = reply?.trim().slice(0, 600);
+        if (!written) return;
         this.summarisedAt = Date.now();
         this.summarisedTo = upTo;
+        // A summary is a memory like any other: what the deck still hides, or a card still on a head,
+        // is taken out of it before the cohost reads it (see keepDeck and keepSecret). The model wrote
+        // it from what was said, and a guess said aloud can be right.
+        const text = this.withoutSecrets(written);
+        if (text.length < written.length) this.log({ type: 'trace', what: 'a sentence of the story so far was held back: it gave away what the game still hides' });
+        if (!text) return;
+        this.summary = text;
         this.note(`So you keep the thread, the session so far: ${this.summary} Do not repeat this back; just carry on knowing it.`);
         this.log({ type: 'memory-summary', text: this.summary });
       })
+      .catch(() => undefined)
       .finally(() => (this.busy = false));
+  }
+
+  /**
+   * The sentences of a text that give nothing away: none naming the hidden category, or a thing not yet
+   * on the table, while the deck still hides them (keepDeck), and none naming a card not yet turned over,
+   * or any card while one is on a head (keepSecret). Checked a sentence at a time, the way a row is.
+   */
+  withoutSecrets(text: string): string {
+    const seal = this.seal;
+    const secret = this.secret;
+    return (text.match(/[^.!?\n]+[.!?]*/g) ?? [])
+      .map((one) => one.trim())
+      .filter((one) => {
+        if (!one) return false;
+        if (seal && !seal.out()) {
+          if (seal.category && bearsMark(one, seal.marks)) return false;
+          if (seal.hides.some((thing) => !this.shown.has(thing.name) && bearsMark(one, thing.marks))) return false;
+        }
+        if (secret) {
+          const cards = secret.named(one);
+          if (cards.length && (secret.on() || !cards.every((card) => this.turned.has(card)))) return false;
+        }
+        return true;
+      })
+      .join(' ');
   }
 }

@@ -52,6 +52,9 @@ export interface Ledger {
   entries(): LedgerEntry[];
 }
 
+/** The most ledger entries held in memory for one connection. */
+export const LEDGER_KEPT = 3000;
+
 export function createLedger(connectionId: string, now: () => number = Date.now): Ledger {
   const kept: LedgerEntry[] = [];
   let count = 0;
@@ -66,6 +69,8 @@ export function createLedger(connectionId: string, now: () => number = Date.now)
   const add = (entry: Omit<LedgerEntry, 'id' | 'at'>, at: number): LedgerEntry => {
     const made = { id: `L${++count}`, at, ...entry };
     kept.push(made);
+    // A long show must not grow this without end: the oldest go first (each is in the log and the recording already).
+    if (kept.length > LEDGER_KEPT) kept.splice(0, kept.length - LEDGER_KEPT);
     return made;
   };
   const see = (name: unknown) => {

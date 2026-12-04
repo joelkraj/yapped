@@ -52,6 +52,8 @@ import { getChannel, writeSessionInfo } from '../channels.js';
 import { produceLater } from '../produce.js';
 import { sessionProduction, type SessionProduction } from '../production/session.js';
 import { createDirection, type Direction } from '../production/direction.js';
+import { loadShowStory, saveShowStory } from '../production/story-store.js';
+import type { ShowStory } from '../cohost/story.js';
 import type { createDirector } from '../production/director.js';
 import { withRevision } from '../production/revision.js';
 import { createReader } from './reader.js';
@@ -2658,6 +2660,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       // What the production has the cohost told, within its knowledge: nothing more for a blind cohost.
       if (production) setup += production.cohostSetup;
     }
+    // A segment of a show carries the show's story so far, and keeps it for the next (see cohost/story.ts).
+    const showStory = url.searchParams.get('show') ? await loadShowStory(url.searchParams.get('show')!).catch(() => null) : null;
     directed = createDirection({
       connectionId,
       ...(url.searchParams.get('show') ? { showId: url.searchParams.get('show')! } : {}),
@@ -2675,7 +2679,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       // (The quick model rewords a planned cue only when asked to: the planned words are fine as they are.)
       ...(production && env('YAPPED_DIRECTOR_REWORD') === 'on' ? { think: (system: string, user: string) => parts.think(system, user) } : {}),
       ...(parts.createDirector ? { createDirector: parts.createDirector } : {}),
+      ...(showStory ? { story: showStory, saveStory: (story: ShowStory) => saveShowStory(story), creatorName } : {}),
     });
+    const storyTold = directed.storyForCohost();
+    if (storyTold) setup += `
+
+${storyTold}`;
     // Whether it makes small sounds while they talk: asked for by the studio. A voice that hears the room
     // plays the ones recorded in its voice, if this cohost has any; a chain voice makes its own in its
     // own voice once it is open (see murmurAtBreath), and never plays those.
@@ -3076,7 +3085,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         onTrace: (what) => {
           log({ type: 'trace', what });
           // (A connection made again is told its instructions afresh, and draws its examples again.)
-          if (what === 'reconnected') traceShown();
+          if (what === 'reconnected') {
+            traceShown();
+            // (And the show's story, which a fresh connection was not there for.)
+            const story = directed?.storyForCohost();
+            if (story) cohost?.remember?.(story);
+          }
         },
         onSent: (kind, text) => log({ type: 'sent', kind, text }),
         // The move goes on the board as the voice reaches its number. The words are known well before
