@@ -131,10 +131,7 @@ export function startLifespan(url: URL, connectionId: string, parts: LifespanPar
   const release = parts.bare ? null : holdStudio(connectionId, 'live');
   const disk: DiskWatch | null = parts.bare
     ? null
-    : watchDisk(projectsDir, (health, reading) => {
-        parts.log?.({ type: 'health', component: 'disk', state: health.state, minutesLeft: Math.round(reading.minutesLeft), detail: health.detail });
-        parts.warn(health);
-      });
+    : watchDisk(process.env.YAPPED_PROJECTS ?? projectsDir, (health) => parts.warn(health));
   parts.log?.({ type: 'lifespan', kind: policy.kind, ...(policy.showId ? { show: policy.showId, showStartedAt: new Date(account!.startedAt).toISOString() } : {}), maxMinutes: Math.round(((deadline - opened) / 60_000) * 10) / 10, idleMinutes: policy.idleMs === null ? null : policy.idleMs / 60_000, maxUsd: policy.maxUsd });
 
   let ended: 'max' | 'idle' | 'cost' | null = null;

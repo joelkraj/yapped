@@ -64,7 +64,8 @@ export const liveSessions = { open: 0, closedAt: 0 };
 const DEFAULT_TTL_MS = 30_000;
 
 interface LeaseConfig {
-  dir: string;
+  /** Where the lease is kept; null for the projects folder's `_leases`, looked up when it is needed. */
+  dir: string | null;
   ttlMs: number;
   now: () => number;
   /** Is a process with this id running? */
@@ -86,7 +87,7 @@ function processAlive(pid: number): boolean {
   }
 }
 
-const config: LeaseConfig = { dir: path.join(projectsDir, '_leases'), ttlMs: DEFAULT_TTL_MS, now: () => Date.now(), pidAlive: processAlive, pollMs: 5000, quiet: false };
+const config: LeaseConfig = { dir: null, ttlMs: DEFAULT_TTL_MS, now: () => Date.now(), pidAlive: processAlive, pollMs: 5000, quiet: false };
 
 const holders = new Map<number, { sessionId: string; kind: LeaseKind; since: number }>();
 let nextHolder = 0;
@@ -100,9 +101,12 @@ let lastDecision = '';
 /** Who the lease was last written for: it says so still once released. */
 let lastOwner: StudioLease['owner'] | null = null;
 
-const leaseFile = () => path.join(config.dir, 'studio.json');
+// (Looked up each time rather than when this file is loaded: a test that points YAPPED_PROJECTS at a
+// temporary folder after something has loaded the config must not have its leases land in the real one.)
+const leaseDir = () => config.dir ?? path.join(process.env.YAPPED_PROJECTS ?? projectsDir, '_leases');
+const leaseFile = () => path.join(leaseDir(), 'studio.json');
 /** The projects folder the lease belongs to. */
-const projectsRoot = () => path.dirname(config.dir);
+const projectsRoot = () => path.dirname(leaseDir());
 const iso = (ms: number) => new Date(ms).toISOString();
 
 /** Point the lease somewhere else, or give it another clock or process check (tests). */
@@ -142,7 +146,7 @@ function writeLease(released?: StudioLease): Promise<void> {
     .then(async () => {
       const lease = released ?? snapshot();
       if (!lease) return;
-      await fsp.mkdir(config.dir, { recursive: true });
+      await fsp.mkdir(leaseDir(), { recursive: true });
       await writeJsonAtomic(leaseFile(), lease);
     })
     .catch((err) => console.error(`[studio] could not write the lease: ${err instanceof Error ? err.message : err}`));
@@ -214,8 +218,8 @@ function decide(decision: Record<string, unknown> & { what: string }): void {
   const line = { at: iso(config.now()), pid: process.pid, ...decision };
   if (!config.quiet) console.log(`[studio] ${decision.what}`);
   void fsp
-    .mkdir(config.dir, { recursive: true })
-    .then(() => fsp.appendFile(path.join(config.dir, 'decisions.jsonl'), JSON.stringify(line) + '\n'))
+    .mkdir(leaseDir(), { recursive: true })
+    .then(() => fsp.appendFile(path.join(leaseDir(), 'decisions.jsonl'), JSON.stringify(line) + '\n'))
     .catch(() => undefined);
 }
 

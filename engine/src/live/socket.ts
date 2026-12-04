@@ -21,7 +21,7 @@ import { spokenRank } from '../game/blind-ranking.js';
 import { ASKS_ABOUT_SELF, heardAmI, namesCard, readAnswer } from '../game/who-am-i.js';
 import { TABLE_WRITER } from '../game/who-table.js';
 import { expectsSpokenAnswer, heardAfterMs, sameWords } from './gemini-live.js';
-import { liveSessions } from './open.js';
+import { startLifespan } from './lifespan.js';
 import { judgeBid } from '../game/referee.js';
 import { think, thinkWell } from '../game/think.js';
 import { getSession } from '../project.js';
@@ -781,8 +781,8 @@ export function createEar(to: {
 // true for a boast has taken it, and the session then tells the cohost nothing about it.)
 
 // Ceilings on a live session. The voice service bills by the minute, so a session
-// that is forgotten, or opened by something that should not have, cannot run on.
-const MAX_SESSION_MINUTES = Math.max(1, Number(env('YAPPED_MAX_SESSION_MINUTES')) || 30);
+// that is forgotten, or opened by something that should not have, cannot run on. (How long one may
+// run, and when it is ended for being idle or costly, is its lifespan: see lifespan.ts.)
 const MAX_SESSIONS_AT_ONCE = 2;
 /** Mic audio is 48,000 bytes a second. Anything far beyond that is not a microphone. */
 const MAX_AUDIO_BYTES_PER_SECOND = 4 * LIVE_SAMPLE_RATE * 2;
@@ -1203,7 +1203,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   let movesFirst = false;
   let inOwnMove = false; // the game is handling a move of the cohost's own
   let heldForLine: LiveEvent[] = [];
-  const heldEntry = new Map<LiveEvent, ReturnType<Game['logEntry']>>();
+  // (Weak: a board held for a line that is then taken back is never shown, and its entry must not stay
+  // behind for the rest of a show that runs for hours.)
+  const heldEntry = new WeakMap<LiveEvent, ReturnType<Game['logEntry']>>();
   let heldTimer: NodeJS.Timeout | undefined;
   /** The cohost's last move of its own, and the one that was taken back and is made again if it is said. */
   let lastOwnMove: { name: string; args: Record<string, unknown>; item: number } | null = null;
@@ -2310,11 +2312,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     log({ type: 'usage', ...usage });
     void saveUsage(usage, recording.attached ? recording.dir : null).catch(() => undefined);
     sessionsOpen -= 1;
-    liveSessions.open = sessionsOpen;
-    liveSessions.closedAt = Date.now();
+    lifespan.stop();
     clearInterval(ticker);
     clearInterval(talkTicker);
-    clearTimeout(timeLimit);
     cohost?.close();
     // What the cohost takes away from this game, for the next one. Kept on this machine only.
     const fresh = game?.memories() ?? [];
@@ -2363,11 +2363,18 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     logStream.end();
   };
   sessionsOpen += 1;
-  liveSessions.open = sessionsOpen;
-  const timeLimit = setTimeout(() => {
-    send({ type: 'error', message: `This session reached the ${MAX_SESSION_MINUTES} minute limit and was ended, so it cannot keep billing. Start a new one to carry on.` });
-    ws.close();
-  }, MAX_SESSION_MINUTES * 60_000);
+  // Its time, idle and cost limits, and the studio and disk it holds while it runs (lifespan.ts). Someone
+  // has said or done something whenever the mic carried a voice or anything was kept.
+  const lifespan = startLifespan(url, connectionId, {
+    pulse: () => `${micLoudAt}:${keptSeq}`,
+    spentUsd: () => used.total(Date.now() - startedAt).cost.usd,
+    warn: (health) => send({ type: 'health', health }),
+    end: (message) => {
+      send({ type: 'error', message });
+      ws.close();
+    },
+    log,
+  });
   let audioWindow = 0;
   let audioBytes = 0;
 

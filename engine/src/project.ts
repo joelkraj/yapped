@@ -8,6 +8,7 @@ import { ffmpeg, parseRate, probe } from './ffmpeg.js';
 import { syncCheck } from './sync-check.js';
 import { compose } from './live/compose.js';
 import { writeJsonAtomic } from './live/lane.js';
+import { holdStudio } from './live/open.js';
 
 const WAV_HEADER_BYTES = 44;
 const MEDIA_EXTS = new Set(['mp4', 'webm']);
@@ -191,6 +192,11 @@ export function openTrack(session: Session, params: TrackParams) {
   session.tracks.set(track.id, track);
   void saveCapture(session);
   if (track.format === 'pcm') void writeSidecar(session, track, 0);
+  // While a track is being written the studio is recording: renders and transcription wait (see open.ts)
+  // until its file is closed, which follows the studio closing the track or its socket dropping.
+  const letGo = holdStudio(session.id, 'capture');
+  stream.on('close', letGo);
+  stream.on('error', letGo);
 
   return {
     append(chunk: Buffer) {
