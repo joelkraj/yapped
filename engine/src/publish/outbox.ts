@@ -284,7 +284,7 @@ export class Outbox {
         delete item.failure;
       } else if (item.state === 'blocked') {
         const reason = item.hold?.reason;
-        if (reason !== 'auth' && reason !== 'refused' && reason !== 'unconfigured') throw new Error(item.hold?.action ?? 'That one is held.');
+        if (reason !== 'auth' && reason !== 'refused' && reason !== 'unconfigured' && reason !== 'disconnected') throw new Error(item.hold?.action ?? 'That one is held.');
         delete item.hold;
       } else throw new TransitionRefused(id, item.state, 'ready');
       delete item.nextAttemptAt;

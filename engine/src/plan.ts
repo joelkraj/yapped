@@ -7,7 +7,7 @@ import { listDecks } from './game/decks.js';
 import { writeDeck } from './game/deck-writer.js';
 import { UserError } from './http-util.js';
 import { getLlm } from './llm/llm.js';
-import { listPosts, viewsOf, type Post } from './posting.js';
+import { listPosts, viewsByPlatform, type Platform, type Post } from './posting.js';
 import { SESSION } from './shorts.js';
 import { currentTrends, trendFor, trendLines, trendNotes } from './trends.js';
 
@@ -77,8 +77,8 @@ async function note(state: Restock) {
  * Views each game has drawn on a channel: its posted Shorts' measured views, added up by the deck their
  * session played. A post whose views were never measured is counted apart, never as a post with no views.
  */
-export async function viewsByDeck(posts: Post[], channel: string): Promise<Map<string, { posts: number; views: number; unmeasured: number }>> {
-  const out = new Map<string, { posts: number; views: number; unmeasured: number }>();
+export async function viewsByDeck(posts: Post[], channel: string): Promise<Map<string, { posts: number; views: Partial<Record<Platform, number>>; unmeasured: number }>> {
+  const out = new Map<string, { posts: number; views: Partial<Record<Platform, number>>; unmeasured: number }>();
   const decks = new Map<string, string[]>();
   for (const post of posts) {
     if (post.status !== 'posted' || post.test || (post.channel ?? 'main') !== channel || !SESSION.test(post.sessionId)) continue;
@@ -87,12 +87,13 @@ export async function viewsByDeck(posts: Post[], channel: string): Promise<Map<s
       decks.set(post.sessionId, files.filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)));
     }
     for (const deck of decks.get(post.sessionId)!) {
-      const entry = out.get(deck) ?? { posts: 0, views: 0, unmeasured: 0 };
-      const views = viewsOf(post);
+      const entry = out.get(deck) ?? { posts: 0, views: {}, unmeasured: 0 };
+      const views = viewsByPlatform(post);
       if (views === undefined) entry.unmeasured += 1;
       else {
         entry.posts += 1;
-        entry.views += views;
+        // Per platform: a view on one is not a view on another.
+        for (const [platform, n] of Object.entries(views) as [Platform, number][]) entry.views[platform] = (entry.views[platform] ?? 0) + n;
       }
       out.set(deck, entry);
     }
@@ -140,7 +141,7 @@ export async function pickThemes(channel: Channel, count: number): Promise<Pick[
   const drawn = await viewsByDeck(posting.posts, channel.id);
   const have = decks.map((deck) => {
     const result = drawn.get(deck.id);
-    const measured = result?.posts ? `${result.posts} posts, ${result.views.toLocaleString()} views` : '';
+    const measured = result?.posts ? `${result.posts} posts, ${(Object.entries(result.views) as [string, number][]).map(([platform, n]) => `${n.toLocaleString()} ${platform} views`).join(', ')}` : '';
     const unmeasured = result?.unmeasured ? `${result.unmeasured} posted, views not measured yet` : '';
     const said = [measured, unmeasured].filter(Boolean).join('; ');
     return `- ${deck.format}: ${deck.title}${said ? ` (${said})` : ''}`;

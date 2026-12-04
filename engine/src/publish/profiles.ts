@@ -1,4 +1,4 @@
-import type { CapabilitySnapshot, ConnectionHealth, ContentKind, CreatorProfile, Destination, PublishPlatform } from '@yapped/shared';
+import type { CapabilitySnapshot, ConnectionHealth, ContentKind, CreatorProfile, Destination, ProfileStanding, PublishPlatform } from '@yapped/shared';
 import { PUBLISH_PLATFORMS } from '@yapped/shared';
 import type { Channel } from '../channels.js';
 import { UserError } from '../http-util.js';
@@ -54,11 +54,12 @@ export function validTimezone(tz: string | undefined): tz is string {
   }
 }
 
-/** The timezone a migrated profile starts in: the one set for it, else this computer's (which is what posting times always meant), else New York. */
+/**
+ * The timezone a profile starts in: the one set in the settings (YAPPED_TIMEZONE), else New York. Not this
+ * computer's: a laptop that travels, or a test machine, must not move every posting time with it.
+ */
 export function defaultTimezone(configured?: string): string {
-  if (validTimezone(configured)) return configured;
-  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return validTimezone(here) ? here : 'America/New_York';
+  return validTimezone(configured) ? configured : 'America/New_York';
 }
 
 const profilePath = (id: string) => `profiles/${id}.json`;
@@ -133,6 +134,8 @@ export class Profiles {
       const at = this.iso();
       const existing = await this.store.read<Destination>(destinationPath(id));
       const swapped = !!existing?.uploadPostProfile && !!input.uploadPostProfile && existing.uploadPostProfile !== input.uploadPostProfile;
+      // A destination that had no Upload-Post profile and now has one is newly named, not still "unconfigured".
+      const named = !!existing && !existing.uploadPostProfile && !!input.uploadPostProfile;
       const destination: Destination = {
         v: 1,
         id,
@@ -141,7 +144,7 @@ export class Profiles {
         ...pickDefined({ uploadPostProfile: input.uploadPostProfile ?? existing?.uploadPostProfile }),
         // A different Upload-Post profile is a different account: what was known about the old one no longer holds.
         ...(swapped ? {} : pickDefined({ accountId: existing?.accountId, handle: existing?.handle, previousHandles: existing?.previousHandles })),
-        health: input.health ?? (swapped || !existing ? { state: input.uploadPostProfile ? 'unverified' : 'unconfigured', source: 'config', detail: 'Named in the settings; not yet checked against Upload-Post.' } : existing.health),
+        health: input.health ?? (swapped || named || !existing ? { state: input.uploadPostProfile ? 'unverified' : 'unconfigured', source: 'config', detail: 'Named in the settings; not yet checked against Upload-Post.' } : existing.health),
         capabilities: existing?.capabilities ?? documentedCapabilities(input.platform, at),
         ...(swapped ? { replaced: { at, previousUploadPostProfile: existing!.uploadPostProfile!, ...(existing!.accountId ? { previousAccountId: existing!.accountId } : {}) } } : existing?.replaced ? { replaced: existing.replaced } : {}),
         updatedAt: at,
@@ -160,8 +163,12 @@ export class Profiles {
       const existing = await this.store.read<Destination>(destinationPath(id));
       if (!existing) throw new UserError('No such destination.', 404);
       const at = this.iso();
-      const replaced = !!existing.accountId && !!seen.accountId && existing.accountId !== seen.accountId;
-      const renamed = !replaced && !!existing.handle && !!seen.handle && existing.handle !== seen.handle;
+      const ids = !!existing.accountId && !!seen.accountId;
+      const handleChanged = !!existing.handle && !!seen.handle && existing.handle !== seen.handle;
+      // With both ids, the ids decide. Without them a new handle could be a rename or another account, and
+      // nothing can tell which: it is treated as another account, so the work waits for a person.
+      const replaced = ids ? existing.accountId !== seen.accountId : handleChanged;
+      const renamed = !replaced && handleChanged;
       const destination: Destination = {
         ...existing,
         ...pickDefined({ accountId: seen.accountId ?? existing.accountId, handle: seen.handle ?? existing.handle }),
@@ -197,11 +204,8 @@ export async function syncChannels(profiles: Profiles, channels: Channel[], time
   for (const channel of channels) {
     const upload = channel.posting.profile?.trim();
     const managed = existing.find((p) => p.migratedFrom?.channel === channel.id);
-    if (!managed) {
-      // A profile already made by hand under that id, or one that already takes this show, is the creator's: leave it.
-      if (!upload || existing.some((p) => p.id === channel.id || p.channels.includes(channel.id))) continue;
-    }
-    if (!upload && managed) continue;
+    // A profile already made by hand under that id, or one that already takes this show, is the creator's: leave it.
+    if (!managed && existing.some((p) => p.id === channel.id || p.channels.includes(channel.id))) continue;
     const times = channel.posting.times.filter((t) => TIME.test(t));
     const policy = {
       ...defaultPolicy(),
@@ -211,6 +215,9 @@ export async function syncChannels(profiles: Profiles, channels: Channel[], time
       autopilot: { on: channel.autopost?.on === true, perDay: channel.autopost?.perDay ?? 3, kinds: managed?.policy.autopilot.kinds ?? (['moment'] as ContentKind[]) },
     };
     const same = managed && JSON.stringify(managed.policy) === JSON.stringify(policy) && managed.name === channel.name;
+    // The kinds of game the show plays are the one content preference the settings already hold. Its remit
+    // and purpose are the creator's to write: they stay unset rather than guessed.
+    const formats = channel.formats?.length && !managed?.preferences ? { preferences: { formats: [...channel.formats] } } : {};
     const profile = same
       ? managed
       : await profiles.save({
@@ -218,22 +225,45 @@ export async function syncChannels(profiles: Profiles, channels: Channel[], time
           name: channel.name,
           timezone: managed?.timezone ?? defaultTimezone(timezone),
           policy,
+          ...formats,
           channels: managed?.channels ?? [channel.id],
           migratedFrom: managed?.migratedFrom ?? { channel: channel.id, at: new Date().toISOString() },
         });
     const listed = channel.posting.platforms.filter(isPlatform);
     const have = await profiles.destinations(profile.id);
+    if (!upload) {
+      // The show has no Upload-Post profile: its profile exists, visibly unconfigured, and posts nowhere.
+      for (const platform of listed) {
+        const current = have.find((d) => d.platform === platform);
+        if (current?.health.state === 'unconfigured') continue;
+        await profiles.saveDestination({ profileId: profile.id, platform, health: { state: 'unconfigured', source: 'config', detail: 'The show names no Upload-Post profile, so there is no account to post to.' } });
+      }
+      for (const gone of have.filter((d) => !listed.includes(d.platform) && d.health.state !== 'unconfigured'))
+        await profiles.saveDestination({ profileId: profile.id, platform: gone.platform, health: { state: 'unconfigured', source: 'config', detail: 'No longer listed in the channel settings.' } });
+      continue;
+    }
     for (const platform of listed) {
       const current = have.find((d) => d.platform === platform);
       if (current && current.uploadPostProfile === upload && current.health.state !== 'unconfigured') continue;
       const health: ConnectionHealth | undefined = current && current.uploadPostProfile === upload ? { state: 'unverified', source: 'config', detail: 'Listed again in the channel settings; not yet checked against Upload-Post.' } : undefined;
-      const saved = await profiles.saveDestination({ profileId: profile.id, platform, uploadPostProfile: upload!, ...(health ? { health } : {}) });
+      const saved = await profiles.saveDestination({ profileId: profile.id, platform, uploadPostProfile: upload, ...(health ? { health } : {}) });
       if (saved.replaced) replaced.push(saved.destination.id);
     }
     for (const gone of have.filter((d) => !listed.includes(d.platform) && d.health.state !== 'unconfigured'))
       await profiles.saveDestination({ profileId: profile.id, platform: gone.platform, health: { state: 'unconfigured', source: 'config', detail: 'No longer listed in the channel settings.' } });
   }
   return replaced;
+}
+
+/**
+ * How a profile stands, from its destinations: nothing set up is "unconfigured", and only destinations
+ * that read-only discovery found connected make it "connected". Anything signed out or replaced needs a person.
+ */
+export function profileStanding(destinations: Destination[]): ProfileStanding {
+  const live = destinations.filter((d) => d.health.state !== 'unconfigured' && d.uploadPostProfile);
+  if (!live.length) return 'unconfigured';
+  if (live.some((d) => ['reauth-required', 'disconnected', 'error'].includes(d.health.state))) return 'needs-attention';
+  return live.every((d) => d.health.state === 'connected' && d.health.source === 'discovery') ? 'connected' : 'unverified';
 }
 
 export type Resolved = { profile: CreatorProfile } | { held: { detail: string; action: string } };

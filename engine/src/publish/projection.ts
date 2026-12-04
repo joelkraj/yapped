@@ -63,6 +63,7 @@ export function postOf(items: OutboxItem[], snapshots: Map<string, MetricSnapsho
     ...(i.binding?.destinationId ? { destinationId: i.binding.destinationId } : {}),
     ...(i.binding?.handle ? { handle: i.binding.handle } : {}),
     state: i.state,
+    ...(i.state === 'blocked' && i.hold ? { reason: i.hold.reason } : {}),
     ...((i.hold?.detail ?? i.failure?.error ?? i.unknown?.detail) ? { detail: i.hold?.detail ?? i.failure?.error ?? i.unknown?.detail } : {}),
     ...(i.hold?.action ? { action: i.hold.action } : {}),
   }));
@@ -77,7 +78,7 @@ export function postOf(items: OutboxItem[], snapshots: Map<string, MetricSnapsho
     status,
     platforms: shown.map((i) => i.plan.platform as Platform),
     captions: { caption: newest.plan.metadata.caption, youtubeTitle: newest.plan.metadata.title, youtubeDescription: newest.plan.metadata.description },
-    ...(newest.plan.scheduledAt ? { at: newest.plan.scheduledAt } : {}),
+    ...(newest.plan.scheduledAt ? { at: newest.plan.scheduledAt, timezone: newest.plan.timezone, ...(newest.plan.localTime ? { localTime: newest.plan.localTime } : {}) } : {}),
     ...(newest.provider?.jobId ? { jobId: newest.provider.jobId } : {}),
     ...((newest.provider?.requestId ?? newest.submission?.clientRequestId) ? { requestId: newest.provider?.requestId ?? newest.submission!.clientRequestId! } : {}),
     results,

@@ -1,5 +1,5 @@
 import fsp from 'node:fs/promises';
-import type { ContentKind, MetricSnapshot, OutboxItem, OutboxState, PublicationPlan, PublishedPost, PublishPlatform } from '@yapped/shared';
+import type { ContentKind, MetricSnapshot, OutboxItem, OutboxState, PublicationPlan, PublishedPost, PublishPlatform, SubmissionAttempt } from '@yapped/shared';
 import type { Metrics, Post } from '../posting.js';
 import { type Outbox, sha256 } from './outbox.js';
 import { isPlatform } from './profiles.js';
@@ -18,6 +18,9 @@ import { appendSnapshots, MEANINGS } from './metrics.js';
  * - a platform that was asked for but has no result, a post still "posting", and a failure that lost its
  *   ids are all "outcome unknown", to be reconciled through Upload-Post's records, never resent;
  * - a scheduled post with a job id is remotely scheduled: Upload-Post owns its timer.
+ *
+ * The old record's own evidence is kept as the receipt of a carried-over attempt: its job and request ids,
+ * this platform's result and link, and when the old code last looked. Nothing in it is invented.
  *
  * None of them is ever "ready", so the dispatcher never sends one. Which account each went to was never
  * written down, so their account binding stays unknown. Skipped Shorts are an editorial decision, not
@@ -135,6 +138,30 @@ function legacyItem(post: Post, platform: PublishPlatform, timezone: string): Ou
           : 'An old post whose result for this platform was never recorded: it is looked up, never resent.',
     };
   }
+  const receipt: Record<string, unknown> = {
+    source: 'legacy:posts.json',
+    status: post.status,
+    ...(post.jobId ? { job_id: post.jobId } : {}),
+    ...(post.requestId ? { request_id: post.requestId } : {}),
+    ...(result ? { result: { ok: result.ok, ...(result.url ? { url: result.url } : {}), ...(result.error ? { error: result.error } : {}) } } : {}),
+    ...(post.error ? { error: post.error } : {}),
+    ...(post.checkedAt ? { checkedAt: post.checkedAt } : {}),
+    ...(post.postedAt ? { postedAt: post.postedAt } : {}),
+    ...(post.at ? { scheduled_date: post.at } : {}),
+  };
+  const attempt: SubmissionAttempt = {
+    n: 1,
+    kind: 'upload',
+    idempotencyKey: `yapped-${post.key}-${post.at ?? 'now'}`,
+    clientRequestId: null,
+    // When it was sent was never kept: the record's last change is the nearest thing known.
+    startedAt: at,
+    finishedAt: post.checkedAt ?? at,
+    ...(post.jobId ? { providerJobId: post.jobId } : {}),
+    ...(post.requestId ? { providerRequestId: post.requestId } : {}),
+    receipt,
+    outcome: result?.ok ? 'published' : result ? 'failed' : post.status === 'scheduled' && post.jobId ? 'scheduled' : 'pending',
+  };
   return {
     v: 1,
     plan,
@@ -145,7 +172,7 @@ function legacyItem(post: Post, platform: PublishPlatform, timezone: string): Ou
     ...(post.jobId || post.requestId
       ? { provider: { ...(post.jobId ? { jobId: post.jobId } : {}), ...(post.requestId ? { requestId: post.requestId, requestIdOrigin: 'unknown' as const } : {}) } }
       : {}),
-    attempts: [],
+    attempts: [attempt],
     ...(published ? { published } : {}),
     ...(failure ? { failure } : {}),
     ...(unknown ? { unknown } : {}),
@@ -156,21 +183,30 @@ function legacyItem(post: Post, platform: PublishPlatform, timezone: string): Ou
   };
 }
 
-/** The old record's numbers, as they stood when it last looked. A number it did not keep is "not reported", never zero. */
+/**
+ * The old record's numbers. They are never "measured" here: the old code kept the last number it was given
+ * and stamped every later read with a new time even when that read failed, so a number in it was reported
+ * at some time up to `metricsAt`, and which time is unknown. It is kept as stale, with its value. A number it
+ * did not keep is "not reported", never zero. A private test's numbers count only its owner's own views.
+ */
 function legacySnapshots(item: OutboxItem, metrics: Metrics | undefined, observedAt: string): MetricSnapshot[] {
+  const privately = item.plan.test || item.plan.visibility === 'private' ? " It was a private test post, so this counts at most its owner's own views, not an audience." : '';
   return Object.keys(MEANINGS).map((metric) => {
     const value: unknown = metrics?.[metric as keyof Metrics];
-    const measured = typeof value === 'number' && Number.isFinite(value);
+    const reported = typeof value === 'number' && Number.isFinite(value);
     return {
       intentId: item.plan.id,
       platform: item.plan.platform,
       metric,
       meaning: MEANINGS[metric]!,
-      value: measured ? value : null,
-      state: measured ? 'measured' : 'not-reported',
+      value: reported ? value : null,
+      state: reported ? 'stale' : 'not-reported',
       source: 'legacy:posts.json',
       observedAt,
-      ...(measured ? {} : { detail: 'The old record did not keep this number; why (not reported, or the read failed) was not recorded.' }),
+      window: 'other',
+      detail: reported
+        ? `Carried over from the old posts file: reported by Upload-Post at some time up to ${observedAt}; when exactly, and whether a later read failed, was not recorded.${privately}`
+        : `The old record did not keep this number; why (not reported, or the read failed) was not recorded.${privately}`,
     };
   });
 }

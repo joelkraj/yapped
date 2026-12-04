@@ -18,7 +18,7 @@ process.env.YAPPED_PROJECTS = path.join(root, 'projects');
 process.env.YAPPED_CHANNELS = path.join(root, 'channels');
 process.env.YAPPED_EDITING = path.join(root, 'editing');
 
-const { check, upload, viewsOf } = await import('../src/posting.js');
+const { check, upload, viewsByPlatform } = await import('../src/posting.js');
 const { openPublishing } = await import('../src/publish/service.js');
 const { cancelOne, dispatchOne, holdForAccount, reconcileOne, tick } = await import('../src/publish/dispatch.js');
 const { recordAsset } = await import('../src/publish/assets.js');
@@ -602,10 +602,10 @@ test('a number that was never measured is not a zero, and a failed read never to
   assert.equal(post.status, 'posted');
   assert.deepEqual(post.metrics, { youtube: { views: 0, likes: 0, comments: 0 } });
   assert.equal(post.metricStates!.tiktok!.views, 'not-reported');
-  assert.equal(viewsOf(post), 0);
+  assert.deepEqual(viewsByPlatform(post), { youtube: 0 });
   const onlyTiktok = postOf([published[0]!], snaps, clock)!;
-  assert.equal(viewsOf(onlyTiktok), undefined);
-  assert.deepEqual(resultsOf([{ ...post, title: 'zero' }, { ...onlyTiktok, title: 'nothing yet' }], clock), { posts: 2, views: 0, unmeasured: 1, best: null });
+  assert.equal(viewsByPlatform(onlyTiktok), undefined);
+  assert.deepEqual(resultsOf([{ ...post, title: 'zero' }, { ...onlyTiktok, title: 'nothing yet' }], clock), { posts: 2, views: { youtube: 0 }, unmeasured: 1, best: null });
   const older = { ...onlyTiktok, at: new Date(clock - 3 * 86_400_000).toISOString() };
   assert.deepEqual(slotResults([older], clock), []);
   // viewsByDeck reads which decks a session played from the projects folder this process was given.
@@ -613,7 +613,7 @@ test('a number that was never measured is not a zero, and a failed read never to
   fs.mkdirSync(deckDir, { recursive: true });
   fs.writeFileSync(path.join(deckDir, 'would-you-rather.json'), '{}');
   const decks = await viewsByDeck([{ ...post, channel: 'main' }, { ...onlyTiktok, channel: 'main' }], 'main');
-  assert.deepEqual(decks.get('would-you-rather'), { posts: 1, views: 0, unmeasured: 1 });
+  assert.deepEqual(decks.get('would-you-rather'), { posts: 1, views: { youtube: 0 }, unmeasured: 1 });
 
   // A failed read is a failed read; the number already measured stays, marked stale, and the receipt is untouched.
   w.fake.analytics = 'fail';

@@ -98,7 +98,7 @@ fs.mkdirSync(path.dirname(postsFile), { recursive: true });
 const legacyText = JSON.stringify(legacy, null, 2);
 fs.writeFileSync(postsFile, legacyText);
 
-const { approve, cancelScheduled, listPosts, skip, upload, viewsOf } = await import('../src/posting.js');
+const { approve, cancelScheduled, listPosts, skip, upload, viewsByPlatform } = await import('../src/posting.js');
 const { openPublishing, publishing } = await import('../src/publish/service.js');
 const { reconcileOne } = await import('../src/publish/dispatch.js');
 const { migrateLegacyPosts } = await import('../src/publish/legacy.js');
@@ -149,9 +149,10 @@ test('the old posts file is carried over without sending anything, keeping its r
   assert.equal(old1.submission!.clientRequestId, null);
   assert.deepEqual(old1.provider, { jobId: 'legacy-job-a', requestId: 'legacy-req-a', requestIdOrigin: 'unknown' });
 
-  // Its numbers: YouTube's zeros were measured; TikTok's were never there, and are not zeros.
+  // Its numbers: YouTube's zeros are kept, as stale (the old file never said when they were read, and a
+  // private test's views are its owner's own); TikTok's were never there, and are not zeros.
   const yt = await readSnapshots(pub.store, old1.plan.id);
-  assert.deepEqual(yt.filter((s) => s.metric === 'views').map((s) => [s.value, s.state]), [[0, 'measured']]);
+  assert.deepEqual(yt.filter((s) => s.metric === 'views').map((s) => [s.value, s.state]), [[0, 'stale']]);
   const tt = await readSnapshots(pub.store, by('sess-old-1/thanos-pictures', 'tiktok').plan.id);
   assert.ok(tt.length > 0 && tt.every((s) => s.value === null && s.state === 'not-reported'));
 
@@ -163,13 +164,14 @@ test('the old posts file is carried over without sending anything, keeping its r
   assert.deepEqual(await migrateLegacyPosts(pub.outbox, postsFile, { timezone: 'UTC' }), { migrated: 0, kept: 0, skipped: 0 });
   assert.equal(fake.sent.length, 0);
 
-  // Each show with an Upload-Post profile became a profile of its own; its accounts are named, never "connected".
+  // Each show became a profile of its own; its accounts are named, never "connected". The show with no
+  // Upload-Post profile is a profile too, visibly unconfigured, so its sessions are held rather than lost.
   const profiles = await pub.profiles.list();
-  assert.deepEqual(profiles.map((p) => p.id).sort(), ['cooking', 'fitness', 'gaming', 'main', 'travel']);
+  assert.deepEqual(profiles.map((p) => p.id).sort(), ['cooking', 'fitness', 'gaming', 'main', 'orphan', 'travel']);
   assert.ok(profiles.every((p) => p.migratedFrom && p.timezone === 'America/New_York' && p.policy.autopilot.on === (p.id === 'main')));
   const destinations = await pub.profiles.destinations();
-  assert.equal(destinations.length, 9);
-  assert.ok(destinations.every((d) => d.health.state === 'unverified' && !d.accountId));
+  assert.equal(destinations.length, 10);
+  assert.ok(destinations.every((d) => (d.profileId === 'orphan' ? d.health.state === 'unconfigured' && !d.uploadPostProfile : d.health.state === 'unverified') && !d.accountId));
 });
 
 const realPosts = path.join(repoRoot.includes(`${path.sep}.claude${path.sep}worktrees${path.sep}`) ? path.resolve(repoRoot, '..', '..', '..') : repoRoot, 'projects', '_posting', 'posts.json');
@@ -185,7 +187,8 @@ test('the posts file on record carries over the same way (a read-only copy)', { 
   const { items } = await pub.outbox.list();
   assert.ok(items.every((i) => i.state !== 'ready' && i.state !== 'submitting' && i.plan.origin === 'legacy'));
   for (const item of items.filter((i) => i.state === 'published')) {
-    for (const s of await readSnapshots(pub.store, item.plan.id)) assert.ok(s.state === 'measured' ? typeof s.value === 'number' : s.value === null);
+    // Nothing carried over is "measured": a number it kept is stale, one it never kept is not a zero.
+    for (const s of await readSnapshots(pub.store, item.plan.id)) assert.ok(s.state === 'stale' ? typeof s.value === 'number' : s.state !== 'measured' && s.value === null);
   }
 });
 
@@ -245,9 +248,11 @@ test('a profile that does not exist, or a show without one, holds the post: noth
   assert.match(nobody.error!, /no publishing profile called "nobody"/);
   assert.ok(nobody.destinations!.every((d) => d.state === 'blocked' && d.action));
 
+  // A show with no Upload-Post profile has a profile of its own with no account behind it: held there.
   const orphan = await approve({ sessionId: 'sess-orphan', editId: 'e1', captions: captionsFor('sess-orphan/e1'), now: true }, fake.fetch);
   assert.equal(orphan.status, 'failed');
-  assert.match(orphan.error!, /"orphan" has no publishing profile/);
+  assert.equal(orphan.profile, 'orphan');
+  assert.match(orphan.error!, /"Orphan" has no account to post to yet/);
 
   // A show no channel file knows: it is not taken to be main.
   await assert.rejects(approve({ sessionId: 'sess-ghost', editId: 'e1', captions: captionsFor('sess-ghost/e1'), now: true }, fake.fetch), /"ghost" has no publishing profile/);
@@ -260,7 +265,8 @@ test('a profile that does not exist, or a show without one, holds the post: noth
   assert.deepEqual(await autopost('sess-ghost', production), []);
 
   assert.equal(fake.sent.length, sent);
-  for (const key of ['sess-cooking/e3', 'sess-orphan/e1', 'sess-ghost/e1']) assert.ok((await itemsFor(key)).every((i) => i.plan.profileId !== 'main' && i.state === 'blocked' && i.hold!.reason === 'unknown-profile'));
+  for (const key of ['sess-cooking/e3', 'sess-ghost/e1']) assert.ok((await itemsFor(key)).every((i) => i.plan.profileId !== 'main' && i.state === 'blocked' && i.hold!.reason === 'unknown-profile'));
+  assert.ok((await itemsFor('sess-orphan/e1')).every((i) => i.plan.profileId === 'orphan' && i.state === 'blocked' && i.hold!.reason === 'no-destination'));
 
   // Once the show has an account, approving again sends it there, and the held items are kept as taken back.
   channel('orphan', { name: 'Orphan', posting: { profile: 'up-orphan', platforms: ['tiktok'], times, tiktokPrivacy: '' } });
@@ -347,10 +353,11 @@ test("the studio's list: old records reconciled through Upload-Post's records on
   assert.equal(real.metrics!.youtube!.views, 0);
   assert.equal(real.metrics!.tiktok, undefined);
   assert.notEqual(real.metricStates!.tiktok!.views, 'measured');
-  assert.equal(viewsOf(real), 0);
+  assert.deepEqual(viewsByPlatform(real), { youtube: 0 });
 
+  // Views are added per platform, never across them.
   const week = resultsOf(listed.posts);
-  assert.equal(week.views, 1200);
+  assert.deepEqual(week.views, { tiktok: 1200 });
   assert.equal(week.best!.title, 'Does Lord Farquaad solo???');
   assert.ok(week.unmeasured >= 2);
   assert.equal(week.unmeasured, week.posts - 1);

@@ -163,6 +163,8 @@ export interface PublicationMetadata {
 export interface ApprovalRef {
   by: 'creator' | 'batch' | 'rule' | 'legacy';
   ruleId?: string;
+  /** The exact version of the rule that covered it: a rule changed later never stretches back over what it approved. */
+  ruleRevision?: string;
   at: string;
   /** Null for a record from before fingerprints were kept. */
   assetSha256: string | null;
@@ -334,7 +336,11 @@ export type HoldReason =
   /** Posting is not set up (no API key). */
   | 'unconfigured'
   /** Its time passed before it could be handed over. */
-  | 'missed-schedule';
+  | 'missed-schedule'
+  /** Discovery found the account signed out, or no longer connected under its Upload-Post profile. */
+  | 'disconnected'
+  /** A rule (autopilot) asked to post something its policy does not cover. */
+  | 'policy';
 
 export interface OutboxItem {
   v: 1;
@@ -389,4 +395,63 @@ export interface OutboxSummary {
   failed: number;
   published: number;
   corrupt: string[];
+}
+
+/**
+ * What stopping does and does not stop. A local pause keeps this computer from sending anything new; it
+ * cannot stop what Upload-Post already holds. Those are only stopped by cancelling them there.
+ */
+export interface StopState {
+  paused: boolean;
+  /** Plain words for the studio. Never says everything is stopped while Upload-Post still holds work. */
+  label: string;
+  /** Waiting on this computer, not sent while paused. */
+  local: number;
+  /** Held by Upload-Post: a pause does not stop these. */
+  remote: number;
+  /** Sent, with no answer yet: they may already be with Upload-Post. */
+  unknown: number;
+  everythingStopped: boolean;
+}
+
+/** How a profile stands, for showing: a profile with nothing connected says so. */
+export type ProfileStanding = 'unconfigured' | 'unverified' | 'connected' | 'needs-attention';
+
+/** One platform account read-only discovery saw under an Upload-Post profile. Nothing secret is kept. */
+export interface DiscoveredAccount {
+  uploadPostProfile: string;
+  platform: PublishPlatform;
+  /** The platform's own account id, when the provider gave one. */
+  accountId?: string;
+  handle?: string;
+  displayName?: string;
+  state: 'connected' | 'reauth-required' | 'disconnected';
+}
+
+/** What one discovery run found, and what it changed (or would change). */
+export interface DiscoveryReport {
+  at: string;
+  ok: boolean;
+  error?: string;
+  /** Upload-Post profiles the account has, by name. */
+  uploadPostProfiles: string[];
+  accounts: DiscoveredAccount[];
+  destinations: {
+    id: string;
+    profileId: string;
+    platform: PublishPlatform;
+    uploadPostProfile?: string;
+    before: ConnectionState;
+    after: ConnectionState;
+    accountId?: string;
+    handle?: string;
+    change: 'none' | 'connected' | 'renamed' | 'replaced' | 'disconnected' | 'reauth-required' | 'not-found';
+    detail: string;
+    /** Work held because a different account now sits behind it. */
+    held: string[];
+  }[];
+  /** Upload-Post profiles no creator profile names yet. */
+  unclaimed: string[];
+  /** Whether the findings were written into the local records. Discovery never writes to Upload-Post. */
+  recorded: boolean;
 }

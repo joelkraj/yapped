@@ -34,14 +34,15 @@ test('measuring a post finds its links in the history and its numbers per platfo
   assert.deepEqual(out.metrics, { tiktok: { views: 1200, likes: 90 } });
 });
 
-test("the week's results add up views and name the best post", () => {
+test("the week's results add up views per platform and name the best post", () => {
   const posts = [
     { title: 'A', status: 'posted', postedAt: ago(20), updatedAt: ago(20), metrics: { tiktok: { views: 500 }, youtube: { views: 250 } } },
     { title: 'B', status: 'posted', postedAt: ago(30), updatedAt: ago(30), metrics: { tiktok: { views: 2000 } } },
     { title: 'Old', status: 'posted', postedAt: ago(24 * 9), updatedAt: ago(24 * 9), metrics: { tiktok: { views: 99999 } } },
     { title: 'Waiting', status: 'scheduled', updatedAt: ago(1) },
   ] as Post[];
-  assert.deepEqual(resultsOf(posts, now), { posts: 2, views: 2750, unmeasured: 0, best: { title: 'B', views: 2000 } });
+  // Added up per platform, never across them; the best is one post's showing on one platform.
+  assert.deepEqual(resultsOf(posts, now), { posts: 2, views: { tiktok: 2500, youtube: 250 }, unmeasured: 0, best: { title: 'B', platform: 'tiktok', views: 2000 } });
 });
 
 test('the picker is scored on first picks and the rest, and duplicates do not count', () => {

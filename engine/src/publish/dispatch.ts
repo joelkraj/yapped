@@ -95,6 +95,12 @@ async function bindingProblem(item: OutboxItem, deps: DispatchDeps): Promise<{ r
       action: 'Check the account, then approve it again for the account that is there now.',
     };
   if (destination.health.state === 'unconfigured') return { reason: 'no-destination', detail: `${destination.platform} is no longer set up on this profile.`, action: 'Set it up again, or approve it for another destination.' };
+  if (destination.health.state === 'disconnected' || destination.health.state === 'reauth-required')
+    return {
+      reason: 'disconnected',
+      detail: destination.health.state === 'reauth-required' ? `The ${destination.platform} account needs signing in again on Upload-Post.` : `Upload-Post no longer has the ${destination.platform} account connected under ${destination.uploadPostProfile}.`,
+      action: 'Reconnect the account on Upload-Post, run discovery again, then try again.',
+    };
   const { asset } = item.plan;
   if (asset.sha256) {
     const now = await (deps.fingerprint ?? hashFile)(deps.fileOf(asset.path!)).catch(() => null);

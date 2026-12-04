@@ -23,7 +23,7 @@ test('a posting time is rated by how busy the audience is then', () => {
   assert.equal(busyAt([nothing], '17:00'), null);
 });
 
-test('views are averaged by the time of day a post went out, leaving out new posts, tests and episodes', () => {
+test('views are averaged by the time of day a post went out, per platform, leaving out new posts, tests and episodes', () => {
   const now = new Date(2026, 10, 20, 12, 0).getTime();
   const at = (day: number, hour: number) => new Date(2026, 10, day, hour, 0).toISOString();
   const posts = [
@@ -35,5 +35,10 @@ test('views are averaged by the time of day a post went out, leaving out new pos
     { status: 'posted', episode: true, at: at(17, 9), updatedAt: at(17, 9), metrics: { youtube: { views: 5000 } } },
     { status: 'scheduled', at: at(21, 9), updatedAt: at(19, 9) },
   ] as Post[];
-  assert.deepEqual(slotResults(posts, now), [{ time: '17:00', posts: 2, averageViews: 300 }, { time: '20:00', posts: 1, averageViews: 50 }]);
+  // One platform at a time: a TikTok view and a YouTube view are counted by different rules, so they are never added.
+  assert.deepEqual(slotResults(posts, now), [
+    { time: '17:00', platform: 'tiktok', posts: 2, averageViews: 150 },
+    { time: '17:00', platform: 'youtube', posts: 1, averageViews: 300 },
+    { time: '20:00', platform: 'tiktok', posts: 1, averageViews: 50 },
+  ]);
 });

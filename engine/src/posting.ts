@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { AccountBinding, ContentKind, Destination, EditDecision, OutboxItem, OutboxState, PublicationMetadata, PublicationPlan, PublishPlatform } from '@yapped/shared';
+import type { AccountBinding, ContentKind, CreatorProfile, Destination, EditDecision, HoldReason, OutboxItem, OutboxState, PublicationMetadata, PublicationPlan, PublishPlatform } from '@yapped/shared';
 import { findChannel, listChannels, sessionInfo, type Channel } from './channels.js';
 import { projectsDir, repoRoot } from './config.js';
 import { episodeDir, episodeOf, withChapters } from './episode.js';
@@ -12,7 +12,7 @@ import { recordAsset } from './publish/assets.js';
 import { cancelOne, dispatchOne, tick, type DispatchDeps } from './publish/dispatch.js';
 import { measureDue, measureItem, readSnapshots } from './publish/metrics.js';
 import { mintSubmission, move, sha256, type OutboxTx } from './publish/outbox.js';
-import { isPlatform, resolveProfile } from './publish/profiles.js';
+import { isPlatform, profileStanding, resolveProfile } from './publish/profiles.js';
 import { projectPosts } from './publish/projection.js';
 import { API, linkOf, readUploadReply, type PlatformReply, type UploadOutcome } from './publish/provider.js';
 import { publishing, type Publishing } from './publish/service.js';
@@ -66,6 +66,8 @@ export interface PostDestination {
   destinationId?: string;
   handle?: string;
   state: OutboxState;
+  /** Why it is held, when it is. */
+  reason?: HoldReason;
   detail?: string;
   action?: string;
 }
@@ -85,6 +87,9 @@ export interface Post {
   captions?: Captions;
   /** When it goes out, ISO. Missing for "post now". */
   at?: string;
+  /** How the clock read where the profile posts at that time, and which timezone that is. */
+  localTime?: string;
+  timezone?: string;
   jobId?: string;
   requestId?: string;
   results?: Partial<Record<Platform, PlatformResult>>;
@@ -390,14 +395,14 @@ export async function measure(post: Post, s: PostingSettings, doFetch: Fetch = f
 }
 
 /**
- * Every measured view a post has had, across the places it went. Undefined when no platform has a measured
- * number: a post nobody could count is not a post with no views.
+ * Each platform's own view count for a post, where one is known. They are kept apart, never added: each
+ * platform counts a view by its own rule. Undefined when no platform has a number: a post nobody could
+ * count is not a post with no views.
  */
-export const viewsOf = (post: Pick<Post, 'metrics'>): number | undefined => {
-  const counted = Object.values(post.metrics ?? {})
-    .map((m) => m?.views)
-    .filter((v): v is number => typeof v === 'number');
-  return counted.length ? counted.reduce((sum, v) => sum + v, 0) : undefined;
+export const viewsByPlatform = (post: Pick<Post, 'metrics'>): Partial<Record<Platform, number>> | undefined => {
+  const out: Partial<Record<Platform, number>> = {};
+  for (const [platform, m] of Object.entries(post.metrics ?? {})) if (typeof m?.views === 'number') out[platform as Platform] = m.views;
+  return Object.keys(out).length ? out : undefined;
 };
 
 // ---------- The outbox, seen from here ----------
@@ -441,7 +446,7 @@ const planId = (base: string, repeat: number) => `pi-${sha256(`${base}|${repeat}
 function retryableInPlace(item: OutboxItem, destination: Destination, wantsTime: boolean, now: number): boolean {
   if (item.plan.origin !== 'new' || !item.binding) return false;
   const failedForSure = item.state === 'failed' && item.failure?.definite;
-  const heldBeforeSending = item.state === 'blocked' && ['auth', 'refused', 'unconfigured'].includes(item.hold?.reason ?? '');
+  const heldBeforeSending = item.state === 'blocked' && ['auth', 'refused', 'unconfigured', 'disconnected'].includes(item.hold?.reason ?? '');
   if (!failedForSure && !heldBeforeSending) return false;
   const b = item.binding;
   if (b.uploadPostProfile !== destination.uploadPostProfile || (b.accountId && destination.accountId && b.accountId !== destination.accountId)) return false;
@@ -497,6 +502,15 @@ interface Approval {
 }
 
 /**
+ * A profile's autopilot rule as it stands, with a revision that changes whenever anything it decides
+ * changes, so a post can say exactly which version of the rule covered it.
+ */
+export function autopilotRule(profile: CreatorProfile): { id: string; revision: string } {
+  const { on, perDay, kinds } = profile.policy.autopilot;
+  return { id: 'autopilot', revision: `rule-${sha256(JSON.stringify({ profile: profile.id, on, perDay, kinds: [...kinds].sort() })).slice(0, 12)}` };
+}
+
+/**
  * Write an approval into the outbox, one item per destination, each with the exact file, words, account
  * and ids it will be sent with; then send each. A platform already posted or on its way is left alone, so
  * "Try again" after a mixed result sends only the platforms that failed.
@@ -515,7 +529,7 @@ async function approveItems(a: Approval, doFetch: Fetch): Promise<{ post: Post; 
     description: (a.captions.youtubeDescription ?? '').trim(),
     ...(!test && channel?.posting.tiktokPrivacy ? { extras: { tiktokPrivacy: channel.posting.tiktokPrivacy } } : {}),
   };
-  const planFor = (fields: { id: string; repeat: number; profileId: string; platform: PublishPlatform; destinationId?: string; visibility: PublicationPlan['visibility']; timezone: string; at?: { at: Date; local: string } | null }, approvedAt: string): PublicationPlan => {
+  const planFor = (fields: { id: string; repeat: number; profileId: string; platform: PublishPlatform; destinationId?: string; visibility: PublicationPlan['visibility']; timezone: string; at?: { at: Date; local: string } | null; ruleRevision?: string }, approvedAt: string): PublicationPlan => {
     const rev = metadataRevision(metadata, fields.visibility, test);
     return {
       v: 1,
@@ -532,7 +546,7 @@ async function approveItems(a: Approval, doFetch: Fetch): Promise<{ post: Post; 
       visibility: fields.visibility,
       ...(fields.at ? { scheduledAt: fields.at.at.toISOString(), localTime: fields.at.local } : {}),
       timezone: fields.timezone,
-      approval: { by: a.auto ? 'rule' : 'creator', ...(a.auto ? { ruleId: 'autopilot' } : {}), at: approvedAt, assetSha256: asset.sha256, metadataRevision: rev },
+      approval: { by: a.auto ? 'rule' : 'creator', ...(a.auto ? { ruleId: 'autopilot', ...(fields.ruleRevision ? { ruleRevision: fields.ruleRevision } : {}) } : {}), at: approvedAt, assetSha256: asset.sha256, metadataRevision: rev },
       repeat: fields.repeat,
       ...(test ? { test: true } : {}),
       ...(a.auto ? { auto: true } : {}),
@@ -541,31 +555,51 @@ async function approveItems(a: Approval, doFetch: Fetch): Promise<{ post: Post; 
     };
   };
 
-  if ('held' in resolved) {
-    // Not routed anywhere, least of all to main: kept, visibly held, until the creator says where it goes.
-    const asked = (a.platforms?.length ? a.platforms : (channel?.posting.platforms ?? [])).filter(isPlatform).filter((p) => !a.only || a.only.includes(p));
-    if (!asked.length) throw new UserError(resolved.held.detail);
-    const profileId = a.profileId ?? session.channel ?? 'none';
+  /** Keep the approval, visibly held, without routing it anywhere: least of all to main. */
+  const holdAll = async (held: { reason: HoldReason; detail: string; action: string; profileId: string; timezone: string; platforms: string[]; ruleRevision?: string }) => {
+    const asked = (a.platforms?.length ? a.platforms : held.platforms).filter(isPlatform).filter((p) => !a.only || a.only.includes(p));
+    if (!asked.length) throw new UserError(held.detail);
     const visibility = test ? 'private' : 'public';
     const firstTime = await pub.outbox.atomically(async (tx) => {
       const mine = (await tx.list()).filter((i) => i.plan.key === a.key);
       for (const platform of asked) {
-        const id = planId(`held|${profileId}|${platform}|${asset.sha256}|${metadataRevision(metadata, visibility, test)}`, 0);
-        await pub.outbox.createIn(tx, planFor({ id, repeat: 0, profileId, platform, visibility, timezone: 'UTC' }, tx.at), {
+        const id = planId(`held|${held.reason}|${held.profileId}|${platform}|${asset.sha256}|${metadataRevision(metadata, visibility, test)}`, 0);
+        await pub.outbox.createIn(tx, planFor({ id, repeat: 0, profileId: held.profileId, platform, visibility, timezone: held.timezone, ...(held.ruleRevision ? { ruleRevision: held.ruleRevision } : {}) }, tx.at), {
           state: 'blocked',
-          hold: { reason: 'unknown-profile', detail: resolved.held.detail, action: resolved.held.action, since: tx.at },
-          why: resolved.held.detail,
+          hold: { reason: held.reason, detail: held.detail, action: held.action, since: tx.at },
+          why: held.detail,
         });
       }
       return !mine.length;
     });
     return { post: (await postFor(pub, a.key))!, firstTime: firstTime && !decided };
-  }
+  };
+
+  if ('held' in resolved)
+    return holdAll({ reason: 'unknown-profile', ...resolved.held, profileId: a.profileId ?? session.channel ?? 'none', timezone: 'UTC', platforms: channel?.posting.platforms ?? [] });
 
   const profile = resolved.profile;
+  // A rule posts only what its policy covers, under the exact version of the policy that covered it.
+  const rule = a.auto ? autopilotRule(profile) : undefined;
+  if (a.auto) {
+    const why = !profile.policy.autopilot.on
+      ? `Autopilot is off for "${profile.name}", so it posts nothing by itself.`
+      : !profile.policy.autopilot.kinds.includes(a.kind)
+        ? `"${profile.name}"'s autopilot does not cover ${a.kind === 'whole-game' ? 'whole-game cuts' : `${a.kind}s`}.`
+        : '';
+    if (why) return holdAll({ reason: 'policy', detail: why, action: 'Look at it and post it by hand, or change the profile\'s autopilot rule.', profileId: profile.id, timezone: profile.timezone, platforms: channel?.posting.platforms ?? [], ruleRevision: rule!.revision });
+  }
   if (!env('UPLOAD_POST_API_KEY')) throw new UserError(NO_KEY);
   const destinations = (await pub.profiles.destinations(profile.id)).filter((d) => d.health.state !== 'unconfigured' && d.uploadPostProfile);
-  if (!destinations.length) throw new UserError(`"${profile.name}" has no account to post to yet. ${NO_PROFILE}`);
+  if (!destinations.length)
+    return holdAll({
+      reason: 'no-destination',
+      detail: `"${profile.name}" has no account to post to yet.`,
+      action: NO_PROFILE,
+      profileId: profile.id,
+      timezone: profile.timezone,
+      platforms: [...new Set((await pub.profiles.destinations(profile.id)).map((d) => d.platform as string).concat(channel?.posting.platforms ?? []))],
+    });
   const asked = a.platforms?.length ? a.platforms : destinations.map((d) => d.platform as string);
   const targets = destinations.filter(
     (d) => asked.includes(d.platform) && (!a.only || a.only.includes(d.platform)) && (!test || d.capabilities?.canBePrivate) && (!d.capabilities || d.capabilities.kinds.includes(a.kind)),
@@ -613,7 +647,7 @@ async function approveItems(a: Approval, doFetch: Fetch): Promise<{ post: Post; 
         move(old, 'cancelled', 'Replaced by a newer approval.', tx.at);
         await tx.put(old);
       }
-      const plan = planFor({ id: planId(`${d.id}|${asset.sha256}|${rev}`, same.length), repeat: same.length, profileId: profile.id, platform: d.platform, destinationId: d.id, visibility, timezone: profile.timezone, at: slot }, tx.at);
+      const plan = planFor({ id: planId(`${d.id}|${asset.sha256}|${rev}`, same.length), repeat: same.length, profileId: profile.id, platform: d.platform, destinationId: d.id, visibility, timezone: profile.timezone, at: slot, ...(rule ? { ruleRevision: rule.revision } : {}) }, tx.at);
       const binding: AccountBinding = {
         profileId: profile.id,
         platform: d.platform,
@@ -672,13 +706,15 @@ export async function listPosts(doFetch: Fetch = fetch) {
   const views = await Promise.all(
     channels.map(async (channel) => {
       const resolved = await resolveProfile(pub.profiles, { channel: channel.id });
-      if ('held' in resolved) return { id: channel.id, name: channel.name, problem: deps.apiKey ? (channel.posting.profile ? resolved.held.detail : NO_PROFILE) : NO_KEY, platforms: [] as Platform[], nextSlot: null };
+      if ('held' in resolved) return { id: channel.id, name: channel.name, problem: deps.apiKey ? (channel.posting.profile ? resolved.held.detail : NO_PROFILE) : NO_KEY, platforms: [] as Platform[], nextSlot: null, standing: 'unconfigured' as const };
       const profile = resolved.profile;
-      const destinations = (await pub.profiles.destinations(profile.id)).filter((d) => d.health.state !== 'unconfigured' && d.uploadPostProfile);
+      const all = await pub.profiles.destinations(profile.id);
+      const standing = profileStanding(all);
+      const destinations = all.filter((d) => d.health.state !== 'unconfigured' && d.uploadPostProfile);
       const platforms = destinations.map((d) => d.platform).filter((p): p is Platform => (PLATFORMS as string[]).includes(p));
-      const problem = !deps.apiKey ? NO_KEY : !destinations.length ? NO_PLATFORM : '';
+      const problem = !deps.apiKey ? NO_KEY : !destinations.length ? (channel.posting.profile ? NO_PLATFORM : NO_PROFILE) : '';
       const slot = nextSlotIn(profile.policy.shortTimes, takenSlots(items, profile.id), profile.timezone);
-      return { id: channel.id, name: channel.name, profile: profile.id, timezone: profile.timezone, problem, platforms, nextSlot: slot?.at.toISOString() ?? null };
+      return { id: channel.id, name: channel.name, profile: profile.id, timezone: profile.timezone, problem, platforms, nextSlot: slot?.at.toISOString() ?? null, standing };
     }),
   );
   return {

@@ -3,7 +3,9 @@ import path from 'node:path';
 import { listChannels, type Channel } from './channels.js';
 import { projectsDir } from './config.js';
 import { env } from './env.js';
-import { cancelScheduled, listPosts, viewsOf, type Platform, type Post } from './posting.js';
+import { cancelScheduled, listPosts, viewsByPlatform, type Platform, type Post } from './posting.js';
+import { defaultTimezone } from './publish/profiles.js';
+import { wallClock } from './publish/slots.js';
 
 /**
  * What is going out and when, and whether the times are good ones.
@@ -26,11 +28,8 @@ const API = 'https://api.upload-post.com/api';
 const cacheFile = path.join(projectsDir, '_posting', 'best-times.json');
 const CACHE_MS = 12 * 3_600_000;
 
-/** The computer's own time zone, which is the one the channel's posting times are written in. */
-const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-async function fetchBestTimes(profile: string, platform: string, doFetch: typeof fetch): Promise<BestTimes> {
-  const query = new URLSearchParams({ platform, profile_username: profile, timezone: zone(), top: '5' });
+async function fetchBestTimes(profile: string, platform: string, timezone: string, doFetch: typeof fetch): Promise<BestTimes> {
+  const query = new URLSearchParams({ platform, profile_username: profile, timezone, top: '5' });
   const res = await doFetch(`${API}/uploadposts/best-times?${query}`, { headers: { Authorization: `Apikey ${env('UPLOAD_POST_API_KEY')}` }, signal: AbortSignal.timeout(20_000) });
   const body = (await res.json().catch(() => ({}))) as { source?: BestTimes['source']; by_hour?: { hour?: number; score?: number; followers_online?: number; relative_engagement?: number }[] };
   const byHour = new Array<number>(24).fill(0);
@@ -43,7 +42,7 @@ async function fetchBestTimes(profile: string, platform: string, doFetch: typeof
 }
 
 /** What each platform says about when this channel's audience is around. Asked at most twice a day. */
-export async function bestTimes(channel: Channel, doFetch: typeof fetch = fetch, now = Date.now()): Promise<BestTimes[]> {
+export async function bestTimes(channel: Channel, doFetch: typeof fetch = fetch, now = Date.now(), timezone = defaultTimezone(env('YAPPED_TIMEZONE'))): Promise<BestTimes[]> {
   if (!channel.posting.profile || !env('UPLOAD_POST_API_KEY')) return [];
   let cache: Record<string, { at: number; times: BestTimes[] }> = {};
   try {
@@ -53,7 +52,7 @@ export async function bestTimes(channel: Channel, doFetch: typeof fetch = fetch,
   }
   const kept = cache[channel.id];
   if (kept && now - kept.at < CACHE_MS) return kept.times;
-  const times = await Promise.all(channel.posting.platforms.map((platform) => fetchBestTimes(channel.posting.profile!, platform, doFetch).catch((): BestTimes => ({ platform, source: 'none', byHour: [] }))));
+  const times = await Promise.all(channel.posting.platforms.map((platform) => fetchBestTimes(channel.posting.profile!, platform, timezone, doFetch).catch((): BestTimes => ({ platform, source: 'none', byHour: [] }))));
   cache[channel.id] = { at: now, times };
   await fsp.mkdir(path.dirname(cacheFile), { recursive: true });
   await fsp.writeFile(cacheFile, JSON.stringify(cache, null, 2)).catch(() => undefined);
@@ -86,32 +85,46 @@ export function busyAt(all: BestTimes[], time: string): number | null {
 }
 
 export interface SlotResult {
+  /** The time of day, on the profile's clock. */
   time: string;
+  /** Each platform is averaged on its own: a view on one is not a view on another. */
+  platform: Platform;
   posts: number;
-  /** Views per post, across the platforms it went to. */
+  /** Views per post on that platform. */
   averageViews: number;
 }
 
-/** How the channel's own posts did by the time of day they went out. Only posts a day old or more, so new ones do not drag a time down. */
-export function slotResults(posts: Post[], now = Date.now()): SlotResult[] {
-  const byTime = new Map<string, { posts: number; views: number }>();
+/**
+ * How the channel's own posts did by the time of day they went out, read on the profile's clock (this
+ * computer's when none is given), one platform at a time. Only posts a day old or more, so new ones do not
+ * drag a time down.
+ */
+export function slotResults(posts: Post[], now = Date.now(), timezone?: string): SlotResult[] {
+  const byTime = new Map<string, { time: string; platform: Platform; posts: number; views: number }>();
   for (const post of posts) {
     if (post.status !== 'posted' || post.test || post.episode) continue;
     const at = new Date(post.at ?? post.postedAt ?? post.updatedAt);
     if (now - at.getTime() < 86_400_000) continue;
     // A post whose views were never measured says nothing about its time: it is not averaged in as a zero.
-    const views = viewsOf(post);
+    const views = viewsByPlatform(post);
     if (views === undefined) continue;
-    const time = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes() < 30 ? 0 : 30).padStart(2, '0')}`;
-    const slot = byTime.get(time) ?? { posts: 0, views: 0 };
-    slot.posts += 1;
-    slot.views += views;
-    byTime.set(time, slot);
+    const clock = timezone ? wallClock(at.getTime(), timezone) : { h: at.getHours(), mi: at.getMinutes() };
+    const time = `${String(clock.h).padStart(2, '0')}:${String(clock.mi < 30 ? 0 : 30).padStart(2, '0')}`;
+    for (const [platform, n] of Object.entries(views) as [Platform, number][]) {
+      const slot = byTime.get(`${time}|${platform}`) ?? { time, platform, posts: 0, views: 0 };
+      slot.posts += 1;
+      slot.views += n;
+      byTime.set(`${time}|${platform}`, slot);
+    }
   }
-  return [...byTime]
-    .map(([time, slot]) => ({ time, posts: slot.posts, averageViews: Math.round(slot.views / slot.posts) }))
-    .sort((a, b) => a.time.localeCompare(b.time));
+  return [...byTime.values()]
+    .map((slot) => ({ time: slot.time, platform: slot.platform, posts: slot.posts, averageViews: Math.round(slot.views / slot.posts) }))
+    .sort((a, b) => a.time.localeCompare(b.time) || a.platform.localeCompare(b.platform));
 }
+
+/** Where a waiting post is: still on this computer, or handed to Upload-Post, which now owns its timer. */
+const LOCAL = ['draft', 'ready', 'submitting'];
+const REMOTE = ['remotely-scheduled', 'processing', 'cancel-requested'];
 
 export interface ChannelSchedule {
   id: string;
@@ -122,8 +135,15 @@ export interface ChannelSchedule {
   suggested: string[];
   /** Which platforms the suggestion rests on. */
   basedOn: string[];
-  /** What is waiting to go out, soonest first. */
-  scheduled: { key: string; title: string; at: string; platforms: Platform[]; auto: boolean; episode: boolean }[];
+  /** The timezone the times are read in. */
+  timezone: string;
+  /**
+   * What is waiting to go out, soonest first, and on which platforms it is still here (`local`, stopped by a
+   * pause) or already with Upload-Post (`remote`, which a pause does not stop; only a cancel there does).
+   */
+  scheduled: { key: string; title: string; at: string; localTime?: string; platforms: Platform[]; local: Platform[]; remote: Platform[]; auto: boolean; episode: boolean }[];
+  /** Times that passed before the post could be handed over: held, never posted late. */
+  missed: { key: string; title: string; at: string; platforms: Platform[] }[];
   results: SlotResult[];
 }
 
@@ -133,7 +153,9 @@ export async function schedule(doFetch: typeof fetch = fetch): Promise<{ channel
     channels: await Promise.all(
       channels.map(async (channel) => {
         const mine = posting.posts.filter((post) => (post.channel ?? 'main') === channel.id);
-        const best = await bestTimes(channel, doFetch).catch(() => [] as BestTimes[]);
+        const timezone = posting.channels.find((c) => c.id === channel.id)?.timezone ?? defaultTimezone(env('YAPPED_TIMEZONE'));
+        const best = await bestTimes(channel, doFetch, Date.now(), timezone).catch(() => [] as BestTimes[]);
+        const where = (post: Post, states: string[]) => (post.destinations ?? []).filter((d) => states.includes(d.state)).map((d) => d.platform as Platform);
         const suggested = suggestTimes(best, Math.max(1, channel.posting.times.length || 3));
         const same = suggested.length === channel.posting.times.length && suggested.every((t) => channel.posting.times.map((time) => time.padStart(5, '0')).includes(t));
         return {
@@ -142,11 +164,19 @@ export async function schedule(doFetch: typeof fetch = fetch): Promise<{ channel
           times: channel.posting.times.map((time) => ({ time, busy: busyAt(best, time) })),
           suggested: same ? [] : suggested,
           basedOn: best.filter((t) => t.byHour.length === 24).map((t) => t.platform),
+          timezone,
           scheduled: mine
-            .filter((post) => post.status === 'scheduled' && post.at)
+            .filter((post) => post.at && Date.parse(post.at) > Date.now() - 3_600_000 && (post.status === 'scheduled' || where(post, [...LOCAL, ...REMOTE]).length))
             .sort((a, b) => a.at!.localeCompare(b.at!))
-            .map((post) => ({ key: post.key, title: post.title, at: post.at!, platforms: post.platforms, auto: !!post.auto, episode: !!post.episode })),
-          results: slotResults(mine),
+            .map((post) => {
+              // An old record carried over has no per-platform state: what Upload-Post said is all there is.
+              const remote = post.destinations ? where(post, REMOTE) : post.platforms;
+              return { key: post.key, title: post.title, at: post.at!, ...(post.localTime ? { localTime: post.localTime } : {}), platforms: post.platforms, local: where(post, LOCAL), remote, auto: !!post.auto, episode: !!post.episode };
+            }),
+          missed: mine
+            .filter((post) => post.destinations?.some((d) => d.reason === 'missed-schedule'))
+            .map((post) => ({ key: post.key, title: post.title, at: post.at ?? post.updatedAt, platforms: post.destinations!.filter((d) => d.reason === 'missed-schedule').map((d) => d.platform as Platform) })),
+          results: slotResults(mine, Date.now(), timezone),
         };
       }),
     ),

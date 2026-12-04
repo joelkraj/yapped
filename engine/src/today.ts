@@ -6,7 +6,7 @@ import { listDecks } from './game/decks.js';
 import { autoPostsToday } from './autopilot.js';
 import { allUsage, recentUsage } from './live/usage.js';
 import { ideas, type Idea } from './plan.js';
-import { listPosts, viewsOf, type Post } from './posting.js';
+import { listPosts, viewsByPlatform, type Platform, type Post } from './posting.js';
 import { productionOf } from './produce.js';
 import { SESSION, listShorts } from './shorts.js';
 
@@ -50,11 +50,15 @@ export interface TodayChannel {
 /** How the last week's posts did. */
 export interface Results {
   posts: number;
-  /** Measured views only, added up. Posts whose views were never measured add nothing, and are counted in `unmeasured`. */
-  views: number;
+  /**
+   * Known views, added up per platform and never across them: each platform counts a view by its own rule.
+   * Posts whose views were never measured add nothing, and are counted in `unmeasured`.
+   */
+  views: Partial<Record<Platform, number>>;
   /** Posts this week with no measured views at all: not the same as posts with no views. */
   unmeasured: number;
-  best: { title: string; views: number } | null;
+  /** The single best showing on any one platform, named with that platform. */
+  best: { title: string; platform: Platform; views: number } | null;
 }
 
 /** How often the creator agreed with the picker: of the Shorts it ranked first, and of the rest, how many were posted. */
@@ -66,11 +70,14 @@ export interface PickerScore {
 export function resultsOf(posts: Post[], now = Date.now()): Results {
   const recent = posts.filter((p) => p.status === 'posted' && !p.test && now - new Date(p.postedAt ?? p.updatedAt).getTime() < 7 * 86_400_000);
   const measured = recent.flatMap((p) => {
-    const views = viewsOf(p);
+    const views = viewsByPlatform(p);
     return views === undefined ? [] : [{ title: p.title, views }];
   });
-  const best = [...measured].sort((a, b) => b.views - a.views)[0];
-  return { posts: recent.length, views: measured.reduce((sum, p) => sum + p.views, 0), unmeasured: recent.length - measured.length, best: best && best.views > 0 ? best : null };
+  const views: Partial<Record<Platform, number>> = {};
+  const showings = measured.flatMap((p) => Object.entries(p.views).map(([platform, n]) => ({ title: p.title, platform: platform as Platform, views: n })));
+  for (const s of showings) views[s.platform] = (views[s.platform] ?? 0) + s.views;
+  const best = [...showings].sort((a, b) => b.views - a.views)[0];
+  return { posts: recent.length, views, unmeasured: recent.length - measured.length, best: best && best.views > 0 ? best : null };
 }
 
 /** Score the picker against Post and Skip. A Short skipped as a duplicate says nothing either way. */
