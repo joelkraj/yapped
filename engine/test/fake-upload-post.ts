@@ -61,6 +61,8 @@ export class FakeUploadPost {
   uploadScript: UploadScript[] = [];
   cancelScript: CancelScript[] = [];
   analytics: Record<string, unknown> | 'fail' = {};
+  /** The Upload-Post profiles and the accounts connected under each, for read-only discovery. */
+  users: { username: string; social_accounts: Record<string, unknown> }[] = [];
   private keys = new Map<string, { at: number; status: number; body: unknown }>();
   private n = 0;
 
@@ -126,6 +128,7 @@ export class FakeUploadPost {
       if (script === 'lose-answer') throw new TypeError('fetch failed');
       return json({ success: true });
     }
+    if (method === 'GET' && path === '/api/uploadposts/users') return json({ success: true, profiles: this.users });
     const stats = path.match(/^\/api\/uploadposts\/post-analytics\/(.+)$/);
     if (method === 'GET' && stats) {
       if (this.analytics === 'fail') return json({ error: 'upstream' }, 502);

@@ -186,6 +186,11 @@ async function load(): Promise<Record<string, Post>> {
   }
 }
 
+/** The Shorts the creator skipped, by key: the review queue leaves them out. Read-only. */
+export async function skippedKeys(): Promise<Set<string>> {
+  return new Set(Object.values(await load()).filter((p) => p.status === 'skipped').map((p) => p.key));
+}
+
 async function save(posts: Record<string, Post>) {
   await fsp.mkdir(path.dirname(store), { recursive: true });
   const temp = `${store}.tmp`;

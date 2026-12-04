@@ -455,3 +455,116 @@ export interface DiscoveryReport {
   /** Whether the findings were written into the local records. Discovery never writes to Upload-Post. */
   recorded: boolean;
 }
+
+// ---------- What the Publishing tab shows ----------
+
+/** One destination as the Publishing tab shows it: its account and how far it can be trusted. */
+export interface DestinationView {
+  id: string;
+  platform: PublishPlatform;
+  uploadPostProfile?: string;
+  handle?: string;
+  accountId?: string;
+  health: ConnectionHealth;
+  /** Plain words for the health: "unknown" and "not connected" are said, never shown as fine. */
+  healthLabel: string;
+  /** Only true when read-only discovery against the real provider found it connected. */
+  trusted: boolean;
+  replaced?: Destination['replaced'];
+}
+
+export interface ProfileView {
+  id: string;
+  name: string;
+  timezone: string;
+  standing: ProfileStanding;
+  standingLabel: string;
+  channels: string[];
+  approval: PostingPolicy['approval'];
+  autopilotOn: boolean;
+  visibility: Visibility;
+  destinations: DestinationView[];
+}
+
+/** Something about a card that a person should know before approving it. */
+export interface ReviewIssue {
+  kind: 'technical' | 'editorial';
+  /** A blocking issue stops that destination from being approved. */
+  blocking: boolean;
+  destinationId?: string;
+  text: string;
+}
+
+/** One destination a Short could be approved to, with everything that would go out. */
+export interface ReviewTarget {
+  destinationId: string;
+  profileId: string;
+  platform: PublishPlatform;
+  /** The account it would actually go to. */
+  uploadPostProfile?: string;
+  handle?: string;
+  health: ConnectionState;
+  visibility: Visibility;
+  /** When it would go out: UTC, the profile's timezone and the clock there. Unset means straight away (no posting times). */
+  intendedAt?: string;
+  timezone: string;
+  localTime?: string;
+  /** Already posted, on its way, or held there: the state of its outbox item. */
+  existing?: OutboxState;
+  approvable: boolean;
+}
+
+export interface ReviewCard {
+  key: string;
+  sessionId: string;
+  editId: string;
+  title: string;
+  channel?: string;
+  kind: ContentKind;
+  /** The rendered version that would be sent. */
+  rendered: { layout: string; bytes: number; madeAt: string; url?: string };
+  /** The words last used for it, if it was ever approved; otherwise empty, to be written. */
+  captions: { caption: string; youtubeTitle: string; youtubeDescription: string };
+  profileId?: string;
+  targets: ReviewTarget[];
+  issues: ReviewIssue[];
+}
+
+/** One outbox item as the Publishing tab lists it. Request ids and receipts are only in the diagnostics. */
+export interface OutboxRow {
+  id: string;
+  key: string;
+  title: string;
+  profileId: string;
+  platform: PublishPlatform;
+  destinationId?: string;
+  uploadPostProfile?: string;
+  handle?: string;
+  state: OutboxState;
+  /** Where it is: still on this computer, handed to the provider, nobody knows, or finished. */
+  where: 'local' | 'provider' | 'unknown' | 'done';
+  scheduledAt?: string;
+  timezone: string;
+  localTime?: string;
+  test?: boolean;
+  auto?: boolean;
+  hold?: { reason: HoldReason; detail: string; action: string };
+  detail?: string;
+  url?: string;
+  updatedAt: string;
+}
+
+export interface OutboxView {
+  summary: OutboxSummary;
+  stop: StopState;
+  rows: OutboxRow[];
+}
+
+/** What happened to each destination of a batch approval, on its own. */
+export interface ApprovalResult {
+  key: string;
+  destinationId: string;
+  ok: boolean;
+  state?: OutboxState;
+  detail: string;
+}
