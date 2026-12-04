@@ -41,7 +41,7 @@ test("the week's results add up views and name the best post", () => {
     { title: 'Old', status: 'posted', postedAt: ago(24 * 9), updatedAt: ago(24 * 9), metrics: { tiktok: { views: 99999 } } },
     { title: 'Waiting', status: 'scheduled', updatedAt: ago(1) },
   ] as Post[];
-  assert.deepEqual(resultsOf(posts, now), { posts: 2, views: 2750, best: { title: 'B', views: 2000 } });
+  assert.deepEqual(resultsOf(posts, now), { posts: 2, views: 2750, unmeasured: 0, best: { title: 'B', views: 2000 } });
 });
 
 test('the picker is scored on first picks and the rest, and duplicates do not count', () => {

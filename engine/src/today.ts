@@ -50,7 +50,10 @@ export interface TodayChannel {
 /** How the last week's posts did. */
 export interface Results {
   posts: number;
+  /** Measured views only, added up. Posts whose views were never measured add nothing, and are counted in `unmeasured`. */
   views: number;
+  /** Posts this week with no measured views at all: not the same as posts with no views. */
+  unmeasured: number;
   best: { title: string; views: number } | null;
 }
 
@@ -62,8 +65,12 @@ export interface PickerScore {
 
 export function resultsOf(posts: Post[], now = Date.now()): Results {
   const recent = posts.filter((p) => p.status === 'posted' && !p.test && now - new Date(p.postedAt ?? p.updatedAt).getTime() < 7 * 86_400_000);
-  const best = recent.map((p) => ({ title: p.title, views: viewsOf(p) })).sort((a, b) => b.views - a.views)[0];
-  return { posts: recent.length, views: recent.reduce((sum, p) => sum + viewsOf(p), 0), best: best && best.views > 0 ? best : null };
+  const measured = recent.flatMap((p) => {
+    const views = viewsOf(p);
+    return views === undefined ? [] : [{ title: p.title, views }];
+  });
+  const best = [...measured].sort((a, b) => b.views - a.views)[0];
+  return { posts: recent.length, views: measured.reduce((sum, p) => sum + p.views, 0), unmeasured: recent.length - measured.length, best: best && best.views > 0 ? best : null };
 }
 
 /** Score the picker against Post and Skip. A Short skipped as a duplicate says nothing either way. */

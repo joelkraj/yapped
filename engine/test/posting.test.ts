@@ -25,30 +25,35 @@ const video = () => {
   return file;
 };
 
-test('a scheduled upload sends the right fields and comes back scheduled', async () => {
+const ids = { idempotencyKey: 'yapped-pi-abc-1', clientRequestId: '6f1c2d4e-0000-4000-8000-000000000001', externalId: 's1/e1#pi-abc' };
+
+test('a scheduled upload goes to one platform under the ids written down before it, and comes back scheduled', async () => {
   let sent: { url: string; headers: Record<string, string>; form: FormData } | null = null;
   const fake = (async (url: string, init: RequestInit) => {
     sent = { url, headers: init.headers as Record<string, string>, form: init.body as FormData };
-    return new Response(JSON.stringify({ success: true, job_id: 'job-1', scheduled_date: 'x' }), { status: 202 });
+    return new Response(JSON.stringify({ success: true, job_id: 'job-1', request_id: 'theirs-1', scheduled_date: 'x' }), { status: 202 });
   }) as typeof fetch;
   const when = at(2026, 11, 16, 20, 0).toISOString();
   const out = await upload(
-    { key: 's1/e1', platforms: ['tiktok', 'youtube'], at: when, captions: { caption: 'he says thanos can fly #ai', youtubeTitle: 'Thanos can fly?', youtubeDescription: 'd #shorts' } },
+    { platforms: ['tiktok'], at: when, captions: { caption: 'he says thanos can fly #ai', youtubeTitle: 'Thanos can fly?', youtubeDescription: 'd #shorts' } },
     video(),
     { ...settings, platforms: [...settings.platforms] },
+    ids,
     fake,
   );
   assert.equal(out.status, 'scheduled');
   assert.equal(out.jobId, 'job-1');
-  // Our own id goes with the upload, so its numbers can be asked for later.
-  assert.equal(out.requestId, sent!.form.get('request_id'));
-  assert.ok(out.requestId);
+  // Upload-Post's own request id is kept apart from ours.
+  assert.equal(out.providerRequestId, 'theirs-1');
   const s = sent!;
   assert.equal(s.url, 'https://api.upload-post.com/api/upload');
   assert.equal(s.headers.Authorization, 'Apikey k');
-  assert.ok(s.headers['Idempotency-Key']!.includes('s1/e1'));
+  // The ids were chosen before the request: the request carries them, it does not make them.
+  assert.equal(s.headers['Idempotency-Key'], ids.idempotencyKey);
+  assert.equal(s.form.get('request_id'), ids.clientRequestId);
+  assert.equal(s.form.get('external_id'), ids.externalId);
   assert.equal(s.form.get('user'), 'yapped');
-  assert.deepEqual(s.form.getAll('platform[]'), ['tiktok', 'youtube']);
+  assert.deepEqual(s.form.getAll('platform[]'), ['tiktok']);
   assert.equal(s.form.get('title'), 'he says thanos can fly #ai');
   assert.equal(s.form.get('youtube_title'), 'Thanos can fly?');
   assert.equal(s.form.get('privacy_level'), 'SELF_ONLY');
@@ -57,10 +62,19 @@ test('a scheduled upload sends the right fields and comes back scheduled', async
   assert.ok(s.form.get('video') instanceof Blob);
 });
 
-test('a refused upload is a failure with the reason', async () => {
+test('an upload names exactly one destination', async () => {
+  const fake = (async () => assert.fail('nothing is sent')) as unknown as typeof fetch;
+  const captions = { caption: 'c', youtubeTitle: 't', youtubeDescription: '' };
+  await assert.rejects(upload({ platforms: ['tiktok', 'youtube'], captions }, video(), { ...settings, platforms: ['tiktok', 'youtube'] }, ids, fake), /One destination per request/);
+  await assert.rejects(upload({ platforms: [], captions }, video(), { ...settings, platforms: [] }, ids, fake), /One destination per request/);
+});
+
+test('a refused upload is held as refused, with the reason', async () => {
   const fake = (async () => new Response(JSON.stringify({ success: false, message: 'TikTok needs a paid plan' }), { status: 403 })) as unknown as typeof fetch;
-  const out = await upload({ key: 'a/b', platforms: ['tiktok'], captions: { caption: 'c', youtubeTitle: 't', youtubeDescription: '' } }, video(), { ...settings, platforms: ['tiktok'] }, fake);
-  assert.deepEqual(out, { status: 'failed', error: 'TikTok needs a paid plan' });
+  const out = await upload({ platforms: ['tiktok'], captions: { caption: 'c', youtubeTitle: 't', youtubeDescription: '' } }, video(), { ...settings, platforms: ['tiktok'] }, ids, fake);
+  assert.equal(out.status, 'refused');
+  assert.equal(out.error, 'TikTok needs a paid plan');
+  assert.equal(out.httpStatus, 403);
 });
 
 test('checking a finished job records each platform and its link', async () => {

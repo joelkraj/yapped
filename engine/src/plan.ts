@@ -73,9 +73,12 @@ async function note(state: Restock) {
   await fsp.writeFile(restockFile, JSON.stringify(state, null, 2));
 }
 
-/** Views each game has drawn on a channel: its posted Shorts' views, added up by the deck their session played. */
-export async function viewsByDeck(posts: Post[], channel: string): Promise<Map<string, { posts: number; views: number }>> {
-  const out = new Map<string, { posts: number; views: number }>();
+/**
+ * Views each game has drawn on a channel: its posted Shorts' measured views, added up by the deck their
+ * session played. A post whose views were never measured is counted apart, never as a post with no views.
+ */
+export async function viewsByDeck(posts: Post[], channel: string): Promise<Map<string, { posts: number; views: number; unmeasured: number }>> {
+  const out = new Map<string, { posts: number; views: number; unmeasured: number }>();
   const decks = new Map<string, string[]>();
   for (const post of posts) {
     if (post.status !== 'posted' || post.test || (post.channel ?? 'main') !== channel || !SESSION.test(post.sessionId)) continue;
@@ -84,9 +87,13 @@ export async function viewsByDeck(posts: Post[], channel: string): Promise<Map<s
       decks.set(post.sessionId, files.filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)));
     }
     for (const deck of decks.get(post.sessionId)!) {
-      const entry = out.get(deck) ?? { posts: 0, views: 0 };
-      entry.posts += 1;
-      entry.views += viewsOf(post);
+      const entry = out.get(deck) ?? { posts: 0, views: 0, unmeasured: 0 };
+      const views = viewsOf(post);
+      if (views === undefined) entry.unmeasured += 1;
+      else {
+        entry.posts += 1;
+        entry.views += views;
+      }
       out.set(deck, entry);
     }
   }
@@ -133,7 +140,10 @@ export async function pickThemes(channel: Channel, count: number): Promise<Pick[
   const drawn = await viewsByDeck(posting.posts, channel.id);
   const have = decks.map((deck) => {
     const result = drawn.get(deck.id);
-    return `- ${deck.format}: ${deck.title}${result ? ` (${result.posts} posts, ${result.views.toLocaleString()} views)` : ''}`;
+    const measured = result?.posts ? `${result.posts} posts, ${result.views.toLocaleString()} views` : '';
+    const unmeasured = result?.unmeasured ? `${result.unmeasured} posted, views not measured yet` : '';
+    const said = [measured, unmeasured].filter(Boolean).join('; ');
+    return `- ${deck.format}: ${deck.title}${said ? ` (${said})` : ''}`;
   });
   // What other channels' numbers say, if anyone has looked. Old notes are still better than none.
   const research = await fsp.readFile(researchFile, 'utf8').then((text) => text.slice(0, 7000), () => '');

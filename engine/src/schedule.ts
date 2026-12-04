@@ -99,10 +99,13 @@ export function slotResults(posts: Post[], now = Date.now()): SlotResult[] {
     if (post.status !== 'posted' || post.test || post.episode) continue;
     const at = new Date(post.at ?? post.postedAt ?? post.updatedAt);
     if (now - at.getTime() < 86_400_000) continue;
+    // A post whose views were never measured says nothing about its time: it is not averaged in as a zero.
+    const views = viewsOf(post);
+    if (views === undefined) continue;
     const time = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes() < 30 ? 0 : 30).padStart(2, '0')}`;
     const slot = byTime.get(time) ?? { posts: 0, views: 0 };
     slot.posts += 1;
-    slot.views += viewsOf(post);
+    slot.views += views;
     byTime.set(time, slot);
   }
   return [...byTime]

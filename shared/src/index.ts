@@ -9,6 +9,7 @@
 import type { DirectorCue, EditorialMarker, HealthState, MarkerKind, Participation, ShowState } from './production.js';
 
 export * from './production.js';
+export * from './publishing.js';
 
 export type Shape = 'vertical' | 'square';
 

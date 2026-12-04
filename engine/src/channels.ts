@@ -128,9 +128,19 @@ export function channelProblems(channel: Channel, personas: string[]): string[] 
   return problems;
 }
 
+/**
+ * A channel, falling back to the first (main) for an unknown id. Kept for reading old sessions and their
+ * settings; publishing never uses it, because an unknown show must not be posted as main.
+ */
 export async function getChannel(id?: string): Promise<Channel> {
   const channels = await listChannels();
   return channels.find((c) => c.id === id) ?? channels[0]!;
+}
+
+/** The channel with exactly this id, or undefined. Publishing and autopilot use this one. */
+export async function findChannel(id?: string): Promise<Channel | undefined> {
+  if (!id) return undefined;
+  return (await listChannels()).find((c) => c.id === id);
 }
 
 /** What a session was recorded as. Sessions from before channels existed belong to the first channel. */
@@ -155,4 +165,4 @@ export async function writeSessionInfo(projectDir: string, info: SessionInfo) {
 }
 
 /** Where a channel's verdicts on past cuts are kept. The first channel keeps the original file. */
-export const tasteFileFor = (channelId: string) => path.join(repoRoot, 'editing', channelId === 'main' ? 'taste.jsonl' : `taste-${channelId}.jsonl`);
+export const tasteFileFor = (channelId: string) => path.join(process.env.YAPPED_EDITING ?? path.join(repoRoot, 'editing'), channelId === 'main' ? 'taste.jsonl' : `taste-${channelId}.jsonl`);
