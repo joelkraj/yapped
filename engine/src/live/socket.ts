@@ -3206,6 +3206,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     } else if (command.type === 'held' && Number.isInteger(command.reply)) {
       // The studio stopped the reply as it began, under the creator's voice, and will start it again
       // when they finish (or report it cut off if they do not). Until then it is still the cohost's line.
+      recording.held(command.reply);
       if (command.reply === currentReply && currentReply !== cutReply) {
         talkedOverAt = Date.now(); // the voice in the microphone now is the creator's, not an echo
         audibleUntil = Math.max(audibleUntil, Date.now() + 1500);
@@ -3232,7 +3233,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       const project = getSession(command.sessionId);
       // The start time comes from this machine's own clock a moment ago; anything else is nonsense.
       if (project && Math.abs(Date.now() - command.startedAtEpochMs) < 10 * 60_000) {
-        recording.attach(project.dir, command.startedAtEpochMs);
+        recording.attach(project.dir, command.startedAtEpochMs, connectionId);
         // Which show this session belongs to, so everything made from it lands on the right channel.
         void getChannel(url.searchParams.get('channel') ?? undefined)
           .then((channel) => writeSessionInfo(project.dir, { channel: channel.id, ...(isTest ? { test: true } : {}), persona: personaUsed?.id ?? channel.persona, creator: creatorUsed || channel.creator }))

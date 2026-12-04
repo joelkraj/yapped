@@ -1,20 +1,8 @@
-import fsp from 'node:fs/promises';
-import path from 'node:path';
-import type { Timeline } from '@yapped/shared';
-import { LIVE_SAMPLE_RATE } from '@yapped/shared';
-import { ffmpeg } from '../ffmpeg.js';
+import { randomBytes } from 'node:crypto';
+import { compose } from './compose.js';
+import { LaneWriter, systemClock, type LaneClock, type LaneOptions } from './lane.js';
 
-const BYTES_PER_SECOND = LIVE_SAMPLE_RATE * 2;
-
-interface Reply {
-  chunks: Buffer[];
-  bytes: number;
-  text: string;
-  /** When the studio began playing it (epoch ms). Unset if it was never played. */
-  playedAt?: number;
-  /** How much of it was heard before the creator cut it off (ms). Unset if it played to the end. */
-  cutMs?: number;
-}
+export { writePreview } from './compose.js';
 
 export interface SavedRecording {
   projectDir: string;
@@ -26,50 +14,46 @@ export interface SavedRecording {
   preview: string | null;
 }
 
-/**
- * Mix the session down to one file to watch: the camera picture with the
- * creator's mic and the cohost's voice, each placed by its timeline offset.
- * It is a quick check that everything lines up, not an edit.
- */
-export async function writePreview(dir: string, timeline: Timeline): Promise<string | null> {
-  const cam = timeline.tracks.find((track) => track.id === 'creator-cam');
-  const voices = timeline.tracks.filter((track) => track.kind === 'audio');
-  if (!cam || voices.length === 0) return null;
-  const out = path.join(dir, 'preview.mp4');
-  const inputs = ['-i', path.join(dir, cam.file)];
-  const filters: string[] = [];
-  voices.forEach((track, i) => {
-    inputs.push('-i', path.join(dir, track.file));
-    // A positive offset means the track starts later on the session clock; a negative one means its start is trimmed.
-    const place = track.offsetSec >= 0 ? `adelay=${Math.round(track.offsetSec * 1000)}:all=1` : `atrim=start=${(-track.offsetSec).toFixed(3)},asetpts=PTS-STARTPTS`;
-    filters.push(`[${i + 1}:a]aresample=48000,${place}[a${i}]`);
-  });
-  filters.push(`${voices.map((_, i) => `[a${i}]`).join('')}amix=inputs=${voices.length}:duration=longest:normalize=0[mix]`);
-  try {
-    await ffmpeg(['-y', ...inputs, '-filter_complex', filters.join(';'), '-map', '0:v', '-map', '[mix]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-t', timeline.durationSec.toFixed(3), '-movflags', '+faststart', out]);
-    return out;
-  } catch {
-    return null;
-  }
-}
+/** What arrived before the session was tied to a project, kept (within limits) until it is. */
+type Early =
+  | { op: 'event'; at: number; mono: number; entry: Record<string, unknown> }
+  | { op: 'audio'; at: number; reply: number; pcm: Buffer }
+  | { op: 'text'; at: number; reply: number; text: string }
+  | { op: 'played'; at: number; reply: number; playedAt: number; again: boolean }
+  | { op: 'held'; at: number; reply: number }
+  | { op: 'cut'; at: number; reply: number; heardMs: number };
+
+const EARLY_LINES = 5000;
+const EARLY_BYTES = 8 * 1024 * 1024;
 
 /**
  * What a live session adds to a recorded project: the cohost's voice as it
  * was actually heard, and everything that happened, both on the session clock.
  *
  * The session clock starts when the camera starts recording (the studio
- * tells us that instant). The cohost's audio cannot simply be written out as
- * it arrives, because the voice service sends a whole reply in a burst,
- * faster than it plays, and the creator may cut it off. So each reply is
- * kept whole, and the studio reports when it began to play and how much was
- * heard. The track is assembled from that at the end: silence, with each
- * reply laid in at the moment it was heard and trimmed where it was cut.
+ * tells us that instant). The cohost's audio cannot simply be laid on that
+ * clock as it arrives, because the voice service sends a whole reply in a
+ * burst, faster than it plays, and the creator may cut it off. So each reply
+ * is kept as it arrived, and the studio reports when it began to play and how
+ * much was heard. Once tied to a project, all of it goes to disk as it happens,
+ * into this connection's lane (see lane.ts), and nothing grows in memory with
+ * the length of the session. When the connection ends the lane is sealed and
+ * the project composed (see compose.ts): silence, with each reply laid in at
+ * the moment it was heard and trimmed where it was cut.
  */
 export class LiveRecording {
-  private events: { at: number; entry: Record<string, unknown> }[] = [];
-  private replies = new Map<number, Reply>();
+  private lane: LaneWriter | null = null;
+  private failed: Error | null = null;
   private project: { dir: string; startEpoch: number } | null = null;
   private saving: Promise<SavedRecording | null> | null = null;
+  private early: Early[] = [];
+  private earlyBytes = 0;
+  private earlyDropped = { lines: 0, bytes: 0 };
+  private readonly clock: LaneClock;
+
+  constructor(private readonly options: LaneOptions = {}) {
+    this.clock = options.clock ?? systemClock;
+  }
 
   get attached(): boolean {
     return this.project !== null;
@@ -80,127 +64,113 @@ export class LiveRecording {
     return this.project?.dir ?? null;
   }
 
-  /** Tie this live session to a project folder whose camera began recording at `startEpoch`. */
-  attach(dir: string, startEpoch: number): void {
-    this.project ??= { dir, startEpoch };
+  /** This connection's lane folder, once attached. */
+  get laneDir(): string | null {
+    return this.lane?.dir ?? null;
+  }
+
+  /**
+   * Tie this live session to a project folder whose camera began recording at `startEpoch`, writing into
+   * the lane `laneId` (the connection's id). What came before is written first, at the times it happened.
+   */
+  attach(dir: string, startEpoch: number, laneId?: string): void {
+    if (this.project) return;
+    this.project = { dir, startEpoch };
+    try {
+      this.lane = new LaneWriter(dir, laneId ?? `lane-${this.clock.now().toString(36)}-${randomBytes(3).toString('hex')}`, startEpoch, this.options);
+    } catch (err) {
+      this.failed = err instanceof Error ? err : new Error(String(err));
+      console.error(`[recording] could not open a lane in ${dir}: ${this.failed.message}`);
+    }
+    const early = this.early;
+    this.early = [];
+    this.earlyBytes = 0;
+    if (!this.lane) return;
+    for (const item of early) this.apply(item);
+    if (this.earlyDropped.lines || this.earlyDropped.bytes) {
+      this.lane.event(this.clock.now(), this.clock.mono(), { type: 'recording-gap', why: 'too much arrived before the recording began', lines: this.earlyDropped.lines, audioBytes: this.earlyDropped.bytes });
+    }
+  }
+
+  private apply(item: Early): void {
+    const lane = this.lane!;
+    if (item.op === 'event') lane.event(item.at, item.mono, item.entry);
+    else if (item.op === 'audio') lane.audio(item.reply, item.pcm, item.at);
+    else if (item.op === 'text') lane.text(item.reply, item.text, item.at);
+    else if (item.op === 'played') lane.played(item.reply, item.playedAt, item.again, item.at);
+    else if (item.op === 'held') lane.held(item.reply, item.at);
+    else lane.cut(item.reply, item.heardMs, item.at);
+  }
+
+  /** Before there is a project, keep a bounded amount (a session that is never recorded must not grow). */
+  private keep(item: Early): void {
+    if (this.project) return; // attached, but its lane could not be opened
+    const bytes = item.op === 'audio' ? item.pcm.length : 0;
+    if (this.early.length >= EARLY_LINES || this.earlyBytes + bytes > EARLY_BYTES) {
+      this.earlyDropped.lines += 1;
+      this.earlyDropped.bytes += bytes;
+      return;
+    }
+    this.early.push(item);
+    this.earlyBytes += bytes;
   }
 
   /** Something happened, now. */
   note(entry: Record<string, unknown>): void {
-    this.events.push({ at: Date.now(), entry });
+    const at = this.clock.now();
+    const mono = this.clock.mono();
+    if (this.lane) this.lane.event(at, mono, entry);
+    else this.keep({ op: 'event', at, mono, entry });
   }
 
-  private reply(id: number): Reply {
-    let reply = this.replies.get(id);
-    if (!reply) this.replies.set(id, (reply = { chunks: [], bytes: 0, text: '' }));
-    return reply;
-  }
   replyAudio(id: number, pcm: Buffer): void {
-    const reply = this.reply(id);
-    reply.chunks.push(pcm);
-    reply.bytes += pcm.length;
+    const at = this.clock.now();
+    if (this.lane) this.lane.audio(id, pcm, at);
+    else this.keep({ op: 'audio', at, reply: id, pcm });
   }
   replyText(id: number, delta: string): void {
-    this.reply(id).text += delta;
+    const at = this.clock.now();
+    if (this.lane) this.lane.text(id, delta, at);
+    else this.keep({ op: 'text', at, reply: id, text: delta });
   }
   /** `again`: it was stopped under the creator's voice as it began and has started again; where it starts again is where it is heard. */
   played(id: number, atEpochMs: number, again = false): void {
-    if (again) this.reply(id).playedAt = atEpochMs;
-    else this.reply(id).playedAt ??= atEpochMs;
+    const at = this.clock.now();
+    if (this.lane) this.lane.played(id, atEpochMs, again, at);
+    else this.keep({ op: 'played', at, reply: id, playedAt: atEpochMs, again });
+  }
+  /** The studio stopped it as it began, under the creator's voice (it may start it again). */
+  held(id: number): void {
+    const at = this.clock.now();
+    if (this.lane) this.lane.held(id, at);
+    else this.keep({ op: 'held', at, reply: id });
   }
   cut(id: number, heardMs: number): void {
-    const reply = this.replies.get(id);
-    if (reply && reply.cutMs === undefined) reply.cutMs = heardMs;
+    const at = this.clock.now();
+    if (this.lane) this.lane.cut(id, heardMs, at);
+    else this.keep({ op: 'cut', at, reply: id, heardMs });
   }
 
-  /** Write the cohost track and the event log into the project and add them to its timeline. Safe to call twice. */
+  /** Write out what is waiting now (the lane does so every second anyway). */
+  flush(): Promise<void> {
+    return this.lane?.flush() ?? Promise.resolve();
+  }
+
+  /** What the lane is holding in memory, and the most it ever held; null before it is attached. */
+  stats() {
+    return this.lane?.stats() ?? null;
+  }
+
+  /** Seal this connection's lane, then write the cohost track and the event log into the project and add them to its timeline. Safe to call twice. */
   save(): Promise<SavedRecording | null> {
     return (this.saving ??= this.write());
   }
 
   private async write(): Promise<SavedRecording | null> {
     if (!this.project) return null;
-    const { dir, startEpoch } = this.project;
-
-    // Lay each reply that was actually played onto the session clock.
-    const placed: { id: number; startByte: number; audio: Buffer; text: string; cut: boolean }[] = [];
-    for (const [id, reply] of this.replies) {
-      if (reply.playedAt === undefined || reply.bytes === 0) continue;
-      const startSec = (reply.playedAt - startEpoch) / 1000;
-      if (startSec < 0) continue;
-      const whole = Buffer.concat(reply.chunks, reply.bytes);
-      const cut = reply.cutMs !== undefined && reply.cutMs < (reply.bytes / BYTES_PER_SECOND) * 1000 - 50;
-      const heardBytes = cut ? Math.max(0, Math.round((reply.cutMs! / 1000) * LIVE_SAMPLE_RATE)) * 2 : reply.bytes;
-      const audio = whole.subarray(0, Math.min(reply.bytes, heardBytes));
-      // If it was cut, keep roughly the words that were heard.
-      const share = audio.length / reply.bytes;
-      const text = cut ? reply.text.slice(0, reply.text.lastIndexOf(' ', Math.floor(reply.text.length * share)) + 1).trim() : reply.text.trim();
-      placed.push({ id, startByte: Math.round(startSec * LIVE_SAMPLE_RATE) * 2, audio, text, cut });
-    }
-    const dataBytes = placed.reduce((end, p) => Math.max(end, p.startByte + p.audio.length), 0);
-    const wav = Buffer.alloc(44 + dataBytes);
-    wav.write('RIFF', 0);
-    wav.writeUInt32LE(36 + dataBytes, 4);
-    wav.write('WAVEfmt ', 8);
-    wav.writeUInt32LE(16, 16);
-    wav.writeUInt16LE(1, 20); // PCM
-    wav.writeUInt16LE(1, 22); // mono
-    wav.writeUInt32LE(LIVE_SAMPLE_RATE, 24);
-    wav.writeUInt32LE(BYTES_PER_SECOND, 28);
-    wav.writeUInt16LE(2, 32);
-    wav.writeUInt16LE(16, 34);
-    wav.write('data', 36);
-    wav.writeUInt32LE(dataBytes, 40);
-    // Added, not copied: where the reader and the cohost overlap, both are in the track. Copied, the
-    // later one erased the earlier (an episode once never announced its first item).
-    for (const p of placed) {
-      for (let i = 0; i + 1 < p.audio.length; i += 2) {
-        const at = 44 + p.startByte + i;
-        wav.writeInt16LE(Math.max(-32768, Math.min(32767, wav.readInt16LE(at) + p.audio.readInt16LE(i))), at);
-      }
-    }
-    await fsp.mkdir(path.join(dir, 'tracks'), { recursive: true });
-    await fsp.writeFile(path.join(dir, 'tracks', 'cohost-voice.wav'), wav);
-
-    // One line per thing that happened, in order, timed on the session clock.
-    const round = (sec: number) => Math.round(sec * 1000) / 1000;
-    const lines = [
-      ...this.events.map(({ at, entry }) => ({ t: round((at - startEpoch) / 1000), ...entry })),
-      ...placed.map((p) => ({
-        t: round(p.startByte / BYTES_PER_SECOND),
-        type: p.id < 0 ? 'reader-line' : 'cohost-reply',
-        reply: p.id,
-        durationSec: round(p.audio.length / BYTES_PER_SECOND),
-        cut: p.cut,
-        text: p.text,
-      })),
-    ]
-      .filter((line) => line.t >= 0)
-      .sort((a, b) => a.t - b.t);
-    await fsp.mkdir(path.join(dir, 'events'), { recursive: true });
-    await fsp.writeFile(path.join(dir, 'events', 'session.jsonl'), lines.map((line) => JSON.stringify(line)).join('\n') + '\n');
-
-    // The camera side writes timeline.json when it finishes; that can take a few seconds after we get here.
-    const timelineFile = path.join(dir, 'timeline.json');
-    const cohostVoiceSec = dataBytes / BYTES_PER_SECOND;
-    let onTimeline = false;
-    let preview: string | null = null;
-    for (let waited = 0; waited < 45_000; waited += 500) {
-      const raw = await fsp.readFile(timelineFile, 'utf8').catch(() => null);
-      if (raw) {
-        const timeline = JSON.parse(raw) as Timeline;
-        timeline.tracks = [
-          ...timeline.tracks.filter((track) => track.id !== 'cohost-voice'),
-          { id: 'cohost-voice', kind: 'audio', file: 'tracks/cohost-voice.wav', offsetSec: 0, durationSec: cohostVoiceSec, sampleRate: LIVE_SAMPLE_RATE },
-        ];
-        timeline.events = 'events/session.jsonl';
-        await fsp.writeFile(timelineFile, JSON.stringify(timeline, null, 2));
-        onTimeline = true;
-        preview = await writePreview(dir, timeline);
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-    return { projectDir: dir, cohostVoiceSec, eventCount: lines.length, onTimeline, preview };
+    if (!this.lane) throw this.failed ?? new Error('the recording lane could not be opened');
+    await this.lane.seal('end');
+    const { projectDir, cohostVoiceSec, eventCount, onTimeline, preview } = await compose(this.project.dir, { waitForTimelineMs: 45_000 });
+    return { projectDir, cohostVoiceSec, eventCount, onTimeline, preview };
   }
 }

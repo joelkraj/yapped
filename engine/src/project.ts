@@ -6,11 +6,17 @@ import type { CaptureCheck, CaptureReport, FinishRequest, Timeline } from '@yapp
 import { projectsDir } from './config.js';
 import { ffmpeg, parseRate, probe } from './ffmpeg.js';
 import { syncCheck } from './sync-check.js';
+import { compose } from './live/compose.js';
+import { writeJsonAtomic } from './live/lane.js';
 
 const WAV_HEADER_BYTES = 44;
 const MEDIA_EXTS = new Set(['mp4', 'webm']);
 const TRACK_ID = /^[a-z0-9-]{1,40}$/;
 const SESSION_ID = /^[a-zA-Z0-9_-]{1,80}$/;
+/** How often a recorded PCM track's header and sidecar are brought up to date while it is written. */
+const TRACK_CHECKPOINT_MS = 5000;
+/** The capture session, kept in the project so an engine restart can still finish it. */
+const CAPTURE_FILE = 'capture.json';
 
 interface OpenTrack {
   id: string;
@@ -18,9 +24,14 @@ interface OpenTrack {
   format: 'media' | 'pcm';
   ext: string;
   sampleRate: number;
+  channels: number;
   bytes: number;
-  stream: fs.WriteStream;
+  /** Null for a track found on disk after a restart: it can be finished, not written to. */
+  stream: fs.WriteStream | null;
   closed: Promise<void>;
+  ended: boolean;
+  checkpointAt: number;
+  checkpointing: Promise<void> | null;
 }
 
 export interface Session {
@@ -28,9 +39,38 @@ export interface Session {
   dir: string;
   createdAt: string;
   tracks: Map<string, OpenTrack>;
+  /** Found in the project after an engine restart rather than opened by this process. */
+  fromDisk?: boolean;
+}
+
+/** What capture.json holds. */
+interface CaptureRecord {
+  version: 1;
+  id: string;
+  createdAt: string;
+  /** Set once finishSession has written the timeline: from then on there is nothing to finish. */
+  finishedAt: string | null;
+  tracks: { id: string; file: string; format: 'media' | 'pcm'; ext: string; sampleRate: number; channels: number }[];
 }
 
 const sessions = new Map<string, Session>();
+const captureWrites = new Map<string, Promise<void>>();
+
+/** Write the session's capture.json (one write at a time per session, each replacing the file whole). */
+function saveCapture(session: Session, finishedAt: string | null = null): Promise<void> {
+  const record: CaptureRecord = {
+    version: 1,
+    id: session.id,
+    createdAt: session.createdAt,
+    finishedAt,
+    tracks: [...session.tracks.values()].map((track) => ({ id: track.id, file: path.basename(track.file), format: track.format, ext: track.ext, sampleRate: track.sampleRate, channels: track.channels })),
+  };
+  const next = (captureWrites.get(session.id) ?? Promise.resolve())
+    .then(() => writeJsonAtomic(path.join(session.dir, CAPTURE_FILE), record))
+    .catch((err) => console.error(`[engine] could not write ${CAPTURE_FILE} for ${session.id}: ${err instanceof Error ? err.message : err}`));
+  captureWrites.set(session.id, next);
+  return next;
+}
 
 export async function createSession(): Promise<Session> {
   const createdAt = new Date().toISOString();
@@ -41,11 +81,58 @@ export async function createSession(): Promise<Session> {
   }
   const session: Session = { id, dir, createdAt, tracks: new Map() };
   sessions.set(id, session);
+  await saveCapture(session);
   return session;
 }
 
 export function getSession(id: string): Session | undefined {
-  return SESSION_ID.test(id) ? sessions.get(id) : undefined;
+  return SESSION_ID.test(id) ? (sessions.get(id) ?? loadSession(id)) : undefined;
+}
+
+/**
+ * A session this engine did not open: one an earlier run of it was recording when it stopped. Its
+ * capture.json says which tracks it had; their files are as the studio left them. It can be finished
+ * (finishSession) like any other.
+ */
+function loadSession(id: string): Session | undefined {
+  const dir = path.join(projectsDir, id);
+  let record: CaptureRecord;
+  try {
+    record = JSON.parse(fs.readFileSync(path.join(dir, CAPTURE_FILE), 'utf8')) as CaptureRecord;
+  } catch {
+    return undefined;
+  }
+  if (record.version !== 1 || record.id !== id || record.finishedAt) return undefined;
+  const session: Session = { id, dir, createdAt: record.createdAt, tracks: new Map(), fromDisk: true };
+  for (const kept of record.tracks) {
+    if (!TRACK_ID.test(kept.id) || path.basename(kept.file) !== kept.file) continue;
+    const file = path.join(dir, 'tracks', kept.file);
+    let size: number;
+    try {
+      size = fs.statSync(file).size;
+    } catch {
+      continue;
+    }
+    const channels = kept.channels || 1;
+    const data = Math.max(0, size - WAV_HEADER_BYTES);
+    session.tracks.set(kept.id, {
+      id: kept.id,
+      file,
+      format: kept.format,
+      ext: kept.ext,
+      sampleRate: kept.sampleRate,
+      channels,
+      // Whole frames only: a crash can stop a write halfway through a sample.
+      bytes: kept.format === 'pcm' ? data - (data % (2 * channels)) : size,
+      stream: null,
+      closed: Promise.resolve(),
+      ended: true,
+      checkpointAt: 0,
+      checkpointing: null,
+    });
+  }
+  sessions.set(id, session);
+  return session;
 }
 
 export interface TrackParams {
@@ -58,6 +145,9 @@ export interface TrackParams {
 /** Open a file for one incoming track. Returns functions to append and close. */
 export function openTrack(session: Session, params: TrackParams) {
   if (!TRACK_ID.test(params.trackId)) throw new Error('bad track id');
+  // A session an earlier run of the engine was recording can be finished, not recorded into again: its
+  // tracks' clock stopped with that run, and opening one of its files would start it from empty.
+  if (session.fromDisk) throw new Error('this session was recorded before the engine restarted; it can only be finished');
   if (session.tracks.has(params.trackId)) throw new Error('track already open');
 
   let ext: string;
@@ -76,7 +166,10 @@ export function openTrack(session: Session, params: TrackParams) {
   const name = params.format === 'pcm' ? `${params.trackId}.wav` : `${params.trackId}.raw.${ext}`;
   const file = path.join(session.dir, 'tracks', name);
   const stream = fs.createWriteStream(file);
-  if (params.format === 'pcm') stream.write(Buffer.alloc(WAV_HEADER_BYTES));
+  // A real header from the first byte, with the rate it was opened at. Its lengths start at zero, which
+  // readers such as ffmpeg take as "read to the end", and are brought up to date every few seconds
+  // (checkpointTrack), so a file cut short by a crash still says what it is.
+  if (params.format === 'pcm') stream.write(wavHeader(0, params.sampleRate!, 1));
 
   const track: OpenTrack = {
     id: params.trackId,
@@ -84,27 +177,76 @@ export function openTrack(session: Session, params: TrackParams) {
     format: params.format,
     ext,
     sampleRate: params.sampleRate ?? 0,
+    channels: 1,
     bytes: 0,
     stream,
     closed: new Promise<void>((resolve, reject) => {
       stream.on('close', () => resolve());
       stream.on('error', reject);
     }),
+    ended: false,
+    checkpointAt: Date.now(),
+    checkpointing: null,
   };
   session.tracks.set(track.id, track);
+  void saveCapture(session);
+  if (track.format === 'pcm') void writeSidecar(session, track, 0);
 
   return {
     append(chunk: Buffer) {
       track.bytes += chunk.byteLength;
       stream.write(chunk);
+      if (track.format === 'pcm' && Date.now() - track.checkpointAt >= TRACK_CHECKPOINT_MS) void checkpointTrack(session, track);
     },
     close() {
+      track.ended = true;
       stream.end();
     },
   };
 }
 
-async function writeWavHeader(file: string, dataBytes: number, sampleRate: number, channels = 1) {
+/** A PCM track's sidecar, `tracks/<id>.json`: how to read the file even if its header is lost. */
+function writeSidecar(session: Session, track: OpenTrack, dataBytes: number, finished = false): Promise<void> {
+  return writeJsonAtomic(path.join(session.dir, 'tracks', `${track.id}.json`), {
+    track: track.id,
+    file: path.basename(track.file),
+    format: 'pcm_s16le',
+    sampleRate: track.sampleRate,
+    channels: track.channels,
+    headerBytes: WAV_HEADER_BYTES,
+    dataBytes,
+    checkpointAt: new Date().toISOString(),
+    finished,
+  }).catch((err) => console.error(`[engine] could not write the ${track.id} sidecar: ${err instanceof Error ? err.message : err}`));
+}
+
+/**
+ * Bring a PCM track's header and sidecar up to the audio that has reached the disk so far. Runs every
+ * few seconds while the track is written; the final lengths are written by finishSession.
+ */
+export function checkpointTrack(session: Session, track: OpenTrack): Promise<void> {
+  if (track.format !== 'pcm' || !track.stream) return Promise.resolve();
+  if (track.checkpointing) return track.checkpointing;
+  track.checkpointAt = Date.now();
+  const onDisk = Math.max(0, track.stream.bytesWritten - WAV_HEADER_BYTES);
+  const dataBytes = onDisk - (onDisk % (2 * track.channels));
+  track.checkpointing = (async () => {
+    if (!track.ended) await writeWavHeader(track.file, dataBytes, track.sampleRate, track.channels);
+    await writeSidecar(session, track, dataBytes);
+  })()
+    .catch((err) => console.error(`[engine] could not checkpoint ${track.id}: ${err instanceof Error ? err.message : err}`))
+    .finally(() => {
+      track.checkpointing = null;
+    });
+  return track.checkpointing;
+}
+
+/** Checkpoint every PCM track of a session now. */
+export async function checkpointSession(session: Session): Promise<void> {
+  await Promise.all([...session.tracks.values()].map((track) => checkpointTrack(session, track)));
+}
+
+function wavHeader(dataBytes: number, sampleRate: number, channels: number): Buffer {
   const header = Buffer.alloc(WAV_HEADER_BYTES);
   const blockAlign = channels * 2;
   header.write('RIFF', 0);
@@ -120,6 +262,11 @@ async function writeWavHeader(file: string, dataBytes: number, sampleRate: numbe
   header.writeUInt16LE(16, 34);
   header.write('data', 36);
   header.writeUInt32LE(dataBytes, 40);
+  return header;
+}
+
+async function writeWavHeader(file: string, dataBytes: number, sampleRate: number, channels = 1) {
+  const header = wavHeader(dataBytes, sampleRate, channels);
   const handle = await fsp.open(file, 'r+');
   try {
     await handle.write(header, 0, WAV_HEADER_BYTES, 0);
@@ -147,7 +294,10 @@ export async function finishSession(session: Session, req: FinishRequest): Promi
   await withTimeout(Promise.all([cam.closed, mic.closed]), 10_000, 'track files to close');
   sessions.delete(session.id);
 
-  await writeWavHeader(mic.file, mic.bytes, mic.sampleRate);
+  // (After any checkpoint still writing its header, so the final one is last.)
+  await mic.checkpointing;
+  await writeWavHeader(mic.file, mic.bytes, mic.sampleRate, mic.channels);
+  await writeSidecar(session, mic, mic.bytes, true);
 
   const camFinal = path.join(session.dir, 'tracks', `creator-cam.${cam.ext}`);
   // Safari's recorder now and then writes one frame with an absurd length (82 days, in one phone session).
@@ -235,5 +385,11 @@ export async function finishSession(session: Session, req: FinishRequest): Promi
     pass: checks.every((c) => c.pass),
   };
   await fsp.writeFile(path.join(session.dir, 'capture-report.json'), JSON.stringify(report, null, 2));
+  await saveCapture(session, new Date().toISOString());
+  // Finished after an engine restart: the live connection that was recording into it died with the
+  // engine and never sealed its lane, so nothing else will put the cohost and the events on the timeline.
+  if (session.fromDisk) {
+    await compose(session.dir, { staleAfterMs: 0, preview: false }).catch((err) => console.error(`[engine] could not compose ${session.id} after a restart: ${err instanceof Error ? err.message : err}`));
+  }
   return report;
 }
