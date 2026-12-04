@@ -177,8 +177,10 @@ function decide(state: RankingState, command: RankingCommand, _context: unknown)
       const rank = state.placed[seat];
       if (rank === null || rank === undefined) return refuse('not-placed', `Nothing to take back: ${item.name} is not on that board yet.`);
       // Blind, once every rank is open a seat has seen the others' before taking its own back. Only the
-      // table may still put a misheard one right.
-      if (state.sealed && state.phase === 'placed' && !who.table) return refuse('seal-open', 'Every rank is showing now, so nothing can be taken back.');
+      // table may still put a misheard one right, and a host who also plays is a seat for their own rank:
+      // in the friends app whoever makes the room plays in it, and has seen the others' just the same.
+      const own = command.by !== undefined && state.seats.find((entry) => entry.id === seat)?.participant === command.by;
+      if (state.sealed && state.phase === 'placed' && (!who.table || own)) return refuse('seal-open', 'Every rank is showing now, so nothing can be taken back.');
       return { ok: true, events: [{ type: 'withdrawn', seat, rank, item: item.id }] };
     }
     case 'next': {

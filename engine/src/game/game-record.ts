@@ -38,7 +38,7 @@ export const STUDIO_SEATS: readonly Seat[] = [
 /** How the items came to be in their order, for the record. */
 export interface RankingDeal {
   /** 'shuffle': the studio's own shuffle (Math.random, or the dice it was handed); 'replay': the order of a recorded game; 'curated': committed by a producer before recording. */
-  source: 'shuffle' | 'replay' | 'curated';
+  source: 'shuffle' | 'replay' | 'curated' | 'seeded';
   /** When a curated order was committed (ISO). */
   committedAt?: string;
   /** What the game is known by in its record. The core needs one; with a shuffle it names the game and deals nothing. */

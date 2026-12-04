@@ -13,7 +13,7 @@ import {
   type Stamped,
 } from '../src/index.js';
 import { playAuction, playRanking, SAMPLE_AUCTION, SAMPLE_RANKING } from '../harness/two-humans.js';
-import { TWO, fixture, ok, start } from './helpers.js';
+import { TWO, fixture, ok, refused, start } from './helpers.js';
 
 const BASKETBALL = fixture<{ deck: RankingDeck }>('ranking-basketball-2026-11-19.json').deck;
 const MYSTERY = fixture<{ deck: AuctionDeck }>('mystery-draft-2026-11-27.json').deck;
@@ -139,6 +139,17 @@ test('blind, a seat\'s rank for the item on the table is hidden from everyone el
   // And once they are open, a seat cannot take its own back having seen the others'.
   const reason = two.command({ type: 'undo', by: 'joel' });
   assert.equal(reason.ok ? 'taken' : reason.code, 'seal-open');
+});
+
+test('blind, a host who also has a seat cannot take their own rank back once every rank is showing', () => {
+  const { session } = start(blindRanking, { deck: BASKETBALL, seats: TWO, hosts: ['joel'], seed: 'sealed-host', options: { sealed: true } });
+  ok(session.command({ type: 'next' }));
+  ok(session.command({ type: 'place', by: 'gremlin', rank: 2 }));
+  ok(session.command({ type: 'place', by: 'joel', rank: 1 }));
+  refused(session, { type: 'undo', by: 'joel' }, 'seal-open');
+  refused(session, { type: 'undo', by: 'joel', seat: 'creator' }, 'seal-open');
+  // The host may still put the other seat's misheard rank right, and so may the table.
+  ok(session.command({ type: 'undo', by: 'joel', seat: 'cohost' }));
 });
 
 test('a sealed bid\'s amount, and whether it was a bid or a pass, are hidden until the lot closes', () => {

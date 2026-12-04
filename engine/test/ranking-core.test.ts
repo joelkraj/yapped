@@ -233,6 +233,16 @@ test('a replayed order is recorded as a replay, and one committed by a producer 
   assert.equal((claimed.events()[0] as unknown as RankingCreated).order.source, 'shuffle');
 });
 
+test('an order dealt from a seed by the production is recorded as seeded, with its seed', () => {
+  const order = ['thing-3', 'thing-1', 'thing-5', 'thing-2', 'thing-4'];
+  const policy: ProductionPolicy = { v: 1, preset: 'produced-challenge', knowledge: { creator: 'blind', cohost: 'blind' }, reveal: 'seeded', performance: 'improvised', cues: { on: true, minIntervalMs: 45_000, expireMs: 15_000 }, participation: 'active' };
+  const seeded = studio(deckOf(6), { order, production: { policy, order: { source: 'seeded', ids: order, seed: 'deck@seed-7' } } });
+  seeded.game.start();
+  const created = seeded.events()[0] as unknown as RankingCreated;
+  assert.equal(created.order.source, 'seeded');
+  assert.equal(created.order.seed, 'deck@seed-7');
+});
+
 test('with no dice handed in, the deal draws from Math.random exactly where it always did', () => {
   // The dealing that was in blind-ranking.ts and blind-auction.ts until 2026-12-04, word for word.
   const oldShuffle = <T,>(items: T[]): T[] => {

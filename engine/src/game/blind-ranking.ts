@@ -149,7 +149,8 @@ export function createBlindRanking(deck: RankingDeck, set: Set, remembered: stri
     sealed,
     slots,
     {
-      source: options.order ? (options.production?.order?.source === 'curated' ? 'curated' : 'replay') : 'shuffle',
+      // A curated or seeded order keeps its own name; only an order with no production behind it is a replay.
+      source: options.order ? (options.production?.order?.source === 'curated' || options.production?.order?.source === 'seeded' ? options.production.order.source : 'replay') : 'shuffle',
       ...(options.order && options.production?.order?.committedAt ? { committedAt: options.production.order.committedAt } : {}),
       seed: options.production?.order?.seed ?? `${deck.id}@${new Date(clock()).toISOString()}`,
     },
