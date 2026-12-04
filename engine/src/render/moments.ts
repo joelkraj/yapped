@@ -156,6 +156,8 @@ export interface Moment {
   belowBar?: boolean;
   /** The whole game cut down to one Short, not a moment out of it. No reviewer has marked it. */
   whole?: boolean;
+  /** Where in a long show it was found: the segment and the windows that proposed it (see editing/long-select.ts). */
+  source?: { segmentId: string; windows: string[] };
   beats: Cut[];
 }
 
@@ -323,7 +325,7 @@ export async function addVerdict(verdict: Verdict, channel = 'main') {
 }
 
 /** What the creator thought of earlier cuts, as something the picker can learn their taste from. */
-function taste(channel: string): string {
+export function taste(channel: string): string {
   const tasteFile = tasteFileFor(channel);
   if (!fs.existsSync(tasteFile)) return '';
   const verdicts = fs
@@ -373,7 +375,7 @@ export function beatsFor(units: Unit[], kept: number[], timeline: Timeline): Cut
   return beats;
 }
 
-const PICK = `You are the editor of a YouTube Shorts channel. The footage is one recorded session of a party game between a creator and their AI cohost, who talk, play and argue, conducted by a brief off-camera producer voice. You are given the whole session as numbered sentences, with the game's own events between them. Find the Shorts in it.
+export const PICK = `You are the editor of a YouTube Shorts channel. The footage is one recorded session of a party game between a creator and their AI cohost, who talk, play and argue, conducted by a brief off-camera producer voice. You are given the whole session as numbered sentences, with the game's own events between them. Find the Shorts in it.
 
 What a Short is. One self-contained piece of the session that a stranger scrolling past, with no context, understands in two seconds and watches to the end. The viewer sees both players' cards on screen the whole time, so they always know more than the players do: the fun is watching someone be confidently wrong, or get it.
 
@@ -405,7 +407,7 @@ Reply with JSON only:
 {"shorts":[{"title":"under 60 characters: a QUESTION a stranger would want to answer, about the most arguable thing in the cut, the way the channels this is measured against title theirs (\"Does Lord Farquaad solo???\" \"Is pickleball the greatest sport of all time???\"). Not a description of what happens","stake":"two to four words for the opening title card, e.g. Human vs AI","why":"one sentence: what the viewer gets out of it","ranges":[[first sentence number, last sentence number], ...]}]}
 A range is a run of consecutive sentence numbers, both ends included. One sentence is [n, n].`;
 
-const REVIEW = `You are the second editor. Below is a Short exactly as the viewer will hear it: only these sentences, in this order, with nothing before or after. Under it is the whole session, numbered.
+export const REVIEW = `You are the second editor. Below is a Short exactly as the viewer will hear it: only these sentences, in this order, with nothing before or after. Under it is the whole session, numbered.
 
 Read the cut cold, the way a stranger scrolling past meets it. Three things to know first. The video opens with a big title on screen for its first seconds: the name of the game, and under it what is at stake in this cut (both are given to you as THE OPENING TITLE). So the viewer knows what game this is and what the argument is about before anyone speaks: do not mark the hook or the clarity down because the first line does not explain the game. The viewer also sees both players' cards on screen for the whole video, with a picture of each, so they always know who each player is. And jumps in time are normal in a Short: skipping from an early question to the end of the round is fine. A jump is only a fault if a kept line refers to something the viewer was not shown on screen or told.
 
@@ -426,7 +428,7 @@ Say "post": false only if no change could make it worth posting.
 Reply with JSON only:
 {"hook":0,"payoff":0,"clarity":0,"conflict":0,"premise":0,"coherent":0,"end_at":null,"setup":null,"drop":[],"post":true,"note":"one sentence: the weakest thing about this cut"}`;
 
-function parse<T>(text: string): T | null {
+export function parse<T>(text: string): T | null {
   const json = text.match(/\{[\s\S]*\}/)?.[0];
   if (!json) return null;
   try {

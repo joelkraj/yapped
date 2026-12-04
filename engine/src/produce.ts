@@ -10,6 +10,10 @@ import { checkPackaging, readEditorial, type Editorial } from './editing/evidenc
 import { referencedEdits } from './editing/references.js';
 import { editorialReasons, rejections, type Rejections } from './editing/review.js';
 import { hashFile, mediaIdentity, outputOf, sha256, stageKey, Stages, type StageRecord } from './editing/stages.js';
+import { isLong, longConfig } from './editing/long-index.js';
+import { LONG_DIR, longOutputs, pickLong, reviewQueue, writeQueue } from './editing/long.js';
+import { realChooser, type WindowChooser } from './editing/long-select.js';
+import { renderSegment } from './editing/long-segments.js';
 import { makeEpisode, type Episode } from './episode.js';
 import { notify } from './push.js';
 import { UserError } from './http-util.js';
@@ -67,6 +71,10 @@ export interface ProducedShort {
   whole?: boolean;
   /** What the cohost was reminded of from earlier sessions inside this Short, so its views can be compared with the rest. */
   memories?: string[];
+  /** Where in a long show it was found: its segment and the windows that proposed it. */
+  source?: { segmentId: string; windows: string[] };
+  /** Other candidates of the show that are mostly the same exchange (see editing/lineage.ts). */
+  sameExchangeAs?: { id: string; share: number }[];
 }
 
 export interface Production {
@@ -84,6 +92,25 @@ export interface Production {
   spend: Tally;
   /** Stages taken as they were from an earlier run instead of being done again. */
   reused?: string[];
+  /**
+   * A long recording (a show, or a long session) is chosen a window at a time and has a review queue,
+   * archive chapters and segment videos instead of one full episode. Paths are inside the project.
+   */
+  long?: {
+    showId: string | null;
+    segments: number;
+    windows: number;
+    /** Windows read this run, and windows whose earlier choice was kept because nothing in them changed. */
+    windowsRead: number;
+    windowsReused: number;
+    queue: string;
+    chapters: string;
+    /** Segment videos offered, and those rendered. */
+    segmentsOffered: number;
+    segmentsRendered: number;
+    /** Set when nothing is offered, with the plain reason. */
+    nothing?: string;
+  };
 }
 
 /**
@@ -96,7 +123,7 @@ const MIN_SESSION_SEC = 45;
  * The versions of the code each stage runs. Change one when a change to that code should make finished
  * work be done again; leave it when old results are still good.
  */
-export const STAGE_VERSIONS = { select: '1', edit: '3', render: '2', episode: '1' } as const;
+export const STAGE_VERSIONS = { select: '1', edit: '3', render: '2', episode: '1', segment: '1' } as const;
 
 const fileOf = (sessionId: string) => path.join(projectsDir, sessionId, 'produce.json');
 
@@ -137,6 +164,9 @@ export interface ProduceSteps {
   references: (sessionId: string) => Promise<Set<string>>;
   /** Whether a language model is set up, which decides what the picker can do. */
   hasModel: () => boolean;
+  /** What reads a long recording's windows (see editing/long-select.ts); null with no model. */
+  windowChooser: () => { choose: WindowChooser; chooser: string } | null;
+  renderSegment: typeof renderSegment;
 }
 
 const realSteps: ProduceSteps = {
@@ -148,6 +178,8 @@ const realSteps: ProduceSteps = {
   episode: makeEpisode,
   references: async (sessionId) => (await referencedEdits(projectsDir, sessionId)).edits,
   hasModel: () => !!getLlm(),
+  windowChooser: realChooser,
+  renderSegment,
 };
 
 export interface ProduceOptions {
@@ -231,6 +263,9 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       source,
     });
     const model = steps.hasModel() ? PICKER_MODEL : 'none';
+    // A show, or a session long enough, is chosen a window at a time: never one prompt over hours of talk.
+    const long = isLong(await readEvents(projectDir, timeline), timeline.durationSec);
+    const windows = longConfig();
 
     // 1. Choosing. The moments (a model's choice) and the whole game (the game's own record, with a model's
     // help when there is one) are kept apart, so one failing does not lose or redo the other.
@@ -259,9 +294,12 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
     };
 
     const count = options.count ?? channel.shortsPerSession;
-    const moments = await select('select:moments', 'Picking the best moments', { version: STAGE_VERSIONS.select, model, count, channel: channel.id }, async () => {
+    const moments = await select('select:moments', 'Picking the best moments', { version: STAGE_VERSIONS.select, model, count, channel: channel.id, ...(long ? { windowed: `${windows.windowSec}/${windows.overlapSec}` } : {}) }, async () => {
       try {
-        const picked = await spending.run(production.spend, () => steps.pick(projectDir, timeline, names, count, channel.id));
+        // (The windows' own choices are kept apart, so choosing again reads only the windows that changed.)
+        const picked = long
+          ? (await spending.run(production.spend, () => pickLong({ projectDir, timeline, names, count, channel: channel.id, score: scoreOf, chooser: steps.windowChooser(), config: windows, fresh: options.fresh, log }))).build
+          : await spending.run(production.spend, () => steps.pick(projectDir, timeline, names, count, channel.id));
         // The ones that cleared the bar first, then the rest, each group best first.
         const ranked = picked.map((moment) => ({ moment, score: scoreOf(moment), kind: kindOf(moment) })).sort((a, b) => Number(!!a.moment.belowBar) - Number(!!b.moment.belowBar) || b.score - a.score);
         return { candidates: ranked, notes: [] };
@@ -285,7 +323,7 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
     });
     for (const note of stages.get('select:whole')?.notes ?? []) log(note);
     const ranked = [...moments, ...whole];
-    production.shorts = ranked.map(({ moment, score, kind }, i) => ({ id: moment.id, candidate: moment.id, title: moment.title, rank: i + 1, score, kind, why: moment.review?.note || moment.why, rendered: false, ...(moment.belowBar ? { belowBar: true } : {}), ...(moment.whole ? { whole: true } : {}), ...(moment.memories?.length ? { memories: moment.memories } : {}) }));
+    production.shorts = ranked.map(({ moment, score, kind }, i) => ({ id: moment.id, candidate: moment.id, title: moment.title, rank: i + 1, score, kind, why: moment.review?.note || moment.why, rendered: false, ...(moment.belowBar ? { belowBar: true } : {}), ...(moment.whole ? { whole: true } : {}), ...(moment.memories?.length ? { memories: moment.memories } : {}), ...(moment.source ? { source: moment.source } : {}) }));
 
     // What the packaging may claim: the ledger of what was observed, the board, and the production mode.
     const events = await readEvents(projectDir, timeline);
@@ -391,7 +429,10 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
     }
 
     // 3. The full episode. The Shorts stand without it: a session with no game, or a cohost with no art, has none.
-    if (options.render !== false) await episodeStage(stages, sessionId, projectDir, production, steps, named, source, sessionInputs, reused, at, log);
+    // A long recording has its chapters, its segment videos and a review queue instead: one episode of
+    // hours, described from its whole transcript in one prompt, is what the windows are there to avoid.
+    if (long) await longStage(stages, projectDir, timeline, production, steps, named, source, options.render !== false, reused, at, log);
+    else if (options.render !== false) await episodeStage(stages, sessionId, projectDir, production, steps, named, source, sessionInputs, reused, at, log);
 
     const made = production.shorts.filter((short) => !short.error).length;
     if (ranked.length && !made) {
@@ -409,6 +450,90 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
   if (reused.length) production.reused = [...reused];
   await write(sessionId, production);
   return production;
+}
+
+/**
+ * The long recording's own outputs: the archive's chapters, its segments as videos where one stands on its
+ * own (each a stage, `segment:<id>`, kept and resumed like a Short's render), and the review queue.
+ */
+async function longStage(
+  stages: Stages,
+  projectDir: string,
+  timeline: Timeline,
+  production: Production,
+  steps: ProduceSteps,
+  named: (editId: string | undefined) => boolean,
+  source: string,
+  render: boolean,
+  reused: string[],
+  at: (step: string) => Promise<void>,
+  log: (line: string) => void,
+) {
+  await at('Chaptering the show and choosing its segments');
+  const { index, candidates, segments, events, editorial } = await longOutputs({ projectDir, timeline, config: longConfig() });
+  const segmentVideos = new Map<string, string>();
+  let rendered = 0;
+  for (const segment of segments.filter((s) => s.selected)) {
+    const id = `segment:${segment.segmentId}`;
+    const config = { version: STAGE_VERSIONS.segment };
+    const inputs = { cut: sha256(JSON.stringify({ pieces: segment.pieces, chapters: segment.chapters, title: segment.title })), source };
+    const outDir = path.join(projectDir, LONG_DIR, 'segments', segment.segmentId);
+    const file = path.join(outDir, 'segment.mp4');
+    const rel = path.relative(projectDir, file).split(path.sep).join('/');
+    if (!render) continue;
+    if (stages.usable(id, stageKey(inputs, config))) {
+      reused.push(id);
+      segmentVideos.set(segment.id, rel);
+      rendered++;
+      continue;
+    }
+    const was = stages.get(id);
+    if (was?.status === 'done' && named(segment.id) && fs.existsSync(file)) {
+      // A post names the video as it is, and it has one place on disk: kept, like a named episode.
+      await stages.begin(id, { kind: 'render', candidate: segment.id, editId: segment.id, contentKind: 'segment', inputs, config });
+      await stages.failed(id, 'a post names the segment video as it is, so it was not made again over it', 'held');
+      segmentVideos.set(segment.id, rel);
+      continue;
+    }
+    await at(`Rendering the segment "${segment.title}"`);
+    await stages.begin(id, { kind: 'render', candidate: segment.id, editId: segment.id, contentKind: 'segment', inputs, config });
+    try {
+      const made = await steps.renderSegment({ projectDir, timeline, candidate: segment, outDir, log });
+      await fsp.writeFile(path.join(outDir, 'segment.json'), JSON.stringify({ kind: 'segment', id: segment.id, title: segment.title, durationSec: made.durationSec, chapters: segment.chapters, youtubeChapters: segment.youtubeChapters, pieces: segment.pieces, reasons: segment.reasons, madeAt: new Date().toISOString() }, null, 2));
+      await stages.done(id, [await outputOf(projectDir, made.file)]);
+      segmentVideos.set(segment.id, rel);
+      rendered++;
+    } catch (err) {
+      await stages.failed(id, err);
+      log(`The segment "${segment.title}" could not be rendered: ${errorOf(err)}`);
+    }
+  }
+  const built = new Map(production.shorts.filter((s) => s.candidate && !s.error).map((s) => [s.candidate!, { editId: s.id, ...(s.rendered ? { video: `edits/${s.id}` } : {}) }]));
+  for (const short of production.shorts) {
+    const links = candidates.find((c) => c.moment.id === short.candidate)?.sameExchangeAs;
+    if (links?.length) short.sameExchangeAs = links;
+  }
+  const queue = reviewQueue({ projectDir, index, events, editorial, candidates, segments, built, segmentVideos });
+  await writeQueue(projectDir, queue);
+  let selection: { read?: string[]; reused?: string[] } = {};
+  try {
+    selection = JSON.parse(await fsp.readFile(path.join(projectDir, LONG_DIR, 'selection.json'), 'utf8')) as typeof selection;
+  } catch {
+    // No window was read (no model): every count of windows read is nought.
+  }
+  production.long = {
+    showId: index.showId,
+    segments: index.segments.length,
+    windows: queue.counts.windows,
+    windowsRead: reused.includes('select:moments') ? 0 : (selection.read?.length ?? 0),
+    windowsReused: reused.includes('select:moments') ? queue.counts.windows : (selection.reused?.length ?? 0),
+    queue: `${LONG_DIR.split(path.sep).join('/')}/queue.json`,
+    chapters: `${LONG_DIR.split(path.sep).join('/')}/chapters.txt`,
+    segmentsOffered: segments.filter((s) => s.selected).length,
+    segmentsRendered: rendered,
+    ...(queue.nothing ? { nothing: queue.nothing } : {}),
+  };
+  if (queue.nothing) log(queue.nothing);
 }
 
 async function episodeStage(
