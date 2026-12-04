@@ -727,6 +727,11 @@ export async function readJournal<T>(file: string, each: (line: T) => void): Pro
  * sound than this were not all recorded: about half of them, or more, never reached the disk.
  */
 const FEWEST_MS_PER_LETTER = 35;
+
+/** How long a reply's sound may stop coming in, mid reply, before recovery takes it as having all arrived.
+ * A voice sends its sound in a steady stream, with pauses well under this between sentences. */
+const STALLED_MS = 2000;
+
 export function fewestMsFor(text: string): number {
   return text.replace(/\[[^\]]*\]/g, '').replace(/[^\p{L}\p{N}]/gu, '').length * FEWEST_MS_PER_LETTER;
 }
@@ -794,12 +799,15 @@ export async function recoverLane(dir: string, manifest: LaneManifest, now = Dat
   let missing = 0;
   // Each reply's sound and where it was played, by the same rules compose places it by, so the note can
   // say how far the recorded voice reaches and which reply the stop cut short.
-  const replies = new Map<number, { bytes: number; playedAt?: number; cutMs?: number; done?: true; text: string; timed: boolean; lastSpan?: { text: string; atByte: number } }>();
+  const replies = new Map<number, { bytes: number; playedAt?: number; cutMs?: number; done?: true; text: string; timed: boolean; lastSpan?: { text: string; atByte: number }; soundAt?: number }>();
   const reply = (id: number) => replies.get(id) ?? replies.set(id, { bytes: 0, text: '', timed: false }).get(id)!;
   const segments = await readJournal<SegmentFact>(path.join(dir, manifest.files.segments), (fact) => {
     if (Number.isFinite(fact.at)) lastAt = Math.max(lastAt, fact.at);
-    if (fact.kind === 'audio') reply(fact.reply).bytes += fact.bytes;
-    else if (fact.kind === 'text') {
+    if (fact.kind === 'audio') {
+      const state = reply(fact.reply);
+      state.bytes += fact.bytes;
+      if (Number.isFinite(fact.at)) state.soundAt = Math.max(state.soundAt ?? -Infinity, fact.at);
+    } else if (fact.kind === 'text') {
       // (Its words, and its last sentence and where that began in its sound, as compose reads them.)
       const state = reply(fact.reply);
       state.text += fact.text;
@@ -842,9 +850,16 @@ export async function recoverLane(dir: string, manifest: LaneManifest, now = Dat
   const audioUntilSec = Number.isFinite(audioUntilMs) ? Math.round(audioUntilMs) / 1000 : null;
 
   // The reply the stop cut short. Only the last cohost reply can have been still arriving (one streams at
-  // a time). A lane whose writer marks each reply done says so exactly: the last reply with no done line,
-  // played and not cut by the creator, was still arriving, so the crash cut it, wherever in it the crash
-  // landed; one with a done line was whole, though its sound may still have been playing.
+  // a time). A lane whose writer marks each reply done says so exactly when it was whole: one with a done
+  // line was, though its sound may still have been playing. The done line is written when the voice says
+  // the reply is over, which can be seconds after its last sound (the voice may still be asking its model
+  // whether to say more), so a reply without one was not necessarily cut. It is cut if its sound was still
+  // arriving when the writer was last known to be alive (nothing showed it alive STALLED_MS after its last
+  // sound came in), wherever in it the crash landed, or if its words need clearly more sound than reached
+  // the disk (as below). A reply whose sound had stopped coming in well before the crash and whose words
+  // all have their sound was whole: it was waiting to be marked done. (A voice that stalled that long in
+  // the middle of a reply and was then cut by the crash between sentences is placed whole; all of its
+  // recorded sound is placed either way.)
   //
   // A lane written before replies were marked done is judged from what is on disk: the last cohost reply
   // is cut only if its recorded sound was still playing when the writer was last known to be alive (its last line
@@ -863,8 +878,9 @@ export async function recoverLane(dir: string, manifest: LaneManifest, now = Dat
   const stillPlaying = !!lastState && lastState.playedAt !== undefined && lastState.playedAt >= start && lastState.cutMs === undefined && Number.isFinite(aliveUntil) && lastState.playedAt + msOf(lastState.bytes) > aliveUntil;
   const wordsOutrunSound = (state: NonNullable<typeof lastState>) =>
     state.timed && state.lastSpan ? msOf(Math.max(0, state.bytes - state.lastSpan.atByte)) < fewestMsFor(state.lastSpan.text) : msOf(state.bytes) < fewestMsFor(state.text);
+  const stillArriving = (state: NonNullable<typeof lastState>) => state.soundAt === undefined || !Number.isFinite(aliveUntil) || aliveUntil - state.soundAt < STALLED_MS;
   const crashCut = manifest.marksDone
-    ? !!lastState && lastState.playedAt !== undefined && lastState.playedAt >= start && lastState.cutMs === undefined && !lastState.done
+    ? !!lastState && lastState.playedAt !== undefined && lastState.playedAt >= start && lastState.cutMs === undefined && !lastState.done && (stillArriving(lastState) || wordsOutrunSound(lastState))
     : !!lastState && stillPlaying && wordsOutrunSound(lastState);
   const cutShort = last !== null && lastState && crashCut ? { reply: last, recordedSec: secOf(lastState.bytes) } : null;
 

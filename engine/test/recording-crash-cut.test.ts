@@ -133,6 +133,56 @@ test('a last reply that had played out while the writer was still alive is not t
   assert.deepEqual(reply, { t: 0.2, type: 'cohost-reply', reply: 1, durationSec: 1, cut: false, text: 'That was all of it.' });
 });
 
+test('a last reply whose sound had all come in and played out, not yet marked done at the crash, is whole', async (t) => {
+  // The voice marks a reply done only when it is over, which can be seconds after its last sound (it may
+  // still be asking its model whether to say more): the crash landed in that wait.
+  const dir = await crashed(t, 'waiting-done', async (recording, clock) => {
+    clock.set(START + 100);
+    recording.replyText(1, 'That was all of it. ', true);
+    recording.replyAudio(1, voice(1, 2 * RATE).subarray(0, RATE * 2));
+    recording.replyText(1, 'Every word.', true);
+    recording.replyAudio(1, voice(1, 2 * RATE).subarray(RATE * 2));
+    recording.played(1, START + 200);
+    await recording.flush();
+    // Nothing more comes in; the writer goes on checkpointing until the crash.
+    clock.set(START + 5_000);
+  });
+  const result = await compose(dir, { staleAfterMs: 0, preview: false });
+  assert.equal(result.lanes[0]!.recovered!.cutShort, null);
+  const reply = (await sessionLines(dir)).find((line) => line.type === 'cohost-reply')!;
+  assert.deepEqual(reply, { t: 0.2, type: 'cohost-reply', reply: 1, durationSec: 2, cut: false, text: 'That was all of it. Every word.' });
+});
+
+test('a reply not yet done whose sound stopped coming in long before the crash is still cut if its words need more sound', async (t) => {
+  const dir = await crashed(t, 'stalled', async (recording, clock) => {
+    clock.set(START + 100);
+    recording.replyText(1, 'Well that is the one line I had, and I meant every word of it.');
+    recording.played(1, START + 200);
+    recording.replyAudio(1, voice(1, 2 * RATE).subarray(0, 1.1 * RATE * 2));
+    await recording.flush();
+    clock.set(START + 5_000);
+  });
+  const result = await compose(dir, { staleAfterMs: 0, preview: false });
+  assert.deepEqual(result.lanes[0]!.recovered!.cutShort, { reply: 1, recordedSec: 1.1 });
+});
+
+test('a reply not yet done whose sound came in just before the writer was last seen alive is cut, though its words fit', async (t) => {
+  const dir = await crashed(t, 'arriving', async (recording, clock) => {
+    clock.set(START + 100);
+    recording.replyText(1, 'First thing I say. ', true);
+    recording.replyAudio(1, voice(1, 2 * RATE).subarray(0, RATE * 2));
+    recording.played(1, START + 200);
+    clock.set(START + 400);
+    recording.replyText(1, 'And then the second one.', true);
+    recording.replyAudio(1, voice(1, 2 * RATE).subarray(RATE * 2, RATE * 2 + 0.8 * RATE * 2));
+    await recording.flush();
+    // A checkpoint a moment later, with no more sound yet: it was still coming.
+    clock.set(START + 1_400);
+  });
+  const result = await compose(dir, { staleAfterMs: 0, preview: false });
+  assert.deepEqual(result.lanes[0]!.recovered!.cutShort, { reply: 1, recordedSec: 1.8 });
+});
+
 test('the recovery note says how far the recorded voice reaches on the session clock, not just when it was last written', async (t) => {
   // Twenty times faster than it plays (as the crash evidence's writer): two seconds of voice written in a tenth of one.
   const dir = await crashed(t, 'horizon', async (recording, clock) => {

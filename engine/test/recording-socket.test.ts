@@ -126,6 +126,14 @@ test('a live connection writes its own lane while the session runs, and finalize
   const running = JSON.parse(fs.readFileSync(path.join(laneDir, 'manifest.json'), 'utf8'));
   assert.equal(running.sealed, false);
   assert.equal(running.lane, connectionId);
+  // The reply is marked done in the lane once all its sound is there, after that sound: recovery takes a
+  // last reply with no done line as one a crash may have cut (see recoverLane).
+  await until('the done line', () => fs.readFileSync(path.join(laneDir, 'segments.jsonl'), 'utf8').includes('"done"'), 5_000);
+  const facts = fs.readFileSync(path.join(laneDir, 'segments.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { kind: string; reply: number; bytes?: number });
+  const doneAt = facts.findIndex((fact) => fact.kind === 'done' && fact.reply === 1);
+  assert.ok(doneAt >= 0, 'reply 1 is marked done');
+  assert.equal(facts[doneAt]!.bytes, pcm.length);
+  assert.ok(facts.every((fact, i) => fact.kind !== 'audio' || fact.reply !== 1 || i < doneAt), 'all of its sound comes before its done line');
 
   studio.command({ type: 'finalize' });
   const saved = await until('the saved event', () => studio.told().find((event) => event.type === 'saved'), 20_000);
