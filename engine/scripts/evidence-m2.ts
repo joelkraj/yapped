@@ -195,6 +195,12 @@ const ackOffsets = logged.filter((l) => l.from === 'creator' && l.type === 'play
 const openedThen = ackOffsets[Math.floor(ackOffsets.length / 2)]!;
 const recordingThen = logged.find((l) => l.from === 'creator' && l.type === 'recording')!.startedAtEpochMs as number;
 const url = new URL(`ws://localhost/live?${new URLSearchParams({ deck: deck.id, brief: brief.id, persona: 'gremlin', memory: 'off', name: 'Joel', model: 'chain-haiku' })}`);
+// The camera start is placed as far before the connection opened as it was on 25 November. A curated
+// order has to be fixed before the camera rolls, so wait until that placed start falls after the commit:
+// otherwise production.json would truthfully say the order was committed after recording began.
+const cameraLeadMs = openedThen - recordingThen;
+const committedMs = Date.parse(committedOrder.committedAt!);
+for (let wait = committedMs + cameraLeadMs + 250 - Date.now(); wait > 0; wait = committedMs + cameraLeadMs + 250 - Date.now()) await new Promise((resolve) => setTimeout(resolve, wait));
 const T0 = Date.now();
 const toNow = (epochThen: number) => T0 + (epochThen - openedThen);
 await handleLiveSocket(studio as unknown as import('ws').WebSocket, url, parts);
@@ -332,6 +338,8 @@ say(`program snapshots: ${snapshots.length}; private strings planted or collecte
 const keys = new Set<string>();
 for (const s of snapshots) for (const k of Object.keys(JSON.parse(s) as object)) keys.add(k);
 say(`program snapshot fields seen: ${[...keys].join(', ')}`);
+const production = fs.existsSync(path.join(project.dir, 'production.json')) ? (JSON.parse(fs.readFileSync(path.join(project.dir, 'production.json'), 'utf8')) as { recordingStartedAt?: string; order?: { committedAt?: string }; committedBeforeRecording?: boolean | null }) : null;
+say(`curated order committed ${production?.order?.committedAt}, camera start ${production?.recordingStartedAt}: committedBeforeRecording ${production?.committedBeforeRecording}`);
 say(`fetch calls trapped: ${escaped}`);
 write('report.txt', report.join('\n') + '\n');
 write('summary.json', { project: project.dir, projectId: project.id, briefId: brief.id, escaped, snapshots: snapshots.length, privateStrings });

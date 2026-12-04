@@ -1,7 +1,7 @@
 /**
  * M1 exit evidence for the recording: what a cut-off reply is recorded as, and what a crash leaves.
  *
- *   npx tsx scripts/evidence-recording.ts --out ../evidence/m1/recording [--keep-chunks 6]
+ *   npx tsx scripts/evidence-recording.ts --out ../evidence/m1/recording [--keep-chunks 6] [--kill-jitter-ms 120] [--trials 5]
  *
  * 1. Heard timing. The bunker draft (test/fixtures/lane-replay-bunker.json: the events, reply lengths
  *    and the studio's played/cut acknowledgements of 2026-11-25-03-13-11, with stand-in tones for the
@@ -10,8 +10,8 @@
  *    lanes/placed.jsonl is printed with its sentences' offsets and whether each was heard all, part or
  *    none, beside where the cut fell.
  * 2. A crash. test/fixtures/lane-writer-child.ts, a separate process recording into a lane with the
- *    real writer, is killed outright (SIGKILL, which on Windows ends the process at once) once it has
- *    sealed some chunks. The project is then composed and the recovery report printed: what was sealed,
+ *    real writer, is killed outright (SIGKILL, which on Windows ends the process at once) a random few
+ *    milliseconds after it has sealed some chunks, so the kill lands inside a chunk and a reply. The project is then composed and the recovery report printed: what was sealed,
  *    what was kept of the chunk being written, and what is missing.
  *
  * Everything is written in temporary folders and the --out folder. Nothing leaves this computer, and
@@ -37,6 +37,8 @@ const args = process.argv.slice(2);
 const flag = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 const out = path.resolve(flag('--out') ?? path.join(here, '..', '..', 'evidence', 'm1', 'recording'));
 const keepChunks = Number(flag('--keep-chunks') ?? 6);
+const killJitterMs = Number(flag('--kill-jitter-ms') ?? 120);
+const trials = Number(flag('--trials') ?? 5);
 await fsp.mkdir(out, { recursive: true });
 const report: string[] = [];
 const say = (line = '') => {
@@ -125,41 +127,79 @@ for (const p of cut) {
 }
 
 // ---- 2. A crash mid-recording ----
+// The child seals a chunk every half second of audio and writes about 25 ms apart, four chunks to a
+// two-second reply. Killing right as a seal is seen would land on a chunk (and, at a multiple of four, a
+// reply) boundary with nothing in flight, which proves nothing about a torn chunk. So each kill waits a
+// random few milliseconds more, and several kills are made; each one's as-left state is printed beside
+// what compose made of it.
+interface ChunkEntry { index: number; file: string; bytes: number; sealed?: boolean }
+async function crash(trial: number): Promise<void> {
+  say();
+  say(`## kill ${trial}`);
+  const killedDir = await project(`killed-${trial}`);
+  const child = spawn(process.execPath, ['--import', 'tsx', path.join(here, '..', 'test', 'fixtures', 'lane-writer-child.ts'), killedDir, String(realNow())], { cwd: path.join(here, '..'), stdio: ['ignore', 'pipe', 'pipe'] });
+  let errors = '';
+  child.stderr.on('data', (data) => (errors += data));
+  const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+  const laneDir = path.join(killedDir, 'lanes', 'killed-connection');
+  const manifestFile = path.join(laneDir, 'manifest.json');
+  let sealedBefore = 0;
+  for (const deadline = realNow() + 60_000; realNow() < deadline; ) {
+    const manifest = await fsp.readFile(manifestFile, 'utf8').then((raw) => JSON.parse(raw) as { chunks: ChunkEntry[] }, () => null);
+    sealedBefore = manifest?.chunks.filter((chunk) => chunk.sealed).length ?? 0;
+    if (sealedBefore >= keepChunks) break;
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+  if (sealedBefore < keepChunks) throw new Error(`the writer never got going: ${errors}`);
+  const jitter = Math.floor(Math.random() * killJitterMs);
+  await new Promise((resolve) => setTimeout(resolve, jitter));
+  child.kill('SIGKILL');
+  const code = await exited;
+  say(`writer pid ${child.pid} killed with SIGKILL ${jitter} ms after its ${sealedBefore}th sealed chunk was seen (exit code ${code})`);
+
+  // What the kill left, before compose touches anything.
+  const asLeft = path.join(out, `killed-${trial}-lanes-as-left`);
+  await fsp.cp(path.join(killedDir, 'lanes'), asLeft, { recursive: true });
+  const manifest = JSON.parse(await fsp.readFile(manifestFile, 'utf8')) as { chunks: ChunkEntry[]; checkpoint: { count: number } };
+  const files = (await fsp.readdir(laneDir)).filter((name) => name.startsWith('audio-')).sort();
+  const inManifest = new Map(manifest.chunks.map((chunk) => [chunk.file, chunk]));
+  const unlisted: string[] = [];
+  for (const name of files) {
+    const size = (await fsp.stat(path.join(laneDir, name))).size;
+    const listed = inManifest.get(name);
+    if (!listed || !listed.sealed || listed.bytes !== size) unlisted.push(`${name} ${size} bytes on disk (${listed ? `manifest: ${listed.sealed ? 'sealed' : 'open'} ${listed.bytes} bytes` : 'not in the manifest'})`);
+  }
+  const tail = async (name: string) => {
+    const raw = await fsp.readFile(path.join(laneDir, name), 'utf8').catch(() => '');
+    return { lines: raw.split('\n').filter(Boolean).length, endsWhole: raw.length === 0 || raw.endsWith('\n') };
+  };
+  const ev = await tail('events.jsonl');
+  const seg = await tail('segments.jsonl');
+  say(`as left: ${files.length} chunk files, ${manifest.chunks.filter((c) => c.sealed).length} sealed in the last checkpoint (#${manifest.checkpoint.count}); events.jsonl ${ev.lines} lines${ev.endsWhole ? '' : ', last one half written'}; segments.jsonl ${seg.lines} lines${seg.endsWhole ? '' : ', last one half written'}`);
+  say(`   past the checkpoint: ${unlisted.length ? unlisted.join('; ') : 'nothing'}`);
+
+  const result = await compose(killedDir, { staleAfterMs: 0, preview: false });
+  const lane = result.lanes[0]!;
+  say(`composed: lane ${lane.id} ended by "${lane.endedBy}", cohost voice ${result.cohostVoiceSec.toFixed(2)} s, ${result.eventCount} events, missing audio ${lane.missingAudioSec} s`);
+  say(`recovery: ${JSON.stringify(lane.recovered, null, 2)}`);
+  const killedPlaced = (await fsp.readFile(path.join(killedDir, 'lanes', 'placed.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as { reply: number; startSample: number; samples: number });
+  const wav = await fsp.readFile(path.join(killedDir, 'tracks', 'cohost-voice.wav'));
+  let exact = 0;
+  for (const p of killedPlaced) {
+    const heard = wav.subarray(44 + p.startSample * 2, 44 + (p.startSample + p.samples) * 2);
+    if (heard.equals(voice(p.reply, 2 * RATE).subarray(0, p.samples * 2))) exact++;
+  }
+  const last = killedPlaced.at(-1)!;
+  const started = (await fsp.readFile(path.join(killedDir, 'events', 'session.jsonl'), 'utf8')).split('\n').filter((l) => l.includes('"cohost-start"')).length;
+  say(`placed replies: ${killedPlaced.length} (${started} started in the event log); equal sample for sample to the start of what was sent: ${exact}; last placed reply ${last.reply} kept ${(last.samples / RATE).toFixed(2)} of 2.00 s${last.samples < 2 * RATE ? ' (cut by the kill)' : ''}`);
+  const again = await compose(killedDir, { staleAfterMs: 0, preview: false });
+  say(`composed again: same recovery ${JSON.stringify(again.lanes[0]!.recovered) === JSON.stringify(lane.recovered)}, same track ${(await fsp.readFile(path.join(killedDir, 'tracks', 'cohost-voice.wav'))).equals(wav)}`);
+  await fsp.cp(path.join(killedDir, 'tracks', 'cohost-voice.wav'), path.join(out, `killed-${trial}-cohost-voice.wav`));
+  await fsp.cp(path.join(killedDir, 'events', 'session.jsonl'), path.join(out, `killed-${trial}-session.jsonl`));
+  await fsp.cp(path.join(killedDir, 'lanes', 'placed.jsonl'), path.join(out, `killed-${trial}-placed.jsonl`));
+}
 say();
-say('# 2. A lane writer killed mid-recording, then composed');
-const killedDir = await project('killed');
-const child = spawn(process.execPath, ['--import', 'tsx', path.join(here, '..', 'test', 'fixtures', 'lane-writer-child.ts'), killedDir, String(realNow())], { cwd: path.join(here, '..'), stdio: ['ignore', 'pipe', 'pipe'] });
-let errors = '';
-child.stderr.on('data', (data) => (errors += data));
-const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
-const manifestFile = path.join(killedDir, 'lanes', 'killed-connection', 'manifest.json');
-let sealedBefore = 0;
-for (const deadline = realNow() + 60_000; realNow() < deadline; ) {
-  const manifest = await fsp.readFile(manifestFile, 'utf8').then((raw) => JSON.parse(raw) as { chunks: { sealed?: boolean }[] }, () => null);
-  sealedBefore = manifest?.chunks.filter((chunk) => chunk.sealed).length ?? 0;
-  if (sealedBefore >= keepChunks) break;
-  await new Promise((resolve) => setTimeout(resolve, 15));
-}
-if (sealedBefore < keepChunks) throw new Error(`the writer never got going: ${errors}`);
-child.kill('SIGKILL');
-const code = await exited;
-say(`writer pid ${child.pid} killed with SIGKILL after ${sealedBefore} sealed chunks (exit code ${code})`);
-await fsp.cp(path.join(killedDir, 'lanes'), path.join(out, 'killed-lanes-as-left'), { recursive: true });
-const result = await compose(killedDir, { staleAfterMs: 0, preview: false });
-const lane = result.lanes[0]!;
-say(`composed: lane ${lane.id} ended by "${lane.endedBy}", cohost voice ${result.cohostVoiceSec.toFixed(2)} s, ${result.eventCount} events, missing audio ${lane.missingAudioSec} s`);
-say(`recovery: ${JSON.stringify(lane.recovered, null, 2)}`);
-const killedPlaced = (await fsp.readFile(path.join(killedDir, 'lanes', 'placed.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as { reply: number; startSample: number; samples: number });
-const wav = await fsp.readFile(path.join(killedDir, 'tracks', 'cohost-voice.wav'));
-let exact = 0;
-for (const p of killedPlaced) {
-  const heard = wav.subarray(44 + p.startSample * 2, 44 + (p.startSample + p.samples) * 2);
-  if (heard.equals(voice(p.reply, 2 * RATE).subarray(0, p.samples * 2))) exact++;
-}
-say(`placed replies: ${killedPlaced.length}; sample-for-sample equal to what was sent: ${exact}; last reply ${killedPlaced.at(-1)?.reply} kept ${(killedPlaced.at(-1)!.samples / RATE).toFixed(2)} of 2.00 s`);
-const again = await compose(killedDir, { staleAfterMs: 0, preview: false });
-say(`composed again: same recovery ${JSON.stringify(again.lanes[0]!.recovered) === JSON.stringify(lane.recovered)}, same track ${(await fsp.readFile(path.join(killedDir, 'tracks', 'cohost-voice.wav'))).equals(wav)}`);
-await fsp.cp(path.join(killedDir, 'tracks', 'cohost-voice.wav'), path.join(out, 'killed-cohost-voice.wav'));
-await fsp.cp(path.join(killedDir, 'events', 'session.jsonl'), path.join(out, 'killed-session.jsonl'));
+say(`# 2. A lane writer killed mid-recording, then composed (${trials} kills, each after ${keepChunks} sealed chunks and up to ${killJitterMs} ms more)`);
+for (let trial = 1; trial <= trials; trial++) await crash(trial);
 await fsp.writeFile(path.join(out, 'report.txt'), report.join('\n') + '\n');
 say(`\nwritten to ${out}`);
