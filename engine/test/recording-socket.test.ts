@@ -231,7 +231,18 @@ test('a chain reply cut off part way: the studio learns where each sentence soun
   handlers.onEvent({ type: 'cohost-done' });
   assert.deepEqual(cut, [900]);
 
-  const log = () => fs.readFileSync(path.join(logs, logName), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+  // (Read while it is being written: a line not finished yet is left for the next look.)
+  const log = () =>
+    fs
+      .readFileSync(path.join(logs, logName), 'utf8')
+      .split('\n')
+      .flatMap((line) => {
+        try {
+          return [JSON.parse(line) as Record<string, unknown>];
+        } catch {
+          return [];
+        }
+      });
   const said = await until('what it said, in the log', () => log().find((line) => line.type === 'cohost-said'));
   assert.equal(said.text, 'Knew it.');
   assert.ok(log().some((line) => line.type === 'trace' && /cut off part way through "Then let's see how you handle it\."/.test(String(line.what))));

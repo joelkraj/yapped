@@ -167,6 +167,10 @@ export interface LaneOptions {
 /** Lanes being written by this process. Compose leaves them alone; one that is not here and not sealed was abandoned. */
 const openLanes = new Set<string>();
 export const laneIsOpen = (dir: string) => openLanes.has(path.resolve(dir));
+/** The writers themselves, so a long run can be watched for what they hold (see openLaneStats). */
+const openWriters = new Set<LaneWriter>();
+/** What each lane being written now is holding in memory, and the most it has held (scripts/endurance.ts reads this). */
+export const openLaneStats = () => [...openWriters].map((writer) => ({ lane: writer.id, ...writer.stats() }));
 
 export const chunkFile = (index: number) => `audio-${String(index).padStart(6, '0')}.pcm`;
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -311,6 +315,7 @@ export class LaneWriter {
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(this.manifest, null, 2) + '\n');
     fs.renameSync(`${file}.tmp`, file);
     openLanes.add(this.dir);
+    openWriters.add(this);
     this.timer = setInterval(() => void this.flush(), options.flushMs ?? 1000);
     this.timer.unref();
   }
@@ -465,6 +470,7 @@ export class LaneWriter {
       this.manifest.endedBy = endedBy;
       await this.checkpoint(now);
       openLanes.delete(this.dir);
+      openWriters.delete(this);
     })());
   }
 

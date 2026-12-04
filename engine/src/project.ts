@@ -6,7 +6,7 @@ import type { CaptureCheck, CaptureReport, FinishRequest, Timeline } from '@yapp
 import { projectsDir } from './config.js';
 import { ffmpeg, parseRate, probe } from './ffmpeg.js';
 import { syncCheck } from './sync-check.js';
-import { compose } from './live/compose.js';
+import { compose, composeIfBehind } from './live/compose.js';
 import { writeJsonAtomic } from './live/lane.js';
 import { holdStudio } from './live/open.js';
 
@@ -288,6 +288,12 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   ]);
 }
 
+/** Whether a capture this engine is recording into `dir` still has a track being written (a show going on). */
+export function captureStillRecording(dir: string): boolean {
+  const key = path.resolve(dir);
+  return [...sessions.values()].some((session) => path.resolve(session.dir) === key && [...session.tracks.values()].some((track) => !track.ended));
+}
+
 /**
  * Close out a capture session: finalise the files, measure sync between the
  * camera file and the mic file, write timeline.json and return a report.
@@ -396,6 +402,9 @@ export async function finishSession(session: Session, req: FinishRequest): Promi
   // engine and never sealed its lane, so nothing else will put the cohost and the events on the timeline.
   if (session.fromDisk) {
     await compose(session.dir, { staleAfterMs: 0, preview: false }).catch((err) => console.error(`[engine] could not compose ${session.id} after a restart: ${err instanceof Error ? err.message : err}`));
+  } else {
+    // (Usually the live connection is waiting for this timeline and does it; see composeIfBehind.)
+    await composeIfBehind(session.dir).catch((err) => console.error(`[engine] could not put the cohost on ${session.id}'s timeline: ${err instanceof Error ? err.message : err}`));
   }
   return report;
 }

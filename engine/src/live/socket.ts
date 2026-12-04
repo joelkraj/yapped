@@ -24,8 +24,8 @@ import { expectsSpokenAnswer, heardAfterMs, sameWords } from './gemini-live.js';
 import { startLifespan } from './lifespan.js';
 import { judgeBid } from '../game/referee.js';
 import { think, thinkWell } from '../game/think.js';
-import { getSession } from '../project.js';
-import { LiveRecording } from './recording.js';
+import { captureStillRecording, getSession } from '../project.js';
+import { captureStartBelievable, LiveRecording } from './recording.js';
 import { heardByShare, ReplyWords } from './heard.js';
 import { LiveUsage, saveUsage } from './usage.js';
 import { characterOf, loadStanding, moodLine, moodNow, saveStanding, WANTS_WRITER, type Standing } from '../cohost/character.js';
@@ -881,7 +881,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   };
 
   // If the session is being recorded, the same events (and the cohost's voice) also go into the project.
-  const recording = new LiveRecording();
+  const recording = new LiveRecording(url.searchParams.get('show') ? { captureGoesOn: captureStillRecording } : {});
   let currentReply = 0;
   let deckUsed: Deck | null = null;
   // Automated tests ask for no memory. Their sessions are not shows: they are not cut by themselves
@@ -3251,8 +3251,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       log({ from: 'creator', type: 'playback-gaps', reply: command.reply, count: command.count, maxGapMs: command.maxGapMs, totalGapMs: command.totalGapMs });
     } else if (command.type === 'recording' && typeof command.sessionId === 'string') {
       const project = getSession(command.sessionId);
-      // The start time comes from this machine's own clock a moment ago; anything else is nonsense.
-      if (project && Math.abs(Date.now() - command.startedAtEpochMs) < 10 * 60_000) {
+      // The start time comes from this machine's own clock: a moment ago, or when the capture began (see captureStartBelievable).
+      if (project && captureStartBelievable(command.startedAtEpochMs, project.createdAt)) {
         recording.attach(project.dir, command.startedAtEpochMs, connectionId);
         // Which show this session belongs to, so everything made from it lands on the right channel.
         void getChannel(url.searchParams.get('channel') ?? undefined)

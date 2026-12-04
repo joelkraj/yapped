@@ -144,10 +144,36 @@ const composing = new Map<string, Promise<unknown>>();
  */
 export function compose(projectDir: string, options: ComposeOptions = {}): Promise<ComposeResult> {
   const key = path.resolve(projectDir);
+  const waits = (options.waitForTimelineMs ?? 0) > 0;
+  if (waits) waitingForTimeline.set(key, (waitingForTimeline.get(key) ?? 0) + 1);
   const run = (composing.get(key) ?? Promise.resolve()).catch(() => undefined).then(() => composeNow(projectDir, options));
   composing.set(key, run);
-  void run.finally(() => composing.get(key) === run && composing.delete(key)).catch(() => undefined);
+  void run
+    .finally(() => {
+      if (composing.get(key) === run) composing.delete(key);
+      if (waits) waitingForTimeline.set(key, (waitingForTimeline.get(key) ?? 1) - 1);
+    })
+    .catch(() => undefined);
   return run;
+}
+
+/** Projects with a compose queued or running that will put the voice on the timeline once the camera side writes it. */
+const waitingForTimeline = new Map<string, number>();
+
+/**
+ * The capture has just written its timeline (finishSession): put the cohost's voice on it, unless a
+ * compose is already waiting for that timeline to do so. Without this, the voice was on the timeline
+ * only if a live connection was waiting for it at that moment: a show whose segments had all ended
+ * (they no longer wait, see LiveRecording.write), or a capture whose camera took more than the 45 s a
+ * connection waits to be cut (a long show's remux can), finished with no cohost on its timeline.
+ */
+export async function composeIfBehind(projectDir: string): Promise<ComposeResult | null> {
+  if ((waitingForTimeline.get(path.resolve(projectDir)) ?? 0) > 0) return null;
+  const lanesDir = path.join(projectDir, 'lanes');
+  for (const entry of await fsp.readdir(lanesDir, { withFileTypes: true }).catch(() => [])) {
+    if (entry.isDirectory() && (await readManifest(path.join(lanesDir, entry.name)))?.sealed) return compose(projectDir);
+  }
+  return null;
 }
 
 async function composeNow(dir: string, options: ComposeOptions): Promise<ComposeResult> {

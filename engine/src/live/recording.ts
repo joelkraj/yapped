@@ -23,6 +23,21 @@ type Early =
   | { op: 'held'; at: number; reply: number }
   | { op: 'cut'; at: number; reply: number; heardMs: number };
 
+/**
+ * Whether a capture start a live connection was given is one this machine's clock could have made. It
+ * used to have to be within ten minutes of now, which was right for a game opened with its own capture,
+ * but a show's later segments (new live connections under one show id, see lifespan.ts) join a capture
+ * that began hours before, and every segment opened after a show's tenth minute was refused its
+ * recording without a word: its cohost voice and events were never written. A start that old is believed when it is when that capture began (the camera starts just after
+ * the capture is created) and not in the future.
+ */
+export function captureStartBelievable(startedAtEpochMs: number, captureCreatedAt: string, now = Date.now()): boolean {
+  if (!Number.isFinite(startedAtEpochMs)) return false;
+  if (Math.abs(now - startedAtEpochMs) < 10 * 60_000) return true;
+  const created = Date.parse(captureCreatedAt);
+  return Number.isFinite(created) && startedAtEpochMs >= created - 60_000 && startedAtEpochMs <= created + 10 * 60_000 && startedAtEpochMs <= now;
+}
+
 const EARLY_LINES = 5000;
 const EARLY_BYTES = 8 * 1024 * 1024;
 
@@ -51,7 +66,11 @@ export class LiveRecording {
   private earlyDropped = { lines: 0, bytes: 0 };
   private readonly clock: LaneClock;
 
-  constructor(private readonly options: LaneOptions = {}) {
+  /**
+   * `captureGoesOn`, for a segment of a show: whether the capture this connection records into is still
+   * being recorded. A segment that ends while it is does not wait for the timeline (see write).
+   */
+  constructor(private readonly options: LaneOptions & { captureGoesOn?: (dir: string) => boolean } = {}) {
     this.clock = options.clock ?? systemClock;
   }
 
@@ -171,7 +190,13 @@ export class LiveRecording {
     if (!this.project) return null;
     if (!this.lane) throw this.failed ?? new Error('the recording lane could not be opened');
     await this.lane.seal('end');
-    const { projectDir, cohostVoiceSec, eventCount, onTimeline, preview } = await compose(this.project.dir, { waitForTimelineMs: 45_000 });
+    // The camera side writes the timeline as the capture finishes, which is usually now: so the voice
+    // waits up to 45 s for it. A show's segment that ends while the show's capture goes on would wait the
+    // whole 45 s for a timeline that comes only when the show ends, holding one of the two live session
+    // places all that time: the endurance run's next segment was refused ("Too many live sessions"). Its
+    // lane is sealed; the capture's finish puts it on the timeline (see composeIfBehind).
+    const goesOn = this.options.captureGoesOn?.(this.project.dir) === true;
+    const { projectDir, cohostVoiceSec, eventCount, onTimeline, preview } = await compose(this.project.dir, { waitForTimelineMs: goesOn ? 0 : 45_000 });
     return { projectDir, cohostVoiceSec, eventCount, onTimeline, preview };
   }
 }
