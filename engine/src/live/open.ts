@@ -62,6 +62,17 @@ export type StudioProbe = (lease: StudioLease | null) => Promise<string | null> 
 export const liveSessions = { open: 0, closedAt: 0 };
 
 const DEFAULT_TTL_MS = 30_000;
+/**
+ * A lease not renewed for this many ttls is not taken as held just because its process id is in use.
+ * A running engine renews every third of a ttl, so one silent this long is not holding anything; and
+ * Windows hands a dead engine's process id to the next process soon enough (the engine itself starts
+ * many short ffmpeg and node children), so a live id alone proved nothing and kept heavy work waiting
+ * for ever. Past this the actual state is still checked (the owner's files, any probe) before it is
+ * reclaimed.
+ */
+export const ABANDONED_AFTER_TTLS = 3;
+/** The same wait is written down again after this long, so the log says it is still waiting without filling up. */
+const DECISION_REPEAT_MS = 10 * 60_000;
 
 interface LeaseConfig {
   /** Where the lease is kept; null for the projects folder's `_leases`, looked up when it is needed. */
@@ -98,6 +109,7 @@ let renewTimer: NodeJS.Timeout | null = null;
 let writing: Promise<void> = Promise.resolve();
 const probes = new Map<string, StudioProbe>();
 let lastDecision = '';
+let lastDecisionAt = 0;
 /** Who the lease was last written for: it says so still once released. */
 let lastOwner: StudioLease['owner'] | null = null;
 
@@ -117,6 +129,11 @@ export function configureStudioLease(options: Partial<LeaseConfig>): void {
 /**
  * Add a check of the actual state that crash recovery makes before reclaiming a stale lease: OBS's
  * recording or a capture device, say. A probe returns why the studio is still busy, or null.
+ *
+ * Nothing registers one yet: OBS control is not part of this module's branch, so for now crash recovery
+ * checks the capture tracks and live logs under projects/ only. OBS records and streams outside that
+ * folder and keeps going when the engine dies, so its control module should register a probe that says
+ * busy while OBS is recording or streaming, and busy when OBS cannot be reached (unknown is not free).
  */
 export function watchStudioState(name: string, probe: StudioProbe): () => void {
   probes.set(name, probe);
@@ -211,10 +228,20 @@ export async function readStudioLease(): Promise<StudioLease | null> {
   }
 }
 
-function decide(decision: Record<string, unknown> & { what: string }): void {
-  const key = JSON.stringify(decision);
-  if (key === lastDecision) return;
+/**
+ * Write a decision down, once per change of mind. `what` and any field in `vary` (how much disk is
+ * left) change from one look to the next and are not what makes it a new decision: a wait polled every
+ * few seconds would otherwise write a line each time, thousands a day. The same wait is written again
+ * every ten minutes, so a long one still shows in the log.
+ */
+function decide(decision: Record<string, unknown> & { what: string }, vary: string[] = []): void {
+  const { what: _what, ...same } = decision;
+  for (const name of vary) delete same[name];
+  const key = JSON.stringify(same);
+  const now = config.now();
+  if (key === lastDecision && now - lastDecisionAt < DECISION_REPEAT_MS) return;
   lastDecision = key;
+  lastDecisionAt = now;
   const line = { at: iso(config.now()), pid: process.pid, ...decision };
   if (!config.quiet) console.log(`[studio] ${decision.what}`);
   void fsp
@@ -277,20 +304,27 @@ export async function studioVerdict(quietMs = 0): Promise<StudioVerdict> {
     if (!ours && age <= lease.ttlMs) return { free: false, why: `the studio is in use by ${whose}, renewed ${Math.round(age / 1000)} s ago` };
     // Ours with nothing holding it here is a release that never reached the disk (or an earlier engine
     // that had this process id). Anyone else's has stopped being renewed: check before reclaiming it.
-    if (!ours && config.pidAlive(lease.owner.pid)) {
-      decide({ what: `waiting: the lease of ${whose} was last renewed ${Math.round(age / 1000)} s ago, but that process is still running, so it is not taken for gone`, decision: 'wait', owner: lease.owner });
+    // A process with the owner's id still running is given a few ttls to renew (a busy engine can be
+    // late); past that the id is taken as proof of nothing, and the files and probes decide.
+    const pidRunning = !ours && config.pidAlive(lease.owner.pid);
+    if (pidRunning && age <= lease.ttlMs * ABANDONED_AFTER_TTLS) {
+      decide({ what: `waiting: the lease of ${whose} was last renewed ${Math.round(age / 1000)} s ago, but that process is still running, so it is not taken for gone yet`, decision: 'wait', owner: lease.owner });
       return { free: false, why: `${whose} stopped renewing the lease but is still running` };
     }
     const checks = [() => ownerStillWriting(lease), ...probes.values()].map((probe) => () => Promise.resolve(probe(lease)).catch((err: unknown) => `a check failed (${err instanceof Error ? err.message : err})`));
     for (const check of checks) {
       const busy = await check();
       if (busy) {
-        decide({ what: `waiting: the lease of ${whose} is stale and its process has gone, but ${busy}`, decision: 'wait', owner: lease.owner, busy });
+        decide({ what: `waiting: the lease of ${whose} is stale${pidRunning ? '' : ' and its process has gone'}, but ${busy}`, decision: 'wait', owner: lease.owner, busy });
         return { free: false, why: busy };
       }
     }
     if (holders.size) return { free: false, why: 'the studio was taken while its lease was checked' };
-    const why = ours ? `held by this process with nothing holding it` : `its process (pid ${lease.owner.pid}) is not running and nothing is still recording`;
+    const why = ours
+      ? `held by this process with nothing holding it`
+      : pidRunning
+        ? `not renewed for ${Math.round(age / 1000)} s (process id ${lease.owner.pid} is in use, but no engine holding a lease stays silent that long) and nothing is still recording`
+        : `its process (pid ${lease.owner.pid}) is not running and nothing is still recording`;
     decide({ what: `reclaimed the lease of ${whose}: ${why}`, decision: 'reclaim', owner: lease.owner, renewedAt: lease.renewedAt });
     await writeLease({ ...lease, releasedAt: iso(now), releasedBy: 'recovery', why });
     if (age < quietMs) return { free: false, why: `the studio was in use ${Math.round(age / 1000)} s ago (reclaimed from ${whose})` };
@@ -298,11 +332,57 @@ export async function studioVerdict(quietMs = 0): Promise<StudioVerdict> {
 
   const disk = await readDisk(projectsRoot(), now);
   if (disk.level === 'critical') {
-    decide({ what: `heavy work waits: ${disk.detail}`, decision: 'disk', minutesLeft: Math.round(disk.minutesLeft) });
+    decide({ what: `heavy work waits: ${disk.detail}`, decision: 'disk', minutesLeft: Math.round(disk.minutesLeft) }, ['minutesLeft']);
     return { free: false, why: disk.detail };
   }
   lastDecision = '';
+  lastDecisionAt = 0;
   return { free: true, why: 'nothing is recording' };
+}
+
+export interface CreatorRelease {
+  released: boolean;
+  /** What was done, or why not, in a sentence for the creator. */
+  said: string;
+  /** What was still found recording when it was asked (the owner's files, any probe). */
+  stillActive: string[];
+}
+
+/**
+ * Let go of a lease the creator says is stuck (an engine that died and left it, with something the
+ * checks cannot see past). No timer ever lets go of the studio; this is the way out that a person
+ * chooses, after being shown what is still being written. It refuses while this process holds the
+ * studio, while the lease is still being renewed (an engine is holding it: end the session there, as
+ * its next renewal would take it back anyway), and while anything is still found recording, unless
+ * `force` is given for the last two.
+ */
+export async function releaseStudioByCreator(options: { force?: boolean } = {}): Promise<CreatorRelease> {
+  const now = config.now();
+  if (holders.size) {
+    const list = studioHolders()
+      .map((holder) => `${holder.kind} ${holder.sessionId}`)
+      .join(', ');
+    return { released: false, said: `The studio is held by this engine (${list}): end that session or capture instead.`, stillActive: [] };
+  }
+  await writing;
+  const lease = await readStudioLease();
+  if (!lease || lease.releasedAt) return { released: false, said: 'The studio is not held: nothing to let go.', stillActive: [] };
+  const whose = `${lease.owner.kind} ${lease.owner.sessionId} (pid ${lease.owner.pid})`;
+  const age = now - Date.parse(lease.renewedAt);
+  const checks = [() => ownerStillWriting(lease), ...probes.values()].map((probe) => () => Promise.resolve(probe(lease)).catch((err: unknown) => `a check failed (${err instanceof Error ? err.message : err})`));
+  const stillActive: string[] = [];
+  for (const check of checks) {
+    const busy = await check();
+    if (busy) stillActive.push(busy);
+  }
+  if (!options.force) {
+    if (age <= lease.ttlMs) return { released: false, said: `The lease of ${whose} was renewed ${Math.round(age / 1000)} s ago: an engine is holding it. End the session there (or pass --force).`, stillActive };
+    if (stillActive.length) return { released: false, said: `Not let go: ${stillActive.join('; ')}. Pass --force to let go anyway.`, stillActive };
+  }
+  const why = `let go by the creator${options.force ? ' (forced)' : ''}, ${Math.round(age / 1000)} s after its last renewal${stillActive.length ? `, while ${stillActive.join('; ')}` : ''}`;
+  decide({ what: `released the lease of ${whose}: ${why}`, decision: 'creator-release', owner: lease.owner, renewedAt: lease.renewedAt, stillActive });
+  await writeLease({ ...lease, releasedAt: iso(now), releasedBy: 'creator', why });
+  return { released: true, said: `Let go of the lease of ${whose}. Renders and transcription can start.`, stillActive };
 }
 
 /**
@@ -332,6 +412,7 @@ export function resetStudioLease(): void {
   liveSessions.closedAt = 0;
   releasedHereAt = 0;
   lastDecision = '';
+  lastDecisionAt = 0;
   lastOwner = null;
   if (renewTimer) clearInterval(renewTimer);
   renewTimer = null;

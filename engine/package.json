@@ -30,6 +30,7 @@
     "make-art": "tsx scripts/make-art.ts",
     "rebuild-edit": "tsx scripts/rebuild-edit.ts",
     "recover-session": "tsx scripts/recover-session.ts",
+    "release-studio": "tsx scripts/release-studio.ts",
     "repaint-cohost": "tsx scripts/repaint-cohost.ts",
     "make-episode": "tsx scripts/make-episode.ts",
     "remember": "tsx scripts/remember.ts",

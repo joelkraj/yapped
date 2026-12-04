@@ -125,17 +125,100 @@ test('another engine\'s lease that is still being renewed keeps heavy work waiti
   assert.match(verdict.why, /in use by live other-engine-live \(pid 999001\)/);
 });
 
-test('a stale lease whose process is still running is not taken for gone, and the decision is written down', async (t) => {
+test('a stale lease whose process is still running is given a few ttls, and the wait is written down once', async (t) => {
   const { dir, clock, decisions } = setup(t, { alive: (pid) => pid === 999_002 });
-  await leftBehind(dir, clock.at - 10 * 60_000, { pid: 999_002, sessionId: 'hung-engine', kind: 'live' });
-  const verdict = await lease.studioVerdict();
-  assert.equal(verdict.free, false);
-  assert.match(verdict.why, /still running/);
+  await leftBehind(dir, clock.at - 40_000, { pid: 999_002, sessionId: 'late-engine', kind: 'live' });
+  // Polled every few seconds, as studioFree does: the age in the message changes each time, the decision does not.
+  for (let i = 0; i < 8; i++) {
+    const verdict = await lease.studioVerdict();
+    assert.equal(verdict.free, false);
+    assert.match(verdict.why, /still running/);
+    clock.at += 5000;
+  }
   await sleep(30);
   assert.deepEqual(
     decisions().map((one) => one.decision),
     ['wait'],
   );
+});
+
+test('a process id in use is not proof the lease is held: past three ttls the files decide (Windows reuses ids)', async (t) => {
+  // The engine crashed mid-show; on restart its old process id belongs to some unrelated process.
+  const { root, dir, clock, read, decisions } = setup(t, { alive: (pid) => pid === 999_005 });
+  const sessionId = 'crashed-show-connection';
+  const log = path.join(root, '_live-logs', `${sessionId}.jsonl`);
+  await fsp.mkdir(path.dirname(log), { recursive: true });
+  await fsp.writeFile(log, '{"t":0}\n');
+  const real = Date.now();
+  clock.at = real;
+  await leftBehind(dir, real - 10 * 60_000, { pid: 999_005, sessionId, kind: 'live' });
+
+  // Its live log was written a moment ago: something is still recording under it, so it waits.
+  let verdict = await lease.studioVerdict();
+  assert.equal(verdict.free, false);
+  assert.match(verdict.why, /live log of crashed-show-connection is still being written/);
+  assert.equal(read().releasedAt, null);
+
+  // Nothing written for a minute: reclaimed, though the id is still in use.
+  clock.at = real + 60_000;
+  verdict = await lease.studioVerdict();
+  assert.equal(verdict.free, true, verdict.why);
+  assert.equal(read().releasedBy, 'recovery');
+  assert.match(read().why ?? '', /process id 999005 is in use/);
+  await sleep(30);
+  assert.deepEqual(
+    decisions().map((one) => one.decision),
+    ['wait', 'reclaim'],
+  );
+});
+
+test('a cut queued behind a stale lease with a reused process id does start', async (t) => {
+  const { dir, clock } = setup(t, { alive: () => true });
+  await leftBehind(dir, clock.at - 60_000, { pid: 999_006, sessionId: 'gone-engine', kind: 'capture' });
+  let started = false;
+  const cut = lease.studioFree(0).then(() => (started = true));
+  await sleep(40);
+  assert.equal(started, false, 'started while the lease was only two ttls old');
+  clock.at += 60_000;
+  await cut;
+  assert.equal(started, true);
+});
+
+test('the creator can let go of a stuck lease once shown what is still being written', async (t) => {
+  const { root, dir, clock, read } = setup(t, { alive: () => true });
+  const sessionId = '2026-12-04-19-00-00-def456';
+  const tracks = path.join(root, sessionId, 'tracks');
+  await fsp.mkdir(tracks, { recursive: true });
+  await fsp.writeFile(path.join(tracks, 'creator-mic.wav'), Buffer.alloc(100));
+  const real = Date.now();
+  clock.at = real;
+
+  // Still renewed: an engine holds it, and the creator is told to end the session there.
+  await leftBehind(dir, real - 5000, { pid: 999_007, sessionId, kind: 'capture' });
+  let result = await lease.releaseStudioByCreator();
+  assert.equal(result.released, false);
+  assert.match(result.said, /an engine is holding it/);
+
+  // Stale, but its mic was written a moment ago: refused, and told why.
+  await leftBehind(dir, real - 120_000, { pid: 999_007, sessionId, kind: 'capture' });
+  result = await lease.releaseStudioByCreator();
+  assert.equal(result.released, false);
+  assert.deepEqual(result.stillActive, [`${sessionId}'s creator-mic.wav is still being written`]);
+  assert.equal(read().releasedAt, null);
+
+  // Forced: let go, and it says what was still active when it was.
+  result = await lease.releaseStudioByCreator({ force: true });
+  assert.equal(result.released, true);
+  assert.equal(read().releasedBy, 'creator');
+  assert.match(read().why ?? '', /forced.*creator-mic.wav is still being written/);
+  assert.equal((await lease.studioVerdict()).free, true);
+
+  // Nothing held here or on disk: nothing to do.
+  assert.match((await lease.releaseStudioByCreator()).said, /not held/);
+  // Held by this process: the creator ends it instead.
+  const letGo = lease.holdStudio('here-live', 'live');
+  t.after(letGo);
+  assert.match((await lease.releaseStudioByCreator({ force: true })).said, /held by this engine \(live here-live\)/);
 });
 
 test('a stale lease of a dead process is reclaimed only once its capture files have stopped growing', async (t) => {
