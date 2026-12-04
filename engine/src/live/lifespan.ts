@@ -148,6 +148,14 @@ export function startLifespan(url: URL, connectionId: string, parts: LifespanPar
     parts.end(message);
   };
 
+  const reachedCeiling = () =>
+    finish(
+      'max',
+      policy.kind === 'show'
+        ? `This show reached its ${Math.round(policy.maxMs / 3_600_000)} hour limit and its live connection was ended, so it cannot keep billing. Start a new one to carry on.`
+        : `This session reached the ${Math.round(policy.maxMs / 60_000)} minute limit and was ended, so it cannot keep billing. Start a new one to carry on.`,
+    );
+
   const check = () => {
     if (ended || stopped) return;
     const at = now();
@@ -157,14 +165,7 @@ export function startLifespan(url: URL, connectionId: string, parts: LifespanPar
       activeAt = at;
       warned.idle = false;
     }
-    if (at >= deadline) {
-      return finish(
-        'max',
-        policy.kind === 'show'
-          ? `This show reached its ${Math.round(policy.maxMs / 3_600_000)} hour limit and its live connection was ended, so it cannot keep billing. Start a new one to carry on.`
-          : `This session reached the ${Math.round(policy.maxMs / 60_000)} minute limit and was ended, so it cannot keep billing. Start a new one to carry on.`,
-      );
-    }
+    if (at >= deadline) return reachedCeiling();
     if (policy.warnBeforeMs && !warned.max && deadline - at <= policy.warnBeforeMs) {
       warned.max = true;
       parts.warn(voice(`The show's live connection ends in about ${minutes(deadline - at)} minutes: it has a ${Math.round(policy.maxMs / 3_600_000)} hour limit.`));
@@ -187,8 +188,11 @@ export function startLifespan(url: URL, connectionId: string, parts: LifespanPar
     }
   };
 
-  // The ceiling is a timer of its own, so it ends exactly when it always did; the rest is looked at every few seconds.
-  const ceiling = setTimeout(check, Math.max(0, deadline - now()));
+  // The ceiling is a timer of its own, so it ends exactly when it always did; the rest is looked at every
+  // few seconds. When it fires the connection ends, whatever the wall clock says: a timer counts on a
+  // clock that only goes forward, and asking Date.now() again let a time sync that set the clock back a
+  // little skip the ceiling for good (an ordinary session has nothing else that looks again).
+  const ceiling = setTimeout(reachedCeiling, Math.max(0, deadline - now()));
   const watch = policy.kind === 'show' ? setInterval(check, parts.everyMs ?? 5000) : null;
   watch?.unref();
 

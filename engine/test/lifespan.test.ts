@@ -77,6 +77,19 @@ test('an ordinary session keeps today\'s 30 minute limit and nothing else', (t) 
   assert.equal(quiet.life.endedBy(), 'max');
 });
 
+test('the ordinary ceiling ends the session when its timer fires, even if the wall clock was set back meanwhile', (t) => {
+  resetShows();
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const quiet = connection(t, 'persona=gremlin');
+  // A time sync during the session set the wall clock back a few seconds: by Date.now() the 30 minutes
+  // are not quite up when the timer fires, and nothing in an ordinary session looks again.
+  quiet.pass(30 * MIN - 5000);
+  t.mock.timers.tick(30 * MIN);
+  assert.equal(quiet.ended.length, 1, 'the session outlived its ceiling and kept billing');
+  assert.match(quiet.ended[0]!, /reached the 30 minute limit/);
+  assert.equal(quiet.life.endedBy(), 'max');
+});
+
 test('the ordinary limit is still set by YAPPED_MAX_SESSION_MINUTES', (t) => {
   process.env.YAPPED_MAX_SESSION_MINUTES = '45';
   t.after(() => delete process.env.YAPPED_MAX_SESSION_MINUTES);
