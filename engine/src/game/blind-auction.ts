@@ -9,7 +9,7 @@ import { boastWords, createAsker } from '../cohost/chemistry.js';
 import { ANSWER_ROOM, ANSWER_ROOM_CHAIN, CALLS_NEXT, FACE_THEM, MOVES_ON_JUDGE, PRODUCER_ANSWERS, PRODUCER_VOICE, UNANSWERED_VOICE_MS, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, judgedMovesOn, madeOfNoise, mayAskMovesOn, movesOnAsk, nextIsLastWord, nextItemDue, requestDue, wantsAnswer, talkingPast, type Request } from './player.js';
 import { cohostGivesUp, numberInWords, readCohostBid, readSpokenMove, numbersIn, saysYouGotIt, weighsABid, wrongHandoverPrice, type SpokenMove } from './spoken.js';
 import { NOTES_RULE, firstNote, notesFor, prepareArguments } from './arguments.js';
-import { closeStep, closeTimings, countingDown, endsBidding, holdFor, sameClosing, type Closing, type Hold } from './close-window.js';
+import { closeStep, closeTimings, countingDown, endsBidding, holdFor, needleAfter, sameClosing, type Closing, type Hold } from './close-window.js';
 
 /** Wait this long for a sentence to finish being transcribed before asking the referee about it. */
 const SETTLE_BEFORE_JUDGING = 450;
@@ -1329,6 +1329,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   let judging = 0; // goes up whenever a newer line or a real bid makes a pending referee check stale
   /** How bidding closes: the window of quiet, and how long a sale that is due may wait (see close-window.ts). */
   const closeTimes = closeTimings(options.close);
+  // (Kept ahead of the sale whatever the window: see needleAfter.)
+  const needleAt = needleAfter(closeTimes.afterItsBidMs, NEEDLE_AFTER);
   /** The lot about to sell, for the board: its last stretch of count, or a sale held for the ears or the referee. */
   let lotClosing: Closing | null = null;
   /** A line of theirs with the referee, on a set that can tell no answer from a no: the sale waits for it (see askReferee). */
@@ -4585,6 +4587,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   const stepMark = () => `${index}:${phase}:${handing?.at ?? 0}:${blindEnd?.at ?? 0}`;
   /** The last line put to the quick model about moving on: one line heard twice is asked about once. */
   let movesOnAsked = { key: '', at: 0 };
+  /** Where the game was when a line about moving on got no answer from the quick model twice, and they were asked on screen. */
+  let movesOnUnsureAt = '';
   /**
    * A line of theirs the words did not take for a request, while one would move the game: short, or with
    * a word a request is carried by (see mayAskMovesOn), and not a move. It is put to the quick model, and
@@ -4608,7 +4612,16 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
             if (stepMark() !== mark) return;
             if (thought.kind === 'yes') {
               if (judgedMovesOn(thought.value)) heardRequest(startedAt, false, now, text);
-            } else if (thought.kind === 'unknown' && thought.why !== 'no-model' && attempt < 2 && !requestOpen()) ask(attempt + 1);
+            } else if (thought.kind === 'unknown' && thought.why !== 'no-model' && !requestOpen()) {
+              if (attempt < 2) return ask(attempt + 1);
+              // Still no answer: not a no either. They are asked on screen, once where the game is, in the
+              // words that move it without a judge. (Dropped, it left them waiting in silence, as at t=147.7.)
+              // (A set with no quick model at all is not a judge that failed: the words alone decide there.)
+              if (movesOnUnsureAt !== mark) {
+                movesOnUnsureAt = mark;
+                set.announce('Want the next one? Say "next".');
+              }
+            }
           })
           .catch(() => undefined);
       };
@@ -5528,7 +5541,12 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
             // One they have asked for time on waits for their next line, or the backstop: see timeAskedOn.)
             (closeIdle >= (highBid.by === 'cohost' && !noLean ? closeTimes.afterItsBidMs : closeTimes.afterMs) * pace && !(highBid.by === 'cohost' && timeAskedOn === lastMoveAt)) ||
             (sinceMove >= SOLD_AT_LATEST * pace && (quiet >= 600 || sinceMove >= (SOLD_AT_LATEST + 10_000) * pace)));
-      countDown(now, closeIdle, pace, saleDue);
+      // They called time on their own standing bid ("Sold.", "Next one."), and the cohost has had its say
+      // since without beating it. (Worked out here so the count below leaves the closing that call has
+      // made due alone: it used to clear it every tick, and the hold on it began again and never ran out.)
+      const callDue =
+        !!highBid && highBid.by === 'creator' && !cannotBeat && moveOn?.lot === lastMoveAt && (set.spokeAt ? set.spokeAt() > lastMoveAt : sinceMove >= ANSWER_AFTER * pace) && quiet >= 300 && !sounding(now);
+      countDown(now, closeIdle, pace, saleDue || callDue);
       // The cohost holds the bid and they are talking, with no bid or pass of theirs taken: they are
       // told where it stands and what to say. ("I'll pass. You can have Wi-Fi for five." was read as
       // talk, and they argued for half a minute over an item they thought was gone.)
@@ -5565,9 +5583,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         // once it has (a line of its own finished since their bid), or after four seconds, at a breath.
         const said = (set.spokeAt?.() ?? 0) > lastMoveAt;
         if ((said && quiet >= 300) || (sinceMove >= CANNOT_BEAT_AFTER && (quiet >= 300 || sinceMove >= CANNOT_BEAT_AFTER * 2))) sell();
-      } else if (highBid.by === 'creator' && moveOn?.lot === lastMoveAt && (set.spokeAt ? set.spokeAt() > lastMoveAt : sinceMove >= ANSWER_AFTER * pace) && quiet >= 300 && !sounding(now)) {
-        // They called time on their own standing bid ("Sold.", "Next one."), and the cohost has had its
-        // say since without beating it: the thing is theirs (once nothing of theirs is still being heard).
+      } else if (callDue && moveOn) {
+        // The thing is theirs (once nothing of theirs is still being heard: see closeNow).
         if (closeNow(now)) {
           const call = moveOn;
           moveOn = null;
@@ -5604,7 +5621,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
         // other sale waits a little for words of theirs still being written down, or a line of theirs
         // with the referee: see closeNow.)
         if ((unbeatable && highBid.by === 'cohost') || closeNow(now)) sell();
-      } else if (!needled && !noLean && timeAskedOn !== lastMoveAt && highBid.by === 'cohost' && idle >= NEEDLE_AFTER * pace && !set.earsBusy?.() && (set.micQuietFor?.() ?? Infinity) >= 1500) {
+      } else if (!needled && !noLean && timeAskedOn !== lastMoveAt && highBid.by === 'cohost' && idle >= needleAt * pace && !set.earsBusy?.() && (set.micQuietFor?.() ?? Infinity) >= 1500) {
         // When the creator sits on its bid, the cohost says something about the thing or itself to keep
         // them company: never aimed at their silence (2026-11-25: this was called their warning that the
         // item was about to go). Not while the ears are on a line of theirs, or their microphone carried

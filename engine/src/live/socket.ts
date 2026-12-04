@@ -16,6 +16,7 @@ import path from 'node:path';
 import { projectsDir } from '../config.js';
 import { createGame, type CloseWindow, type CueWhen, type Game, type Set } from '../game/game.js';
 import { asksForNext } from '../game/player.js';
+import { closeWindowFrom } from '../game/close-window.js';
 import { numberInWords, readSpokenMove } from '../game/spoken.js';
 import { spokenRank } from '../game/blind-ranking.js';
 import { ASKS_ABOUT_SELF, heardAmI, namesCard, readAnswer } from '../game/who-am-i.js';
@@ -148,13 +149,11 @@ const TICK_MS = 100;
 /** How long after their last sound the producer's ears may still be on a line of theirs (see Set.earsBusy, where the number comes from). */
 export const EARS_FINAL_WITHIN_MS = 2000;
 /**
- * How bidding closes in a live auction: a bid of the cohost's the creator does not answer sells after
- * 5 s of quiet, not the 8 s it used to wait (in the replays of 2026-11-27 it sat 8 to 9.5 s after his
- * last sound). The sale still waits for the ears and the referee (see close-window.ts). (At 5 s the line
- * that keeps them company while they weigh its bid, NEEDLE_AFTER in blind-auction.ts, no longer comes
- * first: the sale is tested before it. Moving both together was the point of 2026-11-25's change.)
+ * How bidding closes in a live auction: the game's own window (8 s for a bid of the cohost's he may be
+ * weighing) unless a shorter one is switched on in the env (see closeWindowFrom). The sale waits for the
+ * ears and the referee either way (see close-window.ts).
  */
-const LIVE_CLOSE: CloseWindow = { afterItsBidMs: 5000 };
+const liveClose = (): CloseWindow => closeWindowFrom(env);
 /** Only exceptionally quick natural replies need a chance for the creator to finish a breath. */
 const NATURAL_REPLY_GAP_MS = 600;
 
@@ -2642,7 +2641,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
             .slice(-6)
             .map((row) => `- ${row.text}`);
       const who = `${characterOf(persona)}${argued.length ? `\nWhat ${persona.name} has argued in earlier games (written to it as "you"):\n${argued.join('\n')}` : ''}`;
-      game = parts.createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, creatorName, chain: chainVoice, close: LIVE_CLOSE, ...(url.searchParams.get('who') === 'together' || url.searchParams.get('who') === 'turns' ? { whoStyle: url.searchParams.get('who') as 'together' | 'turns' } : {}), moveFirst: model === 'gemini' || isChain(model), spokenMoves: (model === 'gemini' || isChain(model)) && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
+      game = parts.createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, creatorName, chain: chainVoice, close: liveClose(), ...(url.searchParams.get('who') === 'together' || url.searchParams.get('who') === 'turns' ? { whoStyle: url.searchParams.get('who') as 'together' | 'turns' } : {}), moveFirst: model === 'gemini' || isChain(model), spokenMoves: (model === 'gemini' || isChain(model)) && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
       log({ type: 'reads', who: cohostReads ? 'cohost' : 'reader' });
       log({ type: 'remembered', memories: recalled.map((m) => m.text) });
       // What it has worn out on this deck in earlier sessions: three words in a row said in two or more

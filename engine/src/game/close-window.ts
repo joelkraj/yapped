@@ -41,6 +41,39 @@ export function closeTimings(given: CloseWindow = {}): CloseTimings {
   };
 }
 
+/**
+ * The window a live session closes on, from the env: left alone it is the game's own (8 s for a bid of
+ * the cohost's the creator may be weighing, 5 s for any other). A shorter one is a change to how the
+ * game feels, and so a switch Joel turns on (YAPPED_CLOSE_AFTER_ITS_BID_MS, YAPPED_CLOSE_AFTER_MS), not a
+ * default: the replays of 2026-11-27 sat 8 to 9.5 s after his last sound, but "Gremlin never rushes the
+ * creator" is his rule, and a quicker sale is his call to hear first.
+ */
+export function closeWindowFrom(get: (key: string) => string | undefined): CloseWindow {
+  const ms = (key: string) => {
+    const raw = get(key)?.trim();
+    if (!raw) return undefined;
+    const value = Number(raw);
+    // (A window too short to say a number in is a typo, not a setting: it is left out.)
+    return Number.isFinite(value) && value >= 1000 && value <= 60_000 ? Math.round(value) : undefined;
+  };
+  const window: CloseWindow = {};
+  const afterItsBidMs = ms('YAPPED_CLOSE_AFTER_ITS_BID_MS');
+  const afterMs = ms('YAPPED_CLOSE_AFTER_MS');
+  if (afterItsBidMs !== undefined) window.afterItsBidMs = afterItsBidMs;
+  if (afterMs !== undefined) window.afterMs = afterMs;
+  return window;
+}
+
+/**
+ * When the line that keeps the creator company while they weigh the cohost's bid comes: 5 s, as it has
+ * since 2026-11-25, or 3 s before the sale where the window is shorter than 8 s. The sale is tested
+ * before it each tick, so a lean due at or after the sale would never be said (the two were moved
+ * together on 2026-11-25 for that reason). Never sooner than 2 s: before then they are still taking the bid in.
+ */
+export function needleAfter(afterItsBidMs: number, usual = 5000): number {
+  return Math.min(usual, Math.max(2000, afterItsBidMs - 3000));
+}
+
 /** What a sale that has come due is waiting on: words still being written down ('ears'), a voice still going ('speech'), or a line with the referee. */
 export type Hold = 'speech' | 'ears' | 'referee' | null;
 

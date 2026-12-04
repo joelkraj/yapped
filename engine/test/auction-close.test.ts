@@ -4,6 +4,7 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { AuctionState, Deck } from '@yapped/shared';
 import { closingLine } from '../../studio/src/auction-closing.js';
+import { closeWindowFrom } from '../src/game/close-window.js';
 import { createGame, type GameOptions, type Judgement, type Set } from '../src/game/game.js';
 import { MOVES_ON_JUDGE } from '../src/game/player.js';
 
@@ -36,7 +37,7 @@ const logged = (name: string): Logged[] =>
     .split('\n')
     .map((line) => JSON.parse(line) as Logged);
 
-/** As a live session makes the game (socket.ts): moves read from what is said, and a bid of the cohost's sells after 5 s of quiet. */
+/** As a live session makes the game (socket.ts) with YAPPED_CLOSE_AFTER_ITS_BID_MS=5000: moves read from what is said, and a bid of the cohost's sells after 5 s of quiet. */
 const LIVE: GameOptions = { moveFirst: true, spokenMoves: true, close: { afterItsBidMs: 5000 } };
 /** The same with the game's own timings, as every game had them before. */
 const BEFORE: GameOptions = { moveFirst: true, spokenMoves: true };
@@ -426,6 +427,38 @@ test('a quick model that times out on a call for the next one is asked again, an
   assert.equal(tb.state().phase, 'bidding');
 });
 
+test('a quick model that gives no answer twice on a call for the next one is not taken for a no: they are asked on screen, and "next" moves the game', async (t) => {
+  const line = 'Got the rock who else';
+  const scene = async (extra: Partial<Set>) => {
+    const tb = table(t, LIFT, { ...LIVE, order: LIFT.items.map((item) => item.id) }, extra);
+    await tb.begin();
+    tb.cohostBids(5);
+    await tb.pass(500);
+    tb.game.onAction({ kind: 'let-go' });
+    tb.room.noisy = true;
+    const before = tb.read.length;
+    await tb.pass(1000);
+    tb.game.onCreatorSaid(line, Date.now() - 2300);
+    return { ...tb, before };
+  };
+  const asked: string[] = [];
+  const tb = await scene({ thinkOutcome: (system) => (system === MOVES_ON_JUDGE && asked.push(system), answers<string>([4004, TIMED_OUT])()) });
+  await tb.pass(2 * 4004 + 500);
+  assert.equal(asked.length, 2, 'asked once more, then no more');
+  const ask = 'Want the next one? Say "next".';
+  assert.deepEqual(tb.said.filter((text) => text === ask), [ask], 'asked on screen, once');
+  assert.equal(tb.read.length, tb.before, 'nothing moved on a guess');
+  await tb.says('Next.', 400);
+  await tb.pass(3000);
+  assert.equal(tb.read.length, tb.before + 1, 'the next one is read');
+  t.mock.timers.reset();
+
+  // With no quick model at all the words alone decide, as they always did: nothing is asked on screen.
+  const bare = await scene({ thinkOutcome: async () => ({ kind: 'unknown', why: 'no-model', ms: 0 }) });
+  await bare.pass(3000);
+  assert.equal(bare.said.filter((text) => text.startsWith('Want the next one')).length, 0);
+});
+
 // His own call to end the bidding.
 
 /**
@@ -533,4 +566,56 @@ test('his "Sold." on his own standing bid makes it his once the cohost has had i
   await tb.until(bidAt + 4300);
   assert.equal(tb.state().phase, 'sold');
   assert.deepEqual(tb.state().lastResult && { winner: tb.state().lastResult!.winner, price: tb.state().lastResult!.price }, { winner: 'creator', price: 5 });
+});
+
+test('his "Sold." with the ears still on a line holds the sale for the listening grace, not until the window, and the board is not redrawn every tick', async (t) => {
+  // (A review probe: the count before a sale, being only for the cohost's bids, cleared the closing his
+  // call had made due on every tick, so the hold began again each time and never ran out.)
+  let publishes = 0;
+  const tb = table(t, BEAR, LIVE, { publish: () => void publishes++ });
+  await tb.begin();
+  tb.cohostBids(4);
+  await tb.pass(1000);
+  await tb.says('Five.', 500);
+  const bidAt = Date.now();
+  await tb.pass(600);
+  await tb.says('Sold. Going once, going twice, sold!', 1200);
+  tb.hears(); // ...and the ears stay on something after it, and never write it down
+  // The call can be taken 4 s after his bid (the cohost has had time to answer): it is held for the ears.
+  await tb.until(bidAt + 4300);
+  assert.equal(tb.state().phase, 'bidding');
+  assert.equal(tb.state().closing?.held, 'ears');
+  const heldUntil = tb.state().closing!.until;
+  const before = publishes;
+  await tb.until(bidAt + 5500);
+  assert.equal(tb.state().closing?.until, heldUntil, 'the hold keeps the limit it began with');
+  assert.ok(publishes - before <= 2, `published ${publishes - before} times while held`);
+  // The listening grace (2 s) from when the call came due, well before his 5 s window would have run out.
+  await tb.until(bidAt + 4000 + 2000 + 200);
+  assert.equal(tb.state().phase, 'sold');
+  assert.equal(tb.state().lastResult?.winner, 'creator');
+});
+
+test("a live session closes on the game's own 8 s unless a shorter window is switched on, and a typo is not a window", () => {
+  const from = (vars: Record<string, string>) => closeWindowFrom((key) => vars[key]);
+  assert.deepEqual(from({}), {}, "left alone: the game's own timings");
+  assert.deepEqual(from({ YAPPED_CLOSE_AFTER_ITS_BID_MS: '5000' }), { afterItsBidMs: 5000 });
+  assert.deepEqual(from({ YAPPED_CLOSE_AFTER_ITS_BID_MS: ' 6000 ', YAPPED_CLOSE_AFTER_MS: '4000' }), { afterItsBidMs: 6000, afterMs: 4000 });
+  for (const typo of ['5', 'five', '-5000', '600000', '']) assert.deepEqual(from({ YAPPED_CLOSE_AFTER_ITS_BID_MS: typo }), {}, typo);
+});
+
+test('the line that keeps him company while he weighs its bid still comes before the sale, at 8 s and at 5 s', async (t) => {
+  // (At 5 s the sale was tested first on the tick the lean came due, and the lean was never said.)
+  t.mock.method(Math, 'random', () => 0.9); // not the one time in six it says nothing
+  for (const options of [BEFORE, LIVE]) {
+    const cues: { text: string; at: number }[] = [];
+    const tb = await sixStands(t, options, { cue: (text) => void cues.push({ text, at: Date.now() }) });
+    const window = options.close?.afterItsBidMs ?? 8000;
+    await tb.until(tb.quietFrom + window + 400);
+    const lean = cues.find((cue) => cue.text.startsWith('They are thinking about your $6'));
+    assert.ok(lean, `a lean with the ${window} ms window`);
+    assert.equal(tb.sales(), 1);
+    assert.ok(lean.at - tb.quietFrom <= window - 2500, `the lean at ${lean.at - tb.quietFrom} ms, the sale at ${window}`);
+    t.mock.timers.reset();
+  }
 });
