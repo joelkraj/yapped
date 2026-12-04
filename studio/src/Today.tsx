@@ -3,6 +3,8 @@ import type { Persona } from '@yapped/shared';
 import { ChannelForm, type Channel } from './Channels';
 import { MemorySheet } from './Memory';
 import { engineFetch } from './engine';
+import { FirstUse } from './learning/FirstUse';
+import { armNextSession } from './learning/prepared';
 
 interface TodayChannel {
   id: string;
@@ -180,6 +182,18 @@ export function TodaySheet({
       <div className="sheet today" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-grip" />
         {problem && <p className="today-note bad">{problem}</p>}
+        <details className="today-first-use">
+          <summary>First use: five steps</summary>
+          <FirstUse
+            compact
+            recordOnPhone={(deckId, briefId) => {
+              // The next take only: a produced challenge on this deck. The take after it is ordinary again.
+              armNextSession({ preset: 'produced-challenge', ...(briefId ? { briefId } : {}) });
+              play(deckId);
+            }}
+          />
+          <p className="today-note">The brief, preflight and the videos to review are on the computer's Today tab.</p>
+        </details>
         {!channels && !problem && <p className="today-note">Loading…</p>}
         {channels?.map((c) => (
           <section key={c.id} className="today-channel">

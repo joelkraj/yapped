@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { DeckCheck, PreflightReport, ProductionBrief } from '@yapped/shared';
 import { engineFetch } from '../engine';
 import type { DevicesSeen } from './devices';
+import { takePrepared } from '../learning/prepared';
 import { applyProductionChoice, changedFields, setStartBlock, startBlockReason } from './prep';
 
 type Preset = { id: string; name: string; about: string };
@@ -66,7 +67,10 @@ export function PrepPanel(props: { idle: boolean; deckId: string; personaId: str
   }, []);
   // A different game: its own briefs and checks, and nothing chosen for the last one carried over.
   useEffect(() => {
-    setBriefId('');
+    // A session prepared on the Today screen arrives with its preset (and brief) already chosen, once.
+    const prepared = takePrepared(deckId);
+    if (prepared) setPreset(prepared.preset);
+    setBriefId(prepared?.briefId ?? '');
     setBrief(null);
     setReport(null);
     setChecks([]);
@@ -103,7 +107,8 @@ export function PrepPanel(props: { idle: boolean; deckId: string; personaId: str
   const saveEdits = () =>
     run('saving', async () => {
       if (!brief) return;
-      const edit = changedFields(brief, draft, EDITABLE.map(([key]) => key));
+      // (Read field by field by name: the brief is a plain record for that, which its interface type does not say.)
+      const edit = changedFields(brief as unknown as Readonly<Record<string, unknown>>, draft, EDITABLE.map(([key]) => key));
       if (!Object.keys(edit).length) return;
       setBrief(await call<BriefView>(`/api/production/briefs/${encodeURIComponent(brief.id)}`, { method: 'PATCH', body: JSON.stringify(edit) }));
     });
