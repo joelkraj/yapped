@@ -5,7 +5,9 @@
 // crash left open, and saying what it lost), or, for a session recorded before the lanes, the events
 // from its live log (its cohost voice was held in memory then, and is gone). What it did and what it
 // could not get back is written to events/recovered.json as well as printed.
-// Usage: pnpm --filter @yapped/engine recover-session <sessionId> [--rate <Hz>] [--log <live log>]
+// It refuses a session the engine is still recording or finishing (see stillRecording): --force
+// overrides that, for a deliberate recovery.
+// Usage: pnpm --filter @yapped/engine recover-session <sessionId> [--rate <Hz>] [--log <live log>] [--force]
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -14,7 +16,7 @@ import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { projectsDir } from '../src/config.js';
 import { finishSession, getSession, type Session } from '../src/project.js';
 import { compose, writePreview } from '../src/live/compose.js';
-import { eventsFromLiveLog, findLiveLogs, readMic, type LogEvents, type RateEvidence } from '../src/live/recover.js';
+import { eventsFromLiveLog, findLiveLogs, readMic, stillRecording, type LogEvents, type RateEvidence } from '../src/live/recover.js';
 
 const args = process.argv.slice(2);
 const option = (name: string) => {
@@ -23,6 +25,8 @@ const option = (name: string) => {
 };
 const givenRate = Number(option('--rate')) || undefined;
 const givenLog = option('--log');
+const forced = args.includes('--force');
+if (forced) args.splice(args.indexOf('--force'), 1);
 const id = args[0] ?? '';
 const dir = path.join(projectsDir, id);
 const tracks = path.join(dir, 'tracks');
@@ -32,6 +36,9 @@ const finished = fs.existsSync(timelineFile);
 if (!id || !fs.existsSync(path.join(tracks, 'creator-mic.wav')) || (!raw && !finished)) {
   throw new Error(`Nothing to recover in ${dir}: it needs tracks/creator-mic.wav, and tracks/creator-cam.raw.mp4 (or .webm) unless it has a timeline already.`);
 }
+const busy = await stillRecording(projectsDir, id);
+if (busy && !forced) throw new Error(`Not recovering ${id}: ${busy}. Recovery would remove the raw camera file and seal open lanes under it. End the session in the studio, or wait, or pass --force if you are sure it has stopped.`);
+if (busy) console.log(`forced, although ${busy}`);
 const report: Record<string, unknown> = { sessionId: id, at: new Date().toISOString() };
 const lost: string[] = [];
 

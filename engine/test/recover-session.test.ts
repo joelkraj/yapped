@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { eventsFromLiveLog, findLiveLogs, headerRate, micRate } from '../src/live/recover.js';
+import { eventsFromLiveLog, findLiveLogs, headerRate, micRate, stillRecording } from '../src/live/recover.js';
 
 /**
  * Recovering a session whose engine died before it saved, as the bunker game of 2026-11-25 did: its mic
@@ -92,6 +92,60 @@ test('the live logs that recorded into a session are found by the session id the
   assert.deepEqual(await findLiveLogs(root, '2026-11-25-03-13-11-41a022'), []);
 });
 
+const script = path.join(here, '..', 'scripts', 'recover-session.ts');
+/** Run the recovery script against a temporary projects folder; resolves with its output, rejects if it fails. */
+function recoverSession(root: string, args: string[]): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const child = spawn(process.execPath, ['--import', 'tsx', script, ...args], { cwd: path.join(here, '..'), env: { ...process.env, YAPPED_PROJECTS: root } });
+    let text = '';
+    child.stdout.on('data', (data) => (text += data));
+    child.stderr.on('data', (data) => (text += data));
+    child.on('exit', (code) => (code === 0 ? resolve(text) : reject(new Error(`recover-session exited ${code}:\n${text}`))));
+  });
+}
+
+/** Set every file of a session's tracks and lanes as last written at `at`. */
+async function stopWriting(dir: string, at: number) {
+  for (const sub of ['tracks', 'lanes']) {
+    const top = path.join(dir, sub);
+    for (const entry of await fsp.readdir(top, { withFileTypes: true }).catch(() => [])) {
+      const files = entry.isDirectory() ? (await fsp.readdir(path.join(top, entry.name))).map((name) => path.join(top, entry.name, name)) : [path.join(top, entry.name)];
+      for (const file of files) await fsp.utimes(file, new Date(at), new Date(at));
+    }
+  }
+}
+
+test('a session the engine is still recording or finishing is not recovered under it', async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'yapped-recover-busy-'));
+  const dir = path.join(root, SESSION);
+  const connection = '2026-11-25T03-00-54-805Z';
+  await fsp.mkdir(path.join(dir, 'tracks'), { recursive: true });
+  await fsp.mkdir(path.join(dir, 'lanes', connection), { recursive: true });
+  await fsp.writeFile(path.join(dir, 'tracks', 'creator-cam.raw.mp4'), 'camera still streaming');
+  await fsp.writeFile(path.join(dir, 'tracks', 'creator-mic.wav'), Buffer.alloc(44 + 9600));
+  await fsp.writeFile(path.join(dir, 'lanes', connection, 'events.jsonl'), '{"t":0,"type":"ready"}\n');
+  const now = Date.now();
+
+  // Its camera is still being streamed in: the script refuses, and every file is as it was.
+  assert.match((await stillRecording(root, SESSION, now)) ?? '', /tracks\/creator-cam\.raw\.mp4 changed 0 s ago/);
+  await assert.rejects(recoverSession(root, [SESSION]), /Not recovering .*still being written.*--force/s);
+  assert.equal(fs.readFileSync(path.join(dir, 'tracks', 'creator-cam.raw.mp4'), 'utf8'), 'camera still streaming');
+
+  // Nothing written for two minutes, but the engine's lease still names its live connection: still refused.
+  await stopWriting(dir, now - 120_000);
+  await fsp.mkdir(path.join(root, '_leases'));
+  const lease = { v: 1, owner: { pid: 4242, sessionId: connection, kind: 'live' }, holders: [{ sessionId: connection, kind: 'live', since: new Date(now - 600_000).toISOString() }], startedAt: new Date(now - 600_000).toISOString(), renewedAt: new Date(now - 10_000).toISOString(), ttlMs: 30_000, releasedAt: null };
+  await fsp.writeFile(path.join(root, '_leases', 'studio.json'), JSON.stringify(lease));
+  assert.match((await stillRecording(root, SESSION, now)) ?? '', /holds the studio for its connection 2026-11-25T03-00-54-805Z/);
+  // Another session's lease does not stop it, and neither does one released or long stale.
+  await fsp.writeFile(path.join(root, '_leases', 'studio.json'), JSON.stringify({ ...lease, owner: { ...lease.owner, sessionId: 'other' }, holders: [{ ...lease.holders[0], sessionId: 'other' }] }));
+  assert.equal(await stillRecording(root, SESSION, now), null);
+  await fsp.writeFile(path.join(root, '_leases', 'studio.json'), JSON.stringify({ ...lease, releasedAt: new Date(now - 5000).toISOString() }));
+  assert.equal(await stillRecording(root, SESSION, now), null);
+  await fsp.writeFile(path.join(root, '_leases', 'studio.json'), JSON.stringify({ ...lease, renewedAt: new Date(now - 10 * 60_000).toISOString() }));
+  assert.equal(await stillRecording(root, SESSION, now), null);
+});
+
 test('the recovery script finishes a crashed session with a zeroed mic header and rebuilds its events from the log', async (t) => {
   const tools = await import('../src/ffmpeg.js').then((ffmpeg) => ffmpeg.run('ffmpeg', ['-version']).then(() => ffmpeg, () => null));
   if (!tools) return t.skip('ffmpeg is not installed');
@@ -111,15 +165,10 @@ test('the recovery script finishes a crashed session with a zeroed mic header an
   await fsp.writeFile(path.join(dir, 'tracks', 'creator-mic.wav'), Buffer.alloc(44 + micSamples * 2));
   await fsp.mkdir(path.join(root, '_live-logs'));
   await fsp.writeFile(path.join(root, '_live-logs', LOG_NAME), firstSeconds + '\n');
+  // The engine died a couple of minutes ago: nothing has written to the session since.
+  await stopWriting(dir, Date.now() - 120_000);
 
-  const script = path.join(here, '..', 'scripts', 'recover-session.ts');
-  const out = await new Promise<string>((resolve, reject) => {
-    const child = spawn(process.execPath, ['--import', 'tsx', script, SESSION], { cwd: path.join(here, '..'), env: { ...process.env, YAPPED_PROJECTS: root } });
-    let text = '';
-    child.stdout.on('data', (data) => (text += data));
-    child.stderr.on('data', (data) => (text += data));
-    child.on('exit', (code) => (code === 0 ? resolve(text) : reject(new Error(`recover-session exited ${code}:\n${text}`))));
-  });
+  const out = await recoverSession(root, [SESSION]);
   assert.match(out, /mic rate: 48000 Hz: the mic file's header was never written and it has no sidecar/);
   const timeline = JSON.parse(await fsp.readFile(path.join(dir, 'timeline.json'), 'utf8')) as { tracks: { id: string; sampleRate?: number; durationSec: number }[]; events?: string };
   assert.equal(timeline.tracks.find((track) => track.id === 'creator-mic')!.sampleRate, 48000);

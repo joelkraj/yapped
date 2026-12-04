@@ -184,3 +184,43 @@ export async function readMic(tracksDir: string, evidence: RateEvidence[], given
   const rate = micRate({ dataBytes, channels, sidecarRate: sidecar?.sampleRate ?? null, headerRate: headerRate(header), given, evidence });
   return { file: micFile, dataBytes, channels, ...rate, seconds: dataBytes / (2 * channels) / rate.rate };
 }
+
+/** How recently a file under tracks/ or lanes/ may have changed for its session still to count as being recorded. */
+export const STILL_WRITING_MS = 30_000;
+
+/**
+ * Why a session must not be recovered now, or null. Recovery finishes the session (which rewrites the
+ * raw camera file and removes it) and seals any lane left open, from a process of its own that cannot
+ * see the engine's open lanes. Run on a session the engine is still recording or finishing (a wrong id,
+ * or one only thought to have crashed), it would remove a file being written and seal a lane still being
+ * appended to. So it refuses while the studio's lease names the session or one of its connections and
+ * is still renewed, or while any of the session's track or lane files changed in the last 30 s.
+ */
+export async function stillRecording(projectsRoot: string, sessionId: string, now = Date.now()): Promise<string | null> {
+  const dir = path.join(projectsRoot, sessionId);
+  const lanes = await fsp.readdir(path.join(dir, 'lanes')).catch(() => [] as string[]);
+  const lease = await fsp.readFile(path.join(projectsRoot, '_leases', 'studio.json'), 'utf8').then(
+    (raw) => JSON.parse(raw) as { owner?: { pid: number; sessionId: string }; holders?: { sessionId: string; kind: string }[]; renewedAt?: string; ttlMs?: number; releasedAt?: string | null },
+    () => null,
+  );
+  if (lease?.owner && !lease.releasedAt && lease.renewedAt) {
+    const age = now - Date.parse(lease.renewedAt);
+    // (Three ttls, as the studio itself allows a late renewal before it stops believing a lease.)
+    const held = age <= (lease.ttlMs ?? STILL_WRITING_MS) * 3;
+    const ours = (lease.holders?.length ? lease.holders : [lease.owner]).find((holder) => holder.sessionId === sessionId || lanes.includes(holder.sessionId));
+    if (held && ours) return `the engine (pid ${lease.owner.pid}) holds the studio for ${ours.sessionId === sessionId ? 'this session' : `its connection ${ours.sessionId}`}, renewed ${Math.round(age / 1000)} s ago: it is still being recorded or finished`;
+  }
+  const files = [
+    ...(await fsp.readdir(path.join(dir, 'tracks')).catch(() => [] as string[])).map((name) => path.join(dir, 'tracks', name)),
+    ...(
+      await Promise.all(
+        lanes.map(async (lane) => (await fsp.readdir(path.join(dir, 'lanes', lane)).catch(() => [] as string[])).map((name) => path.join(dir, 'lanes', lane, name))),
+      )
+    ).flat(),
+  ];
+  for (const file of files) {
+    const changed = (await fsp.stat(file).catch(() => null))?.mtimeMs ?? 0;
+    if (now - changed < STILL_WRITING_MS) return `${path.relative(dir, file).split(path.sep).join('/')} changed ${Math.max(0, Math.round((now - changed) / 1000))} s ago: it is still being written`;
+  }
+  return null;
+}
