@@ -51,6 +51,9 @@ import { micVoice } from './mic-voice.js';
 import { getChannel, writeSessionInfo } from '../channels.js';
 import { produceLater } from '../produce.js';
 import { sessionProduction, type SessionProduction } from '../production/session.js';
+import { createDirection, type Direction } from '../production/direction.js';
+import type { createDirector } from '../production/director.js';
+import { withRevision } from '../production/revision.js';
 import { createReader } from './reader.js';
 import type { Deck, GameItem, GameState } from '@yapped/shared';
 import { isChain, openCohost } from './cohost.js';
@@ -816,6 +819,8 @@ export interface SessionParts {
   judgeBid: typeof judgeBid;
   /** Every entry as it goes into the session's log. */
   onLog?: (entry: Record<string, unknown>) => void;
+  /** The creative producer, for a session opened under a production (see production/director.ts). */
+  createDirector?: typeof createDirector;
 }
 
 /**
@@ -832,8 +837,11 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   const logStream = fs.createWriteStream(logFile, { flags: 'a' }); // a stream keeps the lines in the order they happened
   logStream.on('error', () => undefined);
+  /** Direction, participation, the creator's controls and the editorial ledger (see production/direction.ts). It reads every entry. */
+  let directed: Direction | null = null;
   const log = (entry: Record<string, unknown>) => {
     parts.onLog?.(entry);
+    directed?.observe(entry);
     return logStream.write(JSON.stringify({ t: Math.round((Date.now() - startedAt) / 100) / 10, ...entry }) + '\n');
   };
   let cohostSaid = '';
@@ -1006,7 +1014,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         }
       }
       cutHeardMs = null;
-      log({ type: 'cohost-said', text: cohostSaid });
+      // (Numbered like a kept entry, so the editorial ledger can point at the line it heard.)
+      log({ type: 'cohost-said', text: cohostSaid, seq: ++keptSeq });
       desk?.cohostSaid(cohostSaid);
       // A line that slipped out of character has been heard already; the cohost is told before its next one.
       const slip = personaUsed ? slipIn(cohostSaid, personaUsed) : null;
@@ -1580,6 +1589,21 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   let cutReply = -1; // the reply the studio stopped playing because the creator talked over it
   let cutHeardMs: number | null = null; // how much of that reply was played before it was stopped
   let replyAudioMs = 0; // how much sound the reply now arriving has had
+  /**
+   * The emergency mute: the reply now playing stops where it stands, as if the creator had talked over
+   * it there. Only what was heard of it stays in the recording, the board and its memory.
+   */
+  const stopReplyNow = () => {
+    const now = Date.now();
+    if (now >= audibleUntil || currentReply === cutReply) return;
+    const heardMs = Math.max(0, Math.min(replyAudioMs, now - audibleFrom));
+    cutReply = currentReply;
+    cutHeardMs = heardMs;
+    audibleUntil = now;
+    recording.cut(currentReply, heardMs);
+    cohost?.interrupted(heardMs);
+    log({ type: 'trace', what: `muted: the reply was stopped ${Math.round(heardMs)} ms in` });
+  };
   const showHeld = () => {
     clearTimeout(heldTimer);
     const events = heldForLine;
@@ -1627,6 +1651,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   let replyStartedAt = 0; // when the cohost last began a reply
   /** Account for and emit one contiguous block of cohost audio, including a recorded laugh when present. */
   function deliverReplyAudio(pcm: Buffer, laughTake?: Buffer): void {
+    // Muted, or a reply nobody may hear: what was waiting to be played is not played, or recorded.
+    if (directed && !directed.audible()) return;
     if (currentReply !== cutReply) audibleUntil = Math.max(audibleUntil, Date.now()) + (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
     for (let at = 0, size = Math.round(LIVE_SAMPLE_RATE / 50) * 2; at + size <= pcm.length; at += size) {
       let sum = 0;
@@ -1952,6 +1978,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   const murmurAtBreath = (soFar: string) => {
     const now = Date.now();
     if (!murmursOn || ended || now < audibleUntil + 500 || now < readerUntil || isMove(sentencesOf(soFar).at(-1) ?? '')) return;
+    if (directed && !directed.mayReact()) return;
     const board = game?.state();
     // (Waiting on a move of theirs: not while they hold the bid, when the next move is the cohost's.)
     const theirMove = !!board && board.phase !== 'finished' && waitsOnThem(board) && !(board.format === 'blind-auction' && board.phase === 'bidding' && board.highBid?.by === 'creator');
@@ -2319,6 +2346,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     clearInterval(talkTicker);
     clearTimeout(timeLimit);
     cohost?.close();
+    // The ledger and the markers go into the project for the edit.
+    void directed?.close().catch(() => undefined);
     // What the cohost takes away from this game, for the next one. Kept on this machine only.
     const fresh = game?.memories() ?? [];
     if (memoryFile && fresh.length) {
@@ -2471,6 +2500,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
           // move. It is company, never owed: one that cannot go is dropped.
           const unasked = when?.unasked;
           if (unasked) {
+            if (directed && !directed.mayStartItself()) return void log({ type: 'trace', what: `a line of its own was not started: the cohost is ${directed.state().cohostMuted ? 'muted' : directed.state().participation} ("${text.replace(/\s+/g, ' ').slice(0, 60)}")` });
             const waits = waitsOnThem(game?.state());
             const short = text.replace(/\s+/g, ' ').slice(0, 60);
             if (!chainVoice && waits) return void log({ type: 'trace', what: `a line of its own was not started: the game is waiting on their move, and this voice is deaf while it speaks ("${short}")` });
@@ -2600,7 +2630,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
             .slice(-6)
             .map((row) => `- ${row.text}`);
       const who = `${characterOf(persona)}${argued.length ? `\nWhat ${persona.name} has argued in earlier games (written to it as "you"):\n${argued.join('\n')}` : ''}`;
-      game = parts.createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, creatorName, chain: chainVoice, ...(url.searchParams.get('who') === 'together' || url.searchParams.get('who') === 'turns' ? { whoStyle: url.searchParams.get('who') as 'together' | 'turns' } : {}), moveFirst: model === 'gemini' || isChain(model), spokenMoves: (model === 'gemini' || isChain(model)) && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(production ? production.options : isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
+      game = withRevision(parts.createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, creatorName, chain: chainVoice, ...(url.searchParams.get('who') === 'together' || url.searchParams.get('who') === 'turns' ? { whoStyle: url.searchParams.get('who') as 'together' | 'turns' } : {}), moveFirst: model === 'gemini' || isChain(model), spokenMoves: (model === 'gemini' || isChain(model)) && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(production ? production.options : isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) }));
       log({ type: 'reads', who: cohostReads ? 'cohost' : 'reader' });
       if (production) keep(production.entry);
       log({ type: 'remembered', memories: recalled.map((m) => m.text) });
@@ -2628,6 +2658,24 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       // What the production has the cohost told, within its knowledge: nothing more for a blind cohost.
       if (production) setup += production.cohostSetup;
     }
+    directed = createDirection({
+      connectionId,
+      ...(url.searchParams.get('show') ? { showId: url.searchParams.get('show')! } : {}),
+      ...(url.searchParams.get('segment') ? { segmentId: url.searchParams.get('segment')! } : {}),
+      production: production ? { policy: production.policy, brief: production.brief } : null,
+      deck: deckUsed,
+      cohostName: persona.name,
+      send,
+      keep,
+      log,
+      game: () => game,
+      quietFor: () => set.quietFor(),
+      aside: (text, name) => (set.aside ? set.aside(text, name) : set.inform?.(text)),
+      cutCohost: () => stopReplyNow(),
+      // (The quick model rewords a planned cue only when asked to: the planned words are fine as they are.)
+      ...(production && env('YAPPED_DIRECTOR_REWORD') === 'on' ? { think: (system: string, user: string) => parts.think(system, user) } : {}),
+      ...(parts.createDirector ? { createDirector: parts.createDirector } : {}),
+    });
     // Whether it makes small sounds while they talk: asked for by the studio. A voice that hears the room
     // plays the ones recorded in its voice, if this cohost has any; a chain voice makes its own in its
     // own voice once it is open (see murmurAtBreath), and never plays those.
@@ -2653,7 +2701,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       desk = new MemoryDesk(persona.id, { creator: creatorName || 'Creator', cohost: persona.name }, 
         // In a game a memory rides in with the producer's next cue. Sent on its own, as it is in open talk,
         // it can make Gemini repeat a move or stop answering (measured: scripts/gemini-tool-probe.ts).
-        (text, urgent) => (game ? cohost?.note(text, urgent === true) : cohost?.remember ? cohost.remember(text) : cohost?.note(text)),
+        (said, urgent) => {
+          // (Under a production, nothing it remembers gives a blind cohost what the round has not revealed.)
+          const text = directed ? directed.forCohost(said) : said;
+          if (!text) return;
+          return game ? cohost?.note(text, urgent === true) : cohost?.remember ? cohost.remember(text) : cohost?.note(text);
+        },
         // What it was reminded of is kept with the recording, so whoever cuts the Shorts knows which lines lean on another day.
         (entry) => (entry.type === 'memory' || entry.type === 'memory-opening' ? keep(entry) : log(entry)),
         Date.now(),
@@ -2675,7 +2728,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       const about = deckUsed ? [deckUsed.title, (deckUsed as { topic?: string }).topic, (deckUsed as { noun?: string }).noun].filter(Boolean).join(' ') : '';
       // (With the deck's title: in a game, one running joke that was made on this same deck comes back.)
       const remembered = await desk.opening(about, Date.now(), deckUsed?.title ?? '').catch(() => '');
-      if (remembered) setup += `\n\n${remembered}`;
+      const told = remembered && directed ? directed.forCohost(remembered) : remembered;
+      if (told) setup += `\n\n${told}`;
     }
     // The stream's chat. "restream" is every chat Restream gathers, in one; anything else is the link
     // of a YouTube stream, read directly.
@@ -2763,6 +2817,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     const openTalk = () => {
       // (YAPPED_INITIATIVE=off is for a scripted session that counts its own lines.)
       if (ended || !cohost || env('YAPPED_INITIATIVE') === 'off') return;
+      // (Offstage, listening, muted, or an occasional contributor that has spoken lately: see production/direction.ts.)
+      if (directed && !directed.mayStartItself()) return;
       const now = Date.now();
       if (game) {
         if ((game.state() as { phase?: string }).phase !== 'finished') return;
@@ -2871,6 +2927,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       setup,
       {
         onEvent: (event) => {
+          // A reply nobody may hear (the cohost is muted, offstage, or listening and not invited) goes no
+          // further: never played, recorded or shown, and the voice is told none of it was heard.
+          if (directed?.drops(event)) {
+            if (event.type === 'cohost-start') cohost?.interrupted(0);
+            return;
+          }
           // A sound it made is written down as a stage direction: not words, so not passed on as words.
           if (event.type === 'cohost-text') {
             const delta = spokenOnly(event.delta);
@@ -2924,7 +2986,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
           }
           else if (event.type === 'ready' && game) {
             game.start();
-            ticker = setInterval(() => game?.tick(), TICK_MS);
+            // (Held at a safe boundary, the game stands still: see production/direction.ts.)
+            ticker = setInterval(() => (directed?.ticks() ?? true) && game?.tick(), TICK_MS);
           }
           // With no game on, and once a game is over, a quiet stretch is when the cohost brings
           // something up itself (see openTalk). Looked at once a second: its waits are in seconds.
@@ -2959,6 +3022,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         },
         onAudio: (pcm, recordedLaugh) => {
           if (!recordedLaugh) used.spoke(pcm.length);
+          if (directed && !directed.audible()) return;
           const ms = (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
           replyAudioMs += ms;
           queuedAudioMs += ms;
@@ -2993,6 +3057,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
           laughDue = null;
           const now = Date.now();
           if (
+            (directed && !directed.mayReact()) ||
             !dueLaugh || dueLaugh.until < now || answerOwed ||
             !wordlessLaughCanStandAlone('', movedInReply, game?.expectsCohostMove?.() === true, false) ||
             now - deliveredAt <= 400 || now < audibleUntil
@@ -3136,6 +3201,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         },
       },
     );
+    // Every way it can be asked for a line passes participation and the mute (see production/direction.ts).
+    cohost = directed.guard(cohost);
     // A chain voice makes its small sounds in its own voice, now, if it has not before (see murmurAtBreath).
     if (murmursOn && chainVoice) extras().murmurs?.();
     if (ws.readyState !== ws.OPEN) end();
@@ -3173,6 +3240,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     // session of them would be most of the file.)
     // Playback health is logged only after its counters are validated below.
     if (command.type !== 'frame' && command.type !== 'playback-gaps') log({ from: 'creator', ...command });
+    // Direction, the mutes, participation, hold and marks (see production/direction.ts).
+    if (directed?.command(command)) return;
     if (command.type === 'text' || command.type === 'game') recording.note({ from: 'creator', ...command });
     if (command.type === 'text' && typeof command.text === 'string' && command.text.trim()) {
       const text = hisWords(command.text.trim().slice(0, 2000));
@@ -3246,6 +3315,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
           .catch(() => undefined);
         if (deckUsed) void fs.promises.writeFile(path.join(project.dir, 'deck', `${deckUsed.id}.json`), JSON.stringify(deckUsed, null, 2)).catch(() => undefined);
         if (production) void production.record(project.dir, command.startedAtEpochMs).catch(() => undefined);
+        directed?.attach(project.dir, command.startedAtEpochMs);
       }
     } else if (command.type === 'frame' && typeof command.jpeg === 'string') {
       // A still from their camera. Every frame stays in what the voice service is billed for on each
