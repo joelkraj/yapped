@@ -300,7 +300,7 @@ At merge (`cec5566`), the show's state and direction's state became one combined
 - `beef908` A refused key can be lifted from the studio, and a lost answer is never resent with changed bytes
 
 **What was run** (all **tested with fixtures/replays**).
-- Exit evidence: a five-profile rehearsal against the Upload-Post stand-in, plus unknown-profile, legacy-migration and unconfigured-profile runs. Fetch escapes: 0. It is in `docs/studio/evidence.md` (M3). `publish-discover.ts` does not exist. Discovery is the `/api/publishing/discover` route, and the read-only call to the real Upload-Post has not been made.
+- Exit evidence: a five-profile rehearsal against the Upload-Post stand-in, plus unknown-profile, legacy-migration and unconfigured-profile runs. Fetch escapes: 0. It is in `docs/studio/evidence.md` (M3). A read-only discovery script, `cd engine && pnpm publish-discover` (`87b1f36`), lists which accounts and platforms the key reaches for each profile. It writes nothing unless given `--record`, and it never posts or schedules. It was run against the stand-in only. The real call needs Joel's key and has not been made.
 - `ps/publish` final: 864 of 864. Four review findings were real and fixed, each with a regression test.
 - `publish-rehearsal.ts`: five profiles interleaved with injected faults (answer lost, partial failure, empty results, refused key, rate limit, renamed handle, replaced account, restart mid-send): 38 of 38 checks, no identity crossover and no duplicate submission.
 - The old `posts.json` migration ran on a read-only copy of the real file: nothing sent, nothing set ready.
@@ -311,7 +311,7 @@ At merge (`cec5566`), the show's state and direction's state became one combined
 **Still open.**
 - **tested with actual providers/devices**: not done. No request went to the real Upload-Post. Idempotency replay, the status, history and schedule lookups, DELETE on a schedule, rate-limit headers and the accounts reply are modelled from its docs. Every destination reads "unverified" until a real recorded discovery run.
 - The Publishing tab has not been opened in a browser. (**implemented**)
-- `engine/scripts/publish-discover.ts` (planned in M0) was not written; the tab's account check records straight away, so the first real run should be read with care. (**implemented**)
+- `publish-discover` exists now (see above). The Publish tab's own account check (the route with `record:false`) still writes when it opens the records, because it carries over old posts and brings in channels. Use the script for a first look. (**implemented**)
 - The same Short cannot go to two profiles' accounts on one platform. Try again on a held or failed row sends at once. Autopilot stays off. (**tested with fixtures/replays**)
 - The first engine start with this code carries Joel's real `projects/_posting/posts.json` into the outbox once; nothing in it is sent. (**implemented**)
 - Whether the tab's layout and wording work for Joel. (**awaiting Joel's performance review**)
@@ -333,7 +333,7 @@ At merge (`cec5566`), the show's state and direction's state became one combined
 **Commits.** `ps/show`, merged in `cec5566`: `4050cee` (OBS control), `0fc620f` (collection, profile, camera window, source plan), `dd3c6fe` (shows, health, chat), `5cb9b15` (Show panel, one connection per segment), `d74cdf5` (tests kept away from the real OBS), `b02114f` (End ends a show, lanes per connection, participation reaches the session, narrower chat checks). The program page `ebf16e3` is under M2.
 
 **What was run** (all **tested with fixtures/replays**).
-- Exit evidence: a local program recording through a whole show, in `docs/studio/evidence.md` (M4). The stricter scene-order checks found two problems. First, at every segment change a wrong scene showed for 50–160 ms. Second, the ending scene never showed the final board. Both fixes are under review; see the end of this document.
+- Exit evidence: a local program recording through a whole show, in `docs/studio/evidence.md` (M4). The stricter scene-order checks found two problems. First, at every segment change a wrong scene showed for 50–160 ms. Second, the ending scene never showed the final board. Both are now fixed (`7a8176c`, `45ae588`), and the program run passes 24 of 24 checks, both scene-order checks included. (**tested with fixtures/replays**) Still open from the observations: an approved chat line stays up across segment changes for its full 20 s, and a conversation segment's title never reaches the program.
 - `ps/show` final, before the merge: 907 of 907; six review findings, all real, fixed. Studio Vite build passed.
 - Replay against the 27 Nov $20 draft: an advance asked for during item 2 went at 349.6 s, when the cohost finished its line after the result.
 - Two offline live sessions recorded into one capture, the second 40 minutes in; both segments' voice and events reach `timeline.json`. This test was adjusted at merge to keep the capture recording while segments run.
@@ -492,3 +492,36 @@ At merge (`cec5566`), the show's state and direction's state became one combined
 - The studio deals with Math.random, not a seed, so its games replay from the recorded order and moves. (**implemented**)
 - No network layer exists, so a client claiming to be the table is not yet shown to be prevented. (**implemented**)
 - How the friends app feels with real people. (**awaiting Joel's performance review**)
+
+## After review: fixes made to wave 1 and 2 (4 Dec 2026)
+
+The exit-evidence runs and their reviews found product defects. Each fix below has a regression test that fails on the old code, and each had a separate adversarial review whose real findings were fixed too. After all of them, on `d9df3f9`: typecheck clean, 51 core and 1282 engine tests pass, and the studio build succeeds. All of this is **tested with fixtures/replays**.
+
+- **Program scenes** (`7a8176c`, `45ae588`):
+  - Each session knows its own segment and takes a scene only from that segment, so a segment change never draws the new scene with the old session's caption or board.
+  - A show opening while an ordinary session is still on holds 'break' until its own scene arrives.
+  - The ending shows the show's last board.
+- **Edit refs** (`4a2d784`): every observed entry in an `*.edit.json` names the events behind it (`<connectionId>#<seq>`). Old logs without refs give empty refs.
+- **Mutes** (`17a4dce`, `3ad0725`, `54b1ead`):
+  - Direction and cohost mutes and unmutes are written to `session.jsonl` and `editorial.json` on the session clock.
+  - The edit record lists any muted stretch its cut reaches, and the claim check never credits direction or a cohost line inside one. Muting is not a leave-out: the stretch stays in the video.
+- **Crash-cut replies** (`2863000`, `ef40cce`, `03cad78`, `fcc1725`):
+  - Every cohost reply now writes a `done` line to its lane once all its sound has arrived. A reply with that line is never taken as cut by a crash.
+  - The last reply without one is taken as cut only if its sound was still arriving within 2 s of the writer's last sign of life, or if its words need clearly more sound than reached the disk. Lanes recorded before this change keep the older guess.
+  - A crash-cut reply is placed with `cut: true` and only its heard words.
+  - The recovery note now says how far the recorded voice plays on the session clock, not just when it was last written.
+- **Discovery script** (`87b1f36`): see M3.
+- **Evidence made again** (`d9df3f9`, `docs/studio/evidence.md`):
+  - M4: the program run passes 24 of 24.
+  - M1 §4: five random kills. In each, the earlier reply is placed whole and the killed reply is placed as cut by the crash.
+  - M2: the re-made edit names its events and lists two mutes.
+  - M3: discovery was run against the stand-in.
+  - Not re-run: the M3 rehearsal and the M1 baseline cut.
+
+**Still open.**
+- **Crash-cut words** (**awaiting Joel's performance review**):
+  - A crash in the gap between a reply's last sound and its done line can still take a whole reply as cut. Its sound is all placed, but its last sentence's words are kept as "cut part way" and not as heard. The evidence run's kill 5 shows this.
+  - The 2 s limit assumes the voice never pauses that long in the middle of a reply.
+- If cohost-done is ever skipped for a reason other than a crash, the last reply could be logged as cut by a crash. Not every error path in `socket.ts` was checked. (**implemented**)
+- Claims are checked against the mutes in `session.jsonl`. A session whose mutes were only in `editorial.json` would need them passed in. (**implemented**)
+- Each look-only discovery run leaves a throwaway copy of the records in the system temp folder (`yapped-discover-*`). (**implemented**)
