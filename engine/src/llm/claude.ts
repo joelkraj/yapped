@@ -83,8 +83,8 @@ export function claudeClient(options: { maxRetries?: number; timeout?: number } 
 
 let client: Anthropic | undefined;
 
-/** One reply from Claude, streamed. Throws the SDK's own errors, so the caller can tell them apart. */
-export async function askClaude(model: string, messages: ChatMessage[], onDelta?: (text: string) => void): Promise<LlmResult> {
+/** One reply from Claude, streamed. Throws the SDK's own errors, so the caller can tell them apart. `signal` stops it. */
+export async function askClaude(model: string, messages: ChatMessage[], onDelta?: (text: string) => void, signal?: AbortSignal): Promise<LlmResult> {
   // No arguments: the SDK finds the key, the token or the saved sign-in by itself.
   client ??= claudeClient({ maxRetries: 1, timeout: 120_000 });
   const began = performance.now();
@@ -105,7 +105,7 @@ export async function askClaude(model: string, messages: ChatMessage[], onDelta?
     fallbacks: 'default',
     ...(system ? { system } : {}),
     messages: turns,
-  });
+  }, signal ? { signal } : undefined);
   stream.on('text', (delta) => {
     if (!firstTokenMs) firstTokenMs = performance.now() - began;
     onDelta?.(delta);

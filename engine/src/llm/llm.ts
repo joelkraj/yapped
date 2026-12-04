@@ -38,7 +38,11 @@ function charge(costUsd: number | null) {
 export interface LlmProvider {
   /** Shown in the studio so it is clear which service is being billed. */
   name: string;
-  complete(model: string, messages: ChatMessage[], onDelta?: (text: string) => void): Promise<LlmResult>;
+  /**
+   * `signal` stops the request: a judge that has stopped waiting for an answer stops the call as well,
+   * so an abandoned one is not still streaming (and billing) behind the next.
+   */
+  complete(model: string, messages: ChatMessage[], onDelta?: (text: string) => void, signal?: AbortSignal): Promise<LlmResult>;
 }
 
 interface StreamChunk {
@@ -55,7 +59,7 @@ interface StreamChunk {
 function openAiCompatible(name: string, baseUrl: string, headers: Record<string, string>): LlmProvider {
   return {
     name,
-    async complete(model, messages, onDelta) {
+    async complete(model, messages, onDelta, signal) {
       const began = performance.now();
       const res = await fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
@@ -69,7 +73,7 @@ function openAiCompatible(name: string, baseUrl: string, headers: Record<string,
           reasoning: { effort: 'low' },
           usage: { include: true },
         }),
-        signal: AbortSignal.timeout(90_000),
+        signal: signal ? AbortSignal.any([AbortSignal.timeout(90_000), signal]) : AbortSignal.timeout(90_000),
       });
       if (!res.ok || !res.body) {
         const detail = (await res.text().catch(() => '')).slice(0, 300);
@@ -126,10 +130,11 @@ function mockProvider(): LlmProvider {
   let next = 0;
   return {
     name: 'Mock (canned lines, no real model)',
-    async complete(_model, _messages, onDelta) {
+    async complete(_model, _messages, onDelta, signal) {
       const text = MOCK_LINES[next++ % MOCK_LINES.length]!;
       const firstTokenMs = 300 + Math.random() * 400;
       await new Promise((r) => setTimeout(r, firstTokenMs));
+      signal?.throwIfAborted();
       onDelta?.(text);
       return { text, firstTokenMs, totalMs: firstTokenMs + 200, costUsd: 0 };
     },
@@ -144,24 +149,30 @@ function mockProvider(): LlmProvider {
 function claudeFirst(router: LlmProvider | null): LlmProvider {
   return {
     name: router ? `Claude (Anthropic), ${router.name} for other models` : 'Claude (Anthropic)',
-    async complete(model, messages, onDelta) {
+    async complete(model, messages, onDelta, signal) {
       if (!isClaude(model)) {
         if (!router) throw new UserError(`${model} is not a Claude model, and no other language-model key (FAL_KEY or OPENROUTER_API_KEY) is set.`, 400);
-        return router.complete(model, messages, onDelta);
+        return router.complete(model, messages, onDelta, signal);
       }
       let heard = false;
       try {
-        const result = await askClaude(model, messages, (text) => {
-          heard = true;
-          onDelta?.(text);
-        });
+        const result = await askClaude(
+          model,
+          messages,
+          (text) => {
+            heard = true;
+            onDelta?.(text);
+          },
+          signal,
+        );
         charge(result.costUsd);
         return result;
       } catch (err) {
         const why = err instanceof Error ? err.message : String(err);
-        if (heard || !router) throw err instanceof UserError ? err : new UserError(`Claude could not answer with ${model}. ${why}`, 502);
+        // (Stopped on purpose is not a failure: nobody is waiting for the router's answer either.)
+        if (heard || !router || signal?.aborted) throw err instanceof UserError ? err : new UserError(`Claude could not answer with ${model}. ${why}`, 502);
         console.warn(`[llm] Claude could not answer with ${model} (${why.slice(0, 200)}); asking ${router.name} instead.`);
-        return router.complete(model, messages, onDelta);
+        return router.complete(model, messages, onDelta, signal);
       }
     },
   };
