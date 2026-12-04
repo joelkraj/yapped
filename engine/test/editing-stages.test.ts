@@ -234,11 +234,128 @@ test('the publishing records say which edits are named, whatever state their pos
   await fsp.mkdir(path.join(projects, '_posting'), { recursive: true });
   await fsp.writeFile(path.join(projects, '_publishing', 'outbox', 'a.json'), JSON.stringify({ state: 'published', plan: { key: `${s}/posted-one`, asset: { path: `${s}/edits/posted-one/studio.mp4` } } }));
   await fsp.writeFile(path.join(projects, '_publishing', 'outbox', 'b.json'), JSON.stringify({ state: 'draft', plan: { key: `other-session/x`, asset: { path: `${s}/episode/episode.mp4` } } }));
-  await fsp.writeFile(path.join(projects, '_publishing', 'outbox', 'broken.json'), '{ not json');
   await fsp.writeFile(path.join(projects, '_publishing', 'assets', 'ma-1.json'), JSON.stringify({ source: { sessionId: s, editId: 'approved-one' }, revision: { path: `${s}/edits/approved-one/speaker.mp4` } }));
   await fsp.writeFile(path.join(projects, '_posting', 'posts.json'), JSON.stringify({ [`${s}/old-post`]: { status: 'posted' }, [`${s}/skipped`]: { status: 'skipped' } }));
   const { edits } = await referencedEdits(projects, s);
   assert.deepEqual([...edits].sort(), ['approved-one', 'episode', 'old-post', 'posted-one']);
+  // A record that cannot be read might name anything: an error, never "names nothing".
+  await fsp.writeFile(path.join(projects, '_publishing', 'outbox', 'broken.json'), '{ not json');
+  await assert.rejects(referencedEdits(projects, s), /cannot be read/);
+  await fsp.rename(path.join(projects, '_publishing', 'outbox', 'broken.json'), path.join(projects, 'broken.json.aside'));
+  await fsp.writeFile(path.join(projects, '_posting', 'posts.json'), '{ half');
+  await assert.rejects(referencedEdits(projects, s), /cannot be read/);
+});
+
+test('with the publishing records unreadable, nothing is made over: a changed edit is forked, the episode held', async () => {
+  const { id, dir } = await session();
+  await produce(id, { steps: fakes().steps });
+  const video = await fsp.readFile(path.join(dir, 'edits', 'first', 'speaker.mp4'), 'utf8');
+  await fsp.writeFile(path.join(dir, 'events', 'words.json'), '[{"speaker":"creator","startSec":1,"endSec":2.4,"text":"hi you"}]');
+  const run = fakes();
+  run.steps!.references = async () => {
+    throw new Error('the publishing record outbox/x.json cannot be read');
+  };
+  const made = await produce(id, { steps: run.steps });
+  assert.deepEqual(run.calls.build.sort(), ['first-r2', 'second-r2', 'third-r2', 'whole-game-r2']);
+  assert.equal(run.calls.episode, 0);
+  assert.equal(await fsp.readFile(path.join(dir, 'edits', 'first', 'speaker.mp4'), 'utf8'), video);
+  assert.equal(made.shorts.find((s) => s.candidate === 'first')!.id, 'first-r2');
+});
+
+test('a held episode stays held on every later run, not only the first', async () => {
+  const { id, dir } = await session();
+  await produce(id, { steps: fakes().steps });
+  const file = path.join(dir, 'episode', 'episode.mp4');
+  await fsp.writeFile(file, 'episode v1');
+  await fsp.writeFile(path.join(dir, 'events', 'words.json'), '[{"speaker":"creator","startSec":1,"endSec":2.2,"text":"hi there"}]');
+  for (const run of [1, 2, 3]) {
+    const steps = fakes();
+    steps.refs.add('episode');
+    await produce(id, { steps: steps.steps, fresh: run === 3 });
+    assert.equal(steps.calls.episode, 0, `run ${run} made the episode over the posted one`);
+    assert.equal(await fsp.readFile(file, 'utf8'), 'episode v1');
+    assert.equal((await Stages.open(dir)).get('episode')!.status, 'held');
+  }
+});
+
+test('cutting again twice under posted revisions never lands two forks on one id', async () => {
+  const { id, dir } = await session();
+  // A stable candidate id, as a long show's is, and a build whose result differs each time, as the real one does.
+  let build = 0;
+  const picks = () => [moment('first', [{ startSec: 10, endSec: 20 }])];
+  const steps = () => {
+    const run = fakes({ picks });
+    const inner = run.steps!.build!;
+    run.steps!.build = async (o) => ({ ...(await inner(o)), cuts: [{ startSec: 10, endSec: 20 + ++build / 10 }] }) as never;
+    return run;
+  };
+  await produce(id, { steps: steps().steps });
+  const r1 = steps();
+  r1.refs.add('first');
+  await produce(id, { steps: r1.steps, fresh: true });
+  assert.deepEqual(r1.calls.build.filter((x) => x.startsWith('first')), ['first-r2']);
+  const posted = await fsp.readFile(path.join(dir, 'edits', 'first-r2', 'speaker.mp4'), 'utf8');
+  const r2 = steps();
+  r2.refs.add('first');
+  r2.refs.add('first-r2');
+  const made = await produce(id, { steps: r2.steps, fresh: true });
+  assert.deepEqual(r2.calls.build.filter((x) => x.startsWith('first')), ['first-r3']);
+  assert.equal(await fsp.readFile(path.join(dir, 'edits', 'first-r2', 'speaker.mp4'), 'utf8'), posted);
+  const short = made.shorts.find((s) => s.candidate === 'first')!;
+  assert.deepEqual([short.id, short.revision, short.previous], ['first-r3', 3, 'first-r2']);
+});
+
+test('an edit whose last run failed is still forked when a post names it and it is on disk', async () => {
+  const { id, dir } = await session();
+  await produce(id, { steps: fakes().steps });
+  const video = await fsp.readFile(path.join(dir, 'edits', 'second', 'speaker.mp4'), 'utf8');
+  await fsp.writeFile(path.join(dir, 'events', 'words.json'), '[{"speaker":"creator","startSec":1,"endSec":2.2,"text":"hi there"}]');
+  // The rebuild in place fails part way (the post did not name it yet) ...
+  await produce(id, { steps: fakes({ breakBuild: (edit) => edit === 'second' }).steps });
+  assert.equal((await Stages.open(dir)).get('edit:second')!.status, 'failed');
+  // ... and by the next run a post names the one on disk.
+  const run = fakes();
+  run.refs.add('second');
+  await produce(id, { steps: run.steps });
+  // (Revision 2 was the one that failed, so the new one beside it is the third.)
+  assert.deepEqual(run.calls.build, ['second-r3']);
+  assert.equal(await fsp.readFile(path.join(dir, 'edits', 'second', 'speaker.mp4'), 'utf8'), video);
+});
+
+test('an output a new leave-out makes impossible is put aside, not left on offer; one a post names is kept', async () => {
+  const { id, dir } = await session();
+  await produce(id, { steps: fakes().steps });
+  // Joel leaves out a stretch: the episode would show it in the middle, and all of "third" is in it.
+  await fsp.writeFile(path.join(dir, 'events', 'words.json'), '[{"speaker":"creator","startSec":1,"endSec":2.2,"text":"hi there"}]');
+  const run = fakes({ breakBuild: (edit) => edit === 'third' || edit === 'second' });
+  const { LeftOutError } = await import('../src/editing/evidence.js');
+  const build = run.steps!.build!;
+  run.steps!.build = async (o) => {
+    if (o.id === 'third' || o.id === 'second') throw new LeftOutError('everything in it is in a stretch the creator left out or flagged as a bad take');
+    return build(o);
+  };
+  run.steps!.episode = async () => {
+    run.calls.episode++;
+    throw new LeftOutError('The creator left out 0:50-1:00, in the middle of the game; a full episode in one piece would show it, so none is made.');
+  };
+  run.refs.add('second-was-not-posted');
+  await produce(id, { steps: run.steps });
+  assert.equal(run.calls.episode, 1);
+  for (const gone of ['episode/episode.mp4', 'edits/third.json', 'edits/third/speaker.mp4', 'edits/second.json']) assert.ok(!fs.existsSync(path.join(dir, gone)), `${gone} is still offered`);
+  const aside = await fsp.readdir(path.join(dir, 'production', 'superseded'));
+  assert.ok(aside.some((name) => name.startsWith('episode-')) && aside.some((name) => name.startsWith('third-')));
+
+  // One a post names stays where it is.
+  const { id: id2, dir: dir2 } = await session();
+  await produce(id2, { steps: fakes().steps });
+  await fsp.writeFile(path.join(dir2, 'events', 'words.json'), '[{"speaker":"creator","startSec":1,"endSec":2.2,"text":"hi there"}]');
+  const named = fakes();
+  named.refs.add('third');
+  named.steps!.build = async (o) => {
+    throw new LeftOutError(`all of ${o.id} is left out`);
+  };
+  await produce(id2, { steps: named.steps });
+  assert.ok(fs.existsSync(path.join(dir2, 'edits', 'third.json')) && fs.existsSync(path.join(dir2, 'edits', 'third', 'speaker.mp4')));
 });
 
 test('a filter graph longer than a Windows command line still reaches ffmpeg', async (t) => {

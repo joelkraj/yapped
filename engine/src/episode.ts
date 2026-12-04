@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { PoseChange, Timeline } from '@yapped/shared';
 import { getChannel, sessionInfo } from './channels.js';
 import { projectsDir, repoRoot } from './config.js';
-import { leftOut, ledgerLines, readEditorial, unsupportedClaims, type ClaimContext, type PackagingCheck, type Span } from './editing/evidence.js';
+import { LeftOutError, leftOut, ledgerLines, readEditorial, unsupportedClaims, type ClaimContext, type PackagingCheck, type Span } from './editing/evidence.js';
 import { graphFromFile } from './editing/graph.js';
 import { ffmpeg } from './ffmpeg.js';
 import { UserError } from './http-util.js';
@@ -294,10 +294,10 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
   // What the creator left out: trimmed off the ends, or no episode if it is in the middle.
   const editorial = await readEditorial(projectDir, events as never, timeline.durationSec);
   const whole = episodeSpan({ startSec: Math.max(0, allWords[0]!.startSec - 1), endSec: Math.min(timeline.durationSec, allWords.at(-1)!.endSec + 1.5) }, leftOut(editorial));
-  if (!whole.span) throw new UserError('Everything said in this session is in a stretch the creator left out.');
+  if (!whole.span) throw new LeftOutError('Everything said in this session is in a stretch the creator left out.');
   if (whole.inside.length) {
     const at = whole.inside.map((one) => `${clock(one.startSec)}-${clock(one.endSec)}`).join(', ');
-    throw new UserError(`The creator left out ${at}, in the middle of the game; a full episode in one piece would show it, so none is made.`);
+    throw new LeftOutError(`The creator left out ${at}, in the middle of the game; a full episode in one piece would show it, so none is made.`);
   }
   const { startSec, endSec } = whole.span;
   const words = allWords.filter((word) => word.startSec >= startSec && word.endSec <= endSec);

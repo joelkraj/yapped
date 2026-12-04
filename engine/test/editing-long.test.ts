@@ -13,10 +13,10 @@ delete process.env.YAPPED_LONG;
 const { makeLongShow } = await import('./fixtures/long-show.js');
 const { buildIndex, isLong } = await import('../src/editing/long-index.js');
 const { pickLong, longOutputs, queueOf } = await import('../src/editing/long.js');
-const { youtubeChapters, ffmetadata, onVideoClock } = await import('../src/editing/long-segments.js');
+const { youtubeChapters, ffmetadata, onVideoClock, openAt } = await import('../src/editing/long-segments.js');
 const { sameExchanges } = await import('../src/editing/lineage.js');
 const { sessionUnits } = await import('../src/render/moments.js');
-const { produce, scoreOf } = await import('../src/produce.js');
+const { produce, postAfter, scoreOf } = await import('../src/produce.js');
 type WindowInput = import('../src/editing/long-select.js').WindowInput;
 type WindowProposal = import('../src/editing/long-select.js').WindowProposal;
 type Steps = NonNullable<Parameters<typeof produce>[1]>['steps'];
@@ -247,6 +247,89 @@ test('produce on a long show: Shorts from windows, a review queue with evidence 
   assert.equal(calls.windows, 0);
   assert.deepEqual(calls.segments, []);
   assert.ok(again.reused!.includes('segment:talk'));
+
+  // A post names the talk segment's video, and then the recording changes under it: the video is held,
+  // on that run and on every one after it, never made again over the posted file.
+  const posted = await fsp.readFile(path.join(s.dir, 'production', 'long', 'segments', 'talk', 'segment.mp4'), 'utf8');
+  await fsp.writeFile(path.join(s.dir, 'tracks', 'creator-mic.wav'), 'mic, copied again');
+  for (const run of [1, 2]) {
+    calls.segments = [];
+    await produce(s.sessionId, { steps: { ...steps, references: async () => new Set(['segment-talk']) }, count: 3 });
+    assert.ok(!calls.segments.includes('talk'), `run ${run} rendered the posted segment again`);
+    assert.equal(await fsp.readFile(path.join(s.dir, 'production', 'long', 'segments', 'talk', 'segment.mp4'), 'utf8'), posted);
+  }
+});
+
+test('a window the model could not read is read again on the next run, and only that window', async () => {
+  const s = await show();
+  let down = new Set<number>([3, 4]);
+  const read: string[] = [];
+  const chooser = {
+    chooser: 'fake-model',
+    choose: async (input: WindowInput): Promise<WindowProposal[]> => {
+      read.push(input.window.id);
+      if (input.segment.id === 'talk' && down.has(input.window.n)) throw new Error('the provider answered 500');
+      return [];
+    },
+  };
+  const steps: Steps = { hasModel: () => true, windowChooser: () => chooser, pick: async () => [], whole: async () => null, turns: async () => [], references: async () => new Set<string>(), renderSegment: async () => { throw new Error('not asked for'); } };
+  const first = await produce(s.sessionId, { steps, render: false });
+  assert.equal(first.status, 'done', first.error);
+  assert.equal(first.long!.windowsFailed, 2);
+  const total = read.length;
+
+  // The provider is back: the next run reads the two that failed, nothing else.
+  down = new Set();
+  read.length = 0;
+  const second = await produce(s.sessionId, { steps, render: false });
+  assert.deepEqual(read.sort(), ['talk~w3', 'talk~w4']);
+  assert.equal(second.long!.windowsFailed, undefined);
+  // And the run after that reads none.
+  read.length = 0;
+  await produce(s.sessionId, { steps, render: false });
+  assert.deepEqual(read, []);
+
+  // Every window failing is a failure to say, not "nothing was worth a Short".
+  const t = await show();
+  const dead = { chooser: 'fake-model', choose: async (): Promise<WindowProposal[]> => { throw new Error('the provider answered 500'); } };
+  const failed = await produce(t.sessionId, { steps: { ...steps, windowChooser: () => dead }, render: false });
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.error!, /no window of the recording could be read/);
+  assert.doesNotMatch(failed.step, /Nothing in this session was worth a Short/);
+  assert.ok(total > 2);
+});
+
+test('a leave-out early in a show does not rename the Shorts after it', async () => {
+  const s = await show();
+  const timeline = await timelineOf(s.dir);
+  // The talk segment's second window has a moment, 100 minutes after the leave-out below.
+  const propose = recorder((input) => (input.segment.id === 'talk' && input.window.n === 2 ? [{ title: 'Is a fog machine a gift???', stake: 'Human vs AI', why: 'a fight', units: [0, 1, 2, 3, 4, 5], review: good, post: true }] : []));
+  const before = await pickLong({ projectDir: s.dir, timeline, names, count: 3, channel: 'main', score: scoreOf, chooser: propose.chooser, config, showsDir: path.join(root, '_shows') });
+  assert.equal(before.candidates.length, 1);
+  await fsp.writeFile(path.join(s.dir, 'editorial.json'), JSON.stringify({ markers: [{ id: 'x1', kind: 'exclude-start', atSec: 30 * 60 }, { id: 'x2', kind: 'exclude-end', atSec: 31 * 60 }], exclusions: [], ledger: [] }));
+  const after = await pickLong({ projectDir: s.dir, timeline, names, count: 3, channel: 'main', score: scoreOf, chooser: propose.chooser, config, showsDir: path.join(root, '_shows') });
+  assert.equal(after.candidates.length, 1);
+  assert.notDeepEqual(after.candidates[0]!.moment.units, before.candidates[0]!.moment.units, 'the sentences after the leave-out were numbered again');
+  assert.equal(after.candidates[0]!.moment.id, before.candidates[0]!.moment.id);
+});
+
+test('autopilot posts nothing of a long recording; an ordinary session goes to it as before', async () => {
+  const posted: string[] = [];
+  const post = async (sessionId: string) => {
+    posted.push(sessionId);
+    return [];
+  };
+  const base = { status: 'done' as const, step: '', channel: 'main', startedAt: '', shorts: [], spend: { usd: 0, calls: 0, unpriced: 0 } };
+  await postAfter('long-one', { ...base, long: { showId: 's', segments: 1, windows: 1, windowsRead: 1, windowsReused: 0, queue: 'q', chapters: 'c', segmentsOffered: 0, segmentsRendered: 0 } }, () => undefined, post);
+  await postAfter('short-one', base, () => undefined, post);
+  assert.deepEqual(posted, ['short-one']);
+});
+
+test('a segment video opens every track, the camera too, at its own offset', () => {
+  // 0.8 s late: the stretch from 100 s is 99.2 s into the file.
+  assert.deepEqual(openAt(100, 30, 0.8), { args: ['-ss', '99.200', '-t', '30.000'], delaySec: 0 });
+  // A camera that starts 5 s after the segment does is held for those 5 s.
+  assert.deepEqual(openAt(100, 30, 105), { args: ['-t', '25.000'], delaySec: 5 });
 });
 
 test('a long show with nothing worth posting is done, with zero Shorts and a plain reason', async () => {

@@ -2,6 +2,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Caption, Cut, KnowledgeLevel, Opportunity, PerformanceMode } from '@yapped/shared';
 import { createLedger, type LedgerEntry } from '../production/ledger.js';
+import { UserError } from '../http-util.js';
 
 /**
  * What the edit may build on (brief 7.2): the creator's own marks, the stretches they left out, the
@@ -185,6 +186,13 @@ async function productionMode(projectDir: string): Promise<ProductionMode | null
   };
 }
 
+/**
+ * An output cannot be made because of what the creator left out: everything in it is left out, or a
+ * leave-out sits in the middle of something that has to be in one piece. Told apart from other failures
+ * because the output made before the leave-out was known now shows what the creator asked to keep out.
+ */
+export class LeftOutError extends UserError {}
+
 /** Every stretch no cut may contain: the leave-out intervals and the bad takes. */
 export const leftOut = (editorial: Pick<Editorial, 'exclusions' | 'badTakes'>): Span[] => [...editorial.exclusions, ...editorial.badTakes].map(({ startSec, endSec }) => ({ startSec, endSec }));
 
@@ -301,6 +309,11 @@ export interface ClaimContext {
   events: LogEvent[];
   /** The stretches the text describes: a Short's cuts, or the whole episode. */
   within: Span[];
+  /**
+   * What the creator left out. Nothing in it counts as shown, however near a cut it is: the slack that
+   * allows for an event logged a moment late must not reach into a stretch cut out of the video.
+   */
+  out?: Span[];
 }
 
 const REVERSAL =
@@ -313,6 +326,8 @@ const UNPLANNED = /\b(?:unplanned|nothing (?:was )?planned|spontaneous(?:ly)?|un
 const BLIND = /\b(?:blind(?:ly|folded)?|without knowing|had no idea|has no idea|no idea what|(?:does|did)(?: no|n'?)t know what|not knowing)\b/i;
 
 const inside = (at: number, within: Span[], slack = 3) => within.some((span) => at >= span.startSec - slack && at <= span.endSec + slack);
+/** Inside the cut and not in anything left out. */
+const shown = (at: number, ctx: Pick<ClaimContext, 'within' | 'out'>, slack = 3) => inside(at, ctx.within, slack) && !(ctx.out ?? []).some((span) => at >= span.startSec && at <= span.endSec);
 
 interface ScoredEvent extends LogEvent {
   score?: { creator: number; cohost: number } | null;
@@ -321,25 +336,31 @@ interface ScoredEvent extends LogEvent {
   lastResult?: { winner?: unknown } | null;
 }
 
-/** Who has won, by the final score (null for a tie, or a game that keeps none). */
-function finalWinner(events: ScoredEvent[]): 'creator' | 'cohost' | null {
-  const last = events.filter((event) => event.type === 'game' && event.score).at(-1)?.score;
+/**
+ * Who has won, by the final score (null for a tie, or a game that keeps none), and when the score became
+ * final: the first moment it stood as it ended. A cut shows the win only if it shows that moment.
+ */
+function finalWinner(events: ScoredEvent[]): { who: 'creator' | 'cohost'; atSec: number } | null {
+  const scored = events.filter((event) => event.type === 'game' && event.score);
+  const last = scored.at(-1)?.score;
   if (!last || last.creator === last.cohost) return null;
-  return last.creator > last.cohost ? 'creator' : 'cohost';
+  let at = scored.length - 1;
+  while (at > 0 && scored[at - 1]!.score!.creator === last.creator && scored[at - 1]!.score!.cohost === last.cohost) at--;
+  return { who: last.creator > last.cohost ? 'creator' : 'cohost', atSec: scored[at]!.t };
 }
 
 /** The rounds won inside the cut (an auction's `lastResult.winner` is who bought a thing, not who won). */
-function roundsWon(events: ScoredEvent[], within: Span[]): Set<'creator' | 'cohost'> {
+function roundsWon(events: ScoredEvent[], ctx: Pick<ClaimContext, 'within' | 'out'>): Set<'creator' | 'cohost'> {
   const out = new Set<'creator' | 'cohost'>();
   let score = { creator: 0, cohost: 0 };
   for (const event of events) {
     if (event.type !== 'game') continue;
     if (event.score) {
-      for (const who of ['creator', 'cohost'] as const) if (event.score[who] > score[who] && inside(event.t, within, 1)) out.add(who);
+      for (const who of ['creator', 'cohost'] as const) if (event.score[who] > score[who] && shown(event.t, ctx, 1)) out.add(who);
       score = event.score;
     }
     const winner = event.lastResult?.winner;
-    if (event.format !== 'blind-auction' && (winner === 'creator' || winner === 'cohost') && inside(event.t, within, 1)) out.add(winner);
+    if (event.format !== 'blind-auction' && (winner === 'creator' || winner === 'cohost') && shown(event.t, ctx, 1)) out.add(winner);
   }
   return out;
 }
@@ -377,10 +398,10 @@ export function unsupportedClaims(text: string, ctx: ClaimContext): string[] {
   if (REVERSAL.test(said)) {
     const reversals = ctx.ledger.filter((entry) => entry.kind === 'reversal');
     const supported = reversals.some((entry) => {
-      if (!inside(entry.atSec, ctx.within)) return false;
+      if (!shown(entry.atSec, ctx)) return false;
       // Both halves of it must be in the cut: the claim and what went against it.
       const claim = entry.resolves ? ctx.ledger.find((other) => other.id === entry.resolves) : undefined;
-      return !claim || inside(claim.atSec, ctx.within, 5);
+      return !claim || shown(claim.atSec, ctx, 5);
     });
     if (!supported) {
       const planned = ctx.production?.planned.some((o) => o.when.kind === 'claim-contradicted');
@@ -396,19 +417,22 @@ export function unsupportedClaims(text: string, ctx: ClaimContext): string[] {
   const winners = subjectsIn(said, WIN, ctx.names);
   const losers = subjectsIn(said, LOSE, ctx.names);
   if (winners.length || losers.length) {
-    const final = finalWinner(events);
-    const rounds = roundsWon(events, ctx.within);
-    for (const who of winners) if (final !== who && !rounds.has(who)) out.push(`it says ${ctx.names[who]} won, and neither the final score nor a round in this cut shows that`);
+    // The game's final result counts only when the cut shows the point that settled it: a Short of a
+    // round the other player won does not show the winner of the game winning.
+    const ended = finalWinner(events);
+    const final = ended && shown(ended.atSec, ctx, 1) ? ended.who : null;
+    const rounds = roundsWon(events, ctx);
+    for (const who of winners) if (final !== who && !rounds.has(who)) out.push(`it says ${ctx.names[who]} won, and this cut shows neither the final score nor a round that says so`);
     for (const who of losers) {
       const other = who === 'creator' ? 'cohost' : 'creator';
-      if (final !== other && !rounds.has(other)) out.push(`it says ${ctx.names[who]} lost, and neither the final score nor a round in this cut shows that`);
+      if (final !== other && !rounds.has(other)) out.push(`it says ${ctx.names[who]} lost, and this cut shows neither the final score nor a round that says so`);
     }
   }
 
   for (const match of said.matchAll(PAID)) {
     const amount = Number(match[1]);
-    const shown = ctx.ledger.some((entry) => entry.kind === 'choice' && entry.amount === amount && inside(entry.atSec, ctx.within));
-    if (!shown) out.push(`it says $${amount} was paid or bid, and no choice of $${amount} is in this cut`);
+    const paid = ctx.ledger.some((entry) => entry.kind === 'choice' && entry.amount === amount && shown(entry.atSec, ctx));
+    if (!paid) out.push(`it says $${amount} was paid or bid, and no choice of $${amount} is in this cut`);
   }
 
   const mode = ctx.production;

@@ -19,19 +19,35 @@ export interface References {
   edits: Set<string>;
 }
 
+/**
+ * Every record in a publishing folder. A folder that is not there holds none. A folder that cannot be
+ * listed, or a record that cannot be read, is an error, never "names nothing": the caller then treats
+ * every edit as named, so a half-written or damaged record can never let a posted video be made over.
+ * (The publishing store keeps the same rule for the same reason.)
+ */
 async function jsonFiles(dir: string): Promise<unknown[]> {
   let names: string[];
   try {
     names = (await fsp.readdir(dir)).filter((name) => name.endsWith('.json'));
-  } catch {
-    return [];
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw err;
   }
   const out: unknown[] = [];
   for (const name of names) {
+    const file = path.join(dir, name);
+    let text: string;
     try {
-      out.push(JSON.parse(await fsp.readFile(path.join(dir, name), 'utf8')));
+      text = await fsp.readFile(file, 'utf8');
+    } catch (err) {
+      // Gone between listing and reading (the store renames records into place): it names nothing now.
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw err;
+    }
+    try {
+      out.push(JSON.parse(text));
     } catch {
-      // A record that cannot be read names nothing we can see. The publishing side reports it.
+      throw new Error(`the publishing record ${file} cannot be read`);
     }
   }
   return out;
@@ -66,11 +82,21 @@ export async function referencedEdits(projectsDir: string, sessionId: string): P
     if (named) edits.add(named);
   }
   // The posts made before the outbox, keyed `<session>/<edit>`. A Short the creator skipped was never sent.
+  let text: string | null = null;
   try {
-    const posts = JSON.parse(await fsp.readFile(path.join(projectsDir, '_posting', 'posts.json'), 'utf8')) as Record<string, { status?: string }>;
-    for (const [key, post] of Object.entries(posts)) if (post?.status !== 'skipped') byKey(key);
-  } catch {
+    text = await fsp.readFile(path.join(projectsDir, '_posting', 'posts.json'), 'utf8');
+  } catch (err) {
     // No old posts.
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+  if (text !== null) {
+    let posts: Record<string, { status?: string }>;
+    try {
+      posts = JSON.parse(text) as typeof posts;
+    } catch {
+      throw new Error('the old posts file cannot be read');
+    }
+    for (const [key, post] of Object.entries(posts ?? {})) if (post?.status !== 'skipped') byKey(key);
   }
   return { edits };
 }

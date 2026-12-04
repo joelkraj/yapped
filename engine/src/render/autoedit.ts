@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Caption, ContentKind, Cut, Deck, EditDecision, GameBoardFrame, GameBoardSlot, GameItem, Label, Persona, PicturePop, Player, PoseChange, Shot, SoundCue, Stamp, Timeline, TrackRef } from '@yapped/shared';
-import { ledgerIn, leftOut, markedCount, onlyHeard, readEditorial, rejectsCut, subtract, technicalFaults, unheardWords, type EditEvidence, type PackagingCheck } from '../editing/evidence.js';
+import { LeftOutError, ledgerIn, leftOut, markedCount, onlyHeard, readEditorial, rejectsCut, subtract, technicalFaults, unheardWords, type EditEvidence, type PackagingCheck } from '../editing/evidence.js';
 import { getDeck } from '../game/decks.js';
 import { think } from '../game/think.js';
 import { loudness, posesIn } from './avatar.js';
@@ -299,7 +299,7 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   // (A piece left with nobody speaking in it, the tail of a closing hold, is not a cut.)
   const speech = [...spoke.creator, ...spoke.cohost, ...readerSpans];
   const cuts = subtract(planned, out).filter((cut) => !out.length || speech.some((span) => span.startSec < cut.endSec && cut.startSec < span.endSec));
-  if (!cuts.length) throw new Error('everything in it is in a stretch the creator left out or flagged as a bad take');
+  if (!cuts.length) throw new LeftOutError('everything in it is in a stretch the creator left out or flagged as a bad take');
   const removed = out.filter((span) => planned.some((cut) => cut.startSec < span.endSec && span.startSec < cut.endSec));
   const kept = (at: number) => cuts.some((cut) => at >= cut.startSec && at < cut.endSec);
 

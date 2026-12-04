@@ -89,6 +89,36 @@ test('wins, prices and the production mode in packaging are held to the board an
   assert.deepEqual(unsupportedClaims('Bidding blind on mystery items', { ...ctx, production: null }), []);
 });
 
+test('a win is claimed only from a cut that shows it: the final score counts when the cut holds the point that settled it', () => {
+  // Gremlin wins round one at 20 s; Joel wins the next two, the last at 90 s, and the game 2-1.
+  const scored = [
+    { t: 5, type: 'game', format: 'who-am-i', score: { creator: 0, cohost: 0 } },
+    { t: 20, type: 'game', format: 'who-am-i', score: { creator: 0, cohost: 1 } },
+    { t: 55, type: 'game', format: 'who-am-i', score: { creator: 1, cohost: 1 } },
+    { t: 90, type: 'game', format: 'who-am-i', score: { creator: 2, cohost: 1 } },
+    { t: 95, type: 'game', format: 'who-am-i', score: { creator: 2, cohost: 1 } },
+  ];
+  const ctx = { ledger: [], production: null, names, events: scored };
+  // A Short of round one shows Gremlin winning, not Joel: the game's final result is not in it.
+  assert.ok(unsupportedClaims('Joel beats Gremlin', { ...ctx, within: [{ startSec: 8, endSec: 24 }] }).length);
+  assert.deepEqual(unsupportedClaims('Gremlin wins it', { ...ctx, within: [{ startSec: 8, endSec: 24 }] }), []);
+  // The whole game, or the last round, shows the point that settled it.
+  assert.deepEqual(unsupportedClaims('Joel beats Gremlin', { ...ctx, within: [{ startSec: 0, endSec: 100 }] }), []);
+  assert.deepEqual(unsupportedClaims('Joel beats Gremlin', { ...ctx, within: [{ startSec: 80, endSec: 96 }] }), []);
+});
+
+test('nothing in a stretch the creator left out backs a claim, however close to the cut it is', () => {
+  const ledger = ledgerFromEvents(reversal);
+  const title = 'Joel swore he did not want the sword, then bought it anyway';
+  const out = [{ startSec: 28, endSec: 31 }];
+  // The beat ran 12 to 32 s; Joel left out 28 to 31, where the sword sold. The cut is what is left of it.
+  const within = subtract([{ startSec: 12, endSec: 32 }], out);
+  assert.ok(unsupportedClaims(title, { ledger, production: produced, names, events: reversal, within, out }).length, 'a reversal left out of the video was let through');
+  assert.ok(unsupportedClaims('Joel paid $6 for a sword', { ledger, production: produced, names, events: reversal, within, out }).length, 'a price left out of the video was let through');
+  // Without the leave-out the same cut backs both.
+  assert.deepEqual(unsupportedClaims(title, { ledger, production: produced, names, events: reversal, within: [{ startSec: 12, endSec: 32 }] }), []);
+});
+
 test('the reviewer keeps each editorial reason by name', () => {
   assert.deepEqual(editorialReasons({ hook: 8, payoff: 8, clarity: 8, conflict: 8, premise: 8, coherent: 8, note: '' }, true), []);
   const reasons = editorialReasons({ hook: 4, payoff: 5, clarity: 7, conflict: 7, premise: 3, coherent: 5, note: '' }, false);
@@ -271,4 +301,31 @@ test('the moment style lets a pause before a result keep its time; the tight sty
   const moment = planCuts([{ startSec: 9.5, endSec: 15.5 }], spoke, [], 60, { style: 'moment', earned: [{ startSec: 11, endSec: 15 }] });
   assert.equal(tight.length, 2, 'the tight style cuts the pause out');
   assert.equal(moment.length, 1, 'the moment style keeps it');
+});
+
+test('the producer checks a title against the cut as it will be, with what was left out of the middle taken out', async () => {
+  // The sword sells to Joel at 30 s, and Joel left out 28 to 31.5 s. The beat runs 0 to 32 s, as a whole
+  // game's single beat does; the video will not show the sale.
+  const cutOut = [
+    { t: 28, type: 'marker', marker: { id: 'k1', kind: 'exclude-start', at: 0, by: 'creator' }, atSessionSec: 28 },
+    { t: 31.5, type: 'marker', marker: { id: 'k2', kind: 'exclude-end', at: 0, by: 'creator' }, atSessionSec: 31.5 },
+  ];
+  const { id } = await recorded({ log: [...reversal, ...cutOut] });
+  const moment: Moment = { id: 'paid', title: 'Joel paid $6 for a sword', stake: '', why: '', units: [0, 1], beats: [{ startSec: 0, endSec: 32 }], review: { hook: 7, payoff: 7, clarity: 7, conflict: 7, note: '' }, post: true };
+  const steps: Steps = {
+    hasModel: () => true,
+    pick: async () => [moment],
+    whole: async () => null,
+    turns: async () => [],
+    build: async (o) => buildEdit(o),
+    render: async (o) => ({ file: path.join(o.projectDir, 'timeline.json'), layout: 'speaker' as const }),
+    episode: async () => {
+      throw new Error('not in this test');
+    },
+    references: async () => new Set<string>(),
+  };
+  const result = await produce(id, { steps });
+  const short = result.shorts[0]!;
+  assert.equal(short.titleWas, 'Joel paid $6 for a sword');
+  assert.doesNotMatch(short.title, /\$6/);
 });

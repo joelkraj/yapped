@@ -192,7 +192,7 @@ const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').re
  * Every window's proposals as candidates for the whole recording: mapped back to the session's
  * sentences, the same sentences proposed by two windows made one (both windows kept as its source),
  * mostly-the-same exchanges linked, best first. A candidate's id comes from its title and what it
- * contains, so it stays the same while its window is unchanged, and its finished stages are reused.
+ * contains, so it stays the same while what it contains is unchanged, and its finished stages are reused.
  */
 export function candidatesOf(index: LongIndex, units: Unit[], selection: Selection, timeline: Timeline, editorial: Editorial, score: (moment: Moment) => number): LongCandidate[] {
   const byUnits = new Map<string, Moment>();
@@ -213,7 +213,10 @@ export function candidatesOf(index: LongIndex, units: Unit[], selection: Selecti
         const passes = review ? passesEditorialGate(review, proposal.post) : false;
         const title = (proposal.title || 'Untitled').slice(0, 80);
         byUnits.set(key, {
-          id: `${slug(title) || 'short'}-${sha256(`${window.hash}|${key}`).slice(0, 6)}`,
+          // Named by what it contains, the sentences' times and words, not by their numbers in the
+          // session: a leave-out or a bad take added earlier in the show drops sentences and renumbers
+          // every one after it, and must not make every later Short a new one to build and render.
+          id: `${slug(title) || 'short'}-${sha256(kept.map((n) => `${units[n]!.startSec.toFixed(2)}-${units[n]!.endSec.toFixed(2)} ${units[n]!.text}`).join('|')).slice(0, 6)}`,
           title,
           stake: (proposal.stake ?? '').slice(0, 30),
           why: proposal.why ?? '',

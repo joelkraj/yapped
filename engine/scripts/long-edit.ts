@@ -29,6 +29,13 @@ const { ffmpeg, probe } = await import('../src/ffmpeg.js');
 
 let sessionId = process.argv[2] && !process.argv[2].startsWith('--') ? process.argv[2] : undefined;
 if (has('make-show')) {
+  // A synthetic show written into Joel's own projects folder would be listed as a real session. So it is
+  // written only where YAPPED_PROJECTS points, and never into the repository's projects folder.
+  const { repoRoot } = await import('../src/config.js');
+  if (!process.env.YAPPED_PROJECTS || path.resolve(projectsDir) === path.resolve(repoRoot, 'projects')) {
+    console.error('--make-show writes a synthetic session: set YAPPED_PROJECTS to a scratch folder (not the projects folder) first.');
+    process.exit(1);
+  }
   const { makeLongShow } = await import('../test/fixtures/long-show.js');
   const hours = Number(arg('hours') ?? '3');
   const minutes = hours * 60;

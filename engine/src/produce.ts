@@ -6,10 +6,10 @@ import type { ContentKind, Timeline } from '@yapped/shared';
 import { getChannel, sessionInfo } from './channels.js';
 import { projectsDir, repoRoot } from './config.js';
 import { autopost } from './autopilot.js';
-import { checkPackaging, readEditorial, type Editorial } from './editing/evidence.js';
+import { checkPackaging, LeftOutError, leftOut, readEditorial, subtract, type Editorial } from './editing/evidence.js';
 import { referencedEdits } from './editing/references.js';
 import { editorialReasons, rejections, type Rejections } from './editing/review.js';
-import { hashFile, mediaIdentity, outputOf, sha256, stageKey, Stages, type StageRecord } from './editing/stages.js';
+import { hashFile, mediaIdentity, outputOf, sha256, stageKey, Stages } from './editing/stages.js';
 import { isLong, longConfig } from './editing/long-index.js';
 import { LONG_DIR, longOutputs, pickLong, reviewQueue, writeQueue } from './editing/long.js';
 import { realChooser, type WindowChooser } from './editing/long-select.js';
@@ -110,6 +110,8 @@ export interface Production {
     segmentsRendered: number;
     /** Set when nothing is offered, with the plain reason. */
     nothing?: string;
+    /** Windows the model could not read this time. They are read again on the next run; the others are not. */
+    windowsFailed?: number;
   };
 }
 
@@ -269,7 +271,7 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
 
     // 1. Choosing. The moments (a model's choice) and the whole game (the game's own record, with a model's
     // help when there is one) are kept apart, so one failing does not lose or redo the other.
-    const select = async (id: string, label: string, config: Record<string, string | number | boolean>, choose: () => Promise<{ candidates: Candidate[]; notes: string[] }>): Promise<Candidate[]> => {
+    const select = async (id: string, label: string, config: Record<string, string | number | boolean>, choose: () => Promise<{ candidates: Candidate[]; notes: string[]; incomplete?: string }>): Promise<Candidate[]> => {
       const file = path.join(projectDir, 'production', `candidates-${id.split(':')[1]}.json`);
       const inputs = await sessionInputs();
       const was = !options.fresh && stages.usable(id, stageKey(inputs, config));
@@ -289,7 +291,10 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       }
       await fsp.mkdir(path.dirname(file), { recursive: true });
       await fsp.writeFile(file, JSON.stringify(got.candidates, null, 2));
-      await stages.done(id, [await outputOf(projectDir, file)], { inputs: await sessionInputs(), ...(got.notes.length ? { notes: got.notes } : {}) });
+      // A choice with parts missing (windows the model could not read) is kept and used, but under an
+      // input the next run does not have, so the next run chooses again; the windows already read are
+      // kept apart and are not read again, so only the missing ones are.
+      await stages.done(id, [await outputOf(projectDir, file)], { inputs: { ...(await sessionInputs()), ...(got.incomplete ? { incomplete: got.incomplete } : {}) }, ...(got.notes.length ? { notes: got.notes } : {}) });
       return got.candidates;
     };
 
@@ -297,12 +302,20 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
     const moments = await select('select:moments', 'Picking the best moments', { version: STAGE_VERSIONS.select, model, count, channel: channel.id, ...(long ? { windowed: `${windows.windowSec}/${windows.overlapSec}` } : {}) }, async () => {
       try {
         // (The windows' own choices are kept apart, so choosing again reads only the windows that changed.)
-        const picked = long
-          ? (await spending.run(production.spend, () => pickLong({ projectDir, timeline, names, count, channel: channel.id, score: scoreOf, chooser: steps.windowChooser(), config: windows, fresh: options.fresh, log }))).build
-          : await spending.run(production.spend, () => steps.pick(projectDir, timeline, names, count, channel.id));
+        let picked: Moment[];
+        let incomplete: string | undefined;
+        if (long) {
+          const got = await spending.run(production.spend, () => pickLong({ projectDir, timeline, names, count, channel: channel.id, score: scoreOf, chooser: steps.windowChooser(), config: windows, fresh: options.fresh, log }));
+          const { read, reused: kept, failed } = got.selection;
+          // Not one window could be read (the model or its provider is down): that is a failure to say,
+          // never "nothing was worth a Short".
+          if (failed.length && failed.length === read.length && !kept.length) throw new Error(`no window of the recording could be read: ${failed[0]!.error}`);
+          if (failed.length) incomplete = `${failed.length} of ${read.length + kept.length} windows could not be read (${failed.map((f) => f.id).join(', ')}), so they are read again next time`;
+          picked = got.build;
+        } else picked = await spending.run(production.spend, () => steps.pick(projectDir, timeline, names, count, channel.id));
         // The ones that cleared the bar first, then the rest, each group best first.
         const ranked = picked.map((moment) => ({ moment, score: scoreOf(moment), kind: kindOf(moment) })).sort((a, b) => Number(!!a.moment.belowBar) - Number(!!b.moment.belowBar) || b.score - a.score);
-        return { candidates: ranked, notes: [] };
+        return { candidates: ranked, notes: incomplete ? [incomplete] : [], ...(incomplete ? { incomplete } : {}) };
       } catch (err) {
         // With no model there is nothing to pick with: that is the session's answer until a key is added
         // (which changes this stage's model, so it is tried again then). Any other failure is tried again.
@@ -322,6 +335,7 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       return { candidates: [...(one ? [one] : []), ...turns].map((moment) => ({ moment, score: 0, kind: kindOf(moment) })), notes };
     });
     for (const note of stages.get('select:whole')?.notes ?? []) log(note);
+    for (const note of stages.get('select:moments')?.notes ?? []) if (stages.get('select:moments')?.inputs.incomplete) log(note);
     const ranked = [...moments, ...whole];
     production.shorts = ranked.map(({ moment, score, kind }, i) => ({ id: moment.id, candidate: moment.id, title: moment.title, rank: i + 1, score, kind, why: moment.review?.note || moment.why, rendered: false, ...(moment.belowBar ? { belowBar: true } : {}), ...(moment.whole ? { whole: true } : {}), ...(moment.memories?.length ? { memories: moment.memories } : {}), ...(moment.source ? { source: moment.source } : {}) }));
 
@@ -329,6 +343,7 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
     const events = await readEvents(projectDir, timeline);
     const editorial: Editorial = await readEditorial(projectDir, events as never, timeline.durationSec);
     const style = editStyle();
+    const out = leftOut(editorial);
 
     await fsp.mkdir(path.join(projectDir, 'edits'), { recursive: true });
     const refs = await steps.references(sessionId).catch((err: unknown) => {
@@ -337,6 +352,27 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       return null;
     });
     const named = (editId: string | undefined) => !!editId && (refs === null || refs.has(editId));
+    const editFile = (id: string) => path.join(projectDir, 'edits', `${id}.json`);
+    const onDisk = (id: string) => fs.existsSync(editFile(id)) || fs.existsSync(path.join(projectDir, 'edits', id));
+    // The id of a new revision beside one a post names: the first `-r<k>` from `from` that nothing on disk
+    // has and no post names. Counted from what is there, not from the stage's revision, which does not
+    // move when the same work is done again ("cut it again"), so two forks can never land on one id.
+    const forkOf = (candidate: string, from: number) => {
+      for (let k = Math.max(2, from); ; k++) {
+        const id = `${candidate}-r${k}`;
+        if (!onDisk(id) && (refs === null || !refs.has(id))) return { id, revision: k };
+      }
+    };
+    // What was made before a leave-out was known shows what the creator asked to keep out. When the
+    // output cannot be made now, the old one is put aside (never deleted) so it is not offered for
+    // posting, unless a post names it, which keeps it where it is.
+    const putAside = async (what: string, files: string[]) => {
+      const dir = path.join(projectDir, 'production', 'superseded', `${what}-${Date.now()}`);
+      for (const file of files.filter((f) => fs.existsSync(f))) {
+        await fsp.mkdir(dir, { recursive: true });
+        await fsp.rename(file, path.join(dir, path.basename(file)));
+      }
+    };
     const poses = sha256((fs.existsSync(avatarDir) ? fs.readdirSync(avatarDir) : []).sort().join('|'));
 
     // 2. Each Short on its own: its edit decision, then its video. A failure stops that Short only.
@@ -348,8 +384,10 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       let edit: BuiltEdit;
       // The title and stake line may only say what the cut and the session's evidence show. A planned
       // payoff that never happened, a win nobody had, a price nobody paid: replaced, and the reason kept.
+      // (Checked against the beats with the left-out stretches taken out, as the cut will be: a whole game
+      // is one beat, and a reversal Joel left out of the middle of it is not in the video.)
       const fallback = moment.whole ? `${deckTitle || 'The game'}: the whole game` : `${deckTitle || 'The game'}: ${names.creator} vs ${names.cohost}`;
-      const packaged = checkPackaging({ title: moment.title, stake: moment.stake || undefined }, fallback, { ledger: editorial.ledger, production: editorial.production, names, events: events as never, within: moment.beats });
+      const packaged = checkPackaging({ title: moment.title, stake: moment.stake || undefined }, fallback, { ledger: editorial.ledger, production: editorial.production, names, events: events as never, within: subtract(moment.beats, out), out });
       if (packaged.title !== moment.title) {
         short.titleWas = moment.title;
         short.title = packaged.title;
@@ -362,7 +400,6 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
         const inputs = { ...(await sessionInputs()), decision: sha256(JSON.stringify({ beats: moment.beats, title: packaged.title, hook, names })), poses };
         const config = { version: STAGE_VERSIONS.edit, style };
         const was = stages.get(editStage);
-        const editFile = (id: string) => path.join(projectDir, 'edits', `${id}.json`);
         if (!options.fresh && was?.status === 'done' && was.key === stageKey(inputs, config) && was.editId && fs.existsSync(editFile(was.editId))) {
           edit = JSON.parse(await fsp.readFile(editFile(was.editId), 'utf8')) as BuiltEdit;
           const now = await outputOf(projectDir, editFile(was.editId));
@@ -373,16 +410,28 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
           } else reused.push(editStage);
         } else {
           // A new revision of an edit a post names gets an id of its own; anything else is rebuilt in place.
-          const fork = !!was && was.status === 'done' && named(was.editId);
-          const editId = fork ? `${candidate}-r${was!.revision + 1}` : (was?.editId ?? candidate);
+          // (Whatever state the stage was left in: a run that failed or was cut off still has the named
+          // edit on disk.)
+          const target = was?.editId ?? candidate;
+          const fork = named(target) && onDisk(target) ? forkOf(candidate, (was?.revision ?? 1) + 1) : null;
+          const editId = fork ? fork.id : target;
           await at(`Making Short ${i + 1} of ${ranked.length}: ${packaged.title}`);
-          await stages.begin(editStage, { kind: 'edit', candidate, editId, contentKind: kind, inputs, config, ...(fork ? { previous: was!.editId } : {}) });
+          await stages.begin(editStage, { kind: 'edit', candidate, editId, contentKind: kind, inputs, config, ...(fork ? { previous: target } : {}) });
+          if (fork) await stages.patch(editStage, { revision: fork.revision });
           edit = { ...(await steps.build({ projectDir, timeline, id: editId, title: packaged.title, beats: moment.beats, hook, names, avatarDir, style })), kind, ...(packaged.checks.length ? { packaging: packaged.checks } : {}) };
           await fsp.writeFile(editFile(editId), JSON.stringify(edit, null, 2));
           await stages.done(editStage, [await outputOf(projectDir, editFile(editId))]);
         }
       } catch (err) {
         if (stages.get(editStage)?.status === 'running') await stages.failed(editStage, err);
+        const stale = stages.get(editStage)?.editId;
+        if (err instanceof LeftOutError && stale && onDisk(stale)) {
+          if (named(stale)) log(`Short ${i + 1}: the edit "${stale}" a post names is kept as it is, though it now reaches into what was left out`);
+          else {
+            await putAside(stale, [editFile(stale), path.join(projectDir, 'edits', stale)]);
+            log(`Short ${i + 1}: the earlier edit "${stale}" reaches into what was left out, so it was put aside`);
+          }
+        }
         short.error = `Could not build the edit: ${errorOf(err)}`;
         log(`Short ${i + 1} (${moment.title}): ${short.error}`);
         continue;
@@ -410,11 +459,11 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
         if (was?.status === 'done' && was.editId === edit.id && named(edit.id)) {
           // The decision is the same but the renderer or its settings changed, and a post names the video
           // there now: the new one is made under a new id, beside it.
-          const editId = `${candidate}-r${built.revision + 1}`;
+          const { id: editId, revision } = forkOf(candidate, built.revision + 1);
           edit = { ...edit, id: editId };
-          await fsp.writeFile(path.join(projectDir, 'edits', `${editId}.json`), JSON.stringify(edit, null, 2));
-          await stages.patch(editStage, { editId, previous: built.editId, revision: built.revision + 1, outputs: [await outputOf(projectDir, path.join(projectDir, 'edits', `${editId}.json`))] });
-          Object.assign(short, { id: editId, revision: built.revision + 1, previous: built.editId });
+          await fsp.writeFile(editFile(editId), JSON.stringify(edit, null, 2));
+          await stages.patch(editStage, { editId, previous: built.editId, revision, outputs: [await outputOf(projectDir, editFile(editId))] });
+          Object.assign(short, { id: editId, revision, previous: built.editId });
         }
         await at(`Rendering Short ${i + 1} of ${ranked.length}: ${moment.title}`);
         await stages.begin(renderStage, { kind: 'render', candidate, editId: edit.id, contentKind: kind, inputs: { edit: stages.get(editStage)!.outputs[0]?.sha256 ?? 'none', source }, config });
@@ -435,12 +484,18 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
     else if (options.render !== false) await episodeStage(stages, sessionId, projectDir, production, steps, named, source, sessionInputs, reused, at, log);
 
     const made = production.shorts.filter((short) => !short.error).length;
-    if (ranked.length && !made) {
+    const choosing = stages.get('select:moments');
+    if (long && choosing?.status === 'failed') {
+      // A long recording whose windows could not be read has not been chosen from: it is not "nothing
+      // worth a Short", and failing lets it be queued again.
+      production.status = 'failed';
+      production.error = `The moments could not be chosen: ${choosing.error ?? 'the windows could not be read'}`;
+    } else if (ranked.length && !made) {
       production.status = 'failed';
       production.error = `None of the ${ranked.length} Shorts could be made: ${production.shorts[0]?.error ?? ''}`;
     } else production.status = 'done';
     const failed = production.shorts.length - made;
-    await at(ranked.length ? `${made} Shorts ready${failed ? `, ${failed} could not be made` : ''}` : 'Nothing in this session was worth a Short');
+    await at(production.status === 'failed' && !ranked.length ? production.error! : ranked.length ? `${made} Shorts ready${failed ? `, ${failed} could not be made` : ''}` : 'Nothing in this session was worth a Short');
   } catch (err) {
     production.status = 'failed';
     production.error = errorOf(err);
@@ -487,9 +542,9 @@ async function longStage(
       rendered++;
       continue;
     }
-    const was = stages.get(id);
-    if (was?.status === 'done' && named(segment.id) && fs.existsSync(file)) {
-      // A post names the video as it is, and it has one place on disk: kept, like a named episode.
+    if (named(segment.id) && fs.existsSync(file)) {
+      // A post names the video as it is, and it has one place on disk: kept, like a named episode. (On
+      // every run, not only the first after the change: a hold is not a finish, so it is checked again.)
       await stages.begin(id, { kind: 'render', candidate: segment.id, editId: segment.id, contentKind: 'segment', inputs, config });
       await stages.failed(id, 'a post names the segment video as it is, so it was not made again over it', 'held');
       segmentVideos.set(segment.id, rel);
@@ -514,13 +569,16 @@ async function longStage(
     if (links?.length) short.sameExchangeAs = links;
   }
   const queue = reviewQueue({ projectDir, index, events, editorial, candidates, segments, built, segmentVideos });
-  await writeQueue(projectDir, queue);
-  let selection: { read?: string[]; reused?: string[] } = {};
+  let selection: { read?: string[]; reused?: string[]; failed?: unknown[] } = {};
   try {
     selection = JSON.parse(await fsp.readFile(path.join(projectDir, LONG_DIR, 'selection.json'), 'utf8')) as typeof selection;
   } catch {
     // No window was read (no model): every count of windows read is nought.
   }
+  const windowsFailed = !reused.includes('select:moments') ? (selection.failed?.length ?? 0) : 0;
+  // "Nothing worth proposing" is only an answer about the windows that were read.
+  if (queue.nothing && windowsFailed) queue.nothing += ` ${windowsFailed} windows could not be read, and are read again on the next run.`;
+  await writeQueue(projectDir, queue);
   production.long = {
     showId: index.showId,
     segments: index.segments.length,
@@ -532,6 +590,7 @@ async function longStage(
     segmentsOffered: segments.filter((s) => s.selected).length,
     segmentsRendered: rendered,
     ...(queue.nothing ? { nothing: queue.nothing } : {}),
+    ...(windowsFailed ? { windowsFailed } : {}),
   };
   if (queue.nothing) log(queue.nothing);
 }
@@ -560,10 +619,10 @@ async function episodeStage(
     if (episode) production.episode = { title: episode.title, durationSec: episode.durationSec, kind: 'episode' };
     return;
   }
-  const was = stages.get(id) as StageRecord | undefined;
-  if (was?.status === 'done' && named('episode') && fs.existsSync(path.join(projectDir, 'episode', 'episode.mp4'))) {
+  if (named('episode') && fs.existsSync(path.join(projectDir, 'episode', 'episode.mp4'))) {
     // Its inputs changed, but a post names the episode as it is, and it has one place on disk. It is kept;
-    // making the new one is left to the creator.
+    // making the new one is left to the creator. Checked whatever the stage's last state, held included:
+    // a hold is not a finish, and the run after one must not make the episode over it.
     await stages.begin(id, { kind: 'episode', inputs, config, contentKind: 'episode' });
     await stages.failed(id, 'a post names the episode as it is, so it was not made again over it', 'held');
     const episode = await described().catch(() => null);
@@ -580,7 +639,27 @@ async function episodeStage(
   } catch (err) {
     await stages.failed(id, err);
     log(`No full episode: ${errorOf(err)}`);
+    // An episode made before a leave-out in the middle was known shows it: put aside, not offered.
+    // (One a post names never gets here: it is held above.)
+    if (err instanceof LeftOutError && fs.existsSync(path.join(projectDir, 'episode', 'episode.mp4'))) {
+      const dir = path.join(projectDir, 'production', 'superseded', `episode-${Date.now()}`);
+      await fsp.mkdir(dir, { recursive: true });
+      for (const name of ['episode.mp4', 'episode.json']) if (fs.existsSync(path.join(projectDir, 'episode', name))) await fsp.rename(path.join(projectDir, 'episode', name), path.join(dir, name));
+      log('The earlier full episode shows what was left out, so it was put aside');
+    }
   }
+}
+
+/**
+ * What a finished production hands to autopilot. A long recording's Shorts are offered in its review
+ * queue as awaiting Joel's review: nothing of it is posted on autopilot, whatever the channel's setting.
+ */
+export async function postAfter(sessionId: string, production: Production, log: (line: string) => void, post: typeof autopost = autopost): Promise<void> {
+  if (production.long) {
+    log('A long recording waits for review: autopilot posts nothing of it');
+    return;
+  }
+  await post(sessionId, production, log);
 }
 
 const waiting: string[] = [];
@@ -602,7 +681,7 @@ async function drain() {
     await produce(sessionId, { log, fresh: again })
       // A channel on autopilot posts what cleared the bar; every other channel waits for the creator.
       .then(async (production) => {
-        await autopost(sessionId, production, log);
+        await postAfter(sessionId, production, log);
         // Tell the creator's phone, if it asked to be told.
         await notify().catch(() => 0);
       })

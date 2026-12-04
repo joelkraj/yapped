@@ -203,6 +203,17 @@ export function segmentCandidates(index: LongIndex, units: Unit[], events: Sessi
 }
 
 /**
+ * How to open a track for the stretch from `from` (on the session clock) for `length` seconds, when the
+ * track's own time 0 is at `offsetSec` on that clock: where to seek in it, and how long to hold before it
+ * starts if it starts after `from`.
+ */
+export function openAt(from: number, length: number, offsetSec: number): { args: string[]; delaySec: number } {
+  const at = from - offsetSec;
+  if (at >= 0) return { args: ['-ss', at.toFixed(3), '-t', length.toFixed(3)], delaySec: 0 };
+  return { args: ['-t', Math.max(0.1, length + at).toFixed(3)], delaySec: -at };
+}
+
+/**
  * Render one segment: the camera with the creator's mic and the cohost's voice mixed under it, the
  * stretches it keeps joined, and its chapters inside the file. Plain on purpose: the same picture the
  * preview shows, so what is judged is the segment, not a layout.
@@ -218,18 +229,21 @@ export async function renderSegment(opts: { projectDir: string; timeline: Timeli
   const from = candidate.pieces[0]!.startSec;
   const length = candidate.pieces.at(-1)!.endSec - from;
   // Each input is opened at the segment's start, so a segment four hours in is not decoded from the top.
-  const inputs = ['-ss', from.toFixed(3), '-t', length.toFixed(3), '-i', path.join(opts.projectDir, cam.file)];
+  // Every track, the camera too, is opened at its own offset on the session clock, as render.ts and
+  // episode.ts do: a camera that started late is otherwise out of step with the voices by that much.
+  const camOpen = openAt(from, length, cam.offsetSec);
+  const inputs = [...camOpen.args, '-i', path.join(opts.projectDir, cam.file)];
   const graph: string[] = [];
   voices.forEach((track, i) => {
-    const at = from - track.offsetSec;
-    if (at >= 0) inputs.push('-ss', at.toFixed(3), '-t', length.toFixed(3), '-i', path.join(opts.projectDir, track.file));
-    else inputs.push('-t', Math.max(0.1, length + at).toFixed(3), '-i', path.join(opts.projectDir, track.file));
+    const open = openAt(from, length, track.offsetSec);
+    inputs.push(...open.args, '-i', path.join(opts.projectDir, track.file));
     // A track that starts after the segment does is placed where it starts.
-    graph.push(`[${i + 1}:a]aresample=48000${at < 0 ? `,adelay=${Math.round(-at * 1000)}:all=1` : ''}[a${i}]`);
+    graph.push(`[${i + 1}:a]aresample=48000${open.delaySec ? `,adelay=${Math.round(open.delaySec * 1000)}:all=1` : ''}[a${i}]`);
   });
   graph.push(`${voices.map((_, i) => `[a${i}]`).join('')}amix=inputs=${voices.length}:duration=longest:normalize=0,apad[mix]`);
   const n = candidate.pieces.length;
-  graph.push(`[0:v]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p,split=${n}${candidate.pieces.map((_, i) => `[vin${i}]`).join('')}`);
+  // A camera that starts after the segment does is held on black until it starts.
+  graph.push(`[0:v]scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p${camOpen.delaySec ? `,tpad=start_duration=${camOpen.delaySec.toFixed(3)}:color=black` : ''},split=${n}${candidate.pieces.map((_, i) => `[vin${i}]`).join('')}`);
   graph.push(`[mix]asplit=${n}${candidate.pieces.map((_, i) => `[ain${i}]`).join('')}`);
   candidate.pieces.forEach((piece, i) => {
     const a = (piece.startSec - from).toFixed(3);
