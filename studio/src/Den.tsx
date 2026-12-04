@@ -1,14 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import type { GameState } from '@yapped/shared';
 import { preloadEngineImages, useEngineImage } from './Picture';
-
-const POSES = ['smug', 'gleeful', 'outraged', 'shocked', 'suspicious', 'deadpan', 'wounded'];
-/** Poses with blink art. A pose without it simply does not blink. */
-const BLINKS = new Set(['smug', 'gleeful', 'outraged', 'shocked', 'suspicious']);
+import { BLINKS, POSES, faceOf, useBlink, useTalkingMouth } from './den-motion';
 
 /**
  * The cohost's mood, from what the game says just happened: pleased with itself when it took the round,
- * furious when it lost one, smug the rest of the time.
+ * furious when it lost one, smug the rest of the time. (The program for OBS works its pose out in the
+ * engine by the same rule, poseOf in engine/src/show/program.ts: the two are kept the same.)
  */
 function poseFor(game: GameState | null): string {
   if (!game) return 'smug';
@@ -29,45 +27,15 @@ function poseFor(game: GameState | null): string {
 export function DenWindow({ personaId, talking, game }: { personaId: string; talking: boolean; game: GameState | null }) {
   const base = `/api/art/${personaId}`;
   const pose = poseFor(game);
-  const [mouth, setMouth] = useState<'open' | 'closed'>('closed');
-  const [blink, setBlink] = useState(false);
-  const [hop, setHop] = useState(0);
+  const { mouth, hop } = useTalkingMouth(talking);
+  const blink = useBlink();
 
   // Every picture is fetched up front, so a mouth flap never waits on the network.
   useEffect(() => {
     preloadEngineImages([`${base}/den.png`, ...POSES.flatMap((p) => [`${base}/${p}-open.png`, `${base}/${p}-closed.png`, ...(BLINKS.has(p) ? [`${base}/${p}-blink.png`] : [])])]);
   }, [base]);
 
-  // Talking: the mouth opens and shuts at a speaking rhythm (the phone does not get the voice's loudness).
-  useEffect(() => {
-    if (!talking) return setMouth('closed');
-    setHop((n) => n + 1);
-    let open = true;
-    setMouth('open');
-    const timer = setInterval(() => {
-      open = !open && Math.random() > 0.2;
-      setMouth(open ? 'open' : 'closed');
-    }, 110);
-    return () => clearInterval(timer);
-  }, [talking]);
-
-  // Blinks every two to five and a half seconds, for a tenth of a second.
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    const next = () => {
-      timer = setTimeout(() => {
-        setBlink(true);
-        timer = setTimeout(() => {
-          setBlink(false);
-          next();
-        }, 100);
-      }, 2200 + Math.random() * 3300);
-    };
-    next();
-    return () => clearTimeout(timer);
-  }, []);
-
-  const face = mouth === 'closed' && blink && BLINKS.has(pose) ? 'blink' : mouth;
+  const face = faceOf(pose, mouth, blink);
   const den = useEngineImage(`${base}/den.png`);
   const wanted = useEngineImage(`${base}/${pose}-${face}.png`);
   // A picture that has not arrived yet does not empty the window: the last one drawn stays up until it

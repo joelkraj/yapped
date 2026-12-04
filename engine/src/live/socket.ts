@@ -54,6 +54,7 @@ import { createReader } from './reader.js';
 import type { Deck, GameItem, GameState } from '@yapped/shared';
 import { isChain, openCohost } from './cohost.js';
 import type { LiveCohost } from './grok-voice.js';
+import { programTap } from '../show/program.js';
 
 /**
  * What the cohost is told the show is when no game is on. It used to be told to react to whatever the
@@ -901,6 +902,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
    */
   const connectionId = path.basename(logFile, '.jsonl');
   let keptSeq = 0;
+  // The public program (OBS) is handed every event the studio is sent, and builds what it shows from an
+  // allowlist of its own (see show/program.ts). Nothing of it can stop the session.
+  const toProgram = programTap(ws, connectionId, () => ({ personaId: personaUsed?.id ?? '', cohostName: personaUsed?.name ?? '', creatorName: creatorUsed }));
   /** Log something that belongs in the recording too. */
   const keep = (entry: Record<string, unknown>) => {
     const stamped = { ...entry, seq: ++keptSeq };
@@ -1189,6 +1193,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     // the wrong language altogether ("谢谢。" for a mutter), so with ears of the producer's own that
     // account is not shown once the ears have the sentence, or when it is plainly not English.
     if (event.type === 'you-text' && ears && !fromEars && (Date.now() - lastEars.at < 3000 || /[^\x00-\x7F]/.test(event.text))) return;
+    toProgram(event);
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event));
   };
   let fromEars = false; // the sentence now being sent on is the producer's own ears' account
