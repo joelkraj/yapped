@@ -48,6 +48,10 @@ export function createSegmentFlow(now: () => number = () => Date.now()) {
   let wanted: string | null = null;
   let showOver = false;
   let switching = false;
+  /** The creator ended the session (End): the connection closing now is the end, not a drop to reopen. */
+  let ending = false;
+  /** A session that was already open when the show was armed: it is not the show's, and is never reopened as one. */
+  let foreign = false;
   let reopenedAt: number[] = [];
 
   const segment = (id: string | null) => (armed && id ? (armed.segments.find((s) => s.id === id) ?? null) : null);
@@ -63,11 +67,11 @@ export function createSegmentFlow(now: () => number = () => Date.now()) {
 
   /** Bring the open connection in line with the segment the show is on. One change at a time; the latest wish wins. */
   const settle = async (): Promise<void> => {
-    if (switching || !host || !armed) return;
+    if (switching || ending || foreign || !host || !armed) return;
     if (!host.liveOpen() || (wanted === openSegment && !showOver)) return;
     switching = true;
     try {
-      while (armed && host.liveOpen() && (wanted !== openSegment || showOver)) {
+      while (armed && !ending && host.liveOpen() && (wanted !== openSegment || showOver)) {
         if (showOver) {
           await host.close();
           openSegment = null;
@@ -77,8 +81,11 @@ export function createSegmentFlow(now: () => number = () => Date.now()) {
         const next = wanted;
         paramsFor(next);
         await host.close();
+        if (ending) return;
         openSegment = next;
         await host.open(segment(next)?.deckId ?? '');
+        // End was pressed while it was opening: the new connection goes too.
+        if (ending) await host.close();
       }
     } catch (err) {
       host.problem(`Could not open the next segment: ${err instanceof Error ? err.message : String(err)}. The recording is still running; press Start to carry on, or End.`);
@@ -98,7 +105,11 @@ export function createSegmentFlow(now: () => number = () => Date.now()) {
       armed = { showId: show.showId, segments: show.segments.map((s) => ({ ...s })), presets: { ...show.presets } };
       wanted = state.segmentId;
       showOver = false;
-      openSegment = host?.liveOpen() ? openSegment : null;
+      ending = false;
+      // A session open now that is not one of this show's connections stays an ordinary one: the panel says
+      // so, and its closing ends it as before. The show starts with the next Start.
+      if (host?.liveOpen() && openSegment === null) foreign = true;
+      if (!host?.liveOpen()) openSegment = null;
       reopenedAt = [];
       paramsFor(wanted);
     },
@@ -126,15 +137,30 @@ export function createSegmentFlow(now: () => number = () => Date.now()) {
       if (segments) armed.segments = segments.map((s) => ({ ...s }));
       wanted = state.segmentId;
       showOver = state.segmentId === null && state.segmentIndex >= armed.segments.length;
-      // The first connection of a session says which segment it was opened for.
-      if (openSegment === null && host?.liveOpen() && !switching) openSegment = wanted;
+      // The first connection of a session says which segment it was opened for (not one that was open before the show was armed).
+      if (openSegment === null && host?.liveOpen() && !switching && !foreign && !ending) openSegment = wanted;
       if (!host?.liveOpen()) paramsFor(wanted);
       await settle();
     },
 
     /** Live.tsx's first connection of a session has opened, for this segment. */
     opened() {
+      // A Start begins afresh. (A segment's connection opened by the flow itself does not: End may have
+      // been pressed while it was being made.)
+      if (!switching) {
+        foreign = false;
+        ending = false;
+      }
       if (armed) openSegment = wanted;
+    },
+
+    /**
+     * The creator is ending the session (End, or stopping an unrecorded one): the connection that closes
+     * next is not reopened and no segment is opened after it. The next Start begins again.
+     */
+    ending() {
+      ending = true;
+      openSegment = null;
     },
 
     /** Whether a show is changing segment now (its connection closing is not the session ending). */
@@ -145,6 +171,11 @@ export function createSegmentFlow(now: () => number = () => Date.now()) {
      * changing segment, or it is opening a dropped connection again. False when the session ends as before.
      */
     closed(): boolean {
+      if (ending) return false;
+      if (foreign) {
+        foreign = false;
+        return false;
+      }
       if (switching) return true;
       if (!armed || !host || showOver || openSegment === null) return false;
       const at = now();
@@ -159,7 +190,11 @@ export function createSegmentFlow(now: () => number = () => Date.now()) {
       switching = true;
       // (After the close has finished unwinding: the connection being closed is still being torn down.)
       void Promise.resolve()
-        .then(() => host!.open(segment(again)?.deckId ?? ''))
+        .then(async () => {
+          if (ending) return;
+          await host!.open(segment(again)?.deckId ?? '');
+          if (ending) await host!.close();
+        })
         .catch((err: unknown) => host!.problem(`The connection dropped and could not be opened again: ${err instanceof Error ? err.message : String(err)}. The recording is still running.`))
         .finally(() => {
           switching = false;
@@ -169,7 +204,7 @@ export function createSegmentFlow(now: () => number = () => Date.now()) {
     },
 
     /** For tests. */
-    state: () => ({ armed: armed?.showId ?? null, openSegment, wanted, showOver, switching }),
+    state: () => ({ armed: armed?.showId ?? null, openSegment, wanted, showOver, switching, ending, foreign }),
   };
   return flow;
 }

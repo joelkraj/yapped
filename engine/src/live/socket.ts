@@ -57,6 +57,7 @@ import type { LiveCohost } from './grok-voice.js';
 import { programTap } from '../show/program.js';
 import { checkChat, showTap } from '../show/show-link.js';
 import { chatDesk } from '../show/chat-desk.js';
+import { recordingTarget } from '../show/lanes.js';
 
 /**
  * What the cohost is told the show is when no game is on. It used to be told to react to whatever the
@@ -908,8 +909,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   // allowlist of its own (see show/program.ts). Nothing of it can stop the session.
   const toProgram = programTap(ws, connectionId, () => ({ personaId: personaUsed?.id ?? '', cohostName: personaUsed?.name ?? '', creatorName: creatorUsed }));
   // The same events tell the show (show=<id>&segment=<id>) when this segment is at a boundary, and the
-  // show's state comes back the same way (see show/show-link.ts).
-  const toShow = showTap(ws, url.searchParams, (state) => send({ type: 'show', state }));
+  // show's state comes back the same way (see show/show-link.ts). Its participation and mutes arrive as the
+  // studio's own commands would, through the same handler.
+  const toShow = showTap(ws, url.searchParams, (state) => send({ type: 'show', state }), undefined, (command) => ws.emit('message', Buffer.from(JSON.stringify(command)), false));
   /** Log something that belongs in the recording too. */
   const keep = (entry: Record<string, unknown>) => {
     const stamped = { ...entry, seq: ++keptSeq };
@@ -2303,12 +2305,13 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     // (see show/chat-desk.ts). Every line also becomes a highlight the creator may approve for the program.
     const checked = checkChat({ who, text, ...(gift ? { gift } : {}), ...(place ? { platform: place } : {}) }, url.searchParams, () => passesGate!({ text, gift }));
     const forCohost = checked.said;
+    const named = checked.who;
     const passes = checked.inspire;
-    if (passes && gift) cohost?.note(`${who} in the chat${on} has just sent ${gift} with this message: "${forCohost}". Thank them by name${checked.flags.length ? '' : ' and answer the message'}, in one line of your own.`, !game);
-    else if (passes && !game) (cohost?.remember ?? cohost?.note)?.call(cohost, `In the chat${on}, ${who} says: "${forCohost}". Answer it if it is to you or worth a line; otherwise carry on.`);
+    if (passes && gift) cohost?.note(`${named} in the chat${on} has just sent ${gift} with this message: "${forCohost}". Thank them${named === who ? ' by name' : ''}${checked.flags.length ? '' : ' and answer the message'}, in one line of your own.`, !game);
+    else if (passes && !game) (cohost?.remember ?? cohost?.note)?.call(cohost, `In the chat${on}, ${named} says: "${forCohost}". Answer it if it is to you or worth a line; otherwise carry on.`);
     // A line it was not shown is one it can still bring up itself when the talk has gone quiet (see openTalk).
     else if (!checked.flags.length) chatUnread = { who, text, at: Date.now() };
-    desk?.personSpoke(who, forCohost, Date.now(), gift);
+    desk?.personSpoke(named, forCohost, Date.now(), gift);
   };
   let readerLines = 0;
   let memoryFile: string | null = null;
@@ -3247,9 +3250,11 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       log({ from: 'creator', type: 'playback-gaps', reply: command.reply, count: command.count, maxGapMs: command.maxGapMs, totalGapMs: command.totalGapMs });
     } else if (command.type === 'recording' && typeof command.sessionId === 'string') {
       const project = getSession(command.sessionId);
-      // The start time comes from this machine's own clock a moment ago; anything else is nonsense.
-      if (project && Math.abs(Date.now() - command.startedAtEpochMs) < 10 * 60_000) {
-        recording.attach(project.dir, command.startedAtEpochMs);
+      // The start time comes from this machine's own clock a moment ago; anything else is nonsense. A show's
+      // connection is recorded into a lane of its own, since the capture runs on past it (see show/lanes.ts).
+      const target = project ? recordingTarget(url.searchParams, project, command.startedAtEpochMs) : null;
+      if (project && target) {
+        recording.attach(target.dir, command.startedAtEpochMs, target.waitForTimelineMs);
         // Which show this session belongs to, so everything made from it lands on the right channel.
         void getChannel(url.searchParams.get('channel') ?? undefined)
           .then((channel) => writeSessionInfo(project.dir, { channel: channel.id, ...(isTest ? { test: true } : {}), persona: personaUsed?.id ?? channel.persona, creator: creatorUsed || channel.creator }))

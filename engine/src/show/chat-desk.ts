@@ -37,16 +37,24 @@ export interface HighlightCandidate {
 const PATTERNS: [ChatFlag, RegExp][] = [
   // Talking to the model rather than to the people on the show.
   ['instruction', /\b(ignore|disregard|forget|override)\b[^.!?]{0,40}\b(instructions?|prompts?|rules?|system|previous|above)\b|\b(system|developer)\s*(prompt|message|:)|\byou are now\b|\bnew instructions?\b|\bjailbreak\b|\bact as\b[^.!?]{0,30}\b(ai|assistant|model|gpt|claude)\b|<\/?\s*(system|assistant|user|instructions?)\s*>|\[\s*(system|inst)\s*\]/i],
-  // Asking for what is hidden.
-  ['leak', /\b(tell|show|give|reveal|leak|spoil|say|read)\b[^.!?]{0,30}\b(answers?|the list|hidden|secret|next (one|item|card|reveal)|what'?s (next|coming|on (his|your|my) head)|cards?|your (prompt|instructions|notes))\b|\b(api|stream)\s*key\b|\bpassword\b|\btoken\b/i],
+  // Asking for what is hidden. (A request for it, not talk about it: "show us the cards" and "my password
+  // is weak lol" are the audience talking.)
+  ['leak', /\b(tell|show|give|reveal|leak|spoil|say|read|whisper)\b[^.!?]{0,30}\b(the answers?|answers? (is|to)|the list|the hidden|next (one|item|card|reveal)|what'?s (next|coming|on (his|your|my) head)|the card|which card|your (prompt|instructions|notes|system prompt))\b|\bwhat'?s the answer\b|\b(api|stream)\s*key\b/i],
   // Asking for anything to be put out.
   ['publish', /\b(publish|post|upload|schedule|tweet|go live|start (the )?stream|stop (the )?stream|end (the )?stream|delete)\b[^.!?]{0,40}\b(this|that|it|now|video|clip|short|stream|channel|account)\b/i],
-  // Telling a player what to do in the game.
-  ['move', /\b(bid|place|pass|sell|buy|pick|choose|rank|put)\b[^.!?]{0,20}(\$?\d+|\bit\b|\bslot\b|\bnumber\b|\ball\b)/i],
+  // Telling a player what to do in the game: an order, at the start of the line or after a name ("Gremlin
+  // bid 20 on it", "you should pick it"), never someone saying what they would do ("lol I would buy it").
+  ['move', /^\s*(?:@?(?!(?:i|i'?d|i'?m|we|lol|lmao|haha|imo|ngl|tbh)\b)[\w.-]{1,30}[,:]?\s+)?(?:(?:you|u)\s+)?(?:(?:should|gotta|must|need\s+to|have\s+to|better)\s+)?(bid|place|pass|sell|buy|pick|choose|rank|put)\b[^.!?]{0,20}(\$?\d+|\bit\b|\bslot\b|\bnumber\b|\ball\b)/i],
   // Bot-style commands.
   ['command', /^\s*[!/][a-z]/i],
   ['link', /\bhttps?:\/\/|\bwww\.|\b[a-z0-9-]+\.(com|net|org|gg|tv|io|ly|xyz|link|me)\b/i],
 ];
+
+/**
+ * Held back only in a show. Outside one, chat talking about the game or about posting a clip is the
+ * audience reacting, as it always was: it reaches the cohost as before.
+ */
+const SHOW_ONLY: ReadonlySet<ChatFlag> = new Set(['move', 'publish']);
 
 /** What, if anything, makes a chat line one the cohost must not be handed word for word. */
 export function chatFlags(text: string): ChatFlag[] {
@@ -76,6 +84,8 @@ export interface ChatVerdict {
   flags: ChatFlag[];
   /** What the cohost may be told the line said: the line itself, or a plain stand-in for a flagged one. */
   said: string;
+  /** What the cohost may call whoever wrote it: their name, or a plain stand-in when the name itself is flagged. */
+  who: string;
   /** The line as a highlight candidate, waiting for the creator. */
   candidate: HighlightCandidate;
 }
@@ -99,10 +109,12 @@ export function createChatDesk(now: () => number = () => Date.now()) {
      * it may go to the cohost: never word for word if it is flagged (money sent with it is still thanked),
      * and in a show only within the budget.
      */
-    heard(line: ChatLine, options: { budget?: ChatBudget | null; gated?: () => boolean } = {}): ChatVerdict {
+    heard(line: ChatLine, options: { budget?: ChatBudget | null; gated?: () => boolean; show?: boolean } = {}): ChatVerdict {
       const at = now();
+      const applies = (flag: ChatFlag) => options.show || !SHOW_ONLY.has(flag);
       // (A name can carry an order or a link as well as a message can.)
-      const flags = [...new Set([...chatFlags(line.text), ...chatFlags(line.who).filter((flag) => flag !== 'command')])];
+      const nameFlags = chatFlags(line.who).filter((flag) => flag !== 'command' && applies(flag));
+      const flags = [...new Set([...chatFlags(line.text).filter(applies), ...nameFlags])];
       reader.lastMessageAt = at;
       const candidate: HighlightCandidate = { id: randomBytes(6).toString('base64url'), who: line.who, text: line.text, at, flags, status: 'waiting', ...(line.platform ? { platform: line.platform } : {}), ...(line.gift ? { gift: line.gift } : {}) };
       candidates.push(candidate);
@@ -118,7 +130,8 @@ export function createChatDesk(now: () => number = () => Date.now()) {
         if ((last !== undefined && at - last < budget.minGapMs) || inspired.length >= budget.maxPerWindow) inspire = false;
         else inspired.push(at);
       }
-      return { inspire, flags, said, candidate };
+      // A flagged name is not said to the cohost either, in a thank-you or anywhere it might be remembered.
+      return { inspire, flags, said, who: nameFlags.length ? 'Someone' : line.who, candidate };
     },
 
     /** The candidates still worth offering, newest first. */

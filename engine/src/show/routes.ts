@@ -9,6 +9,13 @@ import { preflight } from './broadcast.js';
 import { chatDesk } from './chat-desk.js';
 import { destinations, engineShows, gatherHealth } from './show-link.js';
 import { budgetOf, ShowError, type ShowAnswer } from './shows.js';
+import { composeLanes, lanesOf } from './lanes.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { projectsDir } from '../config.js';
+import { env } from '../env.js';
+import { sessionInfo } from '../channels.js';
+import { produceLater } from '../produce.js';
 
 /** An OBS operation that did not happen, said as it is: OBS not connected is a 503, anything else a 409. */
 const obsFailed = (err: unknown) =>
@@ -24,6 +31,7 @@ const shown = (answer: ShowAnswer) => {
   return { ok: answer.ok, said: answer.said, show, budgetSec: segmentId ? budgetOf(show, segmentId) : null, connections: engineShows().connections(show.rundown.showId) };
 };
 
+const PROJECT_ID = /^[a-zA-Z0-9_-]{1,80}$/;
 const SHOW_OP = /^\/api\/show\/shows\/([a-z0-9-]{3,64})(?:\/([a-z-]+))?$/;
 const CHAT_OP = /^\/api\/show\/chat\/([A-Za-z0-9_-]{4,20})\/(approve|dismiss)$/;
 
@@ -93,6 +101,19 @@ export async function handleShow(req: http.IncomingMessage, res: http.ServerResp
     } catch (err) {
       throw obsFailed(err);
     }
+    return true;
+  }
+  // A show's recording, once its capture has finished: every connection's lane put together onto the
+  // timeline (see lanes.ts), then cut the way a finished ordinary session is. Safe to ask again.
+  if (req.method === 'POST' && url.pathname === '/api/show/compose') {
+    const { project } = await readJson<{ project?: unknown }>(req);
+    if (typeof project !== 'string' || !PROJECT_ID.test(project)) throw new UserError('Say which recording (its session id).');
+    const dir = path.join(projectsDir, project);
+    if (!fs.existsSync(dir) || !lanesOf(dir).length) throw new UserError('That recording has no show connections to put together.', 404);
+    const saved = await composeLanes(dir);
+    // A test session is not cut unless asked for, as with an ordinary one (socket.ts cutsItself).
+    if (saved?.onTimeline && (!(await sessionInfo(dir)).test || env('YAPPED_PRODUCE_TESTS') === '1')) produceLater(project);
+    sendJson(res, 200, saved);
     return true;
   }
   // Shows: the list, a new one, one of them, and what happened in it.

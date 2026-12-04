@@ -68,7 +68,7 @@ export async function writePreview(dir: string, timeline: Timeline): Promise<str
 export class LiveRecording {
   private events: { at: number; entry: Record<string, unknown> }[] = [];
   private replies = new Map<number, Reply>();
-  private project: { dir: string; startEpoch: number } | null = null;
+  private project: { dir: string; startEpoch: number; waitForTimelineMs: number } | null = null;
   private saving: Promise<SavedRecording | null> | null = null;
 
   get attached(): boolean {
@@ -80,9 +80,13 @@ export class LiveRecording {
     return this.project?.dir ?? null;
   }
 
-  /** Tie this live session to a project folder whose camera began recording at `startEpoch`. */
-  attach(dir: string, startEpoch: number): void {
-    this.project ??= { dir, startEpoch };
+  /**
+   * Tie this live session to a project folder whose camera began recording at `startEpoch`. A show's
+   * connection writes a lane of its own and does not wait for the camera's timeline (`waitForTimelineMs`
+   * 0): the capture runs on past it, and the lanes are put on the timeline together (show/lanes.ts).
+   */
+  attach(dir: string, startEpoch: number, waitForTimelineMs = 45_000): void {
+    this.project ??= { dir, startEpoch, waitForTimelineMs };
   }
 
   /** Something happened, now. */
@@ -120,7 +124,7 @@ export class LiveRecording {
 
   private async write(): Promise<SavedRecording | null> {
     if (!this.project) return null;
-    const { dir, startEpoch } = this.project;
+    const { dir, startEpoch, waitForTimelineMs } = this.project;
 
     // Lay each reply that was actually played onto the session clock.
     const placed: { id: number; startByte: number; audio: Buffer; text: string; cut: boolean }[] = [];
@@ -185,7 +189,7 @@ export class LiveRecording {
     const cohostVoiceSec = dataBytes / BYTES_PER_SECOND;
     let onTimeline = false;
     let preview: string | null = null;
-    for (let waited = 0; waited < 45_000; waited += 500) {
+    for (let waited = 0; waited < waitForTimelineMs; waited += 500) {
       const raw = await fsp.readFile(timelineFile, 'utf8').catch(() => null);
       if (raw) {
         const timeline = JSON.parse(raw) as Timeline;

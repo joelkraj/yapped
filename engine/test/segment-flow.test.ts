@@ -104,6 +104,55 @@ test('a connection that drops is opened again for the same segment, a few times,
   assert.match(s.log.at(-1)!, /keeps dropping/);
 });
 
+test('End ends an armed show: its connection closing is not a drop, and nothing is opened again', async () => {
+  const s = studio();
+  s.flow.arm({ showId: 'show-1', segments: SEGMENTS, presets: {} }, state('talk', 1));
+  await s.host.open('');
+  // Live.tsx's End: it tells the flow first, then finishes the connection (whose onClose asks the flow).
+  s.flow.ending();
+  await s.host.close();
+  await s.settle();
+  assert.equal(s.recording(), false, 'the recording ends');
+  assert.deepEqual(s.log, ['open talk', 'close'], 'no new connection after End');
+  // A show event still arriving after End opens nothing either.
+  await s.flow.onState(state('outro', 2, 3));
+  assert.deepEqual(s.log, ['open talk', 'close']);
+  // The next Start is the show again (on the segment it is on now), and a drop of that connection is reopened as before.
+  await s.host.open('');
+  s.drop();
+  await s.settle();
+  assert.equal(s.log.at(-1), 'open outro');
+  assert.equal(s.host.liveOpen(), true);
+});
+
+test('End pressed while the next segment is opening closes that connection too', async () => {
+  const s = studio();
+  s.flow.arm({ showId: 'show-1', segments: SEGMENTS, presets: {} }, state('draft', 0));
+  await s.host.open('mystery-b94d');
+  const open = s.host.open.bind(s.host);
+  s.host.open = async (deck) => {
+    s.flow.ending(); // End, pressed while this connection was being made
+    await open(deck);
+  };
+  await s.flow.onState(state('talk', 1, 2));
+  assert.deepEqual(s.log, ['open draft', 'close', 'open talk', 'close']);
+  assert.equal(s.host.liveOpen(), false);
+});
+
+test("a session already open when a show is armed is not the show's: it is never adopted, and its closing ends it as before", async () => {
+  const s = studio();
+  s.flow.disarm(); // (the production parameters are the studio's one set: start from none)
+  await s.host.open('my-deck');
+  s.flow.arm({ showId: 'show-1', segments: SEGMENTS, presets: {} }, state('draft', 0));
+  // The panel's look at the engine says where the show stands: the ordinary session is not moved.
+  await s.flow.onState(state('talk', 1, 2));
+  assert.deepEqual(s.log, ['open -']);
+  s.drop();
+  await s.settle();
+  assert.equal(s.recording(), false, 'it ended the way an ordinary session does');
+  assert.deepEqual(s.log, ['open -']);
+});
+
 test('a next segment that cannot be opened is said, and the recording is left running', async () => {
   const s = studio();
   s.flow.arm({ showId: 'show-1', segments: SEGMENTS, presets: {} }, state('draft', 0));

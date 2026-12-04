@@ -15,6 +15,16 @@ import { showFlow } from './production/segment-flow';
 
 type Status = 'idle' | 'connecting' | 'live' | 'saving';
 
+/** A show's recording put together from its connections' lanes, or null when it had none. */
+async function composeShow(sessionId: string): Promise<SavedRecording | null> {
+  try {
+    const res = await engineFetch('/api/show/compose', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project: sessionId }) });
+    return res.ok ? ((await res.json()) as SavedRecording | null) : null;
+  } catch {
+    return null;
+  }
+}
+
 const DEFAULT_SETUP =
   'A Marvel blind ranking. Slots 1 to 8, where 1 is the most powerful. The creator reveals one character at a time and places it; you react and argue. Nothing is placed yet.';
 
@@ -193,7 +203,11 @@ export function Live() {
       .catch(() => setError('Could not reach the engine. Is `pnpm dev` running?'));
     void loadDevices(false);
     navigator.mediaDevices?.addEventListener?.('devicechange', () => void loadDevices(false));
-    return () => handle.current?.stop();
+    return () => {
+      // (Leaving the page ends the session; an armed show does not open it again.)
+      showFlow.ending();
+      handle.current?.stop();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -220,12 +234,17 @@ export function Live() {
 
   /** End the session. If it was being recorded, stop the camera and wait for everything to be written. */
   const end = async () => {
+    // An armed show does not take the connection closing now for a drop to reopen.
+    showFlow.ending();
     const live = handle.current;
     const cap = capture.current;
     if (!cap) return live?.stop();
     capture.current = null;
     setStatus('saving');
-    const [report, saved] = await Promise.all([cap.stop().catch(() => null), live ? live.finish() : Promise.resolve(null)]);
+    const [report, livesSaved] = await Promise.all([cap.stop().catch(() => null), live ? live.finish() : Promise.resolve(null)]);
+    // A show's connections each wrote a lane of the recording; with the camera's timeline written, they are
+    // put together into the one recording and cut (engine/src/show/lanes.ts).
+    const saved = showFlow.armed() && report ? ((await composeShow(cap.sessionId)) ?? livesSaved) : livesSaved;
     // On a phone the camera stays open for the viewfinder.
     if (camera.current !== stageRef.current) camera.current?.getTracks().forEach((t) => t.stop());
     camera.current = null;

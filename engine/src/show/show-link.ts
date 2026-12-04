@@ -1,6 +1,6 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { HealthState, LiveEvent, ShowState } from '@yapped/shared';
+import type { HealthState, LiveCommand, LiveEvent, Participation, ShowState } from '@yapped/shared';
 import { projectsDir } from '../config.js';
 import { getSession } from '../project.js';
 import { restreamStatus, restreamToken } from '../live/restream.js';
@@ -44,7 +44,13 @@ let taps = 0;
  * attached to its show, told where the show stands, and tells the show when it is at a boundary. Nothing
  * here can stop the session.
  */
-export function showTap(ws: { once(event: 'close', listener: () => void): unknown }, params: URLSearchParams, send: (state: ShowState) => void, shows: () => Shows = engineShows): (event: LiveEvent) => void {
+export function showTap(
+  ws: { once(event: 'close', listener: () => void): unknown },
+  params: URLSearchParams,
+  send: (state: ShowState) => void,
+  shows: () => Shows = engineShows,
+  direct: ((command: LiveCommand) => void) | null = null,
+): (event: LiveEvent) => void {
   const id = `live-${++taps}`;
   liveWatch.opened(id);
   const showId = params.get('show') ?? '';
@@ -64,8 +70,32 @@ export function showTap(ws: { once(event: 'close', listener: () => void): unknow
     liveWatch.closed(id);
     safely(() => attached?.detach());
   });
+  // How the cohost takes part, and the mutes, are the show's (a break is offstage by default), and the
+  // session is told them as the same commands the studio's own controls send: its direction acts on them,
+  // the show only says what they are. Only for this connection's own segment: a connection being closed at
+  // a boundary is not given the next segment's.
+  const applied: { participation: Participation | null; cohostMuted: boolean; directionMuted: boolean } = { participation: null, cohostMuted: false, directionMuted: false };
+  const directed = (state: ShowState) => {
+    if (!direct || state.segmentId !== segmentId) return;
+    if (state.participation !== applied.participation) {
+      applied.participation = state.participation;
+      direct({ type: 'participation', mode: state.participation });
+    }
+    if (state.cohostMuted !== applied.cohostMuted) {
+      applied.cohostMuted = state.cohostMuted;
+      direct({ type: 'cohost-mute', on: state.cohostMuted });
+    }
+    if (state.directionMuted !== applied.directionMuted) {
+      applied.directionMuted = state.directionMuted;
+      direct({ type: 'direction-mute', on: state.directionMuted });
+    }
+  };
   // The show's state goes out after whatever event is being sent now, never in the middle of it.
-  const tell = (state: ShowState) => queueMicrotask(() => safely(() => send(state)));
+  const tell = (state: ShowState) =>
+    queueMicrotask(() => {
+      safely(() => send(state));
+      safely(() => directed(state));
+    });
   return (event) => {
     safely(() => liveWatch.event(id, event));
     if (event.type === 'show') return;
@@ -85,7 +115,8 @@ export const inShow = (params: URLSearchParams) => SHOW_ID.test(params.get('show
 
 /** A chat line, through the desk: what the session may do with it. `gated` is the session's own gate's say. */
 export function checkChat(line: ChatLine, params: URLSearchParams, gated: () => boolean = () => true): ChatVerdict {
-  return chatDesk.heard(line, { budget: inShow(params) ? SHOW_CHAT_BUDGET : null, gated });
+  const show = inShow(params);
+  return chatDesk.heard(line, { budget: show ? SHOW_CHAT_BUDGET : null, gated, show });
 }
 
 // ---------- Health ----------
