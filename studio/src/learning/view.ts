@@ -29,11 +29,15 @@ export interface Cell {
   values: number[];
   median: number | null;
   missing: Partial<Record<CellState, number>>;
+  /** Enough measured posts on this one platform to compare. */
+  enough: boolean;
 }
 
 export interface GroupOutcome {
   value: string;
   posts: number;
+  /** Posts on each platform: cells compare within one platform, so this, not the total, decides. */
+  perPlatform: Record<string, number>;
   cells: Cell[];
   enough: boolean;
 }
@@ -44,6 +48,7 @@ export interface ProfileOutcomes {
   published: number;
   trains: number;
   excludedReasons: Record<string, number>;
+  longVideos: number;
   byFormat: GroupOutcome[];
   byPremise: GroupOutcome[];
   note: string;
@@ -110,11 +115,22 @@ export interface PublicationRow {
   windows: WindowCell[];
 }
 
+/** What was checked on a post that is never learned from (the engine's Inspection). */
+export interface Inspection {
+  receipt: { jobId?: string; requestId?: string; evidence?: string; carriedOver: boolean };
+  visibility: string;
+  test: boolean;
+  account: { binding: 'request' | 'legacy-unknown' | 'none'; accountId?: string; handle?: string };
+  platformPostId?: string;
+  url?: string;
+  analytics: Record<string, { value: number | null; state: string; source: string; observedAt: string }>;
+}
+
 export interface LearningSnapshot {
   at: string;
   states: Record<CellState, string>;
   publications: PublicationRow[];
-  untrained: { intentId: string; key: string; platform: string; reasons: string[] }[];
+  untrained: { intentId: string; key: string; platform: string; reasons: string[]; inspection?: Inspection }[];
   answers: {
     formats: ProfileOutcomes[];
     review: {
@@ -166,17 +182,42 @@ export function missingText(missing: Cell['missing']): string {
 }
 
 /** A group's one platform, metric and window: the median of what was measured, and what was not. */
-export function cellText(cell: Pick<Cell, 'values' | 'median' | 'missing'>): string {
+export function cellText(cell: Pick<Cell, 'values' | 'median' | 'missing'> & { enough?: boolean }): string {
   const gone = missingText(cell.missing);
   if (cell.median === null || !cell.values.length) return `unavailable${gone ? `: ${gone}` : ''}`;
   const n = cell.values.length;
-  return `median ${num(cell.median)} of ${n} measured post${n === 1 ? '' : 's'}${gone ? `; no number for ${gone}` : ''}`;
+  return `median ${num(cell.median)} of ${n} measured post${n === 1 ? '' : 's'}${gone ? `; no number for ${gone}` : ''}${cell.enough === false ? ' (too few to compare)' : ''}`;
 }
 
-/** What a group's size allows: shown always, compared only when there are enough posts. */
-export function sampleNote(group: Pick<GroupOutcome, 'posts' | 'enough'>, least = 3): string {
+/** What a group's size allows: shown always, compared only when one platform has enough posts. */
+export function sampleNote(group: Pick<GroupOutcome, 'posts' | 'enough'> & { perPlatform?: Record<string, number> }, least = 3): string {
   if (group.enough) return `${group.posts} posts`;
+  const most = Math.max(0, ...Object.values(group.perPlatform ?? {}));
+  if (group.posts >= least && group.perPlatform)
+    return `${group.posts} posts, but no more than ${most} on any one platform: shown, too few to compare (needs ${least} on one platform).`;
   return `Only ${group.posts} post${group.posts === 1 ? '' : 's'}: shown, too few to compare (needs ${least}).`;
+}
+
+/** What was checked on a post that is never learned from, one line per thing, in plain words. */
+export function inspectionLines(i: Inspection): string[] {
+  const r = i.receipt;
+  const receipt = [r.jobId ? `job ${r.jobId}` : '', r.requestId ? `request ${r.requestId}` : '', r.evidence ? `evidence: ${r.evidence}` : ''].filter(Boolean).join(', ');
+  const who = i.account.handle ? `@${i.account.handle}` : i.account.accountId ? `account ${i.account.accountId}` : 'no account recorded';
+  const lines = [
+    `Receipt: ${receipt || 'none kept'}${r.carriedOver ? ' (carried over from the old posts file)' : ''}.`,
+    `Visibility: ${i.visibility}${i.test ? ', a test post' : ''}.`,
+    `Account: ${who} (${i.account.binding === 'request' ? 'from the posting request' : i.account.binding === 'legacy-unknown' ? 'not recorded when it was posted' : 'no binding'}).`,
+    `Platform post: ${i.platformPostId ?? 'no id kept'}${i.url ? `, ${i.url}` : ''}.`,
+  ];
+  const metrics = Object.entries(i.analytics);
+  lines.push(
+    metrics.length
+      ? `Analytics: ${metrics
+          .map(([m, a]) => `${m} ${a.value === null ? 'none' : num(a.value)} (${STATE_SHORT[a.state as CellState] ?? a.state}, from ${a.source}, ${a.observedAt})`)
+          .join('; ')}.`
+      : 'Analytics: no reading at all.',
+  );
+  return lines;
 }
 
 export function uncertaintyText(e: Pick<Experiment, 'uncertainty' | 'evidence' | 'basis'>): string {
@@ -216,6 +257,7 @@ export interface FirstUseStep {
 export interface FirstUse {
   at: string;
   steps: FirstUseStep[];
+  channels: { id: string; name: string; persona: string }[];
   challenge: {
     preset: 'produced-challenge';
     deck: { id: string; title: string; format: string; reason: string; warnings: { severity: string; code: string; message: string }[] } | null;
@@ -237,6 +279,17 @@ export interface FirstUse {
 
 export const STEP_MARK: Record<StepState, string> = { done: '✓', todo: '→', waiting: '…', yours: '?' };
 export const STEP_WORD: Record<StepState, string> = { done: 'Done', todo: 'To do', waiting: 'Waits for an earlier step', yours: 'Your call' };
+
+/** The chosen show's cohost, for the preflight: the saved show, or the only one there is. */
+export function personaFor(channels: FirstUse['channels'] | undefined, channelId: string): string | undefined {
+  const list = channels ?? [];
+  return (list.find((c) => c.id === channelId) ?? (list.length === 1 ? list[0] : undefined))?.persona;
+}
+
+/** Whether a preflight opened both the camera and the mic. */
+export function devicesOk(items: { id: string; state: string }[]): boolean {
+  return ['camera', 'mic'].every((id) => items.some((i) => i.id === id && i.state === 'ok'));
+}
 
 /** The step to do now: the first one still to do. */
 export function nextStep(steps: FirstUseStep[]): FirstUseStep | null {

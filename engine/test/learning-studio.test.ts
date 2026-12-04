@@ -84,13 +84,13 @@ test('a prepared session is taken once, for its own deck, and not after it goes 
 test('the phone arms only the next session', () => {
   setProductionParam('preset', null);
   setProductionParam('brief', null);
-  const undo = armNextSession({ preset: 'produced-challenge' });
+  const undo = armNextSession({ deckId: 'd1', preset: 'produced-challenge' });
   assert.deepEqual(productionParams(), { preset: 'produced-challenge' });
   assert.ok(armed());
   undo();
   assert.deepEqual(productionParams(), {}, 'taken back before a session');
 
-  armNextSession({ preset: 'produced-challenge', briefId: 'b1' });
+  armNextSession({ deckId: 'd1', preset: 'produced-challenge', briefId: 'b1' });
   assert.deepEqual(productionParams(), { brief: 'b1' }, 'a brief names its own preset');
   // The session opens (its address has been read) and its first event arrives: the take after it is ordinary.
   publishLiveEvent({ type: 'status', text: 'Listening' } as unknown as LiveEvent);

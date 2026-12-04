@@ -3,7 +3,7 @@ import type { PreflightReport } from '@yapped/shared';
 import { engineFetch } from '../engine';
 import { seeDevices } from '../production/devices';
 import { prepareSession } from './prepared';
-import { nextStep, reviewVideos, STEP_MARK, STEP_WORD, type FirstUse as Path } from './view';
+import { devicesOk, nextStep, personaFor, reviewVideos, STEP_MARK, STEP_WORD, type FirstUse as Path } from './view';
 
 /**
  * The first-use path (the brief's section 16), worked out by the engine from the records
@@ -32,6 +32,18 @@ const saved = (key: string, fallback = '') => {
   }
 };
 
+/** The last device check on this browser: the camera and mic are this browser's, so the result is kept here. */
+const DEVICES_KEY = 'firstUseDevices';
+const devicesQuery = () => {
+  try {
+    const got = JSON.parse(localStorage.getItem(DEVICES_KEY) ?? 'null') as { ok?: unknown; at?: unknown } | null;
+    if (!got || typeof got.ok !== 'boolean' || typeof got.at !== 'string') return '';
+    return `?devices=${got.ok ? 'ok' : 'fail'}&devicesAt=${encodeURIComponent(got.at)}`;
+  } catch {
+    return '';
+  }
+};
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await engineFetch(path, init ? { ...init, headers: { 'content-type': 'application/json', ...init.headers } } : undefined);
   const body = (await res.json().catch(() => ({}))) as T & { error?: string };
@@ -47,16 +59,17 @@ export function FirstUse({ go, compact, recordOnPhone }: { go?: (tab: Tab) => vo
   const [report, setReport] = useState<PreflightReport | null>(null);
   const [busy, setBusy] = useState('');
   const [videos, setVideos] = useState<ReturnType<typeof reviewVideos>>({ complete: null, best: null });
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
-    void call<Path>('/api/learning/first-use').then(
+    void call<Path>(`/api/learning/first-use${devicesQuery()}`).then(
       (got) => {
         setPath(got);
         setProblem('');
       },
       (err: unknown) => setProblem(err instanceof Error ? err.message : String(err)),
     );
-  }, []);
+  }, [reload]);
 
   const deck = path?.challenge.deck ?? null;
   // The newest produced-challenge brief for the chosen deck, as the creator may see it.
@@ -84,8 +97,8 @@ export function FirstUse({ go, compact, recordOnPhone }: { go?: (tab: Tab) => vo
 
   if (!path) return problem ? <p className="notice">{problem}</p> : <p className="muted">Working out the first-use path…</p>;
 
+  // Also run from step 1 with no deck: the game checks then say none is chosen, the devices are still opened.
   const runPreflight = async () => {
-    if (!deck) return;
     setBusy('preflight');
     try {
       // The camera and mic chosen on the Live screen, opened for a moment: the browser's own names come back.
@@ -93,12 +106,19 @@ export function FirstUse({ go, compact, recordOnPhone }: { go?: (tab: Tab) => vo
       const micId = saved('micId');
       const seen = await seeDevices(navigator.mediaDevices, cameraId ? { deviceId: { ideal: cameraId } } : {}, micId ? { deviceId: { ideal: micId } } : {});
       const channel = saved('channelId', 'main');
-      setReport(
-        await call<PreflightReport>('/api/production/preflight', {
-          method: 'POST',
-          body: JSON.stringify({ deckId: deck.id, profileId: channel, ...(brief ? { briefId: brief.id } : { preset: 'produced-challenge' }), model: saved('liveModelV2', 'gemini'), devices: seen }),
-        }),
-      );
+      // The show's own cohost, as the Live screen sends it: without one the layout cannot be checked.
+      const persona = personaFor(path?.channels, channel);
+      const got = await call<PreflightReport>('/api/production/preflight', {
+        method: 'POST',
+        body: JSON.stringify({ ...(deck ? { deckId: deck.id } : {}), profileId: channel, ...(persona ? { persona } : {}), ...(brief ? { briefId: brief.id } : { preset: 'produced-challenge' }), model: saved('liveModelV2', 'gemini'), devices: seen }),
+      });
+      setReport(got);
+      try {
+        localStorage.setItem(DEVICES_KEY, JSON.stringify({ ok: devicesOk(got.items), at: new Date().toISOString() }));
+      } catch {
+        // Then step 1 keeps asking; the report above still shows what was opened.
+      }
+      setReload((n) => n + 1);
     } catch (err) {
       setProblem(err instanceof Error ? err.message : String(err));
     } finally {
@@ -150,6 +170,28 @@ export function FirstUse({ go, compact, recordOnPhone }: { go?: (tab: Tab) => vo
                 </li>
               ))}
             </ul>
+          )}
+
+          {step.id === 'mappings' && !compact && step.items.some((i) => i.label === 'Camera and microphone' && i.state !== 'ok') && (
+            <>
+              {report && !(deck && path.steps.find((s) => s.id === 'challenge')?.state !== 'done') && (
+                <ul className="prep-preflight">
+                  {report.items
+                    .filter((item) => item.id === 'camera' || item.id === 'mic')
+                    .map((item) => (
+                      <li key={item.id} className={item.state === 'ok' ? 'pass' : item.state === 'fail' ? 'fail' : 'warn'}>
+                        <strong>{item.label}</strong> <span>{item.detail}</span>
+                        {item.fix && <em> {item.fix}</em>}
+                      </li>
+                    ))}
+                </ul>
+              )}
+              <div className="row">
+                <button type="button" className="ghost" onClick={() => void runPreflight()} disabled={!!busy}>
+                  {busy === 'preflight' ? 'Checking…' : 'Check camera and mic'}
+                </button>
+              </div>
+            </>
           )}
 
           {step.id === 'challenge' && deck && step.state !== 'done' && (

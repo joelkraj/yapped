@@ -8,6 +8,7 @@ import { engineSocketUrl } from './engine';
 import { micReader, type MicReader } from './mic';
 import { talkOverReport, talkOverWatch } from './talk-over';
 import { commandLine, productionParams, publishLiveEvent, setLiveCommand } from './production/bus';
+import { settleArm } from './learning/prepared';
 
 export type SavedRecording = Extract<LiveEvent, { type: 'saved' }>;
 
@@ -61,6 +62,8 @@ export async function startLive(
   onEvent: (event: LiveEvent) => void,
   onClose: () => void,
 ): Promise<LiveHandle> {
+  // A challenge armed on the phone's Today sheet rides only on the deck it was armed for.
+  settleArm(deckId);
   const ws = new WebSocket(await engineSocketUrl('/ws/live', { persona: personaId, setup, deck: deckId, model: settings.model, voice: settings.voice, pace: String(settings.pace), name: settings.name, reads: settings.reads, ...(settings.who ? { who: settings.who } : {}), channel: settings.channel, ...(settings.chat?.trim() ? { chat: settings.chat.trim() } : {}), ...(settings.sees ? { sees: 'on' } : {}), ...(settings.murmurs ? { murmurs: 'on' } : {}), ...(new URLSearchParams(location.search).has('livetest') ? { memory: 'off' } : {}), ...productionParams() }));
   ws.binaryType = 'arraybuffer';
 

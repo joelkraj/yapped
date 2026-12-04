@@ -187,8 +187,8 @@ export function TodaySheet({
           <FirstUse
             compact
             recordOnPhone={(deckId, briefId) => {
-              // The next take only: a produced challenge on this deck. The take after it is ordinary again.
-              armNextSession({ preset: 'produced-challenge', ...(briefId ? { briefId } : {}) });
+              // The next take only, and only on this deck: a produced challenge. The take after it is ordinary again.
+              armNextSession({ deckId, preset: 'produced-challenge', ...(briefId ? { briefId } : {}) });
               play(deckId);
             }}
           />

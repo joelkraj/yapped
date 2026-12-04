@@ -4,7 +4,7 @@ import type { CreatorProfile, DeckCheck, Destination, OutboxItem, ProfileView } 
 import { profileView } from '../publish/views.js';
 import type { JsonStore } from '../publish/store.js';
 import { recordIdeas } from '../today.js';
-import type { SessionFacts, SkipDecision, TasteVerdict } from './model.js';
+import { acceptedByJoel, type SessionFacts, type SkipDecision, type TasteVerdict } from './model.js';
 
 /**
  * The first-use path for when Joel sits down with the studio for the first time after the build (the
@@ -70,6 +70,8 @@ export interface ReviewCard {
 export interface FirstUse {
   at: string;
   steps: FirstUseStep[];
+  /** Each show's cohost, so the Today preflight checks the layout for the cohost the session will really have. */
+  channels: { id: string; name: string; persona: string }[];
   challenge: ChallengeCard;
   review: ReviewCard | null;
   /** Records that could not be read, by name. */
@@ -106,12 +108,19 @@ export interface FirstUseInputs {
   skips: SkipDecision[];
   verdicts: TasteVerdict[];
   shows: ShowFact[];
+  /**
+   * The last time this browser's studio opened the chosen camera and mic in a preflight, and whether both
+   * came up. Only the studio can know it (the devices are the browser's), so it is passed in, not read.
+   */
+  devices?: { ok: boolean; at: string };
   unreadable: string[];
 }
 
-const DIRECTED = new Set(['produced-challenge', 'blind-challenge', 'planned-entertainment']);
+// Step 2 asks for a produced challenge. A blind challenge is ordinary blind play with technical help only,
+// and planned entertainment is not a challenge: neither may stand in for it.
+const DIRECTED = new Set(['produced-challenge']);
 
-export function mappingStep(inputs: Pick<FirstUseInputs, 'channels' | 'profiles' | 'destinations' | 'models' | 'readerReady'>, views: ProfileView[]): FirstUseStep {
+export function mappingStep(inputs: Pick<FirstUseInputs, 'channels' | 'profiles' | 'destinations' | 'models' | 'readerReady' | 'devices'>, views: ProfileView[]): FirstUseStep {
   const items: StepItem[] = [];
   for (const channel of inputs.channels) {
     const profile = views.find((p) => p.id === channel.id || p.channels.includes(channel.id));
@@ -147,7 +156,14 @@ export function mappingStep(inputs: Pick<FirstUseInputs, 'channels' | 'profiles'
   );
   items.push(inputs.readerReady ? { label: 'Reader voice', state: 'ok', detail: 'The item reveals can be spoken.' } : { label: 'Reader voice', state: 'missing', detail: 'The reveals will be shown but not spoken.', fix: 'Set FAL_KEY (in .env).' });
   // The engine cannot see the browser's camera or mic: only the studio's preflight can say what it opened.
-  items.push({ label: 'Camera and microphone', state: 'unknown', detail: 'Chosen in the studio, on this browser. Not checked from here.', fix: 'Run preflight on the challenge card below: it opens the chosen ones for a moment and reports their real names.' });
+  const fixDevices = 'Run "Check camera and mic" here: it opens the chosen ones for a moment and reports their real names.';
+  items.push(
+    !inputs.devices
+      ? { label: 'Camera and microphone', state: 'unknown', detail: 'Chosen in the studio, on this browser. Not checked yet.', fix: fixDevices }
+      : inputs.devices.ok
+        ? { label: 'Camera and microphone', state: 'ok', detail: `Both opened in a preflight on this browser (${inputs.devices.at}).` }
+        : { label: 'Camera and microphone', state: 'missing', detail: `The last preflight on this browser (${inputs.devices.at}) could not open both.`, fix: fixDevices },
+  );
 
   const missing = items.filter((i) => i.state === 'missing').length;
   const unknown = items.filter((i) => i.state === 'unknown').length;
@@ -155,7 +171,8 @@ export function mappingStep(inputs: Pick<FirstUseInputs, 'channels' | 'profiles'
     n: 1,
     id: 'mappings',
     title: 'Confirm profiles, accounts and devices',
-    state: missing || unknown > 1 ? 'todo' : 'done',
+    // Done only when everything was seen to be fine: a thing nobody checked is not confirmed.
+    state: missing || unknown ? 'todo' : 'done',
     summary: missing ? `${missing} thing${missing === 1 ? '' : 's'} not set up, ${unknown} not checked.` : unknown ? `Nothing missing; ${unknown} not checked from here.` : 'Everything checked.',
     items,
     link: { tab: 'publish', label: 'Open Publishing' },
@@ -192,11 +209,23 @@ export function reviewCard(inputs: Pick<FirstUseInputs, 'sessions' | 'items' | '
   const completeCut = s.edit?.episode ? { id: 'episode', ...(whole?.title ? { title: whole.title } : {}) } : whole ? { id: whole.id, ...(whole.title ? { title: whole.title } : {}) } : null;
   // The picker writes its Shorts best first.
   const best = s.shorts.find((x) => !x.whole && x.rendered);
-  const titles = new Set(s.shorts.map((x) => x.title).filter(Boolean));
+  // Only Joel's own decisions: an autopilot or test post is not him watching the cut. A taste verdict keeps
+  // a title, not a key, so it counts only on this session's show and only when no other session there
+  // has a Short of that title.
+  const channel = s.channel ?? 'main';
+  const norm = (t: string) => t.trim().toLowerCase();
+  const elsewhere = new Set(
+    Object.values(inputs.sessions)
+      .filter((o) => o.sessionId !== s.sessionId && (o.channel ?? 'main') === channel)
+      .flatMap((o) => o.shorts.map((x) => x.title))
+      .filter((t): t is string => !!t)
+      .map(norm),
+  );
+  const titles = new Set(s.shorts.map((x) => x.title).filter((t): t is string => !!t).map(norm));
   const decisions =
-    inputs.items.filter((i) => i.plan.key.startsWith(`${s.sessionId}/`)).length +
+    inputs.items.filter((i) => i.plan.key.startsWith(`${s.sessionId}/`) && acceptedByJoel(i)).length +
     inputs.skips.filter((k) => k.key.startsWith(`${s.sessionId}/`)).length +
-    inputs.verdicts.filter((v) => titles.has(v.title)).length;
+    inputs.verdicts.filter((v) => v.channel === channel && titles.has(norm(v.title)) && !elsewhere.has(norm(v.title))).length;
   return {
     sessionId: s.sessionId,
     preset: s.production!.preset!,
@@ -288,7 +317,14 @@ export function firstUse(inputs: FirstUseInputs): FirstUse {
     link: { tab: 'publish', label: 'Open Publishing' },
   };
 
-  return { at: new Date(inputs.now).toISOString(), steps: [mappings, recorded, reviewed, rehearsal, publishing], challenge, review, unreadable: inputs.unreadable };
+  return {
+    at: new Date(inputs.now).toISOString(),
+    steps: [mappings, recorded, reviewed, rehearsal, publishing],
+    channels: inputs.channels.map((c) => ({ id: c.id, name: c.name, persona: c.persona })),
+    challenge,
+    review,
+    unreadable: inputs.unreadable,
+  };
 }
 
 // ---------- Reading ----------

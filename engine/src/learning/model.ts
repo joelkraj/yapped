@@ -1,5 +1,5 @@
 import type { ContentKind, MediaAsset, MetricSnapshot, MetricState, OutboxItem, OutboxState, PublishPlatform, Visibility } from '@yapped/shared';
-import { latestMetrics, MEANINGS, windowReadings, type LatestMetric, type WindowName } from '../publish/metrics.js';
+import { latestMetrics, MEANINGS, windowOf, windowReadings, WINDOWS, type LatestMetric, type WindowName } from '../publish/metrics.js';
 
 /**
  * Learning: what the published work did, joined to how it was made, and what Joel thought of it.
@@ -235,8 +235,15 @@ export function joinPublication(item: OutboxItem, inputs: Pick<LearningInputs, '
   const publishedAt = item.published?.publishedAt ?? item.published?.observedAt ?? null;
   const excluded = trainingExclusions(item, snapshots);
   const now = inputs.now;
+  const ageNow = publishedAt ? (now - Date.parse(publishedAt)) / HOUR : 0;
   const windows: WindowCell[] = publishedAt
-    ? windowReadings(snapshots, publishedAt, now).map((w) => ({ ...w, meaning: MEANINGS[w.metric] ?? w.metric }))
+    ? windowReadings(snapshots, publishedAt, now).map((w) => ({
+        ...w,
+        // windowReadings keeps a window "not yet" until one and a half times its age, but its band closes
+        // sooner (96 h for the 72 h window). Past the band with no reading, no reading can come: it was missed.
+        state: w.state === 'not-yet' && ageNow >= WINDOWS[w.window] && windowOf(ageNow) !== w.window ? ('missed' as const) : w.state,
+        meaning: MEANINGS[w.metric] ?? w.metric,
+      }))
     : [];
   return {
     intentId: item.plan.id,
@@ -313,14 +320,22 @@ export interface Cell {
   median: number | null;
   /** Posts with no number in this window, by why: none of them is a zero. */
   missing: Partial<Record<WindowCell['state'], number>>;
+  /** Whether this cell's median may be compared: enough measured posts on this one platform. */
+  enough: boolean;
 }
 
 export interface GroupOutcome {
   /** The format or premise this group shares. */
   value: string;
+  /** Distinct Shorts in the group, on any platform. */
   posts: number;
+  /** Distinct Shorts in the group on each platform: the cells compare within one platform, so this is what counts. */
+  perPlatform: Partial<Record<PublishPlatform, number>>;
   cells: Cell[];
-  /** Too few posts to compare, said plainly rather than ranked. */
+  /**
+   * Whether any one platform holds enough of the group's posts to compare. Three Shorts each posted to a
+   * different platform are three posts, but no platform has more than one: shown, not compared.
+   */
   enough: boolean;
 }
 
@@ -331,6 +346,8 @@ export interface ProfileOutcomes {
   published: number;
   trains: number;
   excludedReasons: Record<string, number>;
+  /** Learnable long videos (episodes, show segments): kept out of the groups, which compare Shorts with Shorts. */
+  longVideos: number;
   byFormat: GroupOutcome[];
   byPremise: GroupOutcome[];
   note: string;
@@ -338,6 +355,13 @@ export interface ProfileOutcomes {
 
 /** Fewer posts than this in a group and it is shown, but not compared. */
 export const MIN_TO_COMPARE = 3;
+
+/**
+ * The kinds that are Shorts. An episode or a show segment is a long video: its views, its length and its
+ * audience are another thing, so it is never grouped or compared with Shorts.
+ */
+const SHORT_KINDS: ReadonlySet<ContentKind> = new Set<ContentKind>(['moment', 'whole-game', 'card']);
+export const isShort = (row: Pick<PublicationRow, 'kind'>) => SHORT_KINDS.has(row.kind);
 
 function median(values: number[]): number | null {
   if (!values.length) return null;
@@ -351,14 +375,14 @@ function cellsOf(rows: PublicationRow[]): Cell[] {
   for (const row of rows) {
     for (const w of row.windows) {
       const key = `${row.platform}|${w.metric}|${w.window}`;
-      const cell = cells.get(key) ?? { platform: row.platform, metric: w.metric, meaning: w.meaning, window: w.window, values: [], median: null, missing: {} };
+      const cell = cells.get(key) ?? { platform: row.platform, metric: w.metric, meaning: w.meaning, window: w.window, values: [], median: null, missing: {}, enough: false };
       if (w.state === 'measured' && typeof w.value === 'number') cell.values.push(w.value);
       else cell.missing[w.state] = (cell.missing[w.state] ?? 0) + 1;
       cells.set(key, cell);
     }
   }
   return [...cells.values()]
-    .map((c) => ({ ...c, median: median(c.values) }))
+    .map((c) => ({ ...c, median: median(c.values), enough: c.values.length >= MIN_TO_COMPARE }))
     .sort((a, b) => a.platform.localeCompare(b.platform) || a.metric.localeCompare(b.metric) || a.window.localeCompare(b.window));
 }
 
@@ -369,7 +393,17 @@ function groupBy(rows: PublicationRow[], of: (r: PublicationRow) => string | nul
     groups.set(value, [...(groups.get(value) ?? []), r]);
   }
   return [...groups.entries()]
-    .map(([value, list]) => ({ value, posts: new Set(list.map((r) => r.key)).size, cells: cellsOf(list), enough: new Set(list.map((r) => r.key)).size >= MIN_TO_COMPARE }))
+    .map(([value, list]) => {
+      const perPlatform: Partial<Record<PublishPlatform, number>> = {};
+      for (const platform of new Set(list.map((r) => r.platform))) perPlatform[platform] = new Set(list.filter((r) => r.platform === platform).map((r) => r.key)).size;
+      return {
+        value,
+        posts: new Set(list.map((r) => r.key)).size,
+        perPlatform,
+        cells: cellsOf(list),
+        enough: Object.values(perPlatform).some((n) => n >= MIN_TO_COMPARE),
+      };
+    })
     .sort((a, b) => b.posts - a.posts || a.value.localeCompare(b.value));
 }
 
@@ -377,25 +411,30 @@ export function profileOutcomes(rows: PublicationRow[], profiles: LearningInputs
   const ids = [...new Set([...profiles.map((p) => p.id), ...rows.map((r) => r.profileId)])].sort();
   return ids.map((profileId) => {
     const mine = rows.filter((r) => r.profileId === profileId && r.state === 'published');
-    const learnable = mine.filter((r) => r.trains);
+    const learnable = mine.filter((r) => r.trains && isShort(r));
+    const longVideos = mine.filter((r) => r.trains && !isShort(r)).length;
     const excludedReasons: Record<string, number> = {};
     for (const r of mine) for (const why of r.excluded) excludedReasons[why] = (excludedReasons[why] ?? 0) + 1;
     const name = profiles.find((p) => p.id === profileId)?.name;
     const posts = new Set(learnable.map((r) => r.key)).size;
+    const most = Math.max(0, ...learnable.map((r) => new Set(learnable.filter((x) => x.platform === r.platform).map((x) => x.key)).size));
     return {
       profileId,
       ...(name ? { name } : {}),
       published: mine.length,
       trains: learnable.length,
       excludedReasons,
+      longVideos,
       byFormat: groupBy(learnable, (r) => r.format.value),
       byPremise: groupBy(learnable, (r) => r.premise.deckId ?? null),
       note: !mine.length
         ? 'Nothing published on this profile yet.'
         : !posts
-          ? 'Nothing published here can be learned from yet (see why below).'
-          : posts < MIN_TO_COMPARE
-            ? `Only ${posts} post${posts === 1 ? '' : 's'} can be learned from: shown, not compared.`
+          ? longVideos
+            ? 'Only long videos can be learned from here; they are not compared with Shorts.'
+            : 'Nothing published here can be learned from yet (see why below).'
+          : most < MIN_TO_COMPARE
+            ? `Only ${most} learnable Short${most === 1 ? '' : 's'} on any one platform: shown, not compared.`
             : 'Each platform and metric is shown on its own; a view on one platform is not a view on another.',
     };
   });
@@ -511,7 +550,8 @@ function compareHalves(
 ): { profileId: string; platform: PublishPlatform; a: number[]; b: number[] }[] {
   const out = new Map<string, { profileId: string; platform: PublishPlatform; a: number[]; b: number[] }>();
   for (const r of rows) {
-    if (!r.trains) continue;
+    // Shorts against Shorts only: an episode's views and length would tip either side.
+    if (!r.trains || !isShort(r)) continue;
     const side = split(r);
     const w = r.windows.find((x) => x.window === window && x.metric === metric);
     if (!side || !w || w.state !== 'measured' || typeof w.value !== 'number') continue;
@@ -564,7 +604,7 @@ export function proposeExperiments(rows: PublicationRow[], review: JoelReview): 
   // From platform outcomes: like with like only (one profile, one platform, one window, one metric).
   const window: WindowName = '72h';
   const metric = 'views';
-  const durations = rows.filter((r) => r.trains && typeof r.durationSec.value === 'number').map((r) => r.durationSec.value!);
+  const durations = rows.filter((r) => r.trains && isShort(r) && typeof r.durationSec.value === 'number').map((r) => r.durationSec.value!);
   const cut = median(durations);
   const lengthGroups = cut === null ? [] : compareHalves(rows, (r) => (r.durationSec.value === null ? null : r.durationSec.value <= cut ? 'a' : 'b'), window, metric);
   const lengthReady = lengthGroups.filter((g) => g.a.length >= MIN_SIDE && g.b.length >= MIN_SIDE);
@@ -593,7 +633,7 @@ export function proposeExperiments(rows: PublicationRow[], review: JoelReview): 
       why: `Not enough measured ${metric} at about ${window} to compare lengths: it takes ${MIN_SIDE} learnable posts on each side, on one profile and one platform.`,
     });
 
-  const layouts = [...new Set(rows.filter((r) => r.trains && r.media.layout).map((r) => r.media.layout!))].sort();
+  const layouts = [...new Set(rows.filter((r) => r.trains && isShort(r) && r.media.layout).map((r) => r.media.layout!))].sort();
   if (layouts.length >= 2) {
     const [first, second] = layouts as [string, string];
     const groups = compareHalves(rows, (r) => (r.media.layout === first ? 'a' : r.media.layout === second ? 'b' : null), window, metric).filter((g) => g.a.length >= MIN_SIDE && g.b.length >= MIN_SIDE);
@@ -656,7 +696,9 @@ export function clipYield(sessions: Record<string, SessionFacts>, items: OutboxI
   const one = (channel: string, list: SessionFacts[]): ClipYield => {
     const timed = list.filter((s) => typeof s.recordedSec === 'number' && s.recordedSec > 0);
     const hours = timed.reduce((sum, s) => sum + s.recordedSec!, 0) / 3600;
-    const rendered = timed.flatMap((s) => s.shorts.filter((x) => x.rendered).map((x) => ({ s, x })));
+    // The editor's whole-game cut and the episode are the complete game, not a Short taken from it:
+    // counting them would add one "clip" to every session that has one.
+    const rendered = timed.flatMap((s) => s.shorts.filter((x) => x.rendered && !x.whole && x.id !== 'episode').map((x) => ({ s, x })));
     const usable = rendered.length;
     const accepted = rendered.filter(({ s, x }) => acceptedKeys.has(`${s.sessionId}/${x.id}`)).length;
     return {
@@ -766,8 +808,8 @@ export const STATE_WORDS: LearningSnapshot['states'] = {
   unsupported: 'Unsupported: this platform does not offer this number.',
   stale: 'Stale: an old number, kept but not trusted as current.',
   'fetch-failed': 'Fetch failed: the read did not work, so nothing is known.',
-  'not-yet': 'Not yet: the post is not that old.',
-  missed: 'Missed: the post passed that age with no reading taken.',
+  'not-yet': 'Not yet: the post is not that old, or that window is still open and its reading has not been taken.',
+  missed: 'Missed: the post passed that age with no reading taken (a number carried over from the old posts file has no real time, so it never fills a window).',
 };
 
 export function buildSnapshot(inputs: LearningInputs): LearningSnapshot {

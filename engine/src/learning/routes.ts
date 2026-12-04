@@ -75,7 +75,15 @@ const defaults: LearningDeps = {
   editingDir: () => path.dirname(tasteFileFor('main')),
 };
 
-export async function firstUsePath(deps: LearningDeps = defaults): Promise<FirstUse> {
+/** The studio's last device check, from the query (devices=ok|fail, devicesAt=<ISO time>), or nothing when it is not a clear answer. */
+export function devicesFrom(url: URL): FirstUseInputs['devices'] {
+  const state = url.searchParams.get('devices');
+  const at = url.searchParams.get('devicesAt') ?? '';
+  if ((state !== 'ok' && state !== 'fail') || !Number.isFinite(Date.parse(at))) return undefined;
+  return { ok: state === 'ok', at: new Date(at).toISOString() };
+}
+
+export async function firstUsePath(deps: LearningDeps = defaults, devices?: FirstUseInputs['devices']): Promise<FirstUse> {
   const sources = { ...firstUseSources, ...deps.firstUse };
   const store = new JsonStore(deps.publishingDir());
   const inputs = await readLearningInputs({ store, projectsDir: deps.projectsDir(), editingDir: deps.editingDir(), now: deps.now() });
@@ -97,6 +105,7 @@ export async function firstUsePath(deps: LearningDeps = defaults): Promise<First
     skips: inputs.skips,
     verdicts: inputs.verdicts,
     shows,
+    ...(devices ? { devices } : {}),
     unreadable: [...new Set(unreadable)],
   });
 }
@@ -114,7 +123,7 @@ export async function handleLearning(req: http.IncomingMessage, res: http.Server
     return true;
   }
   if (route === 'first-use') {
-    sendJson(res, 200, await firstUsePath(deps));
+    sendJson(res, 200, await firstUsePath(deps, devicesFrom(url)));
     return true;
   }
   if (route !== 'snapshot' && route !== 'publications' && route !== 'answers') return false;

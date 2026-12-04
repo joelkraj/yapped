@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { engineFetch } from '../engine';
 import {
   cellText,
+  inspectionLines,
   nice,
   publishedText,
   rateText,
@@ -124,6 +125,7 @@ export function Learning() {
               </span>
             </header>
             {p.note && <p className="muted">{p.note}</p>}
+            {p.longVideos > 0 && <p className="muted">{p.longVideos} long video{p.longVideos === 1 ? '' : 's'} (episodes or show segments) left out: they are not compared with Shorts.</p>}
             <Groups title="By format" groups={p.byFormat} />
             <Groups title="By premise" groups={p.byPremise} />
           </div>
@@ -294,7 +296,16 @@ export function Learning() {
             <ul>
               {snap.untrained.map((u) => (
                 <li key={u.intentId}>
-                  {u.key} on {nice(u.platform)}: <span className="muted">{u.reasons.join(', ')}</span>
+                  {u.key} on {nice(u.platform)}: <span className="muted">{u.reasons.join(' ')}</span>
+                  {u.inspection && (
+                    <ul>
+                      {inspectionLines(u.inspection).map((line) => (
+                        <li key={line} className="muted">
+                          {line}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </li>
               ))}
             </ul>
