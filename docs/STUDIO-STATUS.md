@@ -213,6 +213,7 @@ and the studio Vite build succeeds (**tested with fixtures/replays**).
 `ps/recording`, merged in `f5445fe`: `edc4210` (lanes and compose) and `f2a7602` (heard by whole sentences, captions as they sound).
 
 **What was run** (all **tested with fixtures/replays**).
+- Exit evidence, run after the wave 2 merge: the M0 baseline cut made again, the failure replays, heard-audio timing, and recovery after five random kills mid-chunk. All are in `docs/studio/evidence.md` (M1), with outputs in `evidence/m1/`.
 - `ps/speech` final: 868 of 868. The three review findings were each reproduced as a failing test first.
 - Auction replays 2026-11-27T21-11-16 and T21-05-06: the lot sells within 0.2 s of Joel's call (the logs sat 9.6 s and 16 s). The next item is read within 4 s of the call (the log had 18.6 s).
 - `talk-over-replay.ts` on the raw saved mic: in the music game 19-46-20 the old rule made 4 holds or cuts with none of his words under them (43.81, 62.45, 83.19, 331.43 s) and the new rule made none. In the quiet game 19-39-08 both rules hold or cut the same replies (16, 18, 19, 50).
@@ -257,6 +258,7 @@ and the studio Vite build succeeds (**tested with fixtures/replays**).
 At merge (`cec5566`), the show's state and direction's state became one combined show state: the show gives segment and scene, direction gives participation, the mutes and the hold.
 
 **What was run** (all **tested with fixtures/replays**).
+- Exit evidence: the doomsday bunker draft, taken from preparation through the real live socket with replayed cohost lines to a rendered full-game cut of 167.53 s with 48 cuts. The public view had no leaks and showed no item early. Fetch calls: 0. It is in `docs/studio/evidence.md` (M2), with outputs in `evidence/m2/`. The draft-bunker deck has three items with no picture: the food supply, the hot tub and the karate guy. The hot tub has a picture file, but the deck does not point to it.
 - `ps/direct` final: 914 of 914. 3 of the 5 new mute and hold tests failed against the code from before the fixes.
 - Briefings checked for leaks over every repo deck under every preset, and against a fake model that puts secrets in every field.
 - Replay of the 27 Nov mystery draft: the ledger finds all eight sales; the memory naming the samurai sword 1.7 s before its reveal is now removed for a blind cohost.
@@ -298,6 +300,7 @@ At merge (`cec5566`), the show's state and direction's state became one combined
 - `beef908` A refused key can be lifted from the studio, and a lost answer is never resent with changed bytes
 
 **What was run** (all **tested with fixtures/replays**).
+- Exit evidence: a five-profile rehearsal against the Upload-Post stand-in, plus unknown-profile, legacy-migration and unconfigured-profile runs. Fetch escapes: 0. It is in `docs/studio/evidence.md` (M3). `publish-discover.ts` does not exist. Discovery is the `/api/publishing/discover` route, and the read-only call to the real Upload-Post has not been made.
 - `ps/publish` final: 864 of 864. Four review findings were real and fixed, each with a regression test.
 - `publish-rehearsal.ts`: five profiles interleaved with injected faults (answer lost, partial failure, empty results, refused key, rate limit, renamed handle, replaced account, restart mid-send): 38 of 38 checks, no identity crossover and no duplicate submission.
 - The old `posts.json` migration ran on a read-only copy of the real file: nothing sent, nothing set ready.
@@ -330,6 +333,7 @@ At merge (`cec5566`), the show's state and direction's state became one combined
 **Commits.** `ps/show`, merged in `cec5566`: `4050cee` (OBS control), `0fc620f` (collection, profile, camera window, source plan), `dd3c6fe` (shows, health, chat), `5cb9b15` (Show panel, one connection per segment), `d74cdf5` (tests kept away from the real OBS), `b02114f` (End ends a show, lanes per connection, participation reaches the session, narrower chat checks). The program page `ebf16e3` is under M2.
 
 **What was run** (all **tested with fixtures/replays**).
+- Exit evidence: a local program recording through a whole show, in `docs/studio/evidence.md` (M4). The stricter scene-order checks found two problems. First, at every segment change a wrong scene showed for 50–160 ms. Second, the ending scene never showed the final board. Both fixes are under review; see the end of this document.
 - `ps/show` final, before the merge: 907 of 907; six review findings, all real, fixed. Studio Vite build passed.
 - Replay against the 27 Nov $20 draft: an advance asked for during item 2 went at 349.6 s, when the cohost finished its line after the result.
 - Two offline live sessions recorded into one capture, the second 40 minutes in; both segments' voice and events reach `timeline.json`. This test was adjusted at merge to keep the capture recording while segments run.
@@ -382,11 +386,86 @@ At merge (`cec5566`), the show's state and direction's state became one combined
 
 ## M6: Long-session editing and learning
 
-Wave 2; not started. Found to belong here during wave 1:
-- the cutter honouring `editorial.json` exclusions and markers (nothing in `engine/src/render` or `produce.ts` reads them yet);
-- downstream tools that key on the reply number (the cutter, caption timing, `ref-scorecard`) checked against a multi-lane log, where reply numbers restart per connection;
-- the memory note of a multi-segment show, which is copied from the first lane only;
-- stage checkpoints in `produce.ts`, the title evidence check from the ledger, the long-session index, overlap and lineage, and metric snapshots, as planned in M0.
+**What changed: the edit.**
+- The edit runs in durable stages (`engine/src/editing/stages.ts`). Each stage records its inputs, so after a restart the run carries on from the last good stage. One Short that fails stops only itself. Source media is identified by name, size and modified time, not by a full hash. (**tested with fixtures/replays**)
+- A video a post names is never made over.
+  - A changed edit gets a `-r<k>` fork whose number no post and no file already has.
+  - A held episode or segment video stays held on every later run.
+  - An unreadable publishing record counts as naming everything, so nothing is overwritten by mistake. (**tested with fixtures/replays**)
+- The cutter honours `editorial.json`:
+  - a left-out stretch is never cut in, and no caption falls inside it;
+  - a bad take drops the 10 s before the press;
+  - a mark makes the 20 s before and 5 s after a candidate.
+  - Output a leave-out makes impossible is moved to `production/superseded/`. Nothing is deleted. (**tested with fixtures/replays**)
+- Titles, stake lines and episode descriptions may claim only what the cut keeps.
+  - The check is against the beats with leave-outs and bad takes removed.
+  - A planned reversal that never happened cannot be claimed.
+  - "X beats Y" needs the cut to show the moment the final score was reached.
+  - The check is rule-based (regular expressions). A failed check swaps in the plain title. (**tested with fixtures/replays**)
+- Caption words the viewer never heard (cut off by an interruption) are dropped. (**tested with fixtures/replays**)
+- **A long show is edited a window at a time** (`engine/src/editing/long*.ts`, `lineage.ts`):
+  - an index of the recording;
+  - chapters;
+  - one video per segment, each track seeked at its own offset;
+  - Shorts chosen per window.
+  - A candidate's id is a hash of its own sentences, so a leave-out earlier in the show does not rename it.
+  - Windows that fail are read again on the next run, and only those. If every window fails, the run ends `failed`, not "nothing worth a Short".
+  - Long-show Shorts go to a review queue (`production/long/queue.json`), and autopilot skips them.
+  - (**tested with fixtures/replays**, on a synthetic show that loops one game's lines)
+
+**What changed: learning and Today.**
+- A learning snapshot joins each publication to how it was made: deck, preset, brief, profile, length and layout. A missing number stays missing and is never zero. It answers the five dashboard questions. Groups are comparable only with 3 measured posts on one platform. Whole-game cuts, episodes and segment videos are not counted as Shorts. (**tested with fixtures/replays**)
+- **A Learning tab** (`studio/src/learning/*`) shows the snapshot. Opening it never writes. (**tested with fixtures/replays**)
+- **Today has a first-use path** (§16 steps 1–5):
+  1. **Check the set.** Done only when nothing is unknown. Its "Check camera and mic" button keeps the result per browser.
+  2. **Record a produced challenge.** Only `produced-challenge` counts.
+  3. **Review the cuts.** Counts only Joel's own decisions: no autopilot, no test posts.
+  4. **Approve a post.**
+  5. **Look back at what was learned.**
+  - (**tested with fixtures/replays**)
+- **Set it up for the next take** (on the phone) arms the next session on the computer. It is tied to the deck and expires after 30 minutes. Clearing it restores the segment's own preset and brief. (**tested with fixtures/replays**, unit test only)
+
+**Commits.**
+- Editing: `4e20eb4`, `96ed351`, `6e6d36e`, `60f8915`; review fixes `152e9ed`.
+- Learning: `f4ef2d0`, `7d5653a`; review fixes `92c618b`.
+- An adversarial review found 14 problems in editing and 13 in learning. All were checked against the code and fixed with regression tests, except one in the publish track's `metrics.ts`, which is listed below.
+
+**What was run** (all **tested with fixtures/replays**).
+- Final merged branch (`62da0cd`):
+  - `pnpm -s typecheck` clean;
+  - 51 core and 1239 engine tests pass;
+  - the studio Vite build succeeds.
+- `editing-stages`, `editing-cuts`, `editing-evidence` and `editing-long` tests:
+  - **a real `buildEdit`** on generated WAV tracks, with no cut or caption inside an excluded 18–25 s;
+  - **three produce runs in a row** that leave a posted `episode.mp4` unchanged;
+  - **two "cut it again" runs** giving `-r2` then `-r3` with the posted `-r2` untouched;
+  - **a long show** with two failed windows that the next run reads again, and only those.
+- The M1 baseline cut was made again from a copy of the 27 Nov $20 mystery draft (see `docs/studio/evidence.md`, M1 §1). No model was used, so the plain fallbacks chose the lines.
+
+**Where to look.** `engine/src/editing/*`, `engine/src/produce.ts`, `engine/src/render/{autoedit,moments}.ts`, `engine/src/episode.ts`, `engine/src/learning/*`, `studio/src/learning/*`, `studio/src/Today.tsx`. Run: `cd engine && npx tsx scripts/produce-session.ts <project>`; `npx tsx scripts/long-edit.ts --make-show` (refuses unless `YAPPED_PROJECTS` points away from the real projects).
+
+**Still open.**
+- **tested with actual providers/devices**: not done.
+  - No moment picker, reviewer, window chooser or model title ran, because no provider calls were allowed. Selection quality and cost per window are unmeasured: about 60 windows, so up to about 180 calls, for 3 hours.
+  - No video from the changed cutter has been watched or listened to.
+  - No real session has Mark, Bad take or Leave-out pressed yet.
+- **The edit version went up to 3.** On its next produce, every existing session rebuilds its edits: the ones no post names are rendered again, and the ones a post names get a new revision beside them. This is heavy work; run it when Joel is not recording. (**implemented**)
+- The review queue for long shows has no screen in the studio yet. It is in `production/long/queue.json` and `produce.json`. (**implemented**)
+- A held episode cannot yet be rendered under a new path. (**implemented**)
+- Long windows choose by words, the game's account, the ledger and marks. They do not use the audio and laugh signals the short picker uses. (**implemented**)
+- Segment videos use the plain preview layout, not the episode layout. (**implemented**)
+- The overlap and lineage step for re-picked moments is not done. (**implemented**)
+- Not exercised end to end:
+  - the autopilot `drain()` path;
+  - the segment camera-offset fix with ffmpeg;
+  - the `--make-show` guard. (**implemented**)
+- In `engine/src/publish/metrics.ts`, a reading taken after its window's band has closed is dropped. Learning corrects this on display only. (**implemented**)
+- Preparation and correction time cannot be measured yet. (**implemented**)
+- Real analytics: the only real post is the private test, so every learning answer reads "nothing to learn from yet". (**implemented**)
+- **Joel's calls** (**awaiting Joel's performance review**):
+  - the bad-take reach (10 s) and the mark window (20 s before, 5 s after);
+  - whether a camera with a preflight warning should still pass step 1;
+  - tuning cue frequency, participation and pacing from real footage.
 
 ## M7: Extraction documentation and migrations
 
