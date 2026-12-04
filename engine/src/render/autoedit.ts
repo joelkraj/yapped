@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Caption, ContentKind, Cut, Deck, EditDecision, GameBoardFrame, GameBoardSlot, GameItem, Label, Persona, PicturePop, Player, PoseChange, Shot, SoundCue, Stamp, Timeline, TrackRef } from '@yapped/shared';
-import { LeftOutError, ledgerIn, leftOut, markedCount, onlyHeard, readEditorial, rejectsCut, subtract, technicalFaults, unheardWords, type EditEvidence, type PackagingCheck } from '../editing/evidence.js';
+import { LeftOutError, ledgerIn, leftOut, markedCount, mutedIn, onlyHeard, readEditorial, rejectsCut, subtract, technicalFaults, unheardWords, type EditEvidence, type PackagingCheck } from '../editing/evidence.js';
 import { getDeck } from '../game/decks.js';
 import { think } from '../game/think.js';
 import { loudness, posesIn } from './avatar.js';
@@ -526,6 +526,11 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
     cuesOutsideCut: cues - keptSounds.length - keptPops.length - keptStamps.length,
     source: editorial.source,
   };
+  // When direction was off or the cohost silenced inside this cut, the record says so (the stretches stay
+  // in the video: muting is not a leave-out). A cut that touches no mute, like every session recorded
+  // before mutes were kept, gets no such field, so its record is as it was.
+  const muted = mutedIn(editorial.muted, cuts);
+  if (muted.direction.length || muted.cohost.length) evidence.muted = muted;
   return { id: opts.id, title: opts.title, layout: 'speaker', cuts, captions, labels, boards, poses, shots: withReactions, zooms, stamps: keptStamps, pops: keptPops, sounds: keptSounds, hook: opts.hook, names: opts.names, ...(builds.length ? { builds } : {}), ...(corrections.length ? { corrections } : {}), evidence };
 }
 

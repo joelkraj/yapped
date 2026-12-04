@@ -153,3 +153,69 @@ test('mutedStretches pairs each connection apart and keeps nothing of no length'
   );
   assert.deepEqual(out, { direction: [], cohost: [{ startSec: 1, endSec: 3, lane: 'a' }, { startSec: 2, endSec: 10, lane: 'b' }] });
 });
+
+/** A 16-bit mono WAV, loud (someone talking) inside the given stretches and silent elsewhere. */
+function wav(durationSec: number, loud: { startSec: number; endSec: number }[]): Buffer {
+  const rate = 8000;
+  const n = Math.round(durationSec * rate);
+  const data = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) {
+    const t = i / rate;
+    if (loud.some((span) => t >= span.startSec && t < span.endSec)) data.writeInt16LE(Math.round(Math.sin(t * 2 * Math.PI * 220) * 9000), i * 2);
+  }
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0);
+  head.writeUInt32LE(36 + data.length, 4);
+  head.write('WAVE', 8);
+  head.write('fmt ', 12);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate * 2, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write('data', 36);
+  head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
+
+/** A session the real cutter can work on: speech on both tracks where the words say, and the given log. */
+function recorded(name: string, log: object[]) {
+  const dir = tmp(name);
+  for (const sub of ['tracks', 'events', 'edits']) fs.mkdirSync(path.join(dir, sub), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'tracks', 'creator-mic.wav'), wav(40, [{ startSec: 2, endSec: 6 }, { startSec: 20, endSec: 24 }]));
+  fs.writeFileSync(path.join(dir, 'tracks', 'cohost-voice.wav'), wav(40, [{ startSec: 8, endSec: 12 }, { startSec: 26, endSec: 30 }]));
+  const timeline = { durationSec: 60, tracks: [{ id: 'creator-mic', kind: 'audio', file: 'tracks/creator-mic.wav', offsetSec: 0 }, { id: 'cohost-voice', kind: 'audio', file: 'tracks/cohost-voice.wav', offsetSec: 0 }], events: 'events/session.jsonl' };
+  fs.writeFileSync(path.join(dir, 'timeline.json'), JSON.stringify(timeline));
+  const word = (speaker: string, text: string, startSec: number, endSec: number) => ({ speaker, text, startSec, endSec });
+  fs.writeFileSync(
+    path.join(dir, 'events', 'words.json'),
+    JSON.stringify([
+      word('creator', 'Is', 2.1, 2.5), word('creator', 'the', 2.6, 3), word('creator', 'sword', 3.1, 4), word('creator', 'useless?', 4.1, 5.8),
+      word('cohost', 'No', 8.1, 9), word('cohost', 'it', 9.1, 9.8), word('cohost', 'rules.', 9.9, 11.8),
+      word('creator', 'Fair', 20.1, 21), word('creator', 'enough', 21.1, 23.8),
+      word('cohost', 'Fine', 26.1, 27), word('cohost', 'then.', 27.1, 29.8),
+    ]),
+  );
+  fs.writeFileSync(path.join(dir, 'events', 'session.jsonl'), log.map((line) => JSON.stringify(line)).join('\n') + '\n');
+  return { dir, timeline: timeline as never };
+}
+
+test('the edit autoedit builds lists the muted stretches its cut reaches, keeps them in the video, and an old session gets no such field', async () => {
+  const { buildEdit } = await import('../src/render/autoedit.js');
+  // Direction off 14-22 s, inside the cut; the cohost muted 45-50 s, after anything the beats reach.
+  const { dir, timeline } = recorded('built', [mute(14, 'direction', true), mute(22, 'direction', false), mute(45, 'cohost', true), mute(50, 'cohost', false)]);
+  const edit = await buildEdit({ projectDir: dir, timeline, id: 'muted', title: 'Is the sword useless?', beats: [{ startSec: 0, endSec: 32 }], names, avatarDir: path.join(dir, 'no-art') });
+  assert.deepEqual(edit.evidence!.muted, { direction: [{ startSec: 14, endSec: 22 }], cohost: [] });
+  assert.deepEqual(edit.evidence!.leftOut, []);
+  // Muting is not a leave-out: what was said while direction was off is still in the video.
+  assert.ok(edit.cuts.some((cut) => cut.startSec <= 21 && cut.endSec >= 23), 'the line said while direction was muted is cut in');
+  assert.match(edit.captions.map((caption) => caption.text).join(' '), /Fair enough/);
+
+  // The same session recorded before mutes were kept: the record has no muted field at all.
+  const old = recorded('old', []);
+  const before = await buildEdit({ projectDir: old.dir, timeline: old.timeline, id: 'old', title: 'Is the sword useless?', beats: [{ startSec: 0, endSec: 32 }], names, avatarDir: path.join(old.dir, 'no-art') });
+  assert.equal('muted' in before.evidence!, false);
+  assert.deepEqual(before.cuts, edit.cuts);
+});
