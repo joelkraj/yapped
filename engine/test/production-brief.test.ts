@@ -235,6 +235,34 @@ test('an edit is checked: a briefing that tells a blind creator an item is refus
   assert.equal(applyEdit(planned, { briefing: { creator: 'Shrek comes up third.' } }, deck).briefing.creator, 'Shrek comes up third.');
 });
 
+test('an edit made from the creator view never writes over what was kept from them', () => {
+  // A producer's plan for an outline creator, with sentences that name an item (as a model writes them).
+  const deck = deckOf('mystery-7c2e') as AuctionDeck;
+  const made = plainBrief({ deck, preset: 'produced-challenge', cohost: 'gremlin', now: NOW, pictureExists: allPictured });
+  const brief: ProductionBrief = { ...made, promise: 'A draft where the goal stays hidden. Shrek turns up in the middle.', opening: 'Shrek turns up in the middle.' };
+  const shown = creatorView(brief, deck);
+  assert.equal(shown.view, 'creator');
+  assert.doesNotMatch(shown.promise, /shrek/i);
+  assert.equal(shown.opening, '', 'all of the opening was kept from them');
+  // The studio's old save sent the whole view back: an unchanged field comes back as shown, and only
+  // the field they changed is written. The producer's text stays whole.
+  const saved = applyEdit(brief, { promise: shown.promise, opening: shown.opening, ending: 'Whoever spent least wins.' }, deck, { view: 'creator' });
+  assert.equal(saved.promise, brief.promise);
+  assert.equal(saved.opening, brief.opening, 'an emptied field no longer stops the save, or empties the plan');
+  assert.equal(saved.ending, 'Whoever spent least wins.');
+  // Rewriting a field they were shown cut down would replace text they never saw: refused, without naming it.
+  assert.throws(
+    () => applyEdit(brief, { promise: 'A quick draft.' }, deck, { view: 'creator' }),
+    (err: Error) => /kept from you/.test(err.message) && !/shrek/i.test(err.message),
+  );
+  // A field nothing was kept from is theirs to change; and from the full view, everything is.
+  assert.equal(applyEdit(brief, { rule: 'Twenty dollars each, no going over.' }, deck, { view: 'creator' }).rule, 'Twenty dollars each, no going over.');
+  assert.equal(applyEdit(brief, { promise: 'A quick draft.' }, deck, { view: 'full' }).promise, 'A quick draft.');
+  // A coached creator sees it all, so their edit is an edit.
+  const planned = { ...plainBrief({ deck, preset: 'planned-entertainment', cohost: 'gremlin', now: NOW, pictureExists: allPictured }), promise: brief.promise };
+  assert.equal(applyEdit(planned, { promise: 'A quick draft.' }, deck, { view: 'creator' }).promise, 'A quick draft.');
+});
+
 test('briefs are kept under projects/_briefs, read back whole, listed newest first and refused by an unknown id', async () => {
   const deck = deckOf('rank-fast-food');
   const older = await saveBrief(plainBrief({ deck, preset: 'produced-challenge', cohost: 'gremlin', now: NOW - 60_000, pictureExists: allPictured }));

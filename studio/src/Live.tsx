@@ -10,6 +10,7 @@ import { linesAfter, type Line } from './lines';
 import { DirectorStrip } from './production/DirectorStrip';
 import { LiveControls } from './production/LiveControls';
 import { PrepPanel } from './production/PrepPanel';
+import { seeDevices } from './production/devices';
 import { useStartBlock } from './production/prep';
 import { ShowPanel } from './production/ShowPanel';
 
@@ -555,7 +556,7 @@ export function Live() {
             <textarea rows={3} value={setup} onChange={(e) => setSetup(e.target.value)} disabled={status !== 'idle'} style={{ marginTop: 0 }} />
           </label>
         )}
-        <PrepPanel idle={status === 'idle'} deckId={deckId} personaId={personaId} channelId={channelId} devices={{ camera: cameras.find((d) => d.deviceId === cameraId)?.label || (cameraId ? '' : 'System default'), mic: mics.find((d) => d.deviceId === micId)?.label || (micId ? '' : 'System default'), model }} />
+        <PrepPanel idle={status === 'idle'} deckId={deckId} personaId={personaId} channelId={channelId} devices={{ model, see: () => seeDevices(navigator.mediaDevices, { ...pick(cameraId, cameras), ...facing(cameraId, cameras) }, pick(micId, mics)) }} />
         <div className="row">
           {status === 'idle' ? (
             <button onClick={() => void start()} disabled={!personaId || !!startBlock} title={startBlock ?? undefined}>

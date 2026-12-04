@@ -29,6 +29,21 @@ export function applyProductionChoice(choice: { preset: string; briefId: string 
   setProductionParam('brief', next.brief);
 }
 
+/**
+ * The edit to send for a plan: only the fields the creator changed. The draft starts from the brief as
+ * they may see it, which for a blind or outline creator has every sentence naming an item or the hidden
+ * category taken out; sent whole, that cut-down text would be written over the producer's full plan
+ * (and an emptied field would stop the save).
+ */
+export function changedFields(shown: Readonly<Record<string, unknown>>, draft: Readonly<Record<string, string>>, fields: readonly string[]): Record<string, string> {
+  const edit: Record<string, string> = {};
+  for (const field of fields) {
+    const now = draft[field];
+    if (now !== undefined && now !== (shown[field] ?? '')) edit[field] = now;
+  }
+  return edit;
+}
+
 /** Whole seconds a cue has left on the monitor; 0 once it has expired. */
 export const cueSecondsLeft = (cue: Pick<DirectorCue, 'expiresAt'>, now: number) => Math.max(0, Math.ceil((cue.expiresAt - now) / 1000));
 

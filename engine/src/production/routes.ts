@@ -152,7 +152,7 @@ export function productionRoutes(deps: ProductionRouteDeps) {
       }
       if (!one[2] && (req.method === 'PATCH' || req.method === 'PUT')) {
         const deck = await deps.getDeck(brief.deckId);
-        const edited = applyEdit(brief, await readJson<BriefEdit>(req), deck, { writtenAt: await deps.deckWrittenAt(deck), pictureExists: deps.preflight.pictureExists, now: now() });
+        const edited = applyEdit(brief, await readJson<BriefEdit>(req), deck, { writtenAt: await deps.deckWrittenAt(deck), pictureExists: deps.preflight.pictureExists, now: now(), view: full(url) ? 'full' : 'creator' });
         await saveBrief(edited);
         sendJson(res, 200, await shown(edited, url, deps));
         return true;

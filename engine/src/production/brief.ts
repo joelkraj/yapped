@@ -551,11 +551,27 @@ export interface BriefEdit {
  * and the briefings rebuilt from it, unless a briefing was written by hand, which is kept if it gives
  * nothing away and refused if it does.
  */
-export function applyEdit(brief: ProductionBrief, edit: BriefEdit, deck: Deck, opts: { writtenAt?: number; pictureExists?: (rel: string) => boolean; now?: number } = {}): ProductionBrief {
+/**
+ * @param opts.view whose view of the brief the edit was made from. From the creator's ('creator'), a
+ * field they were shown cut down (a blind or outline creator never sees the sentences naming an item or
+ * the hidden category) is the producer's: sent back as shown it is left as it is, and anything else is
+ * refused, since it would replace text the creator never saw.
+ */
+export function applyEdit(brief: ProductionBrief, edit: BriefEdit, deck: Deck, opts: { writtenAt?: number; pictureExists?: (rel: string) => boolean; now?: number; view?: 'full' | 'creator' } = {}): ProductionBrief {
   if (deck.id !== brief.deckId) throw new UserError('That is not the deck this brief was made for.');
   const next: ProductionBrief = structuredClone(brief);
+  const creatorLevel = brief.policy.knowledge.creator;
+  const keptFrom = opts.view === 'creator' && !mayKnowItems(creatorLevel);
   for (const field of ['title', 'theme', 'audience', 'promise', 'rule', 'opening', 'ending', 'fallback'] as const) {
     if (edit[field] === undefined) continue;
+    if (keptFrom) {
+      const kept = withinKnowledge(brief[field], deck, creatorLevel);
+      const shown = field === 'title' ? kept || shownTitle(deck) : kept; // (as creatorView shows it)
+      if (kept !== brief[field]) {
+        if ((edit[field] ?? '').trim() === shown.trim()) continue;
+        throw new UserError(`Part of the ${field} is kept from you, so it cannot be rewritten from here: the producer's version stays.`);
+      }
+    }
     const value = text(edit[field], 400);
     if (!value) throw new UserError(`The ${field} cannot be empty.`);
     next[field] = value;

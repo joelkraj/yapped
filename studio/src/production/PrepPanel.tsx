@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { DeckCheck, PreflightReport, ProductionBrief } from '@yapped/shared';
 import { engineFetch } from '../engine';
-import { applyProductionChoice, setStartBlock, startBlockReason } from './prep';
+import type { DevicesSeen } from './devices';
+import { applyProductionChoice, changedFields, setStartBlock, startBlockReason } from './prep';
 
 type Preset = { id: string; name: string; about: string };
 type BriefRow = { id: string; createdAt: string; deckId: string; title: string; preset: string; madeBy: string; committed: boolean; blocked: number };
@@ -34,7 +35,7 @@ const EDITABLE = [
  * Everything shown is the creator's view of the brief (the engine's creatorView): a blind creator never
  * sees an item here.
  */
-export function PrepPanel(props: { idle: boolean; deckId: string; personaId: string; channelId: string; devices?: { camera: string; mic: string; model: string } }) {
+export function PrepPanel(props: { idle: boolean; deckId: string; personaId: string; channelId: string; devices?: { model: string; see: () => Promise<DevicesSeen> } }) {
   const { idle, deckId, personaId, channelId, devices } = props;
   const [presets, setPresets] = useState<Preset[]>([]);
   const [preset, setPreset] = useState('');
@@ -102,7 +103,9 @@ export function PrepPanel(props: { idle: boolean; deckId: string; personaId: str
   const saveEdits = () =>
     run('saving', async () => {
       if (!brief) return;
-      setBrief(await call<BriefView>(`/api/production/briefs/${encodeURIComponent(brief.id)}`, { method: 'PATCH', body: JSON.stringify(draft) }));
+      const edit = changedFields(brief, draft, EDITABLE.map(([key]) => key));
+      if (!Object.keys(edit).length) return;
+      setBrief(await call<BriefView>(`/api/production/briefs/${encodeURIComponent(brief.id)}`, { method: 'PATCH', body: JSON.stringify(edit) }));
     });
   const commitOrder = () =>
     run('committing', async () => {
@@ -111,10 +114,12 @@ export function PrepPanel(props: { idle: boolean; deckId: string; personaId: str
     });
   const runPreflight = () =>
     run('preflight', async () => {
+      // The chosen camera and microphone, opened for a moment: what the browser gave, by its own names.
+      const seen = devices ? await devices.see() : null;
       setReport(
         await call<PreflightReport>('/api/production/preflight', {
           method: 'POST',
-          body: JSON.stringify({ deckId, persona: personaId, ...(channelId ? { profileId: channelId } : {}), ...(briefId ? { briefId } : preset ? { preset } : {}), ...(devices ? { model: devices.model, devices: { camera: devices.camera ? { label: devices.camera } : null, mic: devices.mic ? { label: devices.mic } : null } } : {}) }),
+          body: JSON.stringify({ deckId, persona: personaId, ...(channelId ? { profileId: channelId } : {}), ...(briefId ? { briefId } : preset ? { preset } : {}), ...(devices && seen ? { model: devices.model, devices: seen } : {}) }),
         }),
       );
     });
