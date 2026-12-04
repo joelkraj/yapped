@@ -717,6 +717,55 @@ test('a bid said over its own line, plainly theirs and with the studio holding t
   }
 });
 
+test("the studio's talk-over decisions are written to the live log with their evidence, and a malformed one is not (2026-12-04)", async (t) => {
+  const run = await session(t, { model: 'gemini' }, null);
+  const send = (command: Record<string, unknown>) => run.studio.emit('message', Buffer.from(JSON.stringify(command)), false);
+  try {
+    send({ type: 'talk-over', reply: 2, decision: 'hold', atEpochMs: START + 1300, band: 0.031, room: 0.002, level: 0.05, voicing: 0.81, echo: 0.004, spokeMs: 400, note: 'not part of it' });
+    send({ type: 'talk-over', reply: 2, decision: 'resume', atEpochMs: START + 1700, band: 0.001, room: 0.002, level: 0.004 });
+    send({ type: 'talk-over', reply: 2, decision: 'mute', atEpochMs: START + 1800, band: 0.03, room: 0.002, level: 0.05 });
+    send({ type: 'talk-over', reply: 2, decision: 'cut', atEpochMs: START + 1900, band: 'loud', room: 0.002, level: 0.05 });
+    await run.pass(40);
+    const written = run.logs.filter((entry) => entry.type === 'talk-over');
+    assert.deepEqual(written, [
+      { from: 'creator', type: 'talk-over', reply: 2, decision: 'hold', atEpochMs: START + 1300, band: 0.031, room: 0.002, level: 0.05, voicing: 0.81, echo: 0.004, spokeMs: 400 },
+      { from: 'creator', type: 'talk-over', reply: 2, decision: 'resume', atEpochMs: START + 1700, band: 0.001, room: 0.002, level: 0.004 },
+    ]);
+  } finally {
+    run.close();
+  }
+});
+
+test('reader lines are numbered, and the studio saying when one was heard is logged with its delay, once, and only for a line that was sent (2026-12-04)', async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding' } };
+  const run = await session(t, { deck: 'draft-bunker', model: 'chain-sonnet' }, script, { chain: true, readerMs: 1500 });
+  const send = (command: Record<string, unknown>) => run.studio.emit('message', Buffer.from(JSON.stringify(command)), false);
+  const readerEvents = () =>
+    run.studio.received
+      .filter((one): one is string => typeof one === 'string')
+      .map((one) => JSON.parse(one) as { type: string; line?: number; text?: string })
+      .filter((one) => one.type === 'reader');
+  try {
+    const sentAt = Date.now();
+    run.set().read('Item one: a stand-up comedian.');
+    await run.pass(400);
+    run.set().read('Item two: a newborn baby.');
+    assert.deepEqual(readerEvents().map((one) => [one.line, one.text]), [[1, 'Item one: a stand-up comedian.'], [2, 'Item two: a newborn baby.']]);
+    // The first began to play 230 ms after it was sent, output latency and all.
+    send({ type: 'reader-played', line: 1, atEpochMs: sentAt + 230 });
+    send({ type: 'reader-played', line: 1, atEpochMs: sentAt + 900 }); // told twice: the first stands
+    send({ type: 'reader-played', line: 7, atEpochMs: sentAt + 500 }); // never sent
+    send({ type: 'reader-played', line: 2, atEpochMs: 'soon' });
+    await run.pass(40);
+    const written = run.logs.filter((entry) => entry.type === 'reader-played');
+    assert.deepEqual(written, [{ from: 'creator', type: 'reader-played', line: 1, atEpochMs: sentAt + 230, sentAtEpochMs: sentAt, delayMs: 230, audioMs: 1500 }]);
+    // And the log of what was sent carries the line's number, to pair them.
+    assert.deepEqual(run.logs.filter((entry) => entry.type === 'reader' && 'text' in entry).map((entry) => entry.line), [1, 2]);
+  } finally {
+    run.close();
+  }
+});
+
 // ---- The session review of 2026-11-25: Gemini's pieces of a sentence, a transcriber's scrap and the
 // open-talk clock, and its slang in a stream with no game on.
 
@@ -842,6 +891,42 @@ test('a stock phrase the ears were unsure of, with no voice on the microphone wh
     assert.deepEqual(subtitles(), ['Okay', 'Thank you.']);
     assert.deepEqual(script.said, ['Okay', 'Thank you.']);
     assert.match(run.options().creatorSaidSince?.(0) ?? '', /Thank you\.$/);
+  } finally {
+    run.close();
+  }
+});
+
+test(`a short word is judged before it is anyone's subtitle: the stray "you" of 2026-11-27T22-05-56 is not shown, and his real short replies are (2026-12-04)`, async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding', players: { cohost: { lineup: [] } } } };
+  const run = await session(t, { deck: 'draft-bunker', model: 'chain-sonnet' }, script, { chain: true });
+  const subtitles = () =>
+    run.studio.received
+      .filter((one): one is string => typeof one === 'string')
+      .map((one) => JSON.parse(one) as { type: string; text?: string })
+      .filter((one) => one.type === 'you-text')
+      .map((one) => one.text);
+  /** A stretch of his voice, then the ears' final reading of it, as the logs have them. */
+  const line = async (text: string, timing: Partial<EarsTiming>, voiceMs = 1100) => {
+    if (voiceMs) run.studio.speak(voiceMs);
+    await run.pass(100);
+    run.ears().final(text, { audio: 800, quiet: 500, behind: 100, ...timing });
+    await run.pass(3000);
+  };
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    // Line 41 of that log: a voice on the microphone from 9.1 to 10.2 s, read by medium as "you" at
+    // -0.94. It went out as his subtitle, and only after that was it kept from the writer.
+    await line('you', { logprob: -0.94, by: 'medium' });
+    assert.deepEqual(subtitles(), []);
+    assert.deepEqual(script.said, []);
+    assert.ok(run.traces().some((one) => /^ears: took "you" for the room, not the creator \(logprob -0\.94, \d+ ms of voice in its stretch\)$/.test(one)), run.traces().join('\n'));
+    // His own: a sure "you", an unsure one over his voice, and replies with more in them, however unsure.
+    await line('you', { logprob: -0.3 });
+    await line('You.', { logprob: -0.55 });
+    await line('yeah you', { logprob: -0.9 });
+    await line('you did', { logprob: -0.95 });
+    assert.deepEqual(subtitles(), ['you', 'You.', 'yeah you', 'you did']);
+    assert.deepEqual(script.said, ['you', 'You.', 'yeah you', 'you did']);
   } finally {
     run.close();
   }

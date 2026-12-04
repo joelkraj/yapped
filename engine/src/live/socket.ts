@@ -14,16 +14,17 @@ import { getDeck } from '../game/decks.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { projectsDir } from '../config.js';
-import { createGame, type CueWhen, type Game, type Set } from '../game/game.js';
+import { createGame, type CloseWindow, type CueWhen, type Game, type Set } from '../game/game.js';
 import { asksForNext } from '../game/player.js';
+import { closeWindowFrom } from '../game/close-window.js';
 import { numberInWords, readSpokenMove } from '../game/spoken.js';
 import { spokenRank } from '../game/blind-ranking.js';
 import { ASKS_ABOUT_SELF, heardAmI, namesCard, readAnswer } from '../game/who-am-i.js';
 import { TABLE_WRITER } from '../game/who-table.js';
 import { expectsSpokenAnswer, heardAfterMs, sameWords } from './gemini-live.js';
 import { liveSessions } from './open.js';
-import { judgeBid } from '../game/referee.js';
-import { think, thinkWell } from '../game/think.js';
+import { judgeBid, judgeBidOutcome } from '../game/referee.js';
+import { think, thinkOutcome, thinkWell } from '../game/think.js';
 import { getSession } from '../project.js';
 import { LiveRecording } from './recording.js';
 import { LiveUsage, saveUsage } from './usage.js';
@@ -48,6 +49,9 @@ const SEE_EVERY_MS = 12_000;
 // then brings up, is the open-talk clock's to say: see cohost/initiative.ts and `openTalk` below.)
 import { openEars, whoAmIHotwords, type Ears, type EarsTiming } from './ears.js';
 import { micVoice } from './mic-voice.js';
+import { talkOverEntry } from './talk-over-log.js';
+import { readerAcks } from './reader-acks.js';
+import { judgeShortWord, readFrom, readSpan, STOCK_SURE, voiceTrail } from './short-words.js';
 import { getChannel, writeSessionInfo } from '../channels.js';
 import { produceLater } from '../produce.js';
 import { createReader } from './reader.js';
@@ -144,6 +148,12 @@ export const NOT_ENGLISH = 'Your last line came out in another language. Every l
 const TICK_MS = 100;
 /** How long after their last sound the producer's ears may still be on a line of theirs (see Set.earsBusy, where the number comes from). */
 export const EARS_FINAL_WITHIN_MS = 2000;
+/**
+ * How bidding closes in a live auction: the game's own window (8 s for a bid of the cohost's he may be
+ * weighing) unless a shorter one is switched on in the env (see closeWindowFrom). The sale waits for the
+ * ears and the referee either way (see close-window.ts).
+ */
+const liveClose = (): CloseWindow => closeWindowFrom(env);
 /** Only exceptionally quick natural replies need a chance for the creator to finish a breath. */
 const NATURAL_REPLY_GAP_MS = 600;
 
@@ -193,8 +203,8 @@ const STOCK_PHRASE = /^(thank you( so much| very much)?( for watching)?|thanks( 
  */
 const STOCK_SCRAP = /^(this|if|it|we|end|your|to me)[.!?,]*$/i;
 export const onlyStockPhrase = (said: string) => STOCK_PHRASE.test(said.trim()) || STOCK_SCRAP.test(said.trim());
-/** How sure the ears must say they were of a stock phrase (its average log-probability) for it to be theirs. */
-export const STOCK_SURE = -0.5;
+// How sure the ears must be of a stock phrase, and the stretch a reading covers: see short-words.ts.
+export { readFrom, STOCK_SURE };
 /**
  * A reading of the ears that is the room and not the creator: only a stock phrase, from a stretch the
  * model was unsure of (or heard no words in). A fan's rumble on his microphone came out as 30 of them in
@@ -205,17 +215,10 @@ export const STOCK_SURE = -0.5;
  * mic-voice.ts), carried a voice in the stretch the reading covers (see readFrom). Then an unsure one is
  * his too: small.en read his "Okay" at -0.53 between the studio's you-start and you-stop, and it was
  * lost with the room (2026-11-27T21-11-16 t=63). A reading so far, with no word on that, goes by how sure.
+ * (A final reading is judged by judgeShortWord in short-words.ts, on the voice in its own stretch.)
  */
 export const roomScrap = (said: string, timing?: Pick<EarsTiming, 'logprob' | 'nothing'>, voiced = false) =>
   onlyStockPhrase(said) && (timing?.nothing === true || (!voiced && typeof timing?.logprob === 'number' && timing.logprob < STOCK_SURE));
-/**
- * Roughly when the stretch of sound the ears read for a line began: the reading arrives `quiet` +
- * `behind` after the line's last sound, and read `audio` of sound, the half second of quiet that ended
- * the line among it (as scripts/mic-voice-check.ts reckons it), with 0.3 s to spare.
- */
-export const readFrom = (now: number, timing?: Pick<EarsTiming, 'audio' | 'quiet' | 'behind'>) =>
-  now - (timing?.quiet ?? 500) - (timing?.behind ?? 400) - Math.max(300, (timing?.audio ?? 1500) - 600) - 300;
-
 /**
  * The names on a board that the memory desk may go by: only what both players can see. The desk whispers
  * what the cohost remembers about a name on the table, and in a game with a hidden card that name was
@@ -813,6 +816,12 @@ export interface SessionParts {
   think: typeof think;
   thinkWell: typeof thinkWell;
   judgeBid: typeof judgeBid;
+  /**
+   * The quick model and the referee telling no answer apart from a no (see Judgement). The real ones go
+   * with the real think and judgeBid only: a stand-in for those is never paired with a real model.
+   */
+  thinkOutcome?: typeof thinkOutcome;
+  judgeBidOutcome?: typeof judgeBidOutcome;
   /** Every entry as it goes into the session's log. */
   onLog?: (entry: Record<string, unknown>) => void;
 }
@@ -823,7 +832,7 @@ export interface SessionParts {
  * Binary messages are audio, text messages are JSON.
  */
 export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<SessionParts> = {}): Promise<void> {
-  const parts: SessionParts = { openCohost, createReader, openEars, createGame, think, thinkWell, judgeBid, ...given };
+  const parts: SessionParts = { openCohost, createReader, openEars, createGame, think, thinkWell, judgeBid, ...(given.think ? {} : { thinkOutcome }), ...(given.judgeBid ? {} : { judgeBidOutcome }), ...given };
   // Everything that happens in the session is written to a log as it happens, one line each,
   // so a report like "it gave me a bid I didn't make" can be traced afterwards.
   const startedAt = Date.now();
@@ -1174,7 +1183,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       // Something new on the table: if the cohost remembers it, the producer says so before anyone speaks.
       // (Only what both of them can see: never a card still on somebody's head.)
       desk?.onTable(namesOnTable(entry as Parameters<typeof namesOnTable>[0]));
-    } else if (event.type === 'reader') keep({ type: 'reader', text: event.text, ms: Math.round(event.audio.length * 0.75 / (LIVE_SAMPLE_RATE * 2) * 1000) });
+    } else if (event.type === 'reader') keep({ type: 'reader', text: event.text, ms: Math.round(event.audio.length * 0.75 / (LIVE_SAMPLE_RATE * 2) * 1000), ...(event.line ? { line: event.line } : {}) });
     else if (event.type === 'sound') keep(event);
     // (Its small sounds are logged where they are made, by name: the sound itself is not written down again each time.)
     else if (event.type === 'murmur') void 0;
@@ -1614,6 +1623,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   let micLoudAt = 0; // when the creator's mic last carried a voice
   const mic = micVoice(); // whether it does: speech above the room, not the room (see mic-voice.ts)
   let micLoudMs = 0;
+  const trail = voiceTrail(); // where it did, for the last while: a short word's own stretch is looked up in it (see heardLocally)
   let voicedSinceItsLine = 0; // how long their voice has been on the mic since the cohost last began a line (see Set.creatorVoicedSinceItsLine)
   let theirVoiceAt = 0; // when the mic last carried a voice that was theirs: not the cohost's own line coming back in through a phone's speaker
   let creatorMovedAt = 0; // when the game last took a move from something they said
@@ -1665,6 +1675,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       return level;
     }
     micLoudMs += ms;
+    trail.voiced(Date.now() - ms, Date.now());
     if (micLoudMs >= 100) {
       // A new stretch of speech starts after a real pause, not after a breath.
       if (Date.now() - micLoudAt > 700) {
@@ -2090,10 +2101,14 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   const heardLocally = (text: string, timing?: EarsTiming) => {
     const said = text.trim();
     if (!said) return;
-    // Nor a stock phrase the ears were unsure of, with no voice on the microphone while it was "said": no
-    // subtitle, no move, no line to answer (see roomScrap).
-    if (roomScrap(said, timing, micLoudAt >= readFrom(Date.now(), timing))) {
-      log({ type: 'trace', what: `ears: took "${said.slice(0, 60)}" for the room, not the creator (${timing?.nothing ? 'no words' : `logprob ${timing?.logprob}`})` });
+    // Nor a stock phrase the ears were unsure of, unless the microphone carried a voice in the reading's
+    // own stretch and the ears were not far off sure: no subtitle, no move, no line to answer. This is
+    // decided before anything is shown (see short-words.ts).
+    const span = readSpan(Date.now(), timing);
+    const verdict = judgeShortWord(onlyStockPhrase(said), timing, trail.voicedMs(span.from, span.to));
+    if (!verdict.keep) {
+      const voice = verdict.reason === 'unsure-voiced' ? `, ${verdict.voicedMs} ms of voice in its stretch` : '';
+      log({ type: 'trace', what: `ears: took "${said.slice(0, 60)}" for the room, not the creator (${timing?.nothing ? 'no words' : `logprob ${timing?.logprob}${voice}`})` });
       return;
     }
     const now = Date.now();
@@ -2295,6 +2310,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     desk?.personSpoke(who, text, Date.now(), gift);
   };
   let readerLines = 0;
+  const readerPlayed = readerAcks(); // when each reader line was actually heard, as the studio says (see reader-acks.ts)
   let memoryFile: string | null = null;
   // How much live voice this session used: the largest cost of a session, and until now a guess.
   const used = new LiveUsage();
@@ -2431,9 +2447,13 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         }
         const ms = (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
         readerUntil = Date.now() + ms;
-        send({ type: 'reader', text, audio: pcm.toString('base64') });
+        // Numbered, so the studio can say when it began to play (see reader-acks.ts).
+        const line = (readerLines += 1);
+        send({ type: 'reader', text, audio: pcm.toString('base64'), line });
+        readerPlayed.sent(line, Date.now(), ms);
         // The reader goes into the recording the same way a cohost reply does, under a number of its own.
-        const id = -(readerLines += 1);
+        // (Placed by a guess until the studio says when it was heard.)
+        const id = -line;
         recording.replyAudio(id, pcm);
         recording.replyText(id, text);
         recording.played(id, Date.now() + 80);
@@ -2508,7 +2528,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       // at the ninetieth percentile, with the graphics card as busy as in his sessions (ears replay of
       // 2026-11-25, against 2.21 s before). So two seconds: the old slow end in the same proportion to
       // the new ninetieth. A cough they never write down stops counting after that.
-      earsBusy: () => !!ears && micLoudAt > earsFinalAt && Date.now() - micLoudAt < EARS_FINAL_WITHIN_MS,
+      // (Or a reading of a line of theirs has come since the last final one: a word said under the
+      // microphone's gate is still being written down, and a bid said quietly as an item was about to
+      // sell is one, see close-window.ts.)
+      earsBusy: () => !!ears && ((micLoudAt > earsFinalAt && Date.now() - micLoudAt < EARS_FINAL_WITHIN_MS) || (!!earsSaying && earsSaying.at > earsFinalAt && Date.now() - earsSaying.at < EARS_FINAL_WITHIN_MS)),
       // (Without ears, YAPPED_EARS=off or no transcriber here, earsBusy is never true and says nothing.)
       earsOn: () => !!ears,
       // (quietFor's test of the voices, without the creator's microphone in it.)
@@ -2555,6 +2578,28 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         log({ type: 'referee-situation', situation });
         return amount;
       },
+      // (The same two, telling a timeout or a failure apart from a no, with how long they took and
+      // which model answered, so a slow ruling can be traced.)
+      ...(parts.thinkOutcome
+        ? {
+            thinkOutcome: async (system: string, user: string) => {
+              if (ended) return { kind: 'unknown', why: 'no-model', ms: 0 } as const;
+              const thought = await parts.thinkOutcome!(system, user);
+              log({ type: 'thought', ms: thought.ms, asked: user.slice(-400), reply: thought.kind === 'yes' ? thought.value.slice(0, 1200) : null, outcome: thought.kind, ...(thought.kind === 'unknown' ? { why: thought.why } : {}), ...(thought.model ? { model: thought.model } : {}) });
+              return thought;
+            },
+          }
+        : {}),
+      ...(parts.judgeBidOutcome
+        ? {
+            judgeBidOutcome: async (line: string, situation: string) => {
+              const ruling = await parts.judgeBidOutcome!(line, situation);
+              keep({ type: 'referee', line, amount: ruling.kind === 'yes' ? ruling.value : null, outcome: ruling.kind, ...(ruling.kind === 'unknown' ? { why: ruling.why } : {}), ms: ruling.ms, ...(ruling.model ? { model: ruling.model } : {}) });
+              log({ type: 'referee-situation', situation });
+              return ruling;
+            },
+          }
+        : {}),
     };
     const model = url.searchParams.get('model') || 'grok';
     movesFirst = model === 'gemini' || isChain(model);
@@ -2597,7 +2642,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
             .slice(-6)
             .map((row) => `- ${row.text}`);
       const who = `${characterOf(persona)}${argued.length ? `\nWhat ${persona.name} has argued in earlier games (written to it as "you"):\n${argued.join('\n')}` : ''}`;
-      game = parts.createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, creatorName, chain: chainVoice, ...(url.searchParams.get('who') === 'together' || url.searchParams.get('who') === 'turns' ? { whoStyle: url.searchParams.get('who') as 'together' | 'turns' } : {}), moveFirst: model === 'gemini' || isChain(model), spokenMoves: (model === 'gemini' || isChain(model)) && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
+      game = parts.createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, creatorName, chain: chainVoice, close: liveClose(), ...(url.searchParams.get('who') === 'together' || url.searchParams.get('who') === 'turns' ? { whoStyle: url.searchParams.get('who') as 'together' | 'turns' } : {}), moveFirst: model === 'gemini' || isChain(model), spokenMoves: (model === 'gemini' || isChain(model)) && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
       log({ type: 'reads', who: cohostReads ? 'cohost' : 'reader' });
       log({ type: 'remembered', memories: recalled.map((m) => m.text) });
       // What it has worn out on this deck in earlier sessions: three words in a row said in two or more
@@ -3166,7 +3211,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     // (A still from the camera is not written into the log: it is a picture of the creator, and a
     // session of them would be most of the file.)
     // Playback health is logged only after its counters are validated below.
-    if (command.type !== 'frame' && command.type !== 'playback-gaps') log({ from: 'creator', ...command });
+    if (command.type !== 'frame' && command.type !== 'playback-gaps' && command.type !== 'talk-over' && command.type !== 'reader-played') log({ from: 'creator', ...command });
+    // The studio's talk-over decisions and their evidence, checked first like the playback counters (see talk-over-log.ts).
+    if (command.type === 'talk-over') {
+      const entry = talkOverEntry(command);
+      if (entry) log({ from: 'creator', ...entry });
+    }
     if (command.type === 'text' || command.type === 'game') recording.note({ from: 'creator', ...command });
     if (command.type === 'text' && typeof command.text === 'string' && command.text.trim()) {
       const text = hisWords(command.text.trim().slice(0, 2000));
@@ -3211,6 +3261,13 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         talkedOverAt = Date.now(); // the voice in the microphone now is the creator's, not an echo
         audibleUntil = Math.max(audibleUntil, Date.now() + 1500);
         cohost?.heldBack?.(false);
+      }
+    } else if (command.type === 'reader-played') {
+      // When a reader line was heard: logged with its delay, and the recording placed by it, not the guess.
+      const entry = readerPlayed.played(command);
+      if (entry) {
+        log({ from: 'creator', ...entry });
+        recording.played(-(entry.line as number), entry.atEpochMs as number, true);
       }
     } else if (command.type === 'played' && Number.isInteger(command.reply) && Number.isFinite(command.atEpochMs)) {
       recording.played(command.reply, command.atEpochMs, command.again === true);

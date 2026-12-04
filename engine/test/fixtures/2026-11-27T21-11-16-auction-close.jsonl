@@ -1,0 +1,27 @@
+{"t":9.6,"type":"reader","text":"First up is a stand-up comedian.","ms":1774}
+{"t":9.6,"type":"game","format":"blind-auction","title":"Mystery $20 draft","style":"draft","phase":"bidding","itemNumber":1,"itemCount":8,"slots":4,"item":"A stand-up comedian","highBid":null,"category":"people to be stuck in a lift with for twelve hours","secret":true,"chooser":null,"budgets":{"creator":20,"cohost":20},"lineups":{"creator":[],"cohost":[]},"lastResult":null}
+{"t":10.1,"type":"thought","ms":4007,"asked":"Game: auction. Each player has $20 to buy 4 items for a lineup. Neither player knows yet what the lineup is for, so the notes are about the item itself. The other player either pays for an item or lets it go.\nItem: Your ex\nDescription: It ended badly.","reply":null}
+{"t":12.7,"type":"you-start"}
+{"t":13.4,"type":"ears-hearing","text":"You have four slots.","timing":{"ms":57,"audio":900,"quiet":0,"behind":0,"by":"small.en","logprob":-0.21}}
+{"t":13.7,"type":"ears-hearing","text":"You have 4 slots.","timing":{"ms":58,"audio":1200,"quiet":200,"behind":0,"pause":true,"by":"small.en","logprob":-0.19}}
+{"t":13.9,"type":"ears-heard","text":"You have 4 slots.","timing":{"ms":0,"audio":1500,"quiet":500,"behind":0,"by":"small.en","logprob":-0.19,"reused":true}}
+{"t":13.9,"type":"you-text","text":"You have 4 slots."}
+{"t":14.1,"type":"you-stop"}
+{"t":14.9,"type":"game","format":"blind-auction","title":"Mystery $20 draft","style":"draft","phase":"bidding","itemNumber":1,"itemCount":8,"slots":4,"item":"A stand-up comedian","highBid":{"by":"cohost","amount":2},"category":"people to be stuck in a lift with for twelve hours","secret":true,"chooser":null,"budgets":{"creator":20,"cohost":20},"lineups":{"creator":[],"cohost":[]},"lastResult":null}
+{"t":14.9,"type":"cohost-said","text":"Two."}
+{"t":15.4,"type":"referee","line":"You have 4 slots.","amount":null}
+{"t":15.4,"type":"referee-situation","situation":"Item up for auction: A stand-up comedian. No bids yet. The creator has $20 left; the cohost has $20 left."}
+{"t":20.2,"type":"you-start"}
+{"t":20.9,"type":"ears-hearing","text":"Alright, let's see what's","timing":{"ms":67,"audio":900,"quiet":0,"behind":0,"by":"small.en","logprob":-0.35}}
+{"t":21.5,"type":"ears-hearing","text":"Alright, let's see what's next.","timing":{"ms":71,"audio":1500,"quiet":200,"behind":0,"pause":true,"by":"small.en","logprob":-0.11}}
+{"t":21.7,"type":"ears-heard","text":"Alright, let's see what's next.","timing":{"ms":0,"audio":1800,"quiet":500,"behind":0,"by":"small.en","logprob":-0.11,"reused":true}}
+{"t":21.7,"type":"you-text","text":"Alright, let's see what's next."}
+{"t":21.8,"type":"cohost-said","text":"I kind of need this one."}
+{"t":21.8,"type":"you-stop"}
+{"t":31.3,"type":"sound","name":"sale"}
+{"t":147.7,"type":"ears-heard","text":"Got the rock who else","timing":{"ms":0,"audio":2300,"quiet":500,"behind":0,"by":"medium","logprob":-0.32,"reused":true}}
+{"t":147.7,"type":"you-text","text":"Got the rock who else"}
+{"t":147.9,"type":"you-stop"}
+{"t":149.4,"type":"cohost-said","text":"The rock? Bro, who is the rock?"}
+{"t":151.7,"type":"thought","ms":4004,"asked":"The creator said: \"Got the rock who else\"","reply":null}
+{"t":153.5,"type":"reader","text":"Next up is a bagpipe player.","ms":1377}

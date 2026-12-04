@@ -7,6 +7,7 @@ import { ChatSource } from './Chat';
 import { DEFAULT_TALK_OVER_EASE, startLive, type LiveHandle, type SavedRecording } from './live-session';
 import { NEW_GAMES, PhoneLive, deckLabel, usePhone } from './Phone';
 import { linesAfter, type Line } from './lines';
+import { closingLine } from './auction-closing';
 import { DirectorStrip } from './production/DirectorStrip';
 import { LiveControls } from './production/LiveControls';
 import { PrepPanel } from './production/PrepPanel';
@@ -736,6 +737,7 @@ function AuctionBoard({ game, cohostName, live, act }: { game: AuctionState; coh
         <div className="item-name">{current?.name ?? (phase === 'finished' ? 'Final lineups' : '?')}</div>
         {current?.blurb && <div className="muted">{current.blurb}</div>}
         <div className="headline">{headline}</div>
+        {phase === 'bidding' && game.closing && <div className="muted">{closingLine(game.closing, names)}</div>}
       </div>
 
       <form

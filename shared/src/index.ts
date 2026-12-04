@@ -10,6 +10,7 @@ import type { DirectorCue, EditorialMarker, HealthState, MarkerKind, Participati
 
 export * from './production.js';
 export * from './publishing.js';
+export * from './speech.js';
 
 export type Shape = 'vertical' | 'square';
 
@@ -448,7 +449,23 @@ export type LiveCommand =
   /** The studio began playing reader line `line` at this instant (epoch ms, output latency included). */
   | { type: 'reader-played'; line: number; atEpochMs: number }
   /** A talk-over decision the studio made, with the evidence it made it on, for the log. */
-  | { type: 'talk-over'; reply: number; decision: 'hold' | 'resume' | 'cut'; atEpochMs: number; band: number; room: number; level: number };
+  | {
+      type: 'talk-over';
+      reply: number;
+      decision: 'hold' | 'resume' | 'cut';
+      atEpochMs: number;
+      /** The deciding frame's level in the speech band, the room's, and the whole band's (RMS). */
+      band: number;
+      room: number;
+      level: number;
+      /** How strongly that frame repeated at a voice's pitch (0 to 1), and the echo of the studio's own sound allowed for. */
+      voicing?: number;
+      echo?: number;
+      /** How long they had been talking over the reply (ms). */
+      spokeMs?: number;
+      /** A held reply thrown away because they went on talking (decision 'cut'). */
+      dropped?: boolean;
+    };
 
 export const LIVE_SAMPLE_RATE = 24000;
 

@@ -6,7 +6,8 @@
  *   npx tsx scripts/mic-voice-check.ts [--speech reference.json] [--try fromHz=200,aboveRoom=3] [--lines] [project id ...]
  *
  * --try runs the rule a third time with those settings in place of its constants (see MicVoiceSettings),
- * and --lines draws each of his lines as each rule heard it.
+ * and --lines draws each of his lines as each rule heard it. (--try voiced=0,toHz=0 is the rule of
+ * 2026-11-27 to 2026-12-04: the speech band's loudness alone, with no top to the band and no pitch.)
  *
  * With no ids it checks the three games of 2026-11-27: one in a quiet room and two with a low rumble on
  * the microphone, where the old rule never found the room quiet. (In a worktree, set YAPPED_PROJECTS to

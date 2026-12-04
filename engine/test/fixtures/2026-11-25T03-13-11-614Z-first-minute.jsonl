@@ -1,0 +1,72 @@
+{"t":0.1,"type":"model","model":"chain-haiku"}
+{"t":0.1,"type":"sent","kind":"asked","text":"PRODUCER: Open with one short line of trash talk aimed at the creator, eight words or fewer, about how they panic when a price goes up, as a question you already know the answer to, in words of your own (the words here are the subject, not the line). Today's game is Build your doomsday bunker. Nothing has happened yet, so do not mention past picks, past games or any item. Do not explain the game or mention the budget. No item has been read out yet, so do not bid."}
+{"t":0.1,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"intro","itemNumber":0,"itemCount":8,"slots":4,"highBid":null,"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":20,"cohost":20},"lineups":{"creator":[],"cohost":[]},"lastResult":null}
+{"t":0.7,"type":"you-start"}
+{"t":1.2,"type":"you-stop"}
+{"t":1.3,"type":"cohost-start","reply":1,"latencyMs":682}
+{"t":1.3,"from":"creator","type":"played","reply":1,"atEpochMs":1795576393058}
+{"t":4.1,"type":"you-start"}
+{"t":6,"type":"you-stop"}
+{"t":6.2,"type":"you-start"}
+{"t":7.2,"type":"you-stop"}
+{"t":7.5,"type":"ears-heard","text":"Yeah","timing":{"ms":349,"audio":1100,"quiet":500,"behind":400}}
+{"t":7.5,"type":"sent","kind":"asked","text":"Yeah"}
+{"t":7.6,"type":"you-start"}
+{"t":9,"type":"cohost-start","reply":2,"latencyMs":59}
+{"t":9,"from":"creator","type":"played","reply":2,"atEpochMs":1795576400735}
+{"t":10.1,"type":"you-stop"}
+{"t":10.9,"type":"ears-heard","text":"Pretty sure that's how this game works.","timing":{"ms":592,"audio":2800,"quiet":500,"behind":1000}}
+{"t":10.9,"type":"sent","kind":"asked","text":"Pretty sure that's how this game works."}
+{"t":11,"type":"you-start"}
+{"t":11.6,"type":"cohost-start","reply":3,"latencyMs":7}
+{"t":11.6,"from":"creator","type":"played","reply":3,"atEpochMs":1795576403385}
+{"t":12.6,"type":"you-stop"}
+{"t":13.4,"type":"ears-heard","text":"Okay.","timing":{"ms":385,"audio":2200,"quiet":500,"behind":500}}
+{"t":14,"type":"you-start"}
+{"t":16.4,"type":"you-stop"}
+{"t":17.1,"type":"sent","kind":"asked","text":"PRODUCER: The reader just put the next item on the block: A flamethrower (Loud, hot, short on fuel.). For your eyes only, never say these numbers: You: $20 left, 0 items (nothing yet). The creator: $20 left, 0 items (nothing yet). What is in the brackets after a thing is all that is known about it: say nothing about it that goes against that. You want this one badly (what it comes down to for you, said the plain way you would say it to a friend and not as a saying: big fire, and i'm the one holding it). It shows, and you fight for it. Your bidding on this one, for your eyes only: when you bid, say the number and, in the same breath, what they are up to, in six words or fewer, and never \"I'll go\". Past about $7 it is not worth it to you: give it up, a different way each time. Two bids from you on one thing is plenty: where a third would be, either go straight to your top number or give it up, and never climb a dollar at a time. Once you hold the bid, say no number at all until they have said one. Get in first. If you love it or hate it, your line may start with ONE sound (a gasp, \"ooh\", \"ew\"), then the number. Open at $1: say the number and the word \"dollars\" (or \"dollar\", if the number is one), and not \"I'll go\". (Openers run from one to five dollars; a dollar every time is the mark of a bot.) The bid comes first: no review of the item before it, no description, no nickname. One is said \"one dollar\" or \"a dollar\": never \"one dollars\"."}
+{"t":17.1,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"bidding","itemNumber":1,"itemCount":8,"slots":4,"item":"A flamethrower","highBid":null,"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":20,"cohost":20},"lineups":{"creator":[],"cohost":[]},"lastResult":null}
+{"t":17.5,"type":"you-start"}
+{"t":17.6,"type":"ears-heard","text":"All right gremlin, let's see what happens","timing":{"ms":637,"audio":2600,"quiet":500,"behind":1200}}
+{"t":17.6,"type":"sent","kind":"asked","text":"All right gremlin, let's see what happens"}
+{"t":18.2,"type":"you-stop"}
+{"t":19.1,"type":"cohost-start","reply":5,"latencyMs":1549}
+{"t":19.1,"from":"creator","type":"played","reply":5,"atEpochMs":1795576410826}
+{"t":19.2,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"bidding","itemNumber":1,"itemCount":8,"slots":4,"item":"A flamethrower","highBid":{"by":"cohost","amount":1},"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":20,"cohost":20},"lineups":{"creator":[],"cohost":[]},"lastResult":null}
+{"t":22.2,"type":"you-start"}
+{"t":24,"type":"you-stop"}
+{"t":24.3,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"bidding","itemNumber":1,"itemCount":8,"slots":4,"item":"A flamethrower","highBid":{"by":"creator","amount":3},"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":20,"cohost":20},"lineups":{"creator":[],"cohost":[]},"lastResult":null}
+{"t":24.9,"type":"ears-heard","text":"$3.","timing":{"ms":488,"audio":1900,"quiet":500,"behind":900}}
+{"t":24.9,"type":"sent","kind":"asked","text":"$3."}
+{"t":26,"type":"cohost-start","reply":6,"latencyMs":2661}
+{"t":26,"from":"creator","type":"played","reply":6,"atEpochMs":1795576417738}
+{"t":29.4,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"bidding","itemNumber":1,"itemCount":8,"slots":4,"item":"A flamethrower","highBid":{"by":"cohost","amount":4},"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":20,"cohost":20},"lineups":{"creator":[],"cohost":[]},"lastResult":null}
+{"t":32.1,"type":"you-start"}
+{"t":32.9,"type":"you-stop"}
+{"t":33,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"bidding","itemNumber":1,"itemCount":8,"slots":4,"item":"A flamethrower","highBid":{"by":"creator","amount":5},"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":20,"cohost":20},"lineups":{"creator":[],"cohost":[]},"lastResult":null}
+{"t":33.4,"type":"ears-heard","text":"Five.","timing":{"ms":390,"audio":1200,"quiet":500,"behind":400}}
+{"t":33.4,"type":"sent","kind":"asked","text":"Five."}
+{"t":34.4,"type":"cohost-start","reply":7,"latencyMs":2096}
+{"t":34.4,"from":"creator","type":"played","reply":7,"atEpochMs":1795576426172}
+{"t":35.1,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"bidding","itemNumber":1,"itemCount":8,"slots":4,"item":"A flamethrower","highBid":{"by":"cohost","amount":6},"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":20,"cohost":20},"lineups":{"creator":[],"cohost":[]},"lastResult":null}
+{"t":38,"type":"you-start"}
+{"t":38.7,"from":"creator","type":"interrupted","reply":7,"playedMs":4204}
+{"t":39.7,"type":"you-stop"}
+{"t":41,"type":"ears-heard","text":"You can have it, I pass.","timing":{"ms":589,"audio":2100,"quiet":500,"behind":1100}}
+{"t":41,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"sold","itemNumber":1,"itemCount":8,"slots":4,"item":"A flamethrower","highBid":null,"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":20,"cohost":14},"lineups":{"creator":[],"cohost":[{"item":"A flamethrower","price":6}]},"lastResult":{"item":"A flamethrower","winner":"cohost","price":6}}
+{"t":41,"type":"sent","kind":"asked","text":"You can have it, I pass."}
+{"t":41.1,"type":"sent","kind":"asked","text":"PRODUCER: A flamethrower went to you for $6. For your eyes only, never say these numbers: You: $14 left, 1 item (A flamethrower (Loud, hot, short on fuel) $6). The creator: $20 left, 0 items (nothing yet). What is in the brackets after a thing is all that is known about it: say nothing about it that goes against that. You won the bidding fight. What made this pick worth the fight to you? If you overpaid, you can feel that too. They can already see the price and who got it, so say neither: say what you think of it, aimed at them, and back it with a reason you fully believe. The opinion can be as ridiculous as you like; what you say the thing is or does has to be true (all anyone knows about it: \"Loud, hot, short on fuel.\"). True things about A flamethrower, for your eyes only, to argue from in your own words: clears path with fire | a what-if to paint once, not a fact: bunker door, hostile group trying to enter | no need for a messy hand fight. The real catch with A flamethrower: runs out of fuel after few bursts. When they bring that up, admit that exact point plainly. It may be your whole reply; no comeback is required. One thing to press them on when they push back, as a question of your own: keeping the intruders outside without a fire. These notes are only for an argument about A flamethrower: in any other talk, leave the notes out. Make up nothing about A flamethrower. A note is a fact on a card, and said as it is written it sounds read out: never say one in its own words. Say what a person would, starting from yourself or from them: what you did with it, how it felt, what they are missing. Give one honest take and stop so they have room to answer. If they push back, answer the exact point they make; the producer waits while the conversation is alive, and neither of you has to settle the whole outcome or take the last word. Where you stand: triumphant, and a little worried about what you just paid. The next item has not been read out yet, so do not bid. Size: three to six words. You are leaning on the same few words. Fresh ones this time. Talk like a friend on a call, in plain words. This line: not a whole sentence. A fragment of three to six words, the way people answer when they are sure. No noise in front of it. (A number or a rank you have to say is said first, whatever the shape.) What it is about, unless this message asks for something else in particular: the game. What you are saving for, what you still need, what is left, what you are up to. If you give them credit, name the concrete bid, price, reason or joke that earned it. If nothing in this moment earned credit, do not manufacture praise or use a generic catchphrase."}
+{"t":42.2,"type":"cohost-start","reply":9,"latencyMs":3210}
+{"t":42.2,"from":"creator","type":"played","reply":9,"atEpochMs":1795576433989}
+{"t":49.2,"type":"you-start"}
+{"t":51.8,"type":"you-stop"}
+{"t":52.6,"type":"ears-heard","text":"Okay, whatever you say.","timing":{"ms":556,"audio":2700,"quiet":500,"behind":899}}
+{"t":52.7,"type":"sent","kind":"asked","text":"Okay, whatever you say."}
+{"t":53.1,"type":"you-start"}
+{"t":53.7,"type":"cohost-start","reply":10,"latencyMs":216}
+{"t":53.7,"from":"creator","type":"played","reply":10,"atEpochMs":1795576445495}
+{"t":54.1,"type":"you-stop"}
+{"t":55.1,"type":"ears-heard","text":"Thanks for watching.","timing":{"ms":480,"audio":900,"quiet":500,"behind":800}}
+{"t":56.4,"type":"you-start"}
+{"t":57.1,"type":"you-stop"}
+{"t":57.9,"type":"you-start"}
