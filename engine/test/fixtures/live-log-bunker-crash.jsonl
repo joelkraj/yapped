@@ -1,0 +1,312 @@
+{"t":0,"type":"reads","who":"reader"}
+{"t":0,"type":"remembered","memories":[]}
+{"t":0.1,"type":"reader","voice":"Brian","ready":10,"of":10,"failed":null}
+{"t":0.1,"type":"trace","what":"mood carried in: You walk into this still sore from a little while ago. It shows from your first line: shor"}
+{"t":0.1,"type":"memory-opening","ids":["2026-11-17-kiew4e","2026-11-21-pdjt37"],"texts":["You insisted the karate guy was worth nine dollars because he gives hand-to-hand defense in the bunker's narrow hallways, even though Joel said karate doesn't beat a gun.","You maintain that water matters more than food or a doctor in the bunker, because canned beans and medicine won't save Joel from dying of dehydration."]}
+{"t":0.1,"type":"model","model":"chain-haiku"}
+{"t":0.1,"from":"creator","type":"recording","sessionId":"2026-11-25-03-00-54-02fc58","startedAtEpochMs":1795575654767}
+{"t":0.1,"type":"ready","voice":"QCOsaFukRxK1IUh7WVlM"}
+{"t":0.1,"type":"sent","kind":"asked","text":"PRODUCER: Open with one short line of trash talk aimed at the creator, eight words or fewer, about how little twenty dollars is in their hands, as a question you already know the answer to, in words of your own (the words here are the subject, not the line). Today's game is Build your doomsday bunker. Nothing has happened yet, so do not mention past picks, past games or any item. Do not explain the game or mention the budget. No item has been read out yet, so do not bid."}
+{"t":0.1,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"intro","itemNumber":0,"itemCount":8,"slots":4,"highBid":null,"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":20,"cohost":20},"lineups":{"creator":[],"cohost":[]},"lastResult":null}
+{"t":0.5,"type":"you-start"}
+{"t":0.9,"type":"usage-report","usage":{"input_tokens":14907,"output_tokens":0,"chain":{"model":"claude-haiku-5-5","input_tokens":4,"cache_creation_input_tokens":11810,"cache_read_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":11810,"ephemeral_1h_input_tokens":0},"output_tokens":28,"service_tier":"standard","inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"usd":0.00149065}}}
+{"t":1,"type":"you-stop"}
+{"t":1.1,"type":"thought","ms":1086,"asked":"Game: auction. Each player has $20 to buy 4 items and build the bunker you would actually survive the end of the world in. The other player either pays for an item or lets it go.\nItem: A generator\nDescription: Power, as long as the fuel lasts.","reply":"KNOWN: power; as long as the fuel lasts = limited by fuel; provides electricity; noisy when running\nFOR USE: keeps lights and small machines working\nFOR SCENE: pitch black night, turning on a lamp, room fills with light\nFOR SPARES: no sitting in total darkness\nAGAINST LIMIT: as long as the fuel lasts, so it stops when fuel runs out\nAGAINST COST: needs a steady supply of fuel to function\nAGAINST STILL: still needs a way to find more fuel\nASK FAN: how many fuel tanks they plan to store\nASK HATER: keeping the base working when the sun sets"}
+{"t":1.1,"type":"thought","ms":1133,"asked":"Game: auction. Each player has $20 to buy 4 items and build the bunker you would actually survive the end of the world in. The other player either pays for an item or lets it go.\nItem: A hot tub\nDescription: Uses most of the water.","reply":"KNOWN: uses most of the water; needs water; takes up space\nFOR USE: keeps people clean and warm\nFOR SCENE: dark basement, freezing cold outside, relaxing in hot water\nFOR SPARES: no need for separate bathtub or heater\nAGAINST LIMIT: uses most of the water, leaving little for anything else\nAGAINST COST: takes up a large amount of floor room\nAGAINST STILL: still needs a way to keep the water warm\nASK FAN: how much water stays for cooking and cleaning\nASK HATER: where to get clean after a long day"}
+{"t":1.3,"type":"trace","what":"chain: first sound 1121 ms after it was asked, first word at 677 ms (haiku)"}
+{"t":1.3,"type":"cohost-start","reply":1,"latencyMs":842}
+{"t":1.3,"type":"thought","ms":1255,"asked":"Game: auction. Each player has $20 to buy 4 items and build the bunker you would actually survive the end of the world in. The other player either pays for an item or lets it go.\nItem: A water purifier\nDescription: Clean water forever.","reply":"KNOWN: clean water forever; forever = no end; provides drinking water; takes up space\nFOR USE: makes dirty water safe to drink\nFOR SCENE: basement, waiting out the storm, long months underground\nFOR SPARES: no boiling water or hunting for clean bottles\nAGAINST LIMIT: NONE\nAGAINST COST: takes up shelf space in the bunker\nAGAINST STILL: still have to find water to put in\nASK FAN: how much room the setup takes from supplies\nASK HATER: where the water comes from without the filter"}
+{"t":1.3,"from":"creator","type":"played","reply":1,"atEpochMs":1795575656213}
+{"t":1.4,"type":"you-start"}
+{"t":1.6,"type":"usage-report","usage":{"input_tokens":0,"output_tokens":4400,"chain":{"voice":"eleven_v4_turbo","chars":55}}}
+{"t":1.6,"type":"cohost-said","text":"Twenty dollars, Joel. That's your whole apocalypse, huh?"}
+{"t":2,"type":"thought","ms":926,"asked":"Game: auction. Each player has $20 to buy 4 items and build the bunker you would actually survive the end of the world in. The other player either pays for an item or lets it go.\nItem: A guy who knows karate\nDescription: Says he does, anyway.","reply":"KNOWN: says he does; no proof provided; a human being; needs air and food\nFOR USE: claims to protect the bunker entrance\nFOR SCENE: dark hall, strange noise at the heavy door\nFOR SPARES: no need for own combat practice\nAGAINST LIMIT: says he does, meaning nobody knows if true\nAGAINST COST: needs daily food and water to stay\nAGAINST STILL: still need actual locks and reinforced walls\nASK FAN: the plan if the claim is just talk\nASK HATER: the defense strategy without a person on guard"}
+{"t":2.3,"type":"you-stop"}
+{"t":2.3,"type":"thought","ms":1034,"asked":"Game: auction. Each player has $20 to buy 4 items and build the bunker you would actually survive the end of the world in. The other player either pays for an item or lets it go.\nItem: A vending machine\nDescription: Stocked once. Takes exact change.","reply":"KNOWN: stocked once = food and drinks never refill; takes exact change = needs correct money coins; provides snacks; mechanical device\nFOR USE: dispenses food inside the bunker\nFOR SCENE: dark bunker, midnight hunger, pushing buttons for a snack\nFOR SPARES: no cooking needed for those items\nAGAINST LIMIT: stocked once, so supplies are finished quickly\nAGAINST COST: takes exact change, so coins must be kept ready\nAGAINST STILL: still requires more food when the machine empties\nASK FAN: counting on those few snacks to last forever\nASK HATER: keeping the hunger away after the shelf empties"}
+{"t":2.4,"type":"thought","ms":1208,"asked":"Game: auction. Each player has $20 to buy 4 items and build the bunker you would actually survive the end of the world in. The other player either pays for an item or lets it go.\nItem: Wi-Fi\nDescription: Works. Nobody else is online.","reply":"KNOWN: works; nobody else is online = single user access\nFOR USE: connects devices to digital information\nFOR SCENE: locked room, final days, reading world news\nFOR SPARES: no boredom waiting for the end\nAGAINST LIMIT: nobody else is online\nAGAINST COST: only works where there is power\nAGAINST STILL: still need food and fresh water\nASK FAN: value of information without any actual contact\nASK HATER: state of mind trapped with total silence"}
+{"t":2.4,"type":"thought","ms":2413,"asked":"og. Done. I'm feeding him first)\n- A flamethrower: 8 (Big fire, and I'm the one holding it)\n- A home cinema: 7 (I'd rewatch the old originals forever)\n- A hot tub: 1 (Wastes the water and it's just soup)\n- A guy who knows karate: 8 (He'd drop anyone before they reach the door)\n- Wi-Fi: 1 (Nobody is online, what would I even do)\n- A vending machine: 4 (Runs out fast, but cheese puffs would be nice)","reply":"A ten-year food supply | 5 | Mush, but I still need to eat\nA water purifier | 7 | Nobody lives without water, even if it's boring\nA doctor | 3 | Useless without supplies and water, honestly\nA generator | 5 | Keeps the lights on until it dies\nAn indoor basketball court | 3 | Fun for a day, then no ball\nA golden retriever | 10 | It's a dog. Done. I'm feeding him first\nA flamethrower | 8 | Big fire, and I'm the one holding it\nA home cinema | 7 | I'd rewatch the old originals forever\nA hot tub | 1 | Wastes the water and it's just soup\nA guy who knows karate | 8 | He'd drop anyone before they reach the door\nWi-Fi | 1 | Nobody is online, what would I even do\nA vending machine | 4 | Runs out fast, but cheese puffs would be nice"}
+{"t":3,"type":"thought","ms":1010,"asked":"Game: auction. Each player has $20 to buy 4 items and build the bunker you would actually survive the end of the world in. The other player either pays for an item or lets it go.\nItem: A doctor\nDescription: A real one, with a full kit.","reply":"KNOWN: doctor; full kit = medical tools; trained person; can treat wounds\nFOR USE: fixes broken bones and treats sick people\nFOR SCENE: dark bunker, someone gets hurt, doctor mends them\nFOR SPARES: no fear of dying from a small cut\nAGAINST LIMIT: NONE\nAGAINST COST: needs food and water to stay alive\nAGAINST STILL: still requires medicine and clean bandages to work\nASK FAN: how long the medical supplies will actually last\nASK HATER: where help comes from when an injury happens"}
+{"t":3.7,"type":"thought","ms":1448,"asked":"Game: auction. Each player has $20 to buy 4 items and build the bunker you would actually survive the end of the world in. The other player either pays for an item or lets it go.\nItem: An indoor basketball court\nDescription: Full size. No ball included.","reply":"KNOWN: full size; no ball included; floor space; hard surface\nFOR USE: room to run and stretch limbs\nFOR SCENE: basement floor, weeks of sitting, clear space to move\nFOR SPARES: no feeling trapped in small dark rooms\nAGAINST LIMIT: no ball included, so no game possible\nAGAINST COST: takes up massive space in a bunker\nAGAINST STILL: still need food and clean air to live\nASK FAN: how much space for supplies stays open\nASK HATER: where the energy goes without any room"}
+{"t":4,"type":"trace","what":"ears ready (medium on cuda)"}
+{"t":5.6,"type":"you-start"}
+{"t":7.2,"type":"ears-hearing","text":"Well, you have twenty-","timing":{"ms":529,"audio":900,"quiet":0,"behind":500}}
+{"t":7.7,"type":"ears-hearing","text":"Well, you have $20 to","timing":{"ms":552,"audio":1400,"quiet":0,"behind":600}}
+{"t":8.4,"type":"ears-hearing","text":"Well, you have $20 too, so...","timing":{"ms":636,"audio":2000,"quiet":100,"behind":600}}
+{"t":9.2,"type":"ears-hearing","text":"Well, you have $20 too, so I guess it's both","timing":{"ms":759,"audio":2700,"quiet":0,"behind":700,"pause":true}}
+{"t":9.6,"type":"you-stop"}
+{"t":10.1,"type":"ears-hearing","text":"Well, you have $20 too, so I guess it's both of ours.","timing":{"ms":868,"audio":3400,"quiet":0,"behind":900}}
+{"t":10.4,"type":"reader","text":"First up: A water purifier.","ms":1688}
+{"t":10.4,"type":"sent","kind":"asked","text":"PRODUCER: The reader just put the next item on the block: A water purifier (Clean water forever.). For your eyes only, never say these numbers: You: $20 left, 0 items (nothing yet). The creator: $20 left, 0 items (nothing yet). What is in the brackets after a thing is all that is known about it: say nothing about it that goes against that. Your bidding on this one, for your eyes only: when you bid, say just the number, and never \"I'll go\". If they bid and you want it, jump two or three dollars over them, once, to scare them off. Past about $7 it is not worth it to you: give it up, a different way each time. Two bids from you on one thing is plenty: where a third would be, either go straight to your top number or give it up, and never climb a dollar at a time. Once you hold the bid, say no number at all until they have said one. Get in first. Open at $1: say the number and the word \"dollars\" (or \"dollar\", if the number is one), and not \"I'll go\". (Openers run from one to five dollars; a dollar every time is the mark of a bot.) The bid comes first: no review of the item before it, no description, no nickname. One is said \"one dollar\" or \"a dollar\": never \"one dollars\"."}
+{"t":10.4,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"bidding","itemNumber":1,"itemCount":8,"slots":4,"item":"A water purifier","highBid":null,"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":20,"cohost":20},"lineups":{"creator":[],"cohost":[]},"lastResult":null}
+{"t":10.4,"type":"memory","id":"2026-11-21-j8shf0","text":"In a bunker-building auction game, Joel spent seven dollars on a water purifier, five on Wi-Fi, and ended up with Wi-Fi, water, food and vending machine snacks, while you took a karate guy, a dog and a hot tub; both of you declared yourselv","for":"on the table: A water purifier"}
+{"t":11,"type":"ears-heard","text":"Well, you have $20 too, so I guess it's both of ours.","timing":{"ms":869,"audio":3900,"quiet":500,"behind":1300}}
+{"t":11,"type":"you-text","text":"Well, you have $20 too, so I guess it's both of ours."}
+{"t":11,"type":"sent","kind":"asked","text":"Well, you have $20 too, so I guess it's both of ours."}
+{"t":11.7,"type":"usage-report","usage":{"input_tokens":1564,"output_tokens":0,"chain":{"model":"claude-haiku-5-5","input_tokens":4,"cache_creation_input_tokens":242,"cache_read_input_tokens":12229,"cache_creation":{"ephemeral_5m_input_tokens":242,"ephemeral_1h_input_tokens":0},"output_tokens":7,"service_tier":"standard","inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"usd":0.00015644}}}
+{"t":12.1,"type":"trace","what":"chain: first sound 1067 ms after it was asked, first word at 760 ms (haiku)"}
+{"t":12.2,"type":"cohost-start","reply":3,"latencyMs":3190}
+{"t":12.2,"from":"creator","type":"played","reply":3,"atEpochMs":1795575667159}
+{"t":12.2,"type":"usage-report","usage":{"input_tokens":0,"output_tokens":880,"chain":{"voice":"eleven_v4_turbo","chars":11}}}
+{"t":12.2,"type":"trace","what":"took its move from what it said: \"One dollar.\""}
+{"t":12.2,"type":"cohost-said","text":"One dollar."}
+{"t":12.3,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"bidding","itemNumber":1,"itemCount":8,"slots":4,"item":"A water purifier","highBid":{"by":"cohost","amount":1},"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":20,"cohost":20},"lineups":{"creator":[],"cohost":[]},"lastResult":null}
+{"t":14.1,"type":"you-start"}
+{"t":15.2,"type":"ears-hearing","text":"$3","timing":{"ms":380,"audio":900,"quiet":0,"behind":300}}
+{"t":15.5,"type":"you-stop"}
+{"t":15.7,"type":"ears-hearing","text":"three dollars.","timing":{"ms":424,"audio":1300,"quiet":300,"behind":400,"pause":true}}
+{"t":15.7,"type":"trace","what":"took \"three dollars.\" at their first pause, ahead of the final reading"}
+{"t":15.7,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"bidding","itemNumber":1,"itemCount":8,"slots":4,"item":"A water purifier","highBid":{"by":"creator","amount":3},"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":20,"cohost":20},"lineups":{"creator":[],"cohost":[]},"lastResult":null}
+{"t":16.1,"type":"ears-heard","text":"three dollars.","timing":{"ms":443,"audio":1500,"quiet":500,"behind":700}}
+{"t":16.1,"type":"you-text","text":"three dollars."}
+{"t":16.1,"type":"sent","kind":"asked","text":"three dollars."}
+{"t":17.5,"type":"usage-report","usage":{"input_tokens":1599,"output_tokens":0,"chain":{"model":"claude-haiku-5-5","input_tokens":4,"cache_creation_input_tokens":150,"cache_read_input_tokens":12471,"cache_creation":{"ephemeral_5m_input_tokens":150,"ephemeral_1h_input_tokens":0},"output_tokens":32,"service_tier":"standard","inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"usd":0.00015986}}}
+{"t":17.8,"type":"trace","what":"chain: first sound 1681 ms after it was asked, first word at 1384 ms (haiku)"}
+{"t":17.8,"type":"cohost-start","reply":4,"latencyMs":2991}
+{"t":17.8,"from":"creator","type":"played","reply":4,"atEpochMs":1795575672760}
+{"t":17.9,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"bidding","itemNumber":1,"itemCount":8,"slots":4,"item":"A water purifier","highBid":{"by":"cohost","amount":4},"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":20,"cohost":20},"lineups":{"creator":[],"cohost":[]},"lastResult":null}
+{"t":17.9,"type":"trace","what":"took its move from what it said: \"Four.\""}
+{"t":18.6,"type":"usage-report","usage":{"input_tokens":0,"output_tokens":5760,"chain":{"voice":"eleven_v4_turbo","chars":72}}}
+{"t":18.6,"type":"cohost-said","text":"Four. I need clean water, Joel, I'm not dying of thirst in my own bunker."}
+{"t":20.7,"type":"you-start"}
+{"t":21.7,"type":"ears-hearing","text":"7","timing":{"ms":365,"audio":900,"quiet":200,"behind":300,"pause":true}}
+{"t":21.8,"type":"you-stop"}
+{"t":22.1,"type":"ears-heard","text":"Seven","timing":{"ms":387,"audio":1200,"quiet":500,"behind":400}}
+{"t":22.1,"type":"you-text","text":"Seven"}
+{"t":22.1,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"bidding","itemNumber":1,"itemCount":8,"slots":4,"item":"A water purifier","highBid":{"by":"creator","amount":7},"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":20,"cohost":20},"lineups":{"creator":[],"cohost":[]},"lastResult":null}
+{"t":22.1,"type":"sent","kind":"asked","text":"Seven"}
+{"t":22.9,"type":"usage-report","usage":{"input_tokens":1640,"output_tokens":0,"chain":{"model":"claude-haiku-5-5","input_tokens":4,"cache_creation_input_tokens":239,"cache_read_input_tokens":12621,"cache_creation":{"ephemeral_5m_input_tokens":239,"ephemeral_1h_input_tokens":0},"output_tokens":15,"service_tier":"standard","inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"usd":0.000163985}}}
+{"t":23.2,"type":"trace","what":"chain: first sound 1082 ms after it was asked, first word at 769 ms (haiku)"}
+{"t":23.2,"type":"cohost-start","reply":5,"latencyMs":2067}
+{"t":23.2,"from":"creator","type":"interrupted","reply":4,"playedMs":5271}
+{"t":23.2,"from":"creator","type":"played","reply":5,"atEpochMs":1795575678136}
+{"t":23.7,"type":"usage-report","usage":{"input_tokens":0,"output_tokens":1360,"chain":{"voice":"eleven_v4_turbo","chars":17}}}
+{"t":23.7,"type":"trace","what":"took its move from what it said: \"Take it.\""}
+{"t":23.7,"type":"cohost-said","text":"Ugh. Fine. Take it."}
+{"t":24.5,"type":"sound","name":"sale"}
+{"t":24.5,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"sold","itemNumber":1,"itemCount":8,"slots":4,"item":"A water purifier","highBid":null,"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":13,"cohost":20},"lineups":{"creator":[{"item":"A water purifier","price":7}],"cohost":[]},"lastResult":{"item":"A water purifier","winner":"creator","price":7}}
+{"t":27.5,"type":"you-start"}
+{"t":28.6,"type":"ears-hearing","text":"Yeah, you-","timing":{"ms":505,"audio":900,"quiet":0,"behind":500}}
+{"t":29.3,"type":"ears-hearing","text":"Yeah, you just c-","timing":{"ms":623,"audio":1400,"quiet":0,"behind":600}}
+{"t":29.8,"type":"ears-hearing","text":"Yeah, you just cook you","timing":{"ms":526,"audio":2000,"quiet":0,"behind":600}}
+{"t":30.5,"type":"ears-hearing","text":"Yeah, you just cooked, you lost your-","timing":{"ms":663,"audio":2600,"quiet":0,"behind":600}}
+{"t":31.3,"type":"ears-hearing","text":"Yeah, you just cooked. You lost. You're cooked.","timing":{"ms":753,"audio":3300,"quiet":200,"behind":700,"pause":true}}
+{"t":32.2,"type":"ears-hearing","text":"Yeah, you you just cook you you lost you're cooked there's no way you","timing":{"ms":938,"audio":4000,"quiet":0,"behind":1000}}
+{"t":32.7,"type":"you-stop"}
+{"t":33.3,"type":"ears-hearing","text":"Yeah, you just cooked. You lost. You're cooked. There's no way you survive without water.","timing":{"ms":1076,"audio":5000,"quiet":100,"behind":1100}}
+{"t":34.5,"type":"ears-heard","text":"Yeah, you just cooked. You lost. You're cooked. There's no way you survive without water.","timing":{"ms":1127,"audio":5400,"quiet":500,"behind":1800}}
+{"t":34.5,"type":"you-text","text":"Yeah, you just cooked. You lost. You're cooked. There's no way you survive without water."}
+{"t":34.5,"type":"trace","what":"they staked themselves on something (\"Yeah, you just cooked. You lost. You're cooked. There's no w\"): the cohost is told to hold on to it"}
+{"t":34.5,"type":"sent","kind":"asked","text":"Yeah, you just cooked. You lost. You're cooked. There's no way you survive without water."}
+{"t":35.3,"type":"trace","verdict":"punchline","what":"they were being funny (\"Yeah, you just cooked. You lost. You're cooked. There's no w\"): no laugh available or selected"}
+{"t":35.3,"type":"usage-report","usage":{"input_tokens":2206,"output_tokens":0,"chain":{"model":"claude-haiku-5-5","input_tokens":4,"cache_creation_input_tokens":565,"cache_read_input_tokens":12860,"cache_creation":{"ephemeral_5m_input_tokens":565,"ephemeral_1h_input_tokens":0},"output_tokens":42,"service_tier":"standard","inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"usd":0.000220625}}}
+{"t":35.6,"type":"trace","what":"chain: first sound 1109 ms after it was asked, first word at 489 ms (haiku)"}
+{"t":35.6,"type":"cohost-start","reply":6,"latencyMs":3508}
+{"t":35.6,"from":"creator","type":"played","reply":6,"atEpochMs":1795575690579}
+{"t":36.7,"type":"usage-report","usage":{"input_tokens":0,"output_tokens":7840,"chain":{"voice":"eleven_v4_turbo","chars":98}}}
+{"t":36.7,"type":"cohost-said","text":"Ha. Okay, that one got me. But I've got twenty dollars and you've got thirteen, so who's cooked now?"}
+{"t":38,"type":"ears-hearing","text":"you","timing":{"ms":391,"audio":800,"quiet":300,"behind":300,"pause":true}}
+{"t":38.4,"type":"ears-heard","text":"you","timing":{"ms":366,"audio":1000,"quiet":500,"behind":500}}
+{"t":38.4,"type":"trace","what":"ears: took \"you\" for the room, not the creator"}
+{"t":44.3,"type":"you-start"}
+{"t":45.3,"type":"ears-hearing","text":"Mmm, woof.","timing":{"ms":447,"audio":900,"quiet":0,"behind":400}}
+{"t":45.8,"type":"ears-hearing","text":"We'll find out.","timing":{"ms":497,"audio":1400,"quiet":0,"behind":500}}
+{"t":46.3,"type":"ears-hearing","text":"We'll find out.","timing":{"ms":493,"audio":1900,"quiet":0,"behind":500,"pause":true}}
+{"t":47,"type":"ears-hearing","text":"We'll find out when you run out of","timing":{"ms":628,"audio":2400,"quiet":0,"behind":600}}
+{"t":47.5,"type":"you-stop"}
+{"t":47.7,"type":"ears-hearing","text":"We'll find out when you run out of water.","timing":{"ms":665,"audio":3000,"quiet":0,"behind":700}}
+{"t":48.4,"type":"ears-heard","text":"We'll find out when you run out of water.","timing":{"ms":728,"audio":3500,"quiet":500,"behind":1000}}
+{"t":48.4,"type":"you-text","text":"We'll find out when you run out of water."}
+{"t":48.5,"type":"sent","kind":"asked","text":"We'll find out when you run out of water."}
+{"t":49.5,"type":"usage-report","usage":{"input_tokens":1825,"output_tokens":0,"chain":{"model":"claude-haiku-5-5","input_tokens":4,"cache_creation_input_tokens":356,"cache_read_input_tokens":12860,"cache_creation":{"ephemeral_5m_input_tokens":356,"ephemeral_1h_input_tokens":0},"output_tokens":18,"service_tier":"standard","inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"usd":0.0001825}}}
+{"t":49.6,"type":"trace","verdict":"punchline","what":"they were being funny (\"We'll find out when you run out of water.\"): no laugh available or selected"}
+{"t":50,"type":"trace","what":"chain: first sound 1509 ms after it was asked, first word at 933 ms (haiku)"}
+{"t":50,"type":"cohost-start","reply":7,"latencyMs":3040}
+{"t":50,"from":"creator","type":"played","reply":7,"atEpochMs":1795575704911}
+{"t":50.1,"type":"usage-report","usage":{"input_tokens":0,"output_tokens":2960,"chain":{"voice":"eleven_v4_turbo","chars":37}}}
+{"t":50.1,"type":"cohost-said","text":"Bro. Your bunker's not even built yet."}
+{"t":55.1,"type":"reader","text":"Next: A generator.","ms":1095}
+{"t":55.1,"type":"sent","kind":"asked","text":"PRODUCER: The reader just put the next item on the block: A generator (Power, as long as the fuel lasts.). For your eyes only, never say these numbers: You: $20 left, 0 items (nothing yet). The creator: $13 left, 1 item (A water purifier (Clean water forever) $7). What is in the brackets after a thing is all that is known about it: say nothing about it that goes against that. Your bidding on this one, for your eyes only: when you bid, say just the number, and never \"I'll go\". Past about $6 it is not worth it to you: give it up, a different way each time. Two bids from you on one thing is plenty: where a third would be, either go straight to your top number or give it up, and never climb a dollar at a time. Once you hold the bid, say no number at all until they have said one. Get in first. Open at $1: say just the number, and not \"I'll go\". (Openers run from one to five dollars; a dollar every time is the mark of a bot.) The bid comes first: no review of the item before it, no description, no nickname. One is said \"one dollar\" or \"a dollar\": never \"one dollars\"."}
+{"t":55.1,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"bidding","itemNumber":2,"itemCount":8,"slots":4,"item":"A generator","highBid":null,"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":13,"cohost":20},"lineups":{"creator":[{"item":"A water purifier","price":7}],"cohost":[]},"lastResult":{"item":"A water purifier","winner":"creator","price":7}}
+{"t":55.1,"type":"memory","id":"2026-11-24-d10lkx","text":"In a bunker-supplies bidding game against Joel, you let him win most items cheaply (a doctor for about $4, the generator, and more), saying you were saving cash for better equipment, and Joel ended up with the generator while your bunker ha","for":"on the table: A generator"}
+{"t":55.8,"type":"usage-report","usage":{"input_tokens":1822,"output_tokens":0,"chain":{"model":"claude-haiku-5-5","input_tokens":4,"cache_creation_input_tokens":377,"cache_read_input_tokens":13216,"cache_creation":{"ephemeral_5m_input_tokens":377,"ephemeral_1h_input_tokens":0},"output_tokens":5,"service_tier":"standard","inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"usd":0.00018218500000000002}}}
+{"t":56.1,"type":"trace","what":"chain: first sound 1006 ms after it was asked, first word at 695 ms (haiku)"}
+{"t":56.2,"type":"usage-report","usage":{"input_tokens":0,"output_tokens":320,"chain":{"voice":"eleven_v4_turbo","chars":4}}}
+{"t":56.3,"type":"cohost-start","reply":8,"latencyMs":null}
+{"t":56.3,"type":"trace","what":"took its move from what it said: \"Two.\""}
+{"t":56.3,"type":"cohost-said","text":"Two."}
+{"t":56.3,"from":"creator","type":"played","reply":8,"atEpochMs":1795575711289}
+{"t":56.4,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"bidding","itemNumber":2,"itemCount":8,"slots":4,"item":"A generator","highBid":{"by":"cohost","amount":2},"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":13,"cohost":20},"lineups":{"creator":[{"item":"A water purifier","price":7}],"cohost":[]},"lastResult":{"item":"A water purifier","winner":"creator","price":7}}
+{"t":59.4,"type":"sent","kind":"asked","text":"PRODUCER: They have gone quiet on your bid for A generator. Lean on them, your way, in three to six words: tell them how badly you want this one. Not the words you used the last time they went quiet. No number from you. Talk like a friend on a call, in plain words. This line: a short whole sentence, no noise in front of it. (A number or a rank you have to say is said first, whatever the shape.) What it is about, unless this message asks for something else in particular: the thing itself. What it is like, what you would do with it, why it is or is not worth having. Not a word about them."}
+{"t":60.1,"type":"usage-report","usage":{"input_tokens":1915,"output_tokens":0,"chain":{"model":"claude-haiku-5-5","input_tokens":4,"cache_creation_input_tokens":393,"cache_read_input_tokens":13593,"cache_creation":{"ephemeral_5m_input_tokens":393,"ephemeral_1h_input_tokens":0},"output_tokens":12,"service_tier":"standard","inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"usd":0.00019145500000000004}}}
+{"t":60.3,"type":"trace","what":"chain: first sound 821 ms after it was asked, first word at 622 ms (haiku)"}
+{"t":60.3,"type":"cohost-start","reply":9,"latencyMs":null}
+{"t":60.3,"from":"creator","type":"played","reply":9,"atEpochMs":1795575715219}
+{"t":60.9,"type":"usage-report","usage":{"input_tokens":0,"output_tokens":2400,"chain":{"voice":"eleven_v4_turbo","chars":30}}}
+{"t":60.9,"type":"cohost-said","text":"Come on. I need that generator."}
+{"t":61.1,"type":"you-start"}
+{"t":62.7,"type":"ears-hearing","text":"to me.","timing":{"ms":425,"audio":1300,"quiet":200,"behind":400,"pause":true}}
+{"t":62.7,"type":"you-stop"}
+{"t":63.1,"type":"ears-heard","text":"to me.","timing":{"ms":447,"audio":1600,"quiet":500,"behind":600}}
+{"t":63.1,"type":"you-text","text":"to me."}
+{"t":63.1,"type":"sent","kind":"asked","text":"to me."}
+{"t":64.2,"type":"usage-report","usage":{"input_tokens":1511,"output_tokens":0,"chain":{"model":"claude-haiku-5-5","input_tokens":4,"cache_creation_input_tokens":19,"cache_read_input_tokens":13986,"cache_creation":{"ephemeral_5m_input_tokens":19,"ephemeral_1h_input_tokens":0},"output_tokens":17,"service_tier":"standard","inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"usd":0.00015113500000000002}}}
+{"t":64.4,"type":"trace","what":"chain: first sound 1236 ms after it was asked, first word at 929 ms (haiku)"}
+{"t":64.4,"type":"cohost-start","reply":10,"latencyMs":2342}
+{"t":64.4,"from":"creator","type":"played","reply":10,"atEpochMs":1795575719311}
+{"t":64.6,"type":"you-start"}
+{"t":64.6,"type":"usage-report","usage":{"input_tokens":0,"output_tokens":2320,"chain":{"voice":"eleven_v4_turbo","chars":29}}}
+{"t":64.6,"type":"cohost-said","text":"Two, Joel. It's yours to beat."}
+{"t":65.2,"type":"you-stop"}
+{"t":65.6,"type":"you-start"}
+{"t":66.3,"from":"creator","type":"interrupted","reply":10,"playedMs":1868}
+{"t":67.2,"type":"ears-hearing","text":"$3.","timing":{"ms":417,"audio":2400,"quiet":200,"behind":400,"pause":true}}
+{"t":67.2,"type":"trace","what":"took \"$3.\" at their first pause, ahead of the final reading"}
+{"t":67.2,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"bidding","itemNumber":2,"itemCount":8,"slots":4,"item":"A generator","highBid":{"by":"creator","amount":3},"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":13,"cohost":20},"lineups":{"creator":[{"item":"A water purifier","price":7}],"cohost":[]},"lastResult":{"item":"A water purifier","winner":"creator","price":7}}
+{"t":67.2,"type":"you-stop"}
+{"t":67.6,"type":"ears-heard","text":"$3.","timing":{"ms":459,"audio":2700,"quiet":500,"behind":600}}
+{"t":67.6,"type":"you-text","text":"$3."}
+{"t":67.6,"type":"sent","kind":"asked","text":"$3."}
+{"t":68.4,"type":"usage-report","usage":{"input_tokens":1681,"output_tokens":0,"chain":{"model":"claude-haiku-5-5","input_tokens":4,"cache_creation_input_tokens":189,"cache_read_input_tokens":14005,"cache_creation":{"ephemeral_5m_input_tokens":189,"ephemeral_1h_input_tokens":0},"output_tokens":8,"service_tier":"standard","inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"usd":0.000168075}}}
+{"t":68.6,"type":"trace","what":"chain: first sound 975 ms after it was asked, first word at 760 ms (haiku)"}
+{"t":68.6,"type":"cohost-start","reply":11,"latencyMs":2087}
+{"t":68.6,"from":"creator","type":"played","reply":11,"atEpochMs":1795575723556}
+{"t":68.8,"type":"usage-report","usage":{"input_tokens":0,"output_tokens":1040,"chain":{"voice":"eleven_v4_turbo","chars":13}}}
+{"t":68.8,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"bidding","itemNumber":2,"itemCount":8,"slots":4,"item":"A generator","highBid":{"by":"cohost","amount":4},"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":13,"cohost":20},"lineups":{"creator":[{"item":"A water purifier","price":7}],"cohost":[]},"lastResult":{"item":"A water purifier","winner":"creator","price":7}}
+{"t":68.8,"type":"trace","what":"took its move from what it said: \"Four dollars.\""}
+{"t":68.8,"type":"cohost-said","text":"Four dollars."}
+{"t":72,"type":"ears-hearing","text":"you","timing":{"ms":365,"audio":900,"quiet":200,"behind":300,"pause":true}}
+{"t":72.4,"type":"ears-heard","text":"you","timing":{"ms":387,"audio":1200,"quiet":500,"behind":400}}
+{"t":72.4,"type":"trace","what":"ears: took \"you\" for the room, not the creator"}
+{"t":73.2,"type":"you-start"}
+{"t":74.3,"type":"ears-hearing","text":"$5.00","timing":{"ms":430,"audio":900,"quiet":0,"behind":400}}
+{"t":74.5,"type":"you-stop"}
+{"t":74.7,"type":"ears-hearing","text":"$5.","timing":{"ms":421,"audio":1300,"quiet":300,"behind":400,"pause":true}}
+{"t":74.7,"type":"trace","what":"took \"$5.\" at their first pause, ahead of the final reading"}
+{"t":74.7,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"bidding","itemNumber":2,"itemCount":8,"slots":4,"item":"A generator","highBid":{"by":"creator","amount":5},"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":13,"cohost":20},"lineups":{"creator":[{"item":"A water purifier","price":7}],"cohost":[]},"lastResult":{"item":"A water purifier","winner":"creator","price":7}}
+{"t":75.2,"type":"ears-heard","text":"$5.","timing":{"ms":427,"audio":1500,"quiet":500,"behind":700}}
+{"t":75.2,"type":"you-text","text":"$5."}
+{"t":75.2,"type":"sent","kind":"asked","text":"$5."}
+{"t":76,"type":"usage-report","usage":{"input_tokens":1695,"output_tokens":0,"chain":{"model":"claude-haiku-5-5","input_tokens":4,"cache_creation_input_tokens":133,"cache_read_input_tokens":14194,"cache_creation":{"ephemeral_5m_input_tokens":133,"ephemeral_1h_input_tokens":0},"output_tokens":21,"service_tier":"standard","inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"usd":0.00016946500000000005}}}
+{"t":76.2,"type":"trace","what":"chain: first sound 1052 ms after it was asked, first word at 749 ms (haiku)"}
+{"t":76.2,"type":"cohost-start","reply":12,"latencyMs":2295}
+{"t":76.2,"from":"creator","type":"played","reply":12,"atEpochMs":1795575731166}
+{"t":76.3,"type":"trace","what":"took its move from what it said: \"Six.\""}
+{"t":76.3,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"bidding","itemNumber":2,"itemCount":8,"slots":4,"item":"A generator","highBid":{"by":"cohost","amount":6},"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":13,"cohost":20},"lineups":{"creator":[{"item":"A water purifier","price":7}],"cohost":[]},"lastResult":{"item":"A water purifier","winner":"creator","price":7}}
+{"t":76.7,"type":"usage-report","usage":{"input_tokens":0,"output_tokens":3040,"chain":{"voice":"eleven_v4_turbo","chars":38}}}
+{"t":76.7,"type":"cohost-said","text":"Six. I'm not sitting in the dark, Joel."}
+{"t":79.4,"type":"you-start"}
+{"t":80.7,"type":"ears-hearing","text":"Yeah, I was trying to","timing":{"ms":572,"audio":900,"quiet":0,"behind":500}}
+{"t":81.4,"type":"ears-hearing","text":"Yeah, I was just trying to bid you a","timing":{"ms":650,"audio":1400,"quiet":0,"behind":700}}
+{"t":82.3,"type":"ears-hearing","text":"Yeah, I was just trying to bid you up. I don't need-","timing":{"ms":882,"audio":2100,"quiet":0,"behind":900}}
+{"t":83.1,"type":"ears-hearing","text":"Yeah, I was just trying to bid you up. I don't need power. I-","timing":{"ms":842,"audio":3000,"quiet":0,"behind":900}}
+{"t":84.3,"type":"ears-hearing","text":"Yeah, I was just trying to bid you up. I don't need power. I can sit. I can use-","timing":{"ms":1168,"audio":3900,"quiet":0,"behind":1200}}
+{"t":85.5,"type":"ears-hearing","text":"Yeah, I was just trying to bid you up. I don't need power. I can sit. I can use candlelight.","timing":{"ms":1163,"audio":5100,"quiet":0,"behind":1100,"pause":true}}
+{"t":86.4,"type":"you-stop"}
+{"t":87.1,"type":"ears-hearing","text":"Yeah, I was just trying to bid you up. I don't need power. I can sit. I can use candlelight. I just need water. That's all I need.","timing":{"ms":1542,"audio":6300,"quiet":0,"behind":1500}}
+{"t":88.7,"type":"ears-heard","text":"Yeah, I was just trying to bid you up. I don't need power. I can sit. I can use candlelight. I just need water. That's all I need.","timing":{"ms":1629,"audio":7000,"quiet":500,"behind":2500}}
+{"t":88.7,"type":"you-text","text":"Yeah, I was just trying to bid you up. I don't need power. I can sit. I can use candlelight. I just need water. That's all I need."}
+{"t":88.7,"type":"sent","kind":"asked","text":"Yeah, I was just trying to bid you up. I don't need power. I can sit. I can use candlelight. I just need water. That's all I need."}
+{"t":89.5,"type":"usage-report","usage":{"input_tokens":1738,"output_tokens":0,"chain":{"model":"claude-haiku-5-5","input_tokens":4,"cache_creation_input_tokens":113,"cache_read_input_tokens":14327,"cache_creation":{"ephemeral_5m_input_tokens":113,"ephemeral_1h_input_tokens":0},"output_tokens":32,"service_tier":"standard","inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"usd":0.00017379500000000003}}}
+{"t":89.5,"type":"trace","verdict":"punchline","what":"they were being funny (\"Yeah, I was just trying to bid you up. I don't need power. I\"): no laugh available or selected"}
+{"t":89.8,"type":"trace","what":"chain: first sound 1110 ms after it was asked, first word at 799 ms (haiku)"}
+{"t":89.8,"type":"cohost-start","reply":13,"latencyMs":4113}
+{"t":89.8,"from":"creator","type":"played","reply":13,"atEpochMs":1795575744784}
+{"t":90.8,"type":"usage-report","usage":{"input_tokens":0,"output_tokens":6400,"chain":{"voice":"eleven_v4_turbo","chars":80}}}
+{"t":90.8,"type":"cohost-said","text":"Oh, you were bluffing? Nice try. I'm still not handing you the generator for five."}
+{"t":91.7,"type":"you-start"}
+{"t":92.5,"type":"you-stop"}
+{"t":92.6,"type":"ears-hearing","text":"Yup.","timing":{"ms":416,"audio":800,"quiet":200,"behind":400,"pause":true}}
+{"t":93,"type":"ears-heard","text":"Yup.","timing":{"ms":413,"audio":1100,"quiet":500,"behind":500}}
+{"t":93,"type":"you-text","text":"Yup."}
+{"t":93,"type":"sent","kind":"asked","text":"Yup."}
+{"t":93.7,"type":"usage-report","usage":{"input_tokens":1568,"output_tokens":0,"chain":{"model":"claude-haiku-5-5","input_tokens":4,"cache_creation_input_tokens":40,"cache_read_input_tokens":14440,"cache_creation":{"ephemeral_5m_input_tokens":40,"ephemeral_1h_input_tokens":0},"output_tokens":14,"service_tier":"standard","inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"usd":0.00015680000000000002}}}
+{"t":93.9,"type":"trace","what":"chain: first sound 902 ms after it was asked, first word at 691 ms (haiku)"}
+{"t":93.9,"type":"cohost-start","reply":14,"latencyMs":2066}
+{"t":93.9,"from":"creator","type":"interrupted","reply":13,"playedMs":3948}
+{"t":93.9,"from":"creator","type":"played","reply":14,"atEpochMs":1795575748836}
+{"t":94.2,"type":"usage-report","usage":{"input_tokens":0,"output_tokens":2240,"chain":{"voice":"eleven_v4_turbo","chars":28}}}
+{"t":94.2,"type":"cohost-said","text":"Yeah, that's what I figured."}
+{"t":94.5,"type":"you-start"}
+{"t":95.3,"from":"creator","type":"held","reply":14}
+{"t":95.7,"type":"ears-hearing","text":"I let it go","timing":{"ms":435,"audio":900,"quiet":0,"behind":400}}
+{"t":96.2,"type":"ears-hearing","text":"I let it pass","timing":{"ms":494,"audio":1400,"quiet":0,"behind":500}}
+{"t":96.4,"from":"creator","type":"interrupted","reply":14,"playedMs":1329}
+{"t":96.8,"type":"ears-hearing","text":"Let it pass I let it go","timing":{"ms":561,"audio":1900,"quiet":0,"behind":500}}
+{"t":97.5,"type":"ears-hearing","text":"Let it pass I let it go you just","timing":{"ms":629,"audio":2500,"quiet":0,"behind":600}}
+{"t":98.2,"type":"you-stop"}
+{"t":98.2,"type":"ears-hearing","text":"Let it pass I let it go you just take it","timing":{"ms":732,"audio":3100,"quiet":0,"behind":700,"pause":true}}
+{"t":98.9,"type":"ears-heard","text":"Let it pass I let it go you just take it","timing":{"ms":669,"audio":3700,"quiet":500,"behind":800}}
+{"t":98.9,"type":"you-text","text":"Let it pass I let it go you just take it"}
+{"t":98.9,"type":"sent","kind":"asked","text":"Let it pass I let it go you just take it"}
+{"t":99.6,"type":"usage-report","usage":{"input_tokens":1616,"output_tokens":0,"chain":{"model":"claude-haiku-5-5","input_tokens":4,"cache_creation_input_tokens":31,"cache_read_input_tokens":14480,"cache_creation":{"ephemeral_5m_input_tokens":31,"ephemeral_1h_input_tokens":0},"output_tokens":25,"service_tier":"standard","inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"usd":0.000161575}}}
+{"t":99.9,"type":"trace","what":"chain: first sound 940 ms after it was asked, first word at 577 ms (haiku)"}
+{"t":99.9,"type":"cohost-start","reply":15,"latencyMs":2334}
+{"t":99.9,"from":"creator","type":"played","reply":15,"atEpochMs":1795575754804}
+{"t":100.8,"type":"usage-report","usage":{"input_tokens":0,"output_tokens":4960,"chain":{"voice":"eleven_v4_turbo","chars":62}}}
+{"t":100.8,"type":"cohost-said","text":"Take it. It's yours. But don't come crying when the fridge dies."}
+{"t":102.1,"type":"you-start"}
+{"t":102.7,"type":"you-stop"}
+{"t":103,"type":"ears-heard","text":"No.","timing":{"ms":408,"audio":800,"quiet":500,"behind":400}}
+{"t":103,"type":"you-text","text":"No."}
+{"t":103,"type":"sent","kind":"asked","text":"No."}
+{"t":103.6,"type":"usage-report","usage":{"input_tokens":1584,"output_tokens":0,"chain":{"model":"claude-haiku-5-5","input_tokens":4,"cache_creation_input_tokens":31,"cache_read_input_tokens":14511,"cache_creation":{"ephemeral_5m_input_tokens":31,"ephemeral_1h_input_tokens":0},"output_tokens":18,"service_tier":"standard","inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"usd":0.000158385}}}
+{"t":103.8,"type":"trace","what":"chain: first sound 765 ms after it was asked, first word at 557 ms (haiku)"}
+{"t":103.8,"type":"cohost-start","reply":16,"latencyMs":1777}
+{"t":103.8,"from":"creator","type":"interrupted","reply":15,"playedMs":3841}
+{"t":103.8,"from":"creator","type":"played","reply":16,"atEpochMs":1795575758748}
+{"t":104.1,"type":"usage-report","usage":{"input_tokens":0,"output_tokens":2160,"chain":{"voice":"eleven_v4_turbo","chars":27}}}
+{"t":104.1,"type":"cohost-said","text":"Ugh, fine. I'm not even mad."}
+{"t":104.2,"type":"you-start"}
+{"t":105.1,"type":"ears-hearing","text":"No.","timing":{"ms":427,"audio":700,"quiet":200,"behind":400,"pause":true}}
+{"t":105.7,"type":"ears-hearing","text":"No, you tell me.","timing":{"ms":548,"audio":1200,"quiet":0,"behind":500}}
+{"t":106.2,"type":"ears-hearing","text":"No, you took it.","timing":{"ms":528,"audio":1700,"quiet":200,"behind":600,"pause":true}}
+{"t":106.4,"from":"creator","type":"interrupted","reply":16,"playedMs":2471}
+{"t":107.6,"type":"ears-hearing","text":"No, you took it. What are you talking about?","timing":{"ms":762,"audio":2800,"quiet":0,"behind":800}}
+{"t":108.5,"type":"you-stop"}
+{"t":108.6,"type":"ears-hearing","text":"No, you took it. Well, what are you talking about? Why are you telling me this?","timing":{"ms":1063,"audio":3600,"quiet":0,"behind":1100}}
+{"t":109.7,"type":"ears-heard","text":"No, you took it. Well, what are you talking about? Why are you telling me to take it?","timing":{"ms":1086,"audio":4600,"quiet":500,"behind":1200}}
+{"t":109.8,"type":"you-text","text":"No, you took it. Well, what are you talking about? Why are you telling me to take it?"}
+{"t":109.8,"type":"sent","kind":"asked","text":"No, you took it. Well, what are you talking about? Why are you telling me to take it?"}
+{"t":110.5,"type":"ears-hearing","text":"you","timing":{"ms":377,"audio":800,"quiet":300,"behind":400,"pause":true}}
+{"t":110.5,"type":"usage-report","usage":{"input_tokens":2286,"output_tokens":0,"chain":{"model":"claude-haiku-5-5","input_tokens":4,"cache_creation_input_tokens":554,"cache_read_input_tokens":14542,"cache_creation":{"ephemeral_5m_input_tokens":554,"ephemeral_1h_input_tokens":0},"output_tokens":27,"service_tier":"standard","inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"usd":0.00022857}}}
+{"t":110.8,"type":"trace","what":"chain: first sound 1024 ms after it was asked, first word at 563 ms (haiku)"}
+{"t":110.8,"type":"cohost-start","reply":17,"latencyMs":2955}
+{"t":110.8,"from":"creator","type":"played","reply":17,"atEpochMs":1795575765730}
+{"t":110.9,"type":"ears-heard","text":"you","timing":{"ms":375,"audio":1000,"quiet":500,"behind":600}}
+{"t":110.9,"type":"trace","what":"ears: took \"you\" for the room, not the creator"}
+{"t":111.3,"type":"usage-report","usage":{"input_tokens":0,"output_tokens":6640,"chain":{"voice":"eleven_v4_turbo","chars":83}}}
+{"t":111.3,"type":"cohost-said","text":"Because you were bluffing about the generator, and I folded. You got me on that one."}
+{"t":116.4,"type":"you-start"}
+{"t":117.5,"type":"ears-hearing","text":"I think you're lost","timing":{"ms":509,"audio":900,"quiet":0,"behind":500}}
+{"t":118.1,"type":"ears-hearing","text":"Think you're lost you know","timing":{"ms":550,"audio":1400,"quiet":0,"behind":500}}
+{"t":118.8,"type":"ears-hearing","text":"Think you're lost. You don't know this game works","timing":{"ms":703,"audio":2000,"quiet":0,"behind":700}}
+{"t":119.8,"type":"ears-hearing","text":"I think you're lost you don't know how this game works. I made you a","timing":{"ms":955,"audio":2700,"quiet":0,"behind":900}}
+{"t":120.8,"type":"ears-hearing","text":"Think you lost you don't know this game works. I made you overpay for a judge","timing":{"ms":992,"audio":3700,"quiet":0,"behind":900}}
+{"t":120.9,"type":"you-stop"}
+{"t":121.9,"type":"ears-heard","text":"I think you're lost you don't know how this game works. I made you overpay for a generator","timing":{"ms":1091,"audio":4700,"quiet":500,"behind":1100}}
+{"t":121.9,"type":"trace","what":"a shot at the cohost (\"I think you're lost you don't know how this game works. I ma\"): its answer is held 1300 ms"}
+{"t":121.9,"type":"you-text","text":"I think you're lost you don't know how this game works. I made you overpay for a generator"}
+{"t":121.9,"type":"sent","kind":"asked","text":"I think you're lost you don't know how this game works. I made you overpay for a generator"}
+{"t":122.8,"type":"usage-report","usage":{"input_tokens":1918,"output_tokens":0,"chain":{"model":"claude-haiku-5-5","input_tokens":4,"cache_creation_input_tokens":240,"cache_read_input_tokens":14542,"cache_creation":{"ephemeral_5m_input_tokens":240,"ephemeral_1h_input_tokens":0},"output_tokens":32,"service_tier":"standard","inference_geo":"global","speed":"standard","output_tokens_details":{"thinking_tokens":0},"usd":0.00019182000000000002}}}
+{"t":123.1,"type":"trace","what":"chain: first sound 1167 ms after it was asked, first word at 854 ms (haiku)"}
+{"t":123.1,"type":"cohost-start","reply":18,"latencyMs":2885}
+{"t":123.1,"from":"creator","type":"played","reply":18,"atEpochMs":1795575778055}
+{"t":123.8,"type":"usage-report","usage":{"input_tokens":0,"output_tokens":7200,"chain":{"voice":"eleven_v4_turbo","chars":90}}}
+{"t":123.8,"type":"cohost-said","text":"Lost? You're the one who just paid six for a generator you said you didn't even need, Joel."}
+{"t":128.7,"type":"you-start"}
+{"t":129.8,"type":"ears-hearing","text":"You paid six","timing":{"ms":475,"audio":900,"quiet":0,"behind":400}}
+{"t":130.4,"type":"ears-hearing","text":"You paid six for a gen-","timing":{"ms":555,"audio":1400,"quiet":0,"behind":500}}
+{"t":131,"type":"ears-hearing","text":"You paid 6 for a generator.","timing":{"ms":583,"audio":1900,"quiet":0,"behind":600}}
+{"t":131.7,"type":"ears-hearing","text":"You paid 6 for a generator, you are-","timing":{"ms":660,"audio":2500,"quiet":0,"behind":700}}
+{"t":132.4,"type":"ears-hearing","text":"You paid 6 for a generator, you are losing the pl-","timing":{"ms":730,"audio":3200,"quiet":0,"behind":800}}
+{"t":132.7,"type":"you-stop"}
+{"t":132.9,"type":"you-start"}
+{"t":133.2,"type":"ears-hearing","text":"You paid 6 for a generator. You are losing the plot here.","timing":{"ms":783,"audio":4000,"quiet":400,"behind":800,"pause":true}}
+{"t":133.8,"type":"sound","name":"sale"}
+{"t":133.8,"type":"game","format":"blind-auction","title":"Build your doomsday bunker","style":"draft","phase":"sold","itemNumber":2,"itemCount":8,"slots":4,"item":"A generator","highBid":null,"category":"the bunker you would actually survive the end of the world in","secret":false,"chooser":null,"budgets":{"creator":13,"cohost":14},"lineups":{"creator":[{"item":"A water purifier","price":7}],"cohost":[{"item":"A generator","price":6}]},"lastResult":{"item":"A generator","winner":"cohost","price":6}}
+{"t":134.1,"type":"ears-heard","text":"You paid 6 for a generator. You are losing the plot here.","timing":{"ms":798,"audio":4100,"quiet":500,"behind":1500}}
+{"t":134.1,"type":"you-text","text":"You paid 6 for a generator. You are losing the plot here."}
+{"t":134.1,"type":"sent","kind":"asked","text":"You paid 6 for a generator. You are losing the plot here."}
+{"t":134.7,"type":"ears-hearing","text":"Something's wrong in your content.","timing":{"ms":594,"audio":1400,"quiet":0,"behind":600}}
+{"t":134.7,"type":"trace","what":"a shot at the cohost (\"You paid 6 for a generator. You are losing the plot here.\"): its answer is held 3200 ms"}
+{"t":134.8,"type":"sent","kind":"asked","text":"PRODUCER: A generator went to you for $6. For your eyes only, never say these numbers: You: $14 left, 1 item (A generator (Power, as long as the fuel lasts) $6). The creator: $13 left, 1 item (A water purifier (Clean water forever) $7). What is in the brackets after a thing is all that is known about it: say nothing about it that goes against that. You won the bidding fight. What made this pick worth the fight to you? If you overpaid, you can feel that too. They can already see the price and who got it, so say neither: say what you think of it, aimed at them, and back it with a reason you fully believe. The opinion can be as ridiculous as you like; what you say the thing is or does has to be true (all anyone knows about it: \"Power, as long as the fuel lasts.\"). True things about A generator, for your eyes only, to argue from in your own words: keeps lights and small machines working | a what-if to paint once, not a fact: pitch black night, turning on a lamp, room fills with light | no sitting in total darkness. The real catch with A generator: as long as the fuel lasts, so it stops when fuel runs out. When they bring that up, admit that exact point plainly. It may be your whole reply; no comeback is required. One thing to press them on when they push back, as a question of your own: keeping the base working when the sun sets. These notes are only for an argument about A generator: in any other talk, leave the notes out. Make up nothing about A generator. A note is a fact on a card, and said as it is written it sounds read out: never say one in its own words. Say what a person would, starting from yourself or from them: what you did with it, how it felt, what they are missing. Give one honest take and stop so they have room to answer. If they push back, answer the exact point they make; the producer waits while the conversation is alive, and neither of you has to settle the whole outcome or take the last word. Still on your mind: they said \"you're cooked\" to you. Use it against them once, your way. Where you stand: triumphant, and a little worried about what you just paid. The next item has not been read out yet, so do not bid. You just snapped. Loud, fast, swearing, straight at them. Let it run. Size: let it run, two or three short sentences. You are leaning on the same few words. Fresh ones this time. Talk like a friend on a call, in plain words. This line: two short sentences, the second sharper than the first. No noise in front of it. (A number or a rank you have to say is said first, whatever the shape.) What it is about, unless this message asks for something else in particular: the game. What you are saving for, what you still need, what is left, what you are up to. If you give them credit, name the concrete bid, price, reason or joke that earned it. If nothing in this moment earned credit, do not manufacture praise or use a generic catchphrase."}

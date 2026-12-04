@@ -22,11 +22,12 @@ import { spokenRank } from '../game/blind-ranking.js';
 import { ASKS_ABOUT_SELF, heardAmI, namesCard, readAnswer } from '../game/who-am-i.js';
 import { TABLE_WRITER } from '../game/who-table.js';
 import { expectsSpokenAnswer, heardAfterMs, sameWords } from './gemini-live.js';
-import { liveSessions } from './open.js';
+import { startLifespan } from './lifespan.js';
 import { judgeBid, judgeBidOutcome } from '../game/referee.js';
 import { think, thinkOutcome, thinkWell } from '../game/think.js';
-import { getSession } from '../project.js';
-import { LiveRecording } from './recording.js';
+import { captureStillRecording, getSession } from '../project.js';
+import { captureStartBelievable, LiveRecording } from './recording.js';
+import { heardByShare, ReplyWords } from './heard.js';
 import { LiveUsage, saveUsage } from './usage.js';
 import { characterOf, loadStanding, moodLine, moodNow, saveStanding, WANTS_WRITER, type Standing } from '../cohost/character.js';
 import { loadMemories, MemoryDesk, rememberSession, withoutCategory, type DeckSeal } from '../cohost/memory.js';
@@ -784,8 +785,8 @@ export function createEar(to: {
 // true for a boast has taken it, and the session then tells the cohost nothing about it.)
 
 // Ceilings on a live session. The voice service bills by the minute, so a session
-// that is forgotten, or opened by something that should not have, cannot run on.
-const MAX_SESSION_MINUTES = Math.max(1, Number(env('YAPPED_MAX_SESSION_MINUTES')) || 30);
+// that is forgotten, or opened by something that should not have, cannot run on. (How long one may
+// run, and when it is ended for being idle or costly, is its lifespan: see lifespan.ts.)
 const MAX_SESSIONS_AT_ONCE = 2;
 /** Mic audio is 48,000 bytes a second. Anything far beyond that is not a microphone. */
 const MAX_AUDIO_BYTES_PER_SECOND = 4 * LIVE_SAMPLE_RATE * 2;
@@ -889,7 +890,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   };
 
   // If the session is being recorded, the same events (and the cohost's voice) also go into the project.
-  const recording = new LiveRecording();
+  const recording = new LiveRecording(url.searchParams.get('show') ? { captureGoesOn: captureStillRecording } : {});
   let currentReply = 0;
   let deckUsed: Deck | null = null;
   // Automated tests ask for no memory. Their sessions are not shows: they are not cut by themselves
@@ -975,7 +976,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   const send = (event: LiveEvent) => {
     if (event.type === 'cohost-text') {
       cohostSaid += event.delta;
-      recording.replyText(currentReply, event.delta);
+      // The chain hands its words over at their first sound (this runs in turn with the sound, see
+      // afterReader), so where they begin in the reply is known: the recording keeps it, and the studio
+      // shows them when that sound plays, not before (see heard.ts).
+      const atMs = replyWords.words(event.delta);
+      recording.replyText(currentReply, event.delta, chainVoice);
+      if (chainVoice) event = { ...event, atMs: Math.round(atMs) };
       spokenMoves(false);
     } else if (event.type === 'cohost-done') {
       spokenMoves(true); // whatever it said last, with or without a full stop
@@ -1003,12 +1009,16 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       if (heldForLine.length && Date.now() >= audibleUntil - 150) showHeld();
       // Of a line the creator talked over, only what was heard was said: the rest of it went into the
       // record, and from there into memory, as an argument it had made ("leads to a mental breakdown").
+      // (The chain's words are kept whole sentence by whole sentence; a sentence cut part way is not said.)
       if (currentReply === cutReply && cutHeardMs !== null) {
         const total = replyAudioMs;
-        const cut = Math.floor(cohostSaid.length * Math.max(0, Math.min(1, total ? cutHeardMs / total : 0)));
         if (cutHeardMs < total - 250) {
           log({ type: 'trace', what: `cut off: "${cohostSaid.slice(0, 80)}" was written, ${Math.round(cutHeardMs)} of ${Math.round(total)} ms heard` });
-          cohostSaid = cohostSaid.slice(0, cohostSaid.lastIndexOf(' ', cut) + 1).trim();
+          if (chainVoice) {
+            const heard = replyWords.heard(cutHeardMs);
+            if (heard.partial) log({ type: 'trace', what: `cut off part way through "${heard.partial.text.slice(0, 80)}": ${heard.partial.heardMs} of its ${heard.partial.ms} ms heard, so it is not taken as said` });
+            cohostSaid = heard.text;
+          } else cohostSaid = heardByShare(cohostSaid, total ? cutHeardMs / total : 0);
         }
       }
       cutHeardMs = null;
@@ -1151,6 +1161,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     } else if (event.type === 'cohost-start') {
       currentReply = event.reply;
       replyAudioMs = 0;
+      replyWords.begin();
       replyStartedAt = Date.now();
       audibleFrom = audibleUntil = Date.now();
       replyLoudMs = 0;
@@ -1212,7 +1223,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   let movesFirst = false;
   let inOwnMove = false; // the game is handling a move of the cohost's own
   let heldForLine: LiveEvent[] = [];
-  const heldEntry = new Map<LiveEvent, ReturnType<Game['logEntry']>>();
+  // (Weak: a board held for a line that is then taken back is never shown, and its entry must not stay
+  // behind for the rest of a show that runs for hours.)
+  const heldEntry = new WeakMap<LiveEvent, ReturnType<Game['logEntry']>>();
   let heldTimer: NodeJS.Timeout | undefined;
   /** The cohost's last move of its own, and the one that was taken back and is made again if it is said. */
   let lastOwnMove: { name: string; args: Record<string, unknown>; item: number } | null = null;
@@ -1586,6 +1599,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   let cutReply = -1; // the reply the studio stopped playing because the creator talked over it
   let cutHeardMs: number | null = null; // how much of that reply was played before it was stopped
   let replyAudioMs = 0; // how much sound the reply now arriving has had
+  const replyWords = new ReplyWords(); // its words, and how much of its sound had gone out before each (see heard.ts)
   const showHeld = () => {
     clearTimeout(heldTimer);
     const events = heldForLine;
@@ -1641,6 +1655,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       if (Math.sqrt(sum / (size / 2)) > 0.01) replyLoudMs += 20;
     }
     recording.replyAudio(currentReply, pcm);
+    replyWords.sound((pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000);
     deliveredAt = Date.now();
     if (ws.readyState === ws.OPEN) {
       ws.send(pcm);
@@ -2326,11 +2341,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     log({ type: 'usage', ...usage });
     void saveUsage(usage, recording.attached ? recording.dir : null).catch(() => undefined);
     sessionsOpen -= 1;
-    liveSessions.open = sessionsOpen;
-    liveSessions.closedAt = Date.now();
+    lifespan.stop();
     clearInterval(ticker);
     clearInterval(talkTicker);
-    clearTimeout(timeLimit);
     cohost?.close();
     // What the cohost takes away from this game, for the next one. Kept on this machine only.
     const fresh = game?.memories() ?? [];
@@ -2379,11 +2392,18 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     logStream.end();
   };
   sessionsOpen += 1;
-  liveSessions.open = sessionsOpen;
-  const timeLimit = setTimeout(() => {
-    send({ type: 'error', message: `This session reached the ${MAX_SESSION_MINUTES} minute limit and was ended, so it cannot keep billing. Start a new one to carry on.` });
-    ws.close();
-  }, MAX_SESSION_MINUTES * 60_000);
+  // Its time, idle and cost limits, and the studio and disk it holds while it runs (lifespan.ts). Someone
+  // has said or done something whenever the mic carried a voice or anything was kept.
+  const lifespan = startLifespan(url, connectionId, {
+    pulse: () => `${micLoudAt}:${keptSeq}`,
+    spentUsd: () => used.total(Date.now() - startedAt).cost.usd,
+    warn: (health) => send({ type: 'health', health }),
+    end: (message) => {
+      send({ type: 'error', message });
+      ws.close();
+    },
+    log,
+  });
   let audioWindow = 0;
   let audioBytes = 0;
 
@@ -3257,6 +3277,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     } else if (command.type === 'held' && Number.isInteger(command.reply)) {
       // The studio stopped the reply as it began, under the creator's voice, and will start it again
       // when they finish (or report it cut off if they do not). Until then it is still the cohost's line.
+      recording.held(command.reply);
       if (command.reply === currentReply && currentReply !== cutReply) {
         talkedOverAt = Date.now(); // the voice in the microphone now is the creator's, not an echo
         audibleUntil = Math.max(audibleUntil, Date.now() + 1500);
@@ -3288,9 +3309,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       log({ from: 'creator', type: 'playback-gaps', reply: command.reply, count: command.count, maxGapMs: command.maxGapMs, totalGapMs: command.totalGapMs });
     } else if (command.type === 'recording' && typeof command.sessionId === 'string') {
       const project = getSession(command.sessionId);
-      // The start time comes from this machine's own clock a moment ago; anything else is nonsense.
-      if (project && Math.abs(Date.now() - command.startedAtEpochMs) < 10 * 60_000) {
-        recording.attach(project.dir, command.startedAtEpochMs);
+      // The start time comes from this machine's own clock: a moment ago, or when the capture began (see captureStartBelievable).
+      if (project && captureStartBelievable(command.startedAtEpochMs, project.createdAt)) {
+        recording.attach(project.dir, command.startedAtEpochMs, connectionId);
         // Which show this session belongs to, so everything made from it lands on the right channel.
         void getChannel(url.searchParams.get('channel') ?? undefined)
           .then((channel) => writeSessionInfo(project.dir, { channel: channel.id, ...(isTest ? { test: true } : {}), persona: personaUsed?.id ?? channel.persona, creator: creatorUsed || channel.creator }))

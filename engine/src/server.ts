@@ -2,7 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { WebSocketServer, type RawData } from 'ws';
+import { WebSocketServer } from 'ws';
 import type { CaptureReport, FinishRequest } from '@yapped/shared';
 import './env.js';
 import { projectsDir, repoRoot, studioDist } from './config.js';
@@ -18,6 +18,7 @@ import { writeDeck, type DeckRequest } from './game/deck-writer.js';
 import { liveModels } from './live/cohost.js';
 import { createSession, finishSession, getSession, openTrack } from './project.js';
 import { handleLiveSocket } from './live/socket.js';
+import { acceptTrackSocket } from './track-socket.js';
 import { checkMediaLink, listShorts, sendMedia } from './shorts.js';
 import { picturePath } from './game/pictures.js';
 import { approve, approveEpisode, draftCaptions, listPosts, skip, type EpisodeRequest, type PostRequest } from './posting.js';
@@ -300,15 +301,7 @@ export function startEngine(port: number): Promise<Engine> {
       socket.destroy();
       return;
     }
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      ws.on('message', (data: RawData, isBinary: boolean) => {
-        if (!isBinary) return;
-        const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as ArrayBuffer);
-        track.append(buf);
-      });
-      ws.on('close', () => track.close());
-      ws.on('error', () => track.close());
-    });
+    acceptTrackSocket(wss, req, socket, head, track);
   });
 
   return new Promise((resolve, reject) => {
