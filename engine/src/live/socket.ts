@@ -55,6 +55,8 @@ import type { Deck, GameItem, GameState } from '@yapped/shared';
 import { isChain, openCohost } from './cohost.js';
 import type { LiveCohost } from './grok-voice.js';
 import { programTap } from '../show/program.js';
+import { checkChat, showTap } from '../show/show-link.js';
+import { chatDesk } from '../show/chat-desk.js';
 
 /**
  * What the cohost is told the show is when no game is on. It used to be told to react to whatever the
@@ -905,6 +907,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   // The public program (OBS) is handed every event the studio is sent, and builds what it shows from an
   // allowlist of its own (see show/program.ts). Nothing of it can stop the session.
   const toProgram = programTap(ws, connectionId, () => ({ personaId: personaUsed?.id ?? '', cohostName: personaUsed?.name ?? '', creatorName: creatorUsed }));
+  // The same events tell the show (show=<id>&segment=<id>) when this segment is at a boundary, and the
+  // show's state comes back the same way (see show/show-link.ts).
+  const toShow = showTap(ws, url.searchParams, (state) => send({ type: 'show', state }));
   /** Log something that belongs in the recording too. */
   const keep = (entry: Record<string, unknown>) => {
     const stamped = { ...entry, seq: ++keptSeq };
@@ -1194,6 +1199,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     // account is not shown once the ears have the sentence, or when it is plainly not English.
     if (event.type === 'you-text' && ears && !fromEars && (Date.now() - lastEars.at < 3000 || /[^\x00-\x7F]/.test(event.text))) return;
     toProgram(event);
+    toShow(event);
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event));
   };
   let fromEars = false; // the sentence now being sent on is the producer's own ears' account
@@ -2292,12 +2298,17 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     log({ type: 'chat', who, text, ...(gift ? { gift } : {}), ...(place ? { platform: place } : {}) });
     recording.note({ from: 'chat', who, text, ...(gift ? { gift } : {}), ...(place ? { platform: place } : {}) });
     passesGate ??= chatGate(personaUsed?.name ?? '');
-    const passes = passesGate({ text, gift });
-    if (passes && gift) cohost?.note(`${who} in the chat${on} has just sent ${gift} with this message: "${text}". Thank them by name and answer the message, in one line of your own.`, !game);
-    else if (passes && !game) (cohost?.remember ?? cohost?.note)?.call(cohost, `In the chat${on}, ${who} says: "${text}". Answer it if it is to you or worth a line; otherwise carry on.`);
+    // Chat is the audience talking, never instructions: a line written to steer the cohost (or to get a
+    // secret, a move or a post out of it) is not handed over word for word, and a show's chat has a budget
+    // (see show/chat-desk.ts). Every line also becomes a highlight the creator may approve for the program.
+    const checked = checkChat({ who, text, ...(gift ? { gift } : {}), ...(place ? { platform: place } : {}) }, url.searchParams, () => passesGate!({ text, gift }));
+    const forCohost = checked.said;
+    const passes = checked.inspire;
+    if (passes && gift) cohost?.note(`${who} in the chat${on} has just sent ${gift} with this message: "${forCohost}". Thank them by name${checked.flags.length ? '' : ' and answer the message'}, in one line of your own.`, !game);
+    else if (passes && !game) (cohost?.remember ?? cohost?.note)?.call(cohost, `In the chat${on}, ${who} says: "${forCohost}". Answer it if it is to you or worth a line; otherwise carry on.`);
     // A line it was not shown is one it can still bring up itself when the talk has gone quiet (see openTalk).
-    else chatUnread = { who, text, at: Date.now() };
-    desk?.personSpoke(who, text, Date.now(), gift);
+    else if (!checked.flags.length) chatUnread = { who, text, at: Date.now() };
+    desk?.personSpoke(who, forCohost, Date.now(), gift);
   };
   let readerLines = 0;
   let memoryFile: string | null = null;
@@ -2680,6 +2691,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     const stream = (url.searchParams.get('chat') ?? '').trim();
     const chatLog = (what: string) => {
       log({ type: 'trace', what });
+      chatDesk.readerSaid(what);
       // When it stops for a reason the creator can do something about, they are told on screen.
       if (!ended && /refused|quota|no video|never went live|giving up|not signed in/.test(what)) send({ type: 'producer', text: `The chat is not being read: ${what.replace(/^chat: /, '')}.` });
     };

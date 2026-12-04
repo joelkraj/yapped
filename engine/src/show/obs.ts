@@ -43,6 +43,7 @@ export const OBS_REQUESTS = [
   'GetStats',
   'StartStream',
   'StopStream',
+  'GetStreamServiceSettings',
 ] as const;
 export type ObsRequest = (typeof OBS_REQUESTS)[number];
 
@@ -123,7 +124,11 @@ export interface ObsControl {
   /** Only with CONFIRM_STREAM, passed by a person's deliberate action. Never called by a test or a script. */
   startStream(confirm: typeof CONFIRM_STREAM): Promise<void>;
   stopStream(): Promise<void>;
+  /** Whether OBS has somewhere to stream to. The key itself is never handed out, logged or kept. */
+  streamService(): Promise<StreamService>;
 }
+
+export interface StreamService { configured: boolean; type: string; server: string | null }
 
 /** obs-websocket's authentication string: base64(sha256(base64(sha256(password + salt)) + challenge)). */
 export function obsAuth(password: string, salt: string, challenge: string): string {
@@ -540,6 +545,16 @@ export function createObsControl(options: ObsOptions = {}): ObsControl {
       });
       current.streaming = true;
       changed();
+    },
+    async streamService() {
+      const d = await ask('GetStreamServiceSettings');
+      const settings = (d.streamServiceSettings ?? {}) as Record<string, unknown>;
+      const filled = (value: unknown) => typeof value === 'string' && value.trim().length > 0;
+      // A custom server needs its address and a key; a listed service (rtmp_common) needs a key and a service.
+      const server = filled(settings.server) ? String(settings.server) : filled(settings.service) ? String(settings.service) : null;
+      // An address may carry a key in its path or query: only its scheme and host are shown.
+      const shown = server && /^[a-z]+:\/\//i.test(server) ? server.replace(/^([a-z]+:\/\/[^/?#]+).*$/i, '$1') : server;
+      return { configured: !!server && filled(settings.key), type: String(d.streamServiceType ?? 'unknown'), server: shown };
     },
     async stopStream() {
       await ask('StopStream').catch((err) => {

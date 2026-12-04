@@ -3,12 +3,29 @@ import type { Guard } from '../guard.js';
 import { readJson, sendJson, UserError } from '../http-util.js';
 import { isScene, program } from './program.js';
 import { programLink } from './program-server.js';
-import { ObsError } from './obs.js';
+import { CONFIRM_STREAM, ObsError } from './obs.js';
 import { engineObs, OBS_SCENES, obsOn } from './obs-link.js';
+import { preflight } from './broadcast.js';
+import { chatDesk } from './chat-desk.js';
+import { destinations, engineShows, gatherHealth } from './show-link.js';
+import { budgetOf, ShowError, type ShowAnswer } from './shows.js';
 
 /** An OBS operation that did not happen, said as it is: OBS not connected is a 503, anything else a 409. */
 const obsFailed = (err: unknown) =>
   err instanceof ObsError ? new UserError(err.message, err.reason === 'not-connected' ? 503 : 409) : err;
+
+/** A show's refusal, said to the studio as it is. */
+const showFailed = (err: unknown) => (err instanceof ShowError ? new UserError(err.message, err.status) : err);
+
+/** A show as the studio's panel needs it: the record, the budget of the segment on now, and a plain sentence. */
+const shown = (answer: ShowAnswer) => {
+  const { show } = answer;
+  const segmentId = show.state.segmentId;
+  return { ok: answer.ok, said: answer.said, show, budgetSec: segmentId ? budgetOf(show, segmentId) : null, connections: engineShows().connections(show.rundown.showId) };
+};
+
+const SHOW_OP = /^\/api\/show\/shows\/([a-z0-9-]{3,64})(?:\/([a-z-]+))?$/;
+const CHAT_OP = /^\/api\/show\/chat\/([A-Za-z0-9_-]{4,20})\/(approve|dismiss)$/;
 
 /**
  * Shows: rundowns, the public program, OBS and health.
@@ -78,5 +95,140 @@ export async function handleShow(req: http.IncomingMessage, res: http.ServerResp
     }
     return true;
   }
+  // Shows: the list, a new one, one of them, and what happened in it.
+  if (url.pathname === '/api/show/shows') {
+    if (req.method === 'GET') {
+      sendJson(res, 200, await engineShows().list());
+      return true;
+    }
+    if (req.method === 'POST') {
+      try {
+        const show = engineShows().create(await readJson(req));
+        sendJson(res, 200, shown({ ok: true, said: 'Made.', show }));
+      } catch (err) {
+        throw showFailed(err);
+      }
+      return true;
+    }
+  }
+  const op = SHOW_OP.exec(url.pathname);
+  if (op) {
+    const [, showId, action] = op as unknown as [string, string, string | undefined];
+    const shows = engineShows();
+    try {
+      if (req.method === 'GET' && !action) {
+        sendJson(res, 200, shown({ ok: true, said: '', show: shows.get(showId) }));
+        return true;
+      }
+      if (req.method === 'GET' && action === 'log') {
+        shows.get(showId);
+        sendJson(res, 200, await shows.history(showId));
+        return true;
+      }
+      if (req.method !== 'POST' || !action) return false;
+      const body = await readJson<Record<string, unknown>>(req);
+      const id = typeof body.segmentId === 'string' ? body.segmentId : '';
+      const on = body.on === true;
+      if (['rehearsal', 'auto-advance'].includes(action) && typeof body.on !== 'boolean') throw new UserError('Say on: true or on: false.');
+      const done: Record<string, () => ShowAnswer> = {
+        begin: () => shows.begin(showId),
+        advance: () => shows.advance(showId, 'creator', typeof body.to === 'string' ? body.to : undefined),
+        'cancel-advance': () => shows.cancelAdvance(showId),
+        skip: () => shows.skip(showId, id),
+        extend: () => shows.extend(showId, id, Number(body.seconds)),
+        reorder: () => shows.reorder(showId, body.order),
+        'take-control': () => shows.takeControl(showId),
+        release: () => shows.release(showId),
+        scene: () => shows.scene(showId, body.scene),
+        participation: () => shows.participation(showId, body.participation),
+        mute: () => {
+          if (body.what !== 'direction' && body.what !== 'cohost') throw new UserError('Mute direction or the cohost.');
+          if (typeof body.muted !== 'boolean') throw new UserError('Say muted: true or muted: false.');
+          return shows.mute(showId, body.what, body.muted);
+        },
+        rehearsal: () => shows.rehearsal(showId, on),
+        'auto-advance': () => shows.autoAdvance(showId, on),
+      };
+      const run = done[action];
+      if (!run) return false;
+      sendJson(res, 200, shown(run()));
+    } catch (err) {
+      throw showFailed(err);
+    }
+    return true;
+  }
+
+  // Every health line. The studio says which recording is its own, so that one can be looked at.
+  if (req.method === 'GET' && url.pathname === '/api/show/health') {
+    res.setHeader('cache-control', 'no-store');
+    sendJson(res, 200, await gatherHealth(url.searchParams.get('recording')));
+    return true;
+  }
+  // The broadcast preflight for a show: what has to be true before a stream, and where it would go.
+  if (req.method === 'GET' && url.pathname === '/api/show/preflight') {
+    res.setHeader('cache-control', 'no-store');
+    sendJson(res, 200, await check(url.searchParams.get('show'), url.searchParams.get('recording')));
+    return true;
+  }
+  // Start the broadcast. Only from the studio's Start broadcast button, after its deliberate confirm, with
+  // the preflight passing at this moment. Nothing else in Yapped calls this; no test or script does.
+  if (req.method === 'POST' && url.pathname === '/api/show/broadcast/start') {
+    const body = await readJson<{ show?: unknown; confirm?: unknown; recording?: unknown }>(req);
+    if (body.confirm !== CONFIRM_STREAM) throw new UserError('A broadcast is only started by a deliberate, confirmed action.', 400);
+    const report = await check(typeof body.show === 'string' ? body.show : null, typeof body.recording === 'string' ? body.recording : null);
+    if (!report.canStart) throw new UserError(`Not starting: ${report.blockers.join(' ')}`, 409);
+    const control = engineObs()!;
+    try {
+      await control.startStream(CONFIRM_STREAM);
+    } catch (err) {
+      throw obsFailed(err);
+    }
+    sendJson(res, 200, { state: control.state() });
+    return true;
+  }
+
+  // Chat lines on offer for the program. Nothing from the chat reaches the program unless approved here.
+  if (req.method === 'GET' && url.pathname === '/api/show/chat') {
+    sendJson(res, 200, chatDesk.candidates());
+    return true;
+  }
+  const chatOp = CHAT_OP.exec(url.pathname);
+  if (req.method === 'POST' && chatOp) {
+    const [, id, action] = chatOp as unknown as [string, string, 'approve' | 'dismiss'];
+    if (action === 'dismiss') {
+      chatDesk.dismiss(id);
+      sendJson(res, 200, chatDesk.candidates());
+      return true;
+    }
+    const { forMs } = await readJson<{ forMs?: unknown }>(req);
+    let line;
+    try {
+      line = chatDesk.approve(id);
+    } catch (err) {
+      throw new UserError(err instanceof Error ? err.message : String(err), 409);
+    }
+    program.setChat({ who: line.who, text: line.text }, typeof forMs === 'number' ? forMs : undefined);
+    sendJson(res, 200, program.snapshot());
+    return true;
+  }
   return false;
+}
+
+/** The preflight as it stands now: OBS, its stream settings, the show, the recording, and Restream's list. */
+async function check(showId: string | null, recording: string | null) {
+  let show = null;
+  if (showId) {
+    try {
+      show = engineShows().get(showId);
+    } catch (err) {
+      throw showFailed(err);
+    }
+  }
+  const control = engineObs();
+  const [health, stream, list] = await Promise.all([
+    gatherHealth(recording),
+    control && control.state().status === 'ready' ? control.streamService().catch(() => null) : Promise.resolve(null),
+    destinations().catch(() => null),
+  ]);
+  return preflight({ at: Date.now(), show, health, obs: control ? control.state() : null, stream, program: programLink(), destinations: list });
 }

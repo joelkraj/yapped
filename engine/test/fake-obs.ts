@@ -12,7 +12,7 @@ import { obsAuth } from '../src/show/obs.js';
 
 export const PASSWORD = 'not-the-real-password-8c1f';
 export const SCENES = ['Yapped Challenge', 'Yapped Conversation', 'Yapped Chat', 'Yapped Break', 'Yapped Ending'];
-export const ALL = ['GetVersion', 'GetCurrentProgramScene', 'SetCurrentProgramScene', 'GetSceneList', 'StartRecord', 'StopRecord', 'GetRecordStatus', 'GetStreamStatus', 'GetStats', 'StartStream', 'StopStream', 'GetInputList'];
+export const ALL = ['GetVersion', 'GetCurrentProgramScene', 'SetCurrentProgramScene', 'GetSceneList', 'StartRecord', 'StopRecord', 'GetRecordStatus', 'GetStreamStatus', 'GetStats', 'StartStream', 'StopStream', 'GetInputList', 'GetStreamServiceSettings'];
 
 export interface Received { type: string; data?: Record<string, unknown>; connection: number }
 
@@ -22,6 +22,8 @@ export class FakeObs {
   scene = 'Yapped Challenge';
   recording = false;
   streaming = false;
+  /** OBS's stream settings. A made-up key: the fake never streams anywhere. */
+  streamSettings: Record<string, unknown> = { server: 'rtmp://live.restream.example/live/secret-path', key: 'FAKE-STREAM-KEY' };
   available = [...ALL];
   /** Every request, in order, with the connection it came on. */
   received: Received[] = [];
@@ -97,6 +99,8 @@ export class FakeObs {
           return answer(true, { outputActive: this.streaming, outputReconnecting: false, outputTimecode: '00:00:00.000', outputCongestion: 0, outputSkippedFrames: 0, outputTotalFrames: 0 });
         case 'GetStats':
           return answer(true, { cpuUsage: 3.5, memoryUsage: 512, availableDiskSpace: 900_000, activeFps: 30, renderSkippedFrames: 0, renderTotalFrames: 100, outputSkippedFrames: 1, outputTotalFrames: 99 });
+        case 'GetStreamServiceSettings':
+          return answer(true, { streamServiceType: 'rtmp_custom', streamServiceSettings: this.streamSettings });
         case 'StartStream':
           this.streaming = true;
           return answer(true);
