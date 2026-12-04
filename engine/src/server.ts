@@ -12,6 +12,7 @@ import { restreamSignedIn, restreamSignIn, restreamSignOut, restreamStatus } fro
 import { handleLab } from './lab/routes.js';
 import { handleProduction } from './production/routes.js';
 import { handlePublishing } from './publish/routes.js';
+import { handleLearning } from './learning/routes.js';
 import { handleShow } from './show/routes.js';
 import { listenForProgram } from './show/program-server.js';
 import { listDecks } from './game/decks.js';
@@ -252,6 +253,7 @@ export function startEngine(port: number): Promise<Engine> {
       if (await handleLab(req, res, url)) return;
       if (await handleProduction(req, res, url, guard)) return;
       if (await handlePublishing(req, res, url, guard)) return;
+      if (await handleLearning(req, res, url, guard)) return;
       if (await handleShow(req, res, url, guard)) return;
 
       if (url.pathname.startsWith('/api/')) return sendJson(res, 404, { error: 'not found' });
