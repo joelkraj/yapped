@@ -205,8 +205,20 @@ export function openTrack(session: Session, params: TrackParams) {
       if (track.format === 'pcm' && Date.now() - track.checkpointAt >= TRACK_CHECKPOINT_MS) void checkpointTrack(session, track);
     },
     close() {
+      if (track.ended) return;
       track.ended = true;
       stream.end();
+    },
+    /**
+     * The socket this track was opened for never connected (its handshake failed, or the device went
+     * away first). Close the file, so the studio is let go, and forget the track if nothing reached it,
+     * so the device can open it again when it reconnects.
+     */
+    abandon() {
+      this.close();
+      if (track.bytes > 0 || session.tracks.get(track.id) !== track) return;
+      session.tracks.delete(track.id);
+      void saveCapture(session);
     },
   };
 }
