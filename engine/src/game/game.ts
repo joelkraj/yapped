@@ -113,6 +113,12 @@ export interface Set {
   creatorTalkingFor(): number;
   /** Send the current board to the studio. */
   publish(): void;
+  /**
+   * Keep an entry in the session's log and recording beside the board's snapshots. A game whose rules
+   * run in the portable core keeps its rules' versioned events this way, so it can be replayed from the
+   * recording (see game-record.ts). Missing on a set that keeps nothing: the game plays the same.
+   */
+  record?(entry: Record<string, unknown>): void;
   /** The cohost's last few spoken lines, oldest first, so the producer can steer it off repeating itself. */
   recentLines(): string[];
   /** When the cohost last finished saying a line (epoch ms, 0 if it has not spoken), on a set that can tell. */

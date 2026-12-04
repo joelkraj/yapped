@@ -1,0 +1,642 @@
+{
+ "source": "projects/2026-11-19-03-35-00-424877: deck/rank-basketball-a29d.json, and the game, reader and sound lines of events/session.jsonl (a version-0 record: snapshots only), copied read-only",
+ "deck": {
+  "id": "rank-basketball-a29d",
+  "title": "Blind ranking: Basketball players",
+  "format": "blind-ranking",
+  "topic": "basketball players, greatest to worst",
+  "slots": 5,
+  "items": [
+   {
+    "id": "michael-jordan",
+    "name": "Michael Jordan",
+    "blurb": "Six-time champion Bulls legend, wore number 23",
+    "aliases": [
+     "Jordan",
+     "MJ",
+     "Air Jordan"
+    ],
+    "picture": ""
+   },
+   {
+    "id": "lebron-james",
+    "name": "LeBron James",
+    "blurb": "Four-time champion, NBA all-time leading scorer",
+    "aliases": [
+     "LeBron",
+     "King James",
+     "Bron"
+    ],
+    "picture": "rank-basketball-a29d/lebron-james.jpg"
+   },
+   {
+    "id": "kobe-bryant",
+    "name": "Kobe Bryant",
+    "blurb": "Lakers guard, five rings, the Black Mamba",
+    "aliases": [
+     "Kobe",
+     "Black Mamba"
+    ],
+    "picture": "rank-basketball-a29d/kobe-bryant.jpg"
+   },
+   {
+    "id": "stephen-curry",
+    "name": "Stephen Curry",
+    "blurb": "Warriors guard, greatest three-point shooter ever",
+    "aliases": [
+     "Steph Curry",
+     "Steph",
+     "Curry"
+    ],
+    "picture": "rank-basketball-a29d/stephen-curry.jpg"
+   },
+   {
+    "id": "shaquille-o-neal",
+    "name": "Shaquille O'Neal",
+    "blurb": "Dominant giant center, terrible free throw shooter",
+    "aliases": [
+     "Shaq",
+     "Shaquille"
+    ],
+    "picture": "rank-basketball-a29d/shaquille-o-neal.jpg"
+   },
+   {
+    "id": "allen-iverson",
+    "name": "Allen Iverson",
+    "blurb": "Tiny 76ers guard with cornrows and crossover",
+    "aliases": [
+     "Iverson",
+     "AI",
+     "The Answer"
+    ],
+    "picture": "rank-basketball-a29d/allen-iverson.jpg"
+   },
+   {
+    "id": "dennis-rodman",
+    "name": "Dennis Rodman",
+    "blurb": "Rebounding king with wild hair and colors",
+    "aliases": [
+     "Rodman",
+     "The Worm"
+    ],
+    "picture": "rank-basketball-a29d/dennis-rodman.jpg"
+   },
+   {
+    "id": "larry-bird",
+    "name": "Larry Bird",
+    "blurb": "Celtics forward, legendary shooter and trash talker",
+    "aliases": [
+     "Bird"
+    ],
+    "picture": "rank-basketball-a29d/larry-bird.jpg"
+   },
+   {
+    "id": "kevin-durant",
+    "name": "Kevin Durant",
+    "blurb": "Tall smooth scorer who joined the Warriors",
+    "aliases": [
+     "KD",
+     "Durant"
+    ],
+    "picture": "rank-basketball-a29d/kevin-durant.jpg"
+   },
+   {
+    "id": "space-jam-michael-jordan",
+    "name": "Space Jam Michael Jordan",
+    "blurb": "Cartoon-fighting Jordan from the Looney Tunes movie",
+    "aliases": [
+     "Space Jam Jordan"
+    ],
+    "picture": "rank-basketball-a29d/space-jam-michael-jordan.jpg"
+   }
+  ],
+  "pictureWiki": null
+ },
+ "entries": [
+  {
+   "t": 2.407,
+   "type": "game",
+   "format": "blind-ranking",
+   "title": "Blind ranking: Basketball players",
+   "topic": "basketball players, greatest to worst",
+   "phase": "intro",
+   "itemNumber": 0,
+   "itemCount": 5,
+   "placed": {
+    "creator": null,
+    "cohost": null
+   },
+   "boards": {
+    "creator": [
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    "cohost": [
+     null,
+     null,
+     null,
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 11.952,
+   "type": "reader",
+   "text": "First up: Michael Jordan.",
+   "ms": 1304
+  },
+  {
+   "t": 11.953,
+   "type": "game",
+   "format": "blind-ranking",
+   "title": "Blind ranking: Basketball players",
+   "topic": "basketball players, greatest to worst",
+   "phase": "placing",
+   "itemNumber": 1,
+   "itemCount": 5,
+   "item": "Michael Jordan",
+   "placed": {
+    "creator": null,
+    "cohost": null
+   },
+   "sealed": true,
+   "boards": {
+    "creator": [
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    "cohost": [
+     null,
+     null,
+     null,
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 12.033,
+   "type": "reader-line",
+   "reply": -1,
+   "durationSec": 1.304,
+   "text": "First up: Michael Jordan."
+  },
+  {
+   "t": 14.872,
+   "type": "sound",
+   "name": "lock"
+  },
+  {
+   "t": 14.872,
+   "type": "game",
+   "format": "blind-ranking",
+   "title": "Blind ranking: Basketball players",
+   "topic": "basketball players, greatest to worst",
+   "phase": "placed",
+   "itemNumber": 1,
+   "itemCount": 5,
+   "item": "Michael Jordan",
+   "placed": {
+    "creator": 1,
+    "cohost": 1
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     null,
+     null,
+     null,
+     null
+    ],
+    "cohost": [
+     "Michael Jordan",
+     null,
+     null,
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 25.38,
+   "type": "reader",
+   "text": "Next: LeBron James.",
+   "ms": 1119
+  },
+  {
+   "t": 25.38,
+   "type": "game",
+   "format": "blind-ranking",
+   "title": "Blind ranking: Basketball players",
+   "topic": "basketball players, greatest to worst",
+   "phase": "placing",
+   "itemNumber": 2,
+   "itemCount": 5,
+   "item": "LeBron James",
+   "placed": {
+    "creator": null,
+    "cohost": null
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     null,
+     null,
+     null,
+     null
+    ],
+    "cohost": [
+     "Michael Jordan",
+     null,
+     null,
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 25.46,
+   "type": "reader-line",
+   "reply": -2,
+   "durationSec": 1.119,
+   "text": "Next: LeBron James."
+  },
+  {
+   "t": 27.688,
+   "type": "game",
+   "format": "blind-ranking",
+   "title": "Blind ranking: Basketball players",
+   "topic": "basketball players, greatest to worst",
+   "phase": "placing",
+   "itemNumber": 2,
+   "itemCount": 5,
+   "item": "LeBron James",
+   "placed": {
+    "creator": null,
+    "cohost": 2
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     null,
+     null,
+     null,
+     null
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     null,
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 28.216,
+   "type": "sound",
+   "name": "lock"
+  },
+  {
+   "t": 28.216,
+   "type": "game",
+   "format": "blind-ranking",
+   "title": "Blind ranking: Basketball players",
+   "topic": "basketball players, greatest to worst",
+   "phase": "placed",
+   "itemNumber": 2,
+   "itemCount": 5,
+   "item": "LeBron James",
+   "placed": {
+    "creator": 2,
+    "cohost": 2
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     null,
+     null,
+     null
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     null,
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 36.152,
+   "type": "reader",
+   "text": "Next: Allen Iverson.",
+   "ms": 1213
+  },
+  {
+   "t": 36.152,
+   "type": "game",
+   "format": "blind-ranking",
+   "title": "Blind ranking: Basketball players",
+   "topic": "basketball players, greatest to worst",
+   "phase": "placing",
+   "itemNumber": 3,
+   "itemCount": 5,
+   "item": "Allen Iverson",
+   "placed": {
+    "creator": null,
+    "cohost": null
+   },
+   "sealed": true,
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     null,
+     null,
+     null
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     null,
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 36.232,
+   "type": "reader-line",
+   "reply": -3,
+   "durationSec": 1.213,
+   "text": "Next: Allen Iverson."
+  },
+  {
+   "t": 39.96,
+   "type": "sound",
+   "name": "lock"
+  },
+  {
+   "t": 39.96,
+   "type": "game",
+   "format": "blind-ranking",
+   "title": "Blind ranking: Basketball players",
+   "topic": "basketball players, greatest to worst",
+   "phase": "placed",
+   "itemNumber": 3,
+   "itemCount": 5,
+   "item": "Allen Iverson",
+   "placed": {
+    "creator": 5,
+    "cohost": 3
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     null,
+     null,
+     "Allen Iverson"
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     "Allen Iverson",
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 70.467,
+   "type": "reader",
+   "text": "Next: Larry Bird.",
+   "ms": 1038
+  },
+  {
+   "t": 70.469,
+   "type": "game",
+   "format": "blind-ranking",
+   "title": "Blind ranking: Basketball players",
+   "topic": "basketball players, greatest to worst",
+   "phase": "placing",
+   "itemNumber": 4,
+   "itemCount": 5,
+   "item": "Larry Bird",
+   "placed": {
+    "creator": null,
+    "cohost": null
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     null,
+     null,
+     "Allen Iverson"
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     "Allen Iverson",
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 70.548,
+   "type": "reader-line",
+   "reply": -4,
+   "durationSec": 1.038,
+   "text": "Next: Larry Bird."
+  },
+  {
+   "t": 72.354,
+   "type": "game",
+   "format": "blind-ranking",
+   "title": "Blind ranking: Basketball players",
+   "topic": "basketball players, greatest to worst",
+   "phase": "placing",
+   "itemNumber": 4,
+   "itemCount": 5,
+   "item": "Larry Bird",
+   "placed": {
+    "creator": null,
+    "cohost": 4
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     null,
+     null,
+     "Allen Iverson"
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     "Allen Iverson",
+     "Larry Bird",
+     null
+    ]
+   }
+  },
+  {
+   "t": 74.115,
+   "type": "sound",
+   "name": "lock"
+  },
+  {
+   "t": 74.115,
+   "type": "game",
+   "format": "blind-ranking",
+   "title": "Blind ranking: Basketball players",
+   "topic": "basketball players, greatest to worst",
+   "phase": "placed",
+   "itemNumber": 4,
+   "itemCount": 5,
+   "item": "Larry Bird",
+   "placed": {
+    "creator": 3,
+    "cohost": 4
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     "Larry Bird",
+     null,
+     "Allen Iverson"
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     "Allen Iverson",
+     "Larry Bird",
+     null
+    ]
+   }
+  },
+  {
+   "t": 84.249,
+   "type": "reader",
+   "text": "Next: Kobe Bryant.",
+   "ms": 1018
+  },
+  {
+   "t": 84.249,
+   "type": "game",
+   "format": "blind-ranking",
+   "title": "Blind ranking: Basketball players",
+   "topic": "basketball players, greatest to worst",
+   "phase": "placing",
+   "itemNumber": 5,
+   "itemCount": 5,
+   "item": "Kobe Bryant",
+   "placed": {
+    "creator": null,
+    "cohost": null
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     "Larry Bird",
+     null,
+     "Allen Iverson"
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     "Allen Iverson",
+     "Larry Bird",
+     null
+    ]
+   }
+  },
+  {
+   "t": 84.329,
+   "type": "reader-line",
+   "reply": -5,
+   "durationSec": 1.018,
+   "text": "Next: Kobe Bryant."
+  },
+  {
+   "t": 85.544,
+   "type": "game",
+   "format": "blind-ranking",
+   "title": "Blind ranking: Basketball players",
+   "topic": "basketball players, greatest to worst",
+   "phase": "placing",
+   "itemNumber": 5,
+   "itemCount": 5,
+   "item": "Kobe Bryant",
+   "placed": {
+    "creator": null,
+    "cohost": 5
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     "Larry Bird",
+     null,
+     "Allen Iverson"
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     "Allen Iverson",
+     "Larry Bird",
+     "Kobe Bryant"
+    ]
+   }
+  },
+  {
+   "t": 88.482,
+   "type": "sound",
+   "name": "lock"
+  },
+  {
+   "t": 88.482,
+   "type": "game",
+   "format": "blind-ranking",
+   "title": "Blind ranking: Basketball players",
+   "topic": "basketball players, greatest to worst",
+   "phase": "placed",
+   "itemNumber": 5,
+   "itemCount": 5,
+   "item": "Kobe Bryant",
+   "placed": {
+    "creator": 4,
+    "cohost": 5
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     "Larry Bird",
+     "Kobe Bryant",
+     "Allen Iverson"
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     "Allen Iverson",
+     "Larry Bird",
+     "Kobe Bryant"
+    ]
+   }
+  }
+ ]
+}

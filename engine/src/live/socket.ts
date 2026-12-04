@@ -2521,6 +2521,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       interject: (text) => cohost?.interject(text),
       creatorTalkingFor: () => cohost?.creatorTalkingFor() ?? 0,
       publish: () => game && present({ type: 'game', state: game.state() }),
+      record: (entry) => keep(entry),
       recentLines: () => cohostLines,
       spokeAt: () => doneAt,
       // (Its line can still be sounding after its audio has all arrived: it waits behind the reader.)

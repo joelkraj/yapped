@@ -39,6 +39,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",
     "@fal-ai/client": "^1.10.1",
+    "@yapped/game-core": "workspace:*",
     "@yapped/shared": "workspace:*",
     "ws": "^8.18.0"
   },
