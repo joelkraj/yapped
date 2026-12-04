@@ -97,6 +97,8 @@ interface ReplyState {
   timed: boolean;
   playedAt?: number;
   cutMs?: number;
+  /** All of its sound arrived (a `done` line): no crash cut it short. */
+  done: boolean;
   heldSamples: number[];
   playedAgain: number;
 }
@@ -229,8 +231,8 @@ async function composeNow(dir: string, options: ComposeOptions): Promise<Compose
       const heard = reply.timed ? heardOf(reply.spans.map((span) => ({ text: span.text, atMs: ms(span.atByte) })), ms(reply.bytes), cut ? reply.cutMs! : ms(reply.bytes), { wholeWithinMs: 50 }) : null;
       const share = length / reply.bytes;
       const startByte = Math.round(startSec * LIVE_SAMPLE_RATE) * 2;
-      if (!cut && lane.manifest.recovered?.cutShort?.reply === id) {
-        // The crash cut this reply short (see recoverLane): all of what reached the disk is placed, and
+      if (!cut && !reply.done && lane.manifest.recovered?.cutShort?.reply === id) {
+        // The crash cut this reply short (see recoverLane; one whose sound all arrived never is): all of what reached the disk is placed, and
         // it is marked cut there, with only the words heard in it, as an interrupted reply is. How long
         // it was going to be is unknown, so the share of its sound cannot be taken; its words are taken
         // by where they arrived in its sound instead, as still arriving (`open`): every run of words
@@ -335,7 +337,7 @@ async function loadLane(dir: string, manifest: LaneManifest, verify: boolean): P
   const replies = new Map<number, ReplyState>();
   const reply = (id: number) => {
     let state = replies.get(id);
-    if (!state) replies.set(id, (state = { pieces: [], bytes: 0, text: '', spans: [], timed: false, heldSamples: [], playedAgain: 0 }));
+    if (!state) replies.set(id, (state = { pieces: [], bytes: 0, text: '', spans: [], timed: false, done: false, heldSamples: [], playedAgain: 0 }));
     return state;
   };
   await readJournal<SegmentFact>(path.join(dir, manifest.files.segments), (fact) => {
@@ -361,7 +363,7 @@ async function loadLane(dir: string, manifest: LaneManifest, verify: boolean): P
     else if (fact.kind === 'cut') {
       const state = replies.get(fact.reply);
       if (state && state.cutMs === undefined) state.cutMs = fact.heardMs;
-    }
+    } else if (fact.kind === 'done') reply(fact.reply).done = true;
   });
   return { dir, manifest, available, damaged, replies, missingBytes: 0 };
 }

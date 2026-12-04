@@ -1060,6 +1060,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         keep({ type: 'laugh', mode: 'alone', reply: currentReply, ms: Math.round(dueLaugh.pcm.length / ((LIVE_SAMPLE_RATE * 2) / 1000)) });
         deliverReplyAudio(pcm, dueLaugh.pcm);
       }
+      // All of its sound is in the recording now: a crash from here on leaves it whole there (see recoverLane).
+      recording.replyDone(currentReply);
       // The line is over: whatever its move did is shown now. (Unless it is still sounding: a line that
       // waited behind the reader is handed over whole, and its board still goes up at its number.)
       if (heldForLine.length && Date.now() >= audibleUntil - 150) showHeld();

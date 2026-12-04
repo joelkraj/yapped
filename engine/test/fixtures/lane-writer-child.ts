@@ -23,4 +23,6 @@ for (let reply = 1; ; reply++) {
     recording.replyAudio(reply, pcm.subarray(at * 2, (at + frame) * 2));
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
+  // All of it has arrived, as the cohost's done says in a live session.
+  recording.replyDone(reply);
 }

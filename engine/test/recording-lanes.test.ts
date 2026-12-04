@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { LiveRecording } from '../src/live/recording.js';
 import { compose } from '../src/live/compose.js';
-import { fewestMsFor, type LaneManifest } from '../src/live/lane.js';
+import type { LaneManifest } from '../src/live/lane.js';
 import { LiveRecordingBefore } from './fixtures/recording-before-lanes.js';
 import { voice } from './fixtures/lane-voice.js';
 
@@ -361,12 +361,14 @@ test('a connection killed in the middle of writing leaves its finished chunks an
   const started = (await lines(dir)).filter((line) => line.type === 'cohost-start').map((line) => line.reply as number);
   const count = (list: number[]) => (list.every((reply, i) => reply === i + 1) ? list.length : -1);
   assert.ok(count(started) > 0 && count(placed.map((p) => p.reply)) > 0 && Math.abs(count(started) - placed.length) <= 1, `events ${started} and voices ${placed.map((p) => p.reply)}`);
-  // The reply the kill landed in was still playing. It is recorded as cut by the crash only if its words
-  // ("Line N.", which came ahead of its sound) need more sound than reached the disk (see fewestMsFor);
-  // then it is placed as far as it got and its words are not claimed as heard. The ones before it are whole.
+  // The last reply is recorded as cut by the crash exactly when the writer had not yet marked it done:
+  // then the kill landed while its sound was still arriving, and it is placed as far as it got, its words
+  // (which came ahead of its sound) not claimed as heard. One marked done is whole. So are the ones before it.
   const last = placed.at(-1)!;
   const recordedSec = Math.round((last.samples / RATE) * 1000) / 1000;
-  const short = recordedSec * 1000 < fewestMsFor(`Line ${last.reply}.`);
+  // (Its whole lines: a line after the last newline was torn by the kill and is not read.)
+  const segmentLines = (await fsp.readFile(path.join(dir, 'lanes', 'killed-connection', 'segments.jsonl'), 'utf8')).split('\n').slice(0, -1);
+  const short = !segmentLines.map((line) => JSON.parse(line) as { kind: string; reply: number }).some((fact) => fact.kind === 'done' && fact.reply === last.reply);
   assert.deepEqual(recovered.cutShort, short ? { reply: last.reply, recordedSec } : null);
   const replies = (await lines(dir)).filter((line) => line.type === 'cohost-reply');
   for (const line of replies) {
@@ -392,6 +394,7 @@ test('a torn tail: a half-written line is left out, missing audio is silence and
     recording.note({ type: 'cohost-start', reply });
     recording.replyAudio(reply, voice(reply, 1.5 * RATE));
     recording.played(reply, start + 1000 + (reply - 1) * 2000);
+    recording.replyDone(reply);
   }
   await recording.flush();
   // The lane as a crash would have left it, in a project of its own.
@@ -425,8 +428,8 @@ test('a torn tail: a half-written line is left out, missing audio is silence and
   expected[44 + 48_000 + 49_000] ^= 0xff;
   expected.fill(0, 44 + 9 * 48_000 + 60_000, 44 + 9 * 48_000 + 72_000);
   assert.ok((await read(torn, 'tracks/cohost-voice.wav')).equals(expected));
-  // Reply 5 was still playing (9 s to 10.5 s) when the writer last wrote, at 10 s, but nothing shows it
-  // was cut: no words of it outran its sound. It is whole, as in the whole lane, and so is every line.
+  // Reply 5 was still playing (9 s to 10.5 s) when the writer last wrote, at 10 s, but it was marked done:
+  // all of it had arrived. It is whole, as in the whole lane (its lost quarter second is silence), and so is every line.
   assert.equal(recovered.cutShort, null);
   assert.equal(String(await read(torn, 'events/session.jsonl')), String(await read(whole, 'events/session.jsonl')));
 });

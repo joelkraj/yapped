@@ -19,7 +19,8 @@ import { LIVE_SAMPLE_RATE } from '@yapped/shared';
  *   be held and started again, and may be cut off later, so the audio is kept as delivered and placed on
  *   the session clock only when the lane is composed (see compose.ts).
  * - `segments.jsonl`: where each reply's audio is in the chunks, its words, and the studio's played, held
- *   and interrupted acknowledgements, each with its sample offset on the session clock.
+ *   and interrupted acknowledgements, each with its sample offset on the session clock, and a `done` line
+ *   once all of a cohost reply's sound has arrived.
  * - `events.jsonl`: every event noted for the recording, with the wall-clock time it happened.
  * - `manifest.json`: what is on disk and how to read it (versioned, replaced atomically).
  *
@@ -112,6 +113,12 @@ export interface LaneManifest {
   project: string;
   /** A show's segment this connection was opened for (show=<id>&segment=<id>); every line composed from the lane says so. */
   segment?: string;
+  /**
+   * Its writer journals a `done` line for each cohost reply once all of its sound has arrived, so a reply
+   * with none was still arriving when the writer stopped. (Missing from lanes written before it was kept:
+   * there a crash's cut is judged from the words, see recoverLane.)
+   */
+  marksDone?: true;
   audio: { format: 's16le'; sampleRate: number; channels: 1; chunkSamples: number };
   clock: {
     /** The session clock's zero: when the camera began recording, as the studio reported it (epoch ms, UTC). */
@@ -143,7 +150,9 @@ export type SegmentFact =
   | { kind: 'text'; reply: number; text: string; atByte: number; at: number; /** Handed over with its first sound, so atByte is exactly where it begins (see heard.ts). */ timed?: true }
   | { kind: 'played'; reply: number; playedAt: number; again?: true; sample: number; rate: number; at: number }
   | { kind: 'held'; reply: number; sample: number; at: number }
-  | { kind: 'cut'; reply: number; heardMs: number; heardSamples: number; at: number };
+  | { kind: 'cut'; reply: number; heardMs: number; heardSamples: number; at: number }
+  /** All of the reply's sound has arrived (`bytes` of it): it was whole, whatever stopped the writer later. */
+  | { kind: 'done'; reply: number; bytes: number; at: number };
 
 /** A line of events.jsonl: when (wall clock, epoch ms), the monotonic ms since the lane opened, and what. */
 export interface LaneEvent {
@@ -310,6 +319,7 @@ export class LaneWriter {
       epoch,
       project: path.basename(path.resolve(projectDir)),
       ...(options.segment ? { segment: options.segment } : {}),
+      marksDone: true,
       audio: { format: 's16le', sampleRate: this.rate, channels: 1, chunkSamples: this.chunkBytes / BYTES_PER_SAMPLE },
       clock: {
         sessionStartEpochMs: sessionStartEpochMs,
@@ -444,6 +454,19 @@ export class LaneWriter {
     if (this.closed) return void (this.late += 1);
     this.addFact({ kind: 'cut', reply, heardMs, heardSamples: Math.round((heardMs / 1000) * this.rate), at });
     this.mark();
+  }
+
+  /**
+   * All of a cohost reply's sound has arrived. Without this line a crash leaves a reply that was whole
+   * looking just like one it cut short. It is written out at once rather than within the second, so a
+   * crash just after a reply ends finds it on disk; it follows the reply's audio in the journal, so
+   * where it is, so is all of that.
+   */
+  done(reply: number, at: number): void {
+    if (this.closed) return void (this.late += 1);
+    this.addFact({ kind: 'done', reply, bytes: this.replyBytes.get(reply) ?? 0, at });
+    this.mark();
+    void this.flush();
   }
 
   /** Write out whatever is waiting. Writes run one at a time, in order. */
@@ -771,7 +794,7 @@ export async function recoverLane(dir: string, manifest: LaneManifest, now = Dat
   let missing = 0;
   // Each reply's sound and where it was played, by the same rules compose places it by, so the note can
   // say how far the recorded voice reaches and which reply the stop cut short.
-  const replies = new Map<number, { bytes: number; playedAt?: number; cutMs?: number; text: string; timed: boolean; lastSpan?: { text: string; atByte: number } }>();
+  const replies = new Map<number, { bytes: number; playedAt?: number; cutMs?: number; done?: true; text: string; timed: boolean; lastSpan?: { text: string; atByte: number } }>();
   const reply = (id: number) => replies.get(id) ?? replies.set(id, { bytes: 0, text: '', timed: false }).get(id)!;
   const segments = await readJournal<SegmentFact>(path.join(dir, manifest.files.segments), (fact) => {
     if (Number.isFinite(fact.at)) lastAt = Math.max(lastAt, fact.at);
@@ -790,7 +813,7 @@ export async function recoverLane(dir: string, manifest: LaneManifest, now = Dat
     } else if (fact.kind === 'cut') {
       const state = replies.get(fact.reply);
       if (state && state.cutMs === undefined) state.cutMs = fact.heardMs;
-    }
+    } else if (fact.kind === 'done') reply(fact.reply).done = true;
     if (fact.kind !== 'audio' || fact.chunk === null) return;
     const has = Math.max(0, Math.min(fact.bytes, (available.get(fact.chunk) ?? 0) - fact.offset));
     referenced += has;
@@ -818,9 +841,13 @@ export async function recoverLane(dir: string, manifest: LaneManifest, now = Dat
   }
   const audioUntilSec = Number.isFinite(audioUntilMs) ? Math.round(audioUntilMs) / 1000 : null;
 
-  // The reply the stop cut short. The lane has no mark for the end of a reply, so it is judged from
-  // what is on disk. Only the last cohost reply can have been still arriving (one streams at a time), and
-  // only if its recorded sound was still playing when the writer was last known to be alive (its last line
+  // The reply the stop cut short. Only the last cohost reply can have been still arriving (one streams at
+  // a time). A lane whose writer marks each reply done says so exactly: the last reply with no done line,
+  // played and not cut by the creator, was still arriving, so the crash cut it, wherever in it the crash
+  // landed; one with a done line was whole, though its sound may still have been playing.
+  //
+  // A lane written before replies were marked done is judged from what is on disk: the last cohost reply
+  // is cut only if its recorded sound was still playing when the writer was last known to be alive (its last line
   // or its last checkpoint, which it writes every few seconds even when idle). That alone is not enough:
   // the sound arrives four to twenty times faster than it plays, so a crash at almost any moment of the
   // last reply's playing finds it still playing though all of it was recorded. So it must also show it was
@@ -836,7 +863,10 @@ export async function recoverLane(dir: string, manifest: LaneManifest, now = Dat
   const stillPlaying = !!lastState && lastState.playedAt !== undefined && lastState.playedAt >= start && lastState.cutMs === undefined && Number.isFinite(aliveUntil) && lastState.playedAt + msOf(lastState.bytes) > aliveUntil;
   const wordsOutrunSound = (state: NonNullable<typeof lastState>) =>
     state.timed && state.lastSpan ? msOf(Math.max(0, state.bytes - state.lastSpan.atByte)) < fewestMsFor(state.lastSpan.text) : msOf(state.bytes) < fewestMsFor(state.text);
-  const cutShort = last !== null && lastState && stillPlaying && wordsOutrunSound(lastState) ? { reply: last, recordedSec: secOf(lastState.bytes) } : null;
+  const crashCut = manifest.marksDone
+    ? !!lastState && lastState.playedAt !== undefined && lastState.playedAt >= start && lastState.cutMs === undefined && !lastState.done
+    : !!lastState && stillPlaying && wordsOutrunSound(lastState);
+  const cutShort = last !== null && lastState && crashCut ? { reply: last, recordedSec: secOf(lastState.bytes) } : null;
 
   const said: string[] = [`This lane was not sealed: its connection or the engine stopped without finishing it.`];
   if (lastDataSec === null) said.push('Nothing was recorded in it.');

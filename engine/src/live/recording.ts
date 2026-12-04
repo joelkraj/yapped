@@ -21,7 +21,8 @@ type Early =
   | { op: 'text'; at: number; reply: number; text: string; timed?: boolean }
   | { op: 'played'; at: number; reply: number; playedAt: number; again: boolean }
   | { op: 'held'; at: number; reply: number }
-  | { op: 'cut'; at: number; reply: number; heardMs: number };
+  | { op: 'cut'; at: number; reply: number; heardMs: number }
+  | { op: 'done'; at: number; reply: number };
 
 /**
  * Whether a capture start a live connection was given is one this machine's clock could have made. It
@@ -118,6 +119,7 @@ export class LiveRecording {
     else if (item.op === 'text') lane.text(item.reply, item.text, item.at, item.timed === true);
     else if (item.op === 'played') lane.played(item.reply, item.playedAt, item.again, item.at);
     else if (item.op === 'held') lane.held(item.reply, item.at);
+    else if (item.op === 'done') lane.done(item.reply, item.at);
     else lane.cut(item.reply, item.heardMs, item.at);
   }
 
@@ -169,6 +171,16 @@ export class LiveRecording {
     const at = this.clock.now();
     if (this.lane) this.lane.cut(id, heardMs, at);
     else this.keep({ op: 'cut', at, reply: id, heardMs });
+  }
+
+  /**
+   * All of a cohost reply's sound has arrived. A crash after this leaves the reply whole in the record; one
+   * before it leaves the reply cut where its recorded sound ends (see recoverLane).
+   */
+  replyDone(id: number): void {
+    const at = this.clock.now();
+    if (this.lane) this.lane.done(id, at);
+    else this.keep({ op: 'done', at, reply: id });
   }
 
   /** Write out what is waiting now (the lane does so every second anyway). */
