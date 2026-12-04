@@ -14,7 +14,7 @@ import { getDeck } from '../game/decks.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { projectsDir } from '../config.js';
-import { createGame, type CueWhen, type Game, type Set } from '../game/game.js';
+import { createGame, type CloseWindow, type CueWhen, type Game, type Set } from '../game/game.js';
 import { asksForNext } from '../game/player.js';
 import { numberInWords, readSpokenMove } from '../game/spoken.js';
 import { spokenRank } from '../game/blind-ranking.js';
@@ -22,8 +22,8 @@ import { ASKS_ABOUT_SELF, heardAmI, namesCard, readAnswer } from '../game/who-am
 import { TABLE_WRITER } from '../game/who-table.js';
 import { expectsSpokenAnswer, heardAfterMs, sameWords } from './gemini-live.js';
 import { liveSessions } from './open.js';
-import { judgeBid } from '../game/referee.js';
-import { think, thinkWell } from '../game/think.js';
+import { judgeBid, judgeBidOutcome } from '../game/referee.js';
+import { think, thinkOutcome, thinkWell } from '../game/think.js';
 import { getSession } from '../project.js';
 import { LiveRecording } from './recording.js';
 import { LiveUsage, saveUsage } from './usage.js';
@@ -144,6 +144,14 @@ export const NOT_ENGLISH = 'Your last line came out in another language. Every l
 const TICK_MS = 100;
 /** How long after their last sound the producer's ears may still be on a line of theirs (see Set.earsBusy, where the number comes from). */
 export const EARS_FINAL_WITHIN_MS = 2000;
+/**
+ * How bidding closes in a live auction: a bid of the cohost's the creator does not answer sells after
+ * 5 s of quiet, not the 8 s it used to wait (in the replays of 2026-11-27 it sat 8 to 9.5 s after his
+ * last sound). The sale still waits for the ears and the referee (see close-window.ts). (At 5 s the line
+ * that keeps them company while they weigh its bid, NEEDLE_AFTER in blind-auction.ts, no longer comes
+ * first: the sale is tested before it. Moving both together was the point of 2026-11-25's change.)
+ */
+const LIVE_CLOSE: CloseWindow = { afterItsBidMs: 5000 };
 /** Only exceptionally quick natural replies need a chance for the creator to finish a breath. */
 const NATURAL_REPLY_GAP_MS = 600;
 
@@ -813,6 +821,12 @@ export interface SessionParts {
   think: typeof think;
   thinkWell: typeof thinkWell;
   judgeBid: typeof judgeBid;
+  /**
+   * The quick model and the referee telling no answer apart from a no (see Judgement). The real ones go
+   * with the real think and judgeBid only: a stand-in for those is never paired with a real model.
+   */
+  thinkOutcome?: typeof thinkOutcome;
+  judgeBidOutcome?: typeof judgeBidOutcome;
   /** Every entry as it goes into the session's log. */
   onLog?: (entry: Record<string, unknown>) => void;
 }
@@ -823,7 +837,7 @@ export interface SessionParts {
  * Binary messages are audio, text messages are JSON.
  */
 export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<SessionParts> = {}): Promise<void> {
-  const parts: SessionParts = { openCohost, createReader, openEars, createGame, think, thinkWell, judgeBid, ...given };
+  const parts: SessionParts = { openCohost, createReader, openEars, createGame, think, thinkWell, judgeBid, ...(given.think ? {} : { thinkOutcome }), ...(given.judgeBid ? {} : { judgeBidOutcome }), ...given };
   // Everything that happens in the session is written to a log as it happens, one line each,
   // so a report like "it gave me a bid I didn't make" can be traced afterwards.
   const startedAt = Date.now();
@@ -2508,7 +2522,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       // at the ninetieth percentile, with the graphics card as busy as in his sessions (ears replay of
       // 2026-11-25, against 2.21 s before). So two seconds: the old slow end in the same proportion to
       // the new ninetieth. A cough they never write down stops counting after that.
-      earsBusy: () => !!ears && micLoudAt > earsFinalAt && Date.now() - micLoudAt < EARS_FINAL_WITHIN_MS,
+      // (Or a reading of a line of theirs has come since the last final one: a word said under the
+      // microphone's gate is still being written down, and a bid said quietly as an item was about to
+      // sell is one, see close-window.ts.)
+      earsBusy: () => !!ears && ((micLoudAt > earsFinalAt && Date.now() - micLoudAt < EARS_FINAL_WITHIN_MS) || (!!earsSaying && earsSaying.at > earsFinalAt && Date.now() - earsSaying.at < EARS_FINAL_WITHIN_MS)),
       // (Without ears, YAPPED_EARS=off or no transcriber here, earsBusy is never true and says nothing.)
       earsOn: () => !!ears,
       // (quietFor's test of the voices, without the creator's microphone in it.)
@@ -2554,6 +2571,28 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         log({ type: 'referee-situation', situation });
         return amount;
       },
+      // (The same two, telling a timeout or a failure apart from a no, with how long they took and
+      // which model answered, so a slow ruling can be traced.)
+      ...(parts.thinkOutcome
+        ? {
+            thinkOutcome: async (system: string, user: string) => {
+              if (ended) return { kind: 'unknown', why: 'no-model', ms: 0 } as const;
+              const thought = await parts.thinkOutcome!(system, user);
+              log({ type: 'thought', ms: thought.ms, asked: user.slice(-400), reply: thought.kind === 'yes' ? thought.value.slice(0, 1200) : null, outcome: thought.kind, ...(thought.kind === 'unknown' ? { why: thought.why } : {}), ...(thought.model ? { model: thought.model } : {}) });
+              return thought;
+            },
+          }
+        : {}),
+      ...(parts.judgeBidOutcome
+        ? {
+            judgeBidOutcome: async (line: string, situation: string) => {
+              const ruling = await parts.judgeBidOutcome!(line, situation);
+              keep({ type: 'referee', line, amount: ruling.kind === 'yes' ? ruling.value : null, outcome: ruling.kind, ...(ruling.kind === 'unknown' ? { why: ruling.why } : {}), ms: ruling.ms, ...(ruling.model ? { model: ruling.model } : {}) });
+              log({ type: 'referee-situation', situation });
+              return ruling;
+            },
+          }
+        : {}),
     };
     const model = url.searchParams.get('model') || 'grok';
     movesFirst = model === 'gemini' || isChain(model);
@@ -2596,7 +2635,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
             .slice(-6)
             .map((row) => `- ${row.text}`);
       const who = `${characterOf(persona)}${argued.length ? `\nWhat ${persona.name} has argued in earlier games (written to it as "you"):\n${argued.join('\n')}` : ''}`;
-      game = parts.createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, creatorName, chain: chainVoice, ...(url.searchParams.get('who') === 'together' || url.searchParams.get('who') === 'turns' ? { whoStyle: url.searchParams.get('who') as 'together' | 'turns' } : {}), moveFirst: model === 'gemini' || isChain(model), spokenMoves: (model === 'gemini' || isChain(model)) && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
+      game = parts.createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, creatorName, chain: chainVoice, close: LIVE_CLOSE, ...(url.searchParams.get('who') === 'together' || url.searchParams.get('who') === 'turns' ? { whoStyle: url.searchParams.get('who') as 'together' | 'turns' } : {}), moveFirst: model === 'gemini' || isChain(model), spokenMoves: (model === 'gemini' || isChain(model)) && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
       log({ type: 'reads', who: cohostReads ? 'cohost' : 'reader' });
       log({ type: 'remembered', memories: recalled.map((m) => m.text) });
       // What it has worn out on this deck in earlier sessions: three words in a row said in two or more

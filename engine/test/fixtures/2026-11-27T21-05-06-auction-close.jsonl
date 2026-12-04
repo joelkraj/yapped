@@ -1,0 +1,34 @@
+{"t":159.9,"type":"reader","text":"Next up is Your childhood teddy bear.","ms":1692}
+{"t":159.9,"type":"game","format":"blind-auction","title":"Mystery $20 draft","style":"draft","phase":"bidding","itemNumber":5,"itemCount":8,"slots":4,"item":"Your childhood teddy bear","highBid":null,"category":"things to bring to meet your partner's parents","secret":true,"chooser":null,"budgets":{"creator":12,"cohost":16},"lineups":{"creator":[{"item":"A samurai sword","price":8}],"cohost":[{"item":"A bottle of wine","price":0},{"item":"A clean shirt","price":0},{"item":"A fog machine","price":4}]},"lastResult":{"item":"A fog machine","winner":"cohost","price":4}}
+{"t":161.7,"type":"cohost-said","text":"One."}
+{"t":161.8,"type":"game","format":"blind-auction","title":"Mystery $20 draft","style":"draft","phase":"bidding","itemNumber":5,"itemCount":8,"slots":4,"item":"Your childhood teddy bear","highBid":{"by":"cohost","amount":1},"category":"things to bring to meet your partner's parents","secret":true,"chooser":null,"budgets":{"creator":12,"cohost":16},"lineups":{"creator":[{"item":"A samurai sword","price":8}],"cohost":[{"item":"A bottle of wine","price":0},{"item":"A clean shirt","price":0},{"item":"A fog machine","price":4}]},"lastResult":{"item":"A fog machine","winner":"cohost","price":4}}
+{"t":163.2,"type":"you-start"}
+{"t":163.8,"type":"ears-heard","text":"Damnit.","timing":{"ms":0,"audio":900,"quiet":500,"behind":0,"by":"small.en","logprob":-0.56,"reused":true}}
+{"t":163.8,"type":"you-text","text":"Damnit."}
+{"t":164,"type":"you-stop"}
+{"t":166.4,"type":"cohost-said","text":"Damn what? It's a one-eyed bear, you can bid."}
+{"t":171.9,"type":"you-start"}
+{"t":172.4,"type":"game","format":"blind-auction","title":"Mystery $20 draft","style":"draft","phase":"bidding","itemNumber":5,"itemCount":8,"slots":4,"item":"Your childhood teddy bear","highBid":{"by":"creator","amount":5},"category":"things to bring to meet your partner's parents","secret":true,"chooser":null,"budgets":{"creator":12,"cohost":16},"lineups":{"creator":[{"item":"A samurai sword","price":8}],"cohost":[{"item":"A bottle of wine","price":0},{"item":"A clean shirt","price":0},{"item":"A fog machine","price":4}]},"lastResult":{"item":"A fog machine","winner":"cohost","price":4}}
+{"t":172.6,"type":"ears-heard","text":"5.","timing":{"ms":0,"audio":1000,"quiet":500,"behind":0,"by":"small.en","logprob":-0.57,"reused":true}}
+{"t":172.6,"type":"you-text","text":"5."}
+{"t":172.8,"type":"game","format":"blind-auction","title":"Mystery $20 draft","style":"draft","phase":"bidding","itemNumber":5,"itemCount":8,"slots":4,"item":"Your childhood teddy bear","highBid":{"by":"cohost","amount":6},"category":"things to bring to meet your partner's parents","secret":true,"chooser":null,"budgets":{"creator":12,"cohost":16},"lineups":{"creator":[{"item":"A samurai sword","price":8}],"cohost":[{"item":"A bottle of wine","price":0},{"item":"A clean shirt","price":0},{"item":"A fog machine","price":4}]},"lastResult":{"item":"A fog machine","winner":"cohost","price":4}}
+{"t":172.8,"type":"cohost-said","text":"Six dollars."}
+{"t":172.8,"type":"you-stop"}
+{"t":176.3,"type":"you-start"}
+{"t":177.3,"type":"ears-heard","text":"Nice.","timing":{"ms":0,"audio":1200,"quiet":500,"behind":0,"by":"small.en","logprob":-0.29,"reused":true}}
+{"t":177.3,"type":"you-text","text":"Nice."}
+{"t":177.4,"type":"you-stop"}
+{"t":179.1,"type":"cohost-said","text":"Thanks."}
+{"t":186.7,"type":"cohost-said","text":"Eh. I guess I'll take it."}
+{"t":189.8,"type":"you-start"}
+{"t":190.8,"type":"ears-hearing","text":"Alright, let's see what's-","timing":{"ms":70,"audio":900,"quiet":0,"behind":0,"by":"small.en","logprob":-0.42}}
+{"t":191.3,"type":"ears-hearing","text":"Alright, let's see what's the last slide.","timing":{"ms":79,"audio":1400,"quiet":0,"behind":0,"by":"small.en","logprob":-0.2}}
+{"t":191.8,"type":"ears-hearing","text":"Alright, let's see what's the last item.","timing":{"ms":82,"audio":1900,"quiet":0,"behind":0,"by":"small.en","logprob":-0.28}}
+{"t":192.4,"type":"ears-hearing","text":"Alright, let's see what's the last item. What do we wait?","timing":{"ms":135,"audio":2400,"quiet":0,"behind":100,"by":"small.en","logprob":-0.43}}
+{"t":192.8,"type":"ears-hearing","text":"Alright, let's see what's the last item. What are we waiting for?","timing":{"ms":114,"audio":2900,"quiet":0,"behind":100,"by":"small.en","logprob":-0.25}}
+{"t":193.4,"type":"ears-hearing","text":"Alright, let's see what's the last item. What are we waiting on?","timing":{"ms":233,"audio":3400,"quiet":200,"behind":200,"pause":true,"by":"medium","logprob":-0.16}}
+{"t":193.5,"type":"ears-heard","text":"Alright, let's see what's the last item. What are we waiting on?","timing":{"ms":0,"audio":3700,"quiet":500,"behind":0,"by":"medium","logprob":-0.16,"reused":true}}
+{"t":193.5,"type":"you-text","text":"Alright, let's see what's the last item. What are we waiting on?"}
+{"t":193.7,"type":"you-stop"}
+{"t":198.4,"type":"cohost-said","text":"We're waiting on you, bro. It's your bid, or the bear's mine."}
+{"t":209.5,"type":"sound","name":"sale"}
