@@ -119,6 +119,10 @@ interface Placement {
   length: number;
   text: string;
   cut: boolean;
+  /** Cut short by a crash rather than by the creator (see recoverLane). */
+  byCrash: boolean;
+  /** The words the cut landed in, heard only in part (not in `text`). */
+  partial: string | null;
   /** Sentence by sentence, for a reply whose words came with their sound. */
   heard: Heard | null;
   state: ReplyState;
@@ -224,8 +228,20 @@ async function composeNow(dir: string, options: ComposeOptions): Promise<Compose
       const ms = (bytes: number) => (bytes / BYTES_PER_SECOND) * 1000;
       const heard = reply.timed ? heardOf(reply.spans.map((span) => ({ text: span.text, atMs: ms(span.atByte) })), ms(reply.bytes), cut ? reply.cutMs! : ms(reply.bytes), { wholeWithinMs: 50 }) : null;
       const share = length / reply.bytes;
+      const startByte = Math.round(startSec * LIVE_SAMPLE_RATE) * 2;
+      if (!cut && lane.manifest.recovered?.cutShort?.reply === id) {
+        // The crash cut this reply short (see recoverLane): all of what reached the disk is placed, and
+        // it is marked cut there, with only the words heard in it, as an interrupted reply is. How long
+        // it was going to be is unknown, so the share of its sound cannot be taken; its words are taken
+        // by where they arrived in its sound instead, as still arriving (`open`): every run of words
+        // whose sound had finished is heard, and the last is only cut part way, its end never recorded.
+        const crashed = heardOf(reply.spans.map((span) => ({ text: span.text, atMs: ms(span.atByte) })), ms(reply.bytes), ms(reply.bytes), { open: true });
+        // (Placed sentence by sentence only when the words came with their sound: other voices' words run ahead of or behind it.)
+        placements.push({ lane, order: placements.length, reply: id, startByte, length: reply.bytes, text: crashed.text, cut: true, byCrash: true, partial: crashed.partial?.text ?? null, heard: reply.timed ? crashed : null, state: reply, cursor: { index: 0, base: 0 } });
+        continue;
+      }
       const text = !cut ? reply.text.trim() : heard ? heard.text : reply.text.slice(0, reply.text.lastIndexOf(' ', Math.floor(reply.text.length * share)) + 1).trim();
-      placements.push({ lane, order: placements.length, reply: id, startByte: Math.round(startSec * LIVE_SAMPLE_RATE) * 2, length, text, cut, heard, state: reply, cursor: { index: 0, base: 0 } });
+      placements.push({ lane, order: placements.length, reply: id, startByte, length, text, cut, byCrash: false, partial: cut ? (heard?.partial?.text ?? null) : null, heard, state: reply, cursor: { index: 0, base: 0 } });
     }
   }
   const dataBytes = placements.reduce((end, p) => Math.max(end, p.startByte + p.length), 0);
@@ -246,8 +262,7 @@ async function composeNow(dir: string, options: ComposeOptions): Promise<Compose
   }
   for (const p of placements) {
     // (A sentence the cut landed in is not in `text`: it is named apart, as cut part way.)
-    const partial = p.cut ? p.heard?.partial : null;
-    const line = { t: round(p.startByte / BYTES_PER_SECOND), type: p.reply < 0 ? 'reader-line' : 'cohost-reply', reply: p.reply, durationSec: round(p.length / BYTES_PER_SECOND), cut: p.cut, text: p.text, ...(partial ? { cutPartWay: partial.text } : {}), ...(several ? { lane: p.lane.manifest.lane } : {}), ...(p.lane.manifest.segment ? { segment: p.lane.manifest.segment } : {}) };
+    const line = { t: round(p.startByte / BYTES_PER_SECOND), type: p.reply < 0 ? 'reader-line' : 'cohost-reply', reply: p.reply, durationSec: round(p.length / BYTES_PER_SECOND), cut: p.cut, text: p.text, ...(p.partial ? { cutPartWay: p.partial } : {}), ...(p.byCrash ? { cutByCrash: true } : {}), ...(several ? { lane: p.lane.manifest.lane } : {}), ...(p.lane.manifest.segment ? { segment: p.lane.manifest.segment } : {}) };
     lines.push({ t: line.t, line: JSON.stringify(line) });
   }
   const sorted = lines.filter((line) => line.t >= 0).sort((a, b) => a.t - b.t);
@@ -261,7 +276,7 @@ async function composeNow(dir: string, options: ComposeOptions): Promise<Compose
       const startSample = p.startByte / 2;
       // Each sentence where it sits on the session clock, and whether it was heard, for a reply whose words came with their sound.
       const sentences = p.heard?.sentences.map((sentence) => ({ text: sentence.text.trim(), startSample: startSample + Math.round((sentence.fromMs / 1000) * LIVE_SAMPLE_RATE), samples: Math.round(((sentence.toMs - sentence.fromMs) / 1000) * LIVE_SAMPLE_RATE), heard: sentence.heard }));
-      return JSON.stringify({ lane: p.lane.manifest.lane, reply: p.reply, kind: p.reply < 0 ? 'reader' : p.reply >= 1_000_000 ? 'murmur' : 'cohost', rate: LIVE_SAMPLE_RATE, startSample, samples: p.length / 2, deliveredSamples: p.state.bytes / 2, fromSec: round(startSample / LIVE_SAMPLE_RATE), toSec: round((startSample + p.length / 2) / LIVE_SAMPLE_RATE), cut: p.cut, ...(p.state.heldSamples.length ? { heldAtSec: p.state.heldSamples.map((sample) => round(sample / LIVE_SAMPLE_RATE)) } : {}), ...(p.state.playedAgain ? { playedAgain: p.state.playedAgain } : {}), ...(sentences ? { sentences } : {}) });
+      return JSON.stringify({ lane: p.lane.manifest.lane, reply: p.reply, kind: p.reply < 0 ? 'reader' : p.reply >= 1_000_000 ? 'murmur' : 'cohost', rate: LIVE_SAMPLE_RATE, startSample, samples: p.length / 2, deliveredSamples: p.state.bytes / 2, fromSec: round(startSample / LIVE_SAMPLE_RATE), toSec: round((startSample + p.length / 2) / LIVE_SAMPLE_RATE), cut: p.cut, ...(p.byCrash ? { cutByCrash: true } : {}), ...(p.state.heldSamples.length ? { heldAtSec: p.state.heldSamples.map((sample) => round(sample / LIVE_SAMPLE_RATE)) } : {}), ...(p.state.playedAgain ? { playedAgain: p.state.playedAgain } : {}), ...(sentences ? { sentences } : {}) });
     }),
   );
 

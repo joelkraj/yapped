@@ -342,7 +342,10 @@ test('a connection killed in the middle of writing leaves its finished chunks an
   assert.deepEqual(recovered.chunks.damaged, []);
   assert.ok(recovered.lastCheckpoint && recovered.lastDataSec! > 0);
   assert.match(recovered.note, /not sealed/);
-  assert.match(recovered.note, new RegExp(`up to ${recovered.lastDataSec!.toFixed(1)} s`));
+  // The voice arrived twenty times faster than it plays, so it reaches well past the last write, and the note says how far.
+  assert.match(recovered.note, new RegExp(`last written to at ${recovered.lastDataSec!.toFixed(1)} s`));
+  assert.ok(recovered.audioUntilSec! > recovered.lastDataSec! + 1, `voice to ${recovered.audioUntilSec} s, last written at ${recovered.lastDataSec} s`);
+  assert.match(recovered.note, new RegExp(`plays on to ${recovered.audioUntilSec!.toFixed(1)} s`));
   assert.equal(lane.missingAudioSec, 0);
 
   // What was recovered is placed exactly: each reply where it was played, sample for sample, as far as it got.
@@ -358,6 +361,15 @@ test('a connection killed in the middle of writing leaves its finished chunks an
   const started = (await lines(dir)).filter((line) => line.type === 'cohost-start').map((line) => line.reply as number);
   const count = (list: number[]) => (list.every((reply, i) => reply === i + 1) ? list.length : -1);
   assert.ok(count(started) > 0 && count(placed.map((p) => p.reply)) > 0 && Math.abs(count(started) - placed.length) <= 1, `events ${started} and voices ${placed.map((p) => p.reply)}`);
+  // The reply the kill landed in was still playing: it is recorded as cut by the crash, as far as it got,
+  // and its words are not claimed as heard (they came ahead of its sound). The ones before it are whole.
+  const last = placed.at(-1)!;
+  assert.deepEqual(recovered.cutShort, { reply: last.reply, recordedSec: Math.round((last.samples / RATE) * 1000) / 1000 });
+  const replies = (await lines(dir)).filter((line) => line.type === 'cohost-reply');
+  for (const line of replies) {
+    if (line.reply === last.reply) assert.deepEqual([line.cut, line.cutByCrash, line.text, line.cutPartWay], [true, true, '', `Line ${last.reply}.`]);
+    else assert.deepEqual([line.cut, line.cutByCrash, line.text], [false, undefined, `Line ${line.reply as number}.`]);
+  }
 
   // Composing again changes nothing.
   const again = await compose(dir, { staleAfterMs: 0, preview: false });
@@ -410,7 +422,13 @@ test('a torn tail: a half-written line is left out, missing audio is silence and
   expected[44 + 48_000 + 49_000] ^= 0xff;
   expected.fill(0, 44 + 9 * 48_000 + 60_000, 44 + 9 * 48_000 + 72_000);
   assert.ok((await read(torn, 'tracks/cohost-voice.wav')).equals(expected));
-  assert.equal(String(await read(torn, 'events/session.jsonl')), String(await read(whole, 'events/session.jsonl')));
+  // Reply 5 was still playing (9 s to 10.5 s) when the writer last wrote, at 10 s: from the disk alone it
+  // could still have been arriving, so it is recorded as cut by the crash. Every other line is the whole lane's.
+  assert.deepEqual(recovered.cutShort, { reply: 5, recordedSec: 1.5 });
+  const wholeLines = String(await read(whole, 'events/session.jsonl'));
+  const reply5 = '{"t":9,"type":"cohost-reply","reply":5,"durationSec":1.5,"cut":false,"text":""}';
+  assert.ok(wholeLines.includes(reply5));
+  assert.equal(String(await read(torn, 'events/session.jsonl')), wholeLines.replace(reply5, '{"t":9,"type":"cohost-reply","reply":5,"durationSec":1.5,"cut":true,"text":"","cutByCrash":true}'));
 });
 
 test('two connections in one capture compose onto one timeline, each line saying whose it was', async (t) => {
