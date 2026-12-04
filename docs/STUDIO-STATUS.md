@@ -91,6 +91,96 @@ Two other measures:
 - The contracts are in `shared/src/production.ts`.
 - Six tracks build in parallel on their own branches and are merged in turn.
 
+**Baseline artifact** (tested with fixtures/replays: the real renderer on a copy of a real recording):
+- **Source:** a copy of `projects/2026-11-27-19-46-20-6b90ef` (the $20 mystery draft on Gemini), cut by today's code.
+- **Command:** `whole-game.ts 2026-11-27-19-46-20-6b90ef --plain --make`, run with `YAPPED_PROJECTS` pointing at a scratch folder.
+- **Credentials:** the worktree has no `.env`, so no key was available and nothing left the machine.
+- **Output:** 99.3 s, 1080x1920 h264, AAC 48 kHz stereo. Mean -19.7 dB, peak -0.4 dB.
+- **Content:** 36 kept lines out of a 356 s session, from the reader's "First up is a samurai sword" to Joel's "Yeah, this is pretty bad".
+- **Files** (not committed) in `evidence/m0/`:
+  - the video, `baseline-whole-game-plain.mp4`;
+  - three frames;
+  - a spectrogram, showing speech throughout and the game's tones;
+  - the cut log.
+- **Before/after use:** this is the "before" for M1. One thing it already shows: the kept lines include the game's own wait ("What is going on with the producer?" at 316 s).
+
+**Commit:** `0619206`, the contracts plus this document and the design. No behaviour changed.
+- Typecheck is clean.
+- The tests pass 822 of 822. The first run was 821 of 822; the known flaky ears timing test passed on a re-run.
+
+**Implementation checklist.** Each item is tied to the files it changes.
+
+*M1: dependable recording (`ps/speech`, `ps/recording`)*
+- Talk-over from speech evidence that the browser and engine share:
+  - `shared/src/speech.ts` (new);
+  - `studio/src/talk-over.ts` (new), which replaces the rule in `studio/src/live-session.ts:356-397`;
+  - `engine/src/live/mic-voice.ts` (Node wrapper only).
+  - Decisions are logged through the `talk-over` command.
+- Judge outcomes that keep "unknown" apart from "no":
+  - `engine/src/game/think.ts`, `engine/src/game/referee.ts`;
+  - the Set in `engine/src/live/socket.ts` (`judgeBidOutcome`, `thinkOutcome`).
+- A state-aware auction close with a visible closing state:
+  - `engine/src/game/blind-auction.ts` (`CloseWindow`, `AuctionState.closing`);
+  - the studio's auction board.
+- Stray subtitles decided from voiced spans: `socket.ts` heardLocally, through a module of its own.
+- Reader acknowledgements (`reader-played`) and `engine/scripts/latency-report.ts`.
+- Chunked lanes, a manifest and a streaming compose:
+  - `engine/src/live/recording.ts`;
+  - the mic header and sidecar, and persisted sessions, in `engine/src/project.ts`;
+  - recovery in `engine/scripts/recover-session.ts`.
+- Heard spans:
+  - per-sentence offsets in `engine/src/live/chain-voice.ts`;
+  - captions and mouth from heard text only.
+
+*M2: a directed challenge (`ps/direct`, `ps/show` program, `ps/core`)*
+- Presets, the brief, deck checks, order provenance and preflight:
+  - `engine/src/production/{policy,brief,preflight,routes}.ts`;
+  - `engine/src/game/decks.ts`;
+  - `production.json` written into the project.
+- Director, proposals, participation, mutes, markers and the ledger:
+  - `engine/src/production/{director,ledger}.ts`;
+  - small hooks in `socket.ts`.
+- Show story, memory bounds and the knowledge filter: `engine/src/cohost/*`.
+- Studio panels: `studio/src/production/{PrepPanel,DirectorStrip,LiveControls,PhoneDirector}.tsx`.
+- The public program projection and its separate listener:
+  - `engine/src/show/program.ts`;
+  - `studio/program.html` and `studio/src/program/*`.
+- The portable game core: `core/` (`@yapped/game-core`), `engine/src/game/deal.ts`, and the blind-ranking adapter.
+
+*M3: five-profile publishing (`ps/publish`)*
+- `shared/src/publishing.ts`.
+- `engine/src/publish/*`, covering the store, outbox, dispatcher, reconciler, migration, discovery and metrics.
+- `engine/src/posting.ts`, which now takes prewritten ids.
+- `engine/src/channels.ts`, with strict identity.
+- `engine/src/autopilot.ts`, routed through the outbox and still disabled.
+- `studio/src/Publish.tsx`.
+- `engine/scripts/publish-rehearsal.ts` and `engine/scripts/publish-discover.ts`.
+
+*M4: the live program (`ps/show`)*
+- `engine/src/show/{obs,shows,health,routes}.ts`.
+- `engine/scripts/obs-collection.ts`, which writes `config/obs/Yapped.json`.
+- `docs/studio/sources.md`.
+- `studio/src/production/ShowPanel.tsx`.
+- The segment flow in `studio/src/Live.tsx`.
+
+*M5: multi-hour operation (`ps/recording`)*
+- The persisted lease in `engine/src/live/open.ts`.
+- `engine/src/live/lifespan.ts` and `engine/src/live/disk.ts`.
+- Bounded histories in `socket.ts`.
+- `engine/scripts/endurance.ts`.
+
+*M6: editing and learning (wave 2)*
+- Stage checkpoints in `engine/src/produce.ts`.
+- Exclusions and markers honoured by the cutter (`engine/src/render/*`).
+- An evidence check on titles from the ledger.
+- A hierarchical long-session index.
+- Overlap and lineage.
+- Metric snapshots on a learning view.
+
+*M7: extraction (`ps/core`)*
+- `docs/friends-extraction.md`.
+- `core/harness/import-check.ts`.
+
 ## M1: Make recording dependable
 
 Not started.
