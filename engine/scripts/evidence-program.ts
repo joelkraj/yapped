@@ -182,11 +182,13 @@ const pageWs = new WebSocket(targets.find((x) => x.type === 'page')!.webSocketDe
 await new Promise((resolve) => pageWs.once('open', resolve));
 const cdp = new Cdp(pageWs);
 const browserFrames: string[] = [];
+const browserAt: number[] = [];
 const browserLog = fs.createWriteStream(path.join(outDir, 'browser-received.jsonl'));
 const requests: string[] = [];
 const consoleLines: string[] = [];
 cdp.on('Network.webSocketFrameReceived', (p: { response: { payloadData: string } }) => {
   browserFrames.push(p.response.payloadData);
+  browserAt.push(t());
   browserLog.write(`${JSON.stringify({ atMs: t(), payload: p.response.payloadData })}\n`);
 });
 cdp.on('Network.requestWillBeSent', (p: { request: { url: string } }) => void requests.push(p.request.url));
@@ -267,6 +269,16 @@ const PLANTS = {
   chatLink: 'PLANT-chat free coins at www.example.invalid',
 };
 const told: string[] = [];
+// The cohost's lines, by the scene of the segment they are said in: a caption under any other scene
+// was carried over from the segment before.
+const LINE_EARLIER = 'Robbing is a strong word. Correct, but strong.';
+const LINE_HALF = 'Anyway, back to the bunker';
+const LINES = {
+  challenge: ['Three dollars for the generator. Nobody else needs power.', 'A doctor? Six dollars is robbery and you know it.'],
+  conversation: ['Hot take: pineapple belongs on pizza and so do I.'],
+  chat: [LINE_EARLIER, LINE_HALF],
+  ending: ['Thanks for watching. I won, obviously.'],
+};
 
 class Studio extends EventEmitter {
   readonly OPEN = 1;
@@ -356,7 +368,13 @@ async function openSegment(segment: string, extra: Record<string, string> = {}) 
     }
     handlers.onEvent({ type: 'cohost-done' });
   };
-  return { studio, says, set: () => set, close: () => studio.close() };
+  // A line left half said, so the program can be looked at while a caption is up.
+  const begins = (text: string) => {
+    handlers.onEvent({ type: 'cohost-start', reply: 1, latencyMs: 300 });
+    handlers.onEvent({ type: 'cohost-text', delta: text });
+  };
+  const ends = () => handlers.onEvent({ type: 'cohost-done' });
+  return { studio, says, begins, ends, set: () => set, close: () => studio.close() };
 }
 
 async function advanceTo(next: string) {
@@ -374,7 +392,7 @@ s.set()!.publish();
 await moment('01-challenge-intro');
 board = auction('bidding', generator, { creator: [], cohost: [] }, { highBid: { by: 'cohost', amount: 3 } });
 s.set()!.publish();
-await s.says('Three dollars for the generator. Nobody else needs power.');
+await s.says(LINES.challenge[0]!);
 await moment('02-challenge-bidding-caption');
 s.set()!.announce(PLANTS.producer);
 s.studio.say({ type: 'mark', kind: 'mark', atEpochMs: Date.now(), note: PLANTS.marker } as LiveCommand);
@@ -384,7 +402,7 @@ await sleep(600);
 await moment('03-challenge-sold-to-cohost');
 board = auction('bidding', doctor, { creator: [], cohost: [{ item: generator, price: 9 }] }, { highBid: { by: 'creator', amount: 6 } });
 s.set()!.publish();
-await s.says('A doctor? Six dollars is robbery and you know it.');
+await s.says(LINES.challenge[1]!);
 board = auction('sold', null, { creator: [{ item: doctor, price: 6 }], cohost: [{ item: generator, price: 9 }] }, { lastResult: { winner: 'creator', price: 6, item: doctor } });
 s.set()!.publish();
 await moment('04-challenge-sold-to-creator');
@@ -398,7 +416,7 @@ s.close();
 // 2. Conversation, with the program server going away and coming back.
 note('segment talk (conversation)');
 s = await openSegment('talk');
-await s.says('Hot take: pineapple belongs on pizza and so do I.');
+await s.says(LINES.conversation[0]!);
 await moment('05-conversation-caption');
 note('program server stops (an engine restart, as the page sees it)');
 await server.close();
@@ -408,9 +426,14 @@ server = await startProgramServer({ port: serverPort, key: KEY, dist });
 note('program server back on the same port');
 // The page tries again on its own (half a second, then longer): wait for it to say nothing of reconnecting.
 for (let i = 0; i < 60 && (await pageText()).includes('Reconnecting'); i++) await sleep(250);
+// The new watcher's own first frame is what counts, not whatever the old one received before the stop.
+const watchedBefore = watched.length;
 await watch();
+for (let i = 0; i < 40 && watched.length === watchedBefore; i++) await sleep(50);
+const afterReconnect = watched[watchedBefore];
+// What the program stood at when that frame came, to compare it with.
+const programThen = inProcess.at(-1);
 await moment('07-conversation-reconnected');
-const afterReconnect = watched.at(-1);
 await advanceTo('chat');
 s.close();
 
@@ -430,14 +453,26 @@ if (ana) {
   program.setChat({ who: line.who, text: line.text });
 }
 await moment('08-chat-approved-line');
-await s.says('Robbing is a strong word. Correct, but strong.');
+await s.says(LINE_EARLIER);
 await sleep(2800);
+// The earlier line has come down; a second is half said when the page reloads. A reload that replayed
+// what went before would send more than one frame, or the earlier line; one that is right sends only
+// the program as it stands, with the half-said line on it.
+const earlierCameDown = (() => {
+  const last = browserFrames.at(-1);
+  return !!last && (JSON.parse(last) as { snapshot: ProgramSnapshot }).snapshot.caption === null && browserFrames.some((f) => f.includes(LINE_EARLIER.slice(0, 20)));
+})();
+s.begins(LINE_HALF);
+await sleep(400);
 note('the program page is reloaded');
 const framesBeforeReload = browserFrames.length;
 await cdp.send('Page.reload', { ignoreCache: true });
 await sleep(1500);
+const framesAfterReload = browserFrames.slice(framesBeforeReload);
+const firstAfterReload = framesAfterReload[0];
 await moment('09-chat-after-reload');
-const firstAfterReload = browserFrames[framesBeforeReload];
+s.ends();
+await sleep(400);
 await advanceTo('brk');
 s.close();
 
@@ -459,7 +494,7 @@ s.close();
 // 5. Ending.
 note('segment end (ending scene)');
 s = await openSegment('end');
-await s.says('Thanks for watching. I won, obviously.');
+await s.says(LINES.ending[0]!);
 await moment('11-ending');
 fakeObs.accepting = true;
 await obs.ready(20_000).catch(() => undefined);
@@ -478,6 +513,34 @@ await shooting;
 const snapshots = inProcess.map((x) => JSON.parse(x) as ProgramSnapshot);
 const scenesSeen = [...new Set(snapshots.map((x) => x.scene))];
 check('every scene of the show reached the program', ['challenge', 'conversation', 'chat', 'break', 'ending'].every((x) => scenesSeen.includes(x as never)), scenesSeen.join(' → '));
+// Seen once is not enough: the page must go from one segment's scene to the next with nothing in
+// between, in the order the page actually received them (a repeat after the reload or the reconnect
+// is the same scene, so it folds away).
+const pageSnapshots = browserFrames.map((f) => ({ ...(JSON.parse(f) as { snapshot: ProgramSnapshot }).snapshot }));
+const pageAt = browserAt;
+const runs: { scene: string; fromMs: number; toMs: number }[] = [];
+pageSnapshots.forEach((x, i) => {
+  const at = pageAt[i] ?? 0;
+  if (runs.at(-1)?.scene === x.scene) runs.at(-1)!.toMs = at;
+  else runs.push({ scene: x.scene, fromMs: at, toMs: at });
+});
+const wanted = ['break', 'challenge', 'conversation', 'chat', 'break', 'ending'];
+check(
+  'the page went from scene to scene in the show\'s order, with no other scene in between',
+  runs.map((r) => r.scene).join() === wanted.join(),
+  // Each scene from the frame that put it up to the frame that replaced it.
+  runs.map((r, i) => `${r.scene} ${r.fromMs}–${runs[i + 1]?.fromMs ?? r.toMs} ms`).join(' → '),
+);
+// Nor may a segment's scene be drawn with what belongs to the segment before: its caption, or a board
+// outside the challenge.
+const carried = pageSnapshots
+  .map((x, i) => ({ x, at: pageAt[i] ?? 0 }))
+  .filter(({ x }) => (x.caption && !((LINES as Record<string, string[]>)[x.scene] ?? []).some((line) => line.includes(x.caption!.text.trim()))) || (x.board && x.scene !== 'challenge' && x.scene !== 'ending'));
+check(
+  "no scene was drawn with the previous segment's caption or board",
+  carried.length === 0,
+  carried.slice(0, 4).map(({ x, at }) => `${at} ms: scene ${x.scene}${x.board ? ' with a board' : ''}${x.caption ? ` with "${x.caption.text.slice(0, 30)}"` : ''}`).join('; '),
+);
 check('the board was on the program in the challenge, with the revealed items only', snapshots.some((x) => x.scene === 'challenge' && x.board?.current?.name === 'A generator') && snapshots.some((x) => x.board?.sides.some((side) => side.items.some((i) => i.name === 'A doctor'))));
 check('the cohost\'s state was on the program: speaking, and its pose after each sale', snapshots.some((x) => x.cohost?.speaking) && snapshots.some((x) => x.cohost?.pose === 'gleeful') && snapshots.some((x) => x.cohost?.pose === 'outraged'), [...new Set(snapshots.map((x) => x.cohost?.pose).filter(Boolean))].join(', '));
 check('captions came up and went down', snapshots.some((x) => x.caption?.who === 'cohost') && snapshots.some((x) => x.caption === null));
@@ -501,10 +564,14 @@ const privateStrings: { what: string; text: string; reachedCreator: boolean }[] 
   ...(direction ? [{ what: "the producer's real cue to the creator", text: direction.cue.text, reachedCreator: true }] : []),
   ...told.filter((x) => x.length > 30).slice(0, 40).map((x) => ({ what: 'what the cohost was told privately', text: x.slice(0, 60), reachedCreator: true })),
   { what: 'the program key', text: KEY, reachedCreator: false },
-  { what: 'the projects folder', text: process.env.YAPPED_PROJECTS!.replace(/\\/g, '\\\\'), reachedCreator: false },
+  // These two are never sent to the creator either, so they are not checked for having reached them; they
+  // are searched for all the same. The folder both as text (for the page) and as JSON writes it (for the payloads).
+  { what: 'the projects folder', text: process.env.YAPPED_PROJECTS!, reachedCreator: false },
+  { what: 'the projects folder (as written in JSON)', text: JSON.stringify(process.env.YAPPED_PROJECTS!).slice(1, -1), reachedCreator: false },
 ];
+const notPlanted = ['the program key', 'the projects folder', 'the projects folder (as written in JSON)'];
 check("the producer's real cue was made and sent to the creator", !!direction, direction?.cue.text);
-const planted = privateStrings.filter((p) => p.what !== 'the program key' && p.what !== 'the projects folder');
+const planted = privateStrings.filter((p) => !notPlanted.includes(p.what));
 check("the planted private strings reached the creator's side", planted.every((p) => p.reachedCreator), planted.filter((p) => !p.reachedCreator).map((p) => p.what).join(', ') || `${planted.length} of ${planted.length}`);
 const corpora = { 'in-process snapshots': inProcess.join('\n'), 'socket watcher': watched.join('\n'), 'browser received frames': browserFrames.join('\n'), 'page text': pageTexts.join('\n') };
 // The cohost's notes mention item names the board shows anyway: only the parts that are not on the board count.
@@ -518,11 +585,26 @@ check('nothing in any payload says PLANT', Object.values(corpora).every((c) => !
 check('the browser only talked to the program server', requests.every((u) => u.startsWith(`http://127.0.0.1:${serverPort}/`) || u.startsWith(`ws://127.0.0.1:${serverPort}/`) || u === 'about:blank'), [...new Set(requests.map((u) => u.replace(/\?.*$/, '')))].join(', '));
 
 const reload = firstAfterReload ? (JSON.parse(firstAfterReload) as { snapshot: ProgramSnapshot }).snapshot : null;
-check('after a reload the page is sent the program as it stands, once, with no earlier line replayed', !!reload && reload.scene === 'chat' && reload.chat?.who === 'ana' && reload.caption === null, reload ? `scene ${reload.scene}, caption ${JSON.stringify(reload.caption)}` : 'nothing received');
+check(
+  'after a reload, mid-line, the page is sent the program as it stands, once, with no earlier line replayed',
+  earlierCameDown && framesAfterReload.length === 1 && !!reload && reload.scene === 'chat' && reload.chat?.who === 'ana' && reload.caption?.text === LINE_HALF && !firstAfterReload!.includes(LINE_EARLIER.slice(0, 20)),
+  `earlier line had come down: ${earlierCameDown}; ${framesAfterReload.length} frame(s) after the reload; ${reload ? `scene ${reload.scene}, caption ${JSON.stringify(reload.caption)}` : 'nothing received'}`,
+);
 const reconnectText = timeline.find((x) => x.what.startsWith('moment 06'))?.what ?? '';
 check('while its server was away the page kept its picture and said "Reconnecting"', /Reconnecting/.test(reconnectText), reconnectText.slice(0, 120));
 const back = afterReconnect ? (JSON.parse(afterReconnect) as { snapshot: ProgramSnapshot }).snapshot : null;
-check('once back, a new watcher is sent the current program first', !!back && back.scene === 'conversation');
+const withoutAt = (x: string | undefined) => {
+  if (!x) return '';
+  const parsed = JSON.parse(x) as ProgramSnapshot | { snapshot: ProgramSnapshot };
+  const { at: _at, ...rest } = 'snapshot' in parsed ? parsed.snapshot : parsed;
+  return JSON.stringify(rest);
+};
+const sameAsProgram = !!afterReconnect && withoutAt(afterReconnect) === withoutAt(programThen);
+check(
+  'once back, a new watcher is sent the current program first',
+  !!back && back.scene === 'conversation' && back.status === 'live' && sameAsProgram,
+  back ? `first frame on the new connection: scene ${back.scene}, ${back.status}; the same as the program then: ${sameAsProgram}` : 'the new watcher received nothing',
+);
 const page07 = timeline.find((x) => x.what.startsWith('moment 07'))?.what ?? '';
 check('and the page came back on its own, without "Reconnecting"', !!page07 && !/Reconnecting/.test(page07), page07.slice(0, 120));
 

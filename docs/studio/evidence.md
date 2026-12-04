@@ -92,7 +92,17 @@ cd engine
 npx tsx scripts/evidence-publish.ts --out ../evidence/m3/supplement --work <scratch folder>
 ```
 
-**Result: 22 of 22 checks passed.** Files:
+**Result: 22 of 22 checks passed.** This is the re-run of 4 December 2026, after review tightened
+three checks that could pass for the wrong reason:
+
+- the unknown-show case now passes only on that exact refusal with nothing kept, and is named
+  "refused", not "held";
+- the no-profile case now passes only if the Short is really kept as blocked items (an error no
+  longer counts);
+- the dry discovery now looks only at what the dry run itself sent. It sent exactly one request:
+  `GET /api/uploadposts/users`.
+
+The first run's files are kept beside it as `supplement-before-review/`. Files:
 
 - `evidence/m3/supplement/report.md` and `report.json`;
 - the API answers it read: `api-profiles-before-discovery.json`, `api-profiles-after-discovery.json`
@@ -216,13 +226,27 @@ A few notes on the inputs:
   downloaded. It ran with its own profile and with background networking, sync, extensions and
   component updates switched off.
 
-**Result: 22 of 22 checks passed.** Files, in `evidence/m4/run/`:
+**Result: 22 of 24 checks passed. The two that failed show a product defect: at every segment change
+the program flashes the wrong scene** (see "Scene changes" below, and the first observation).
 
-- `program-over-camera.mp4`: 32.6 s at 1280x720. The program page is laid over the fixture camera
+This is the re-run of 4 December 2026, after review. The first run reported 22 of 22. Review found
+that it could not see the defect, and that three of its checks could pass for the wrong reason. The
+script now also checks, from the frames the page actually received:
+
+- that the scenes come in the show's order with nothing in between;
+- that no scene is drawn with the previous segment's caption or board.
+
+It also reloads the page mid-line, checks the new watcher's own first frame after the restart, and
+searches for the projects folder both as plain text and as JSON writes it. The first run's files are
+kept beside it as `run-before-review/`.
+
+Files, in `evidence/m4/run/`:
+
+- `program-over-camera.mp4`: 33.4 s at 1280x720. The program page is laid over the fixture camera
   the way OBS would lay the Browser Source over the camera. It is silent.
 - `program.mp4`: the same without the camera; the camera's hole is grey.
 - `moments/01…12-*.png`: a screenshot at each step.
-- `frames/`: all 125 frames.
+- `frames/`: all 128 frames.
 - `program-socket.jsonl`: every snapshot a socket watcher received.
 - `browser-received.jsonl`: every websocket frame the page received.
 - `report.md`, `report.json` (the timeline, the OBS requests, the browser's requests and the list of
@@ -243,8 +267,26 @@ What ran:
 
 What it showed:
 
-- **Scene changes.** The program went break, challenge, conversation, chat, break, ending. The OBS
-  stand-in was told the matching scene each time: Yapped Challenge, Conversation, Chat, Break, Ending.
+- **Scene changes: not clean (2 checks failed).** Each segment's scene did reach the program, and the
+  OBS stand-in was told the matching scene each time: Yapped Challenge, Conversation, Chat, Break,
+  Ending. But the page did not go straight from one to the next. In the order it received them
+  (`browser-received.jsonl`, milliseconds from the start), it went:
+
+  break → **conversation** (1723–1847) → challenge → conversation → **chat** (17857) →
+  **conversation** (17857–18017) → chat → **break** (28477) → **conversation** (28477–28538) → break →
+  **ending** (29232) → **conversation** (29233–29286) → ending.
+
+  So the conversation layout, with the cohost on it, flashed for about 50 to 160 ms each time a session
+  opened: going into the challenge, the chat, the break and the ending. The break's "be right back"
+  screen was one of them. Also, at each change the new segment's scene was first drawn with the old
+  segment's content:
+  - at 9744 ms, the conversation scene with the challenge's board and its caption "A doctor? Six
+    dollars…";
+  - at 28477 ms, the break scene with the chat segment's caption "Anyway, back to the bunker".
+
+  The OBS Browser Source would show these glitches at every change. A real session opens more slowly
+  than the stand-in, so in a real show the flash would likely last longer. The cause is the first
+  observation below. **This is a product defect, not fixed here** (this track changes no product code).
 - **The board.** In the challenge, only revealed items were shown (A generator, then A doctor, with
   their pictures served under unguessable links), plus the prices and money left.
 - **The cohost's state.** The cohost was speaking with its mouth moving. Its pose went from smug, to
@@ -260,21 +302,28 @@ What it showed:
   - a marker note;
   - the two unapproved chat lines;
   - the producer's real cue;
-  - what the cohost was told privately;
-  - the program key and the projects folder.
+  - what the cohost was told privately.
 
-  Thirteen strings were searched for across four sources: 86 in-process snapshots, 86 socket-watcher
-  frames, 87 frames the browser received, and the page's text at 12 moments. **None appeared, and no
+  That is 11 of 11. The program key and the projects folder were searched for too, but they are never
+  sent to the creator, so they were not checked for having reached them. The folder was searched in
+  two forms: as plain text (for the page) and as JSON writes it, with doubled backslashes (for the
+  payloads).
+
+  Fourteen strings were searched for across four sources: 89 in-process snapshots, 89 socket-watcher
+  frames, 90 frames the browser received, and the page's text at 12 moments. **None appeared, and no
   payload carried a field outside the public snapshot's nine.** The browser talked to the program
   server and nothing else.
-- **Program reload.** The page was reloaded during the chat segment. The first frame after the reload
-  was the program as it stood: the chat scene with the approved line, and no caption, because the
-  cohost's earlier line was not replayed.
+- **Program reload.** The page was reloaded during the chat segment. By then the cohost's earlier
+  line ("Robbing is a strong word…") had come up and come down, and a second line ("Anyway, back to
+  the bunker") was half said. After the reload the page received exactly one frame: the program as it
+  stood. It had the chat scene, the approved line and the half-said line as its caption. No history
+  was sent and the earlier line was not replayed.
 - **Program reconnect.** The program server was stopped during the conversation, as an engine restart
   looks to the page:
   - the page kept its picture and showed "Reconnecting" (`moments/06-conversation-reconnecting.png`);
   - when the server came back on the same port, the page reconnected by itself (`moments/07`);
-  - a new watcher was sent the current program first.
+  - a new watcher's own first frame from the restarted server was the current program (the
+    conversation, live), identical, apart from its time, to the program's state at that moment.
 - **OBS control reconnect** (against the stand-in):
   - The stand-in was recording, and was then dropped mid-show (during the break), with new
     connections refused. Control noticed and went "down".
@@ -295,8 +344,10 @@ The output is in `evidence/m4/obs-program-tests.txt`.
 
 Labels:
 
-- The program projection, page, reload and reconnect, the show's scene flow, and OBS control against
-  a stand-in: **tested with fixtures/replays**.
+- The program projection, page, reload and reconnect, and OBS control against a stand-in: **tested
+  with fixtures/replays**.
+- The show's scene flow on the program: **tested with fixtures/replays, and it fails**. The scenes
+  arrive, but with a wrong scene flashed at each change (above).
 - The look of the scenes in the recording: **awaiting Joel's performance review**.
 - **OBS output, the real OBS control connection, camera and audio ownership, the program audio mix,
   Restream and every outgoing destination were not tested with real devices.** The recording above
@@ -306,6 +357,24 @@ Labels:
 
 ### Observations (no product code was changed)
 
+- **Defect: at every segment change the program flashes the conversation scene, and draws the new
+  scene over the old segment's content.** Two causes, both in `engine/src/show/program.ts`:
+  - `open()`, line 395, sets `scene = null` whenever a session opens. Until that session's own
+    `show` event arrives (line 424), `build()` falls back to its default at line 345: `'conversation'`
+    for a session with no board. So every segment that is not a conversation starts with a flash of
+    the conversation layout.
+  - At a segment change the show moves first. The old session, still the one on the program, is sent
+    the new state, and line 424 takes the new segment's scene from it. Only then does the studio
+    close the old session and open the next. Until the close, the new scene is drawn with the old
+    session's board and caption.
+  - Reproduce: `evidence-program.ts` as above, or any rundown of two segments with different scenes.
+    Advance, close the first session, open the next, and watch the program's snapshots.
+  - A possible fix, Joel's or the show track's to choose:
+    - keep the current scene on `open()` (or take the segment's scene from the show), instead of
+      resetting it;
+    - take a scene from a `show` event only when its `segmentId` is the session's own segment.
+
+    The two new checks in `evidence-program.ts` would then pass.
 - **The ending scene of a show never shows the final board.**
   - The layout gives the ending a "final board" (the comment in `studio/src/program/program.css`,
     line 7; `Program.tsx`, line 107, draws it when the snapshot has a board).

@@ -214,10 +214,20 @@ check(
 );
 const zulu = await approve({ sessionId: 'sess-zulu', editId: 'e1', captions: captions('sess-zulu/e1'), now: true }, fake.fetch).catch((err: Error) => err.message);
 const zuluItems = (await pub.outbox.list()).items.filter((i) => i.plan.key === 'sess-zulu/e1');
-check('a session of a show nobody set up is held, not routed to main', fake.uploads.length === sentBefore && uploadsTo(up('main')).length === 0 && (typeof zulu === 'string' || zuluItems.every((i) => i.state === 'blocked')), typeof zulu === 'string' ? zulu : zuluItems.map((i) => `${i.plan.platform}=${i.state} (${i.hold?.detail})`).join('; '));
+// Only the unknown-show answer counts: any other error (a missing edit, a bug) would say nothing about
+// whether that path was reached. Refused with no record, or held visibly as an unknown profile: either
+// way named for what it is, never counted as one when it is the other.
+const zuluRefused = typeof zulu === 'string' && /The show "zulu" has no publishing profile/.test(zulu) && zuluItems.length === 0;
+const zuluHeld = typeof zulu !== 'string' && zuluItems.length > 0 && zuluItems.every((i) => i.state === 'blocked' && i.hold?.reason === 'unknown-profile');
+check(
+  'a session of a show nobody set up is refused as an unknown show (no record kept), not routed to main',
+  fake.uploads.length === sentBefore && uploadsTo(up('main')).length === 0 && (zuluRefused || zuluHeld),
+  `${zuluRefused ? 'refused, nothing kept' : zuluHeld ? 'held as an unknown profile, not refused' : 'neither the unknown-show refusal nor a visible hold'}: ${typeof zulu === 'string' ? zulu : zuluItems.map((i) => `${i.plan.platform}=${i.state} (${i.hold?.detail})`).join('; ')}`,
+);
 const nokeyPost = await approve({ sessionId: 'sess-nokey', editId: 'e1', captions: captions('sess-nokey/e1'), now: true }, fake.fetch).catch((err: Error) => err.message);
 const nokeyItems = (await pub.outbox.list()).items.filter((i) => i.plan.key === 'sess-nokey/e1');
-check('a show with no Upload-Post profile holds its Short as unconfigured', fake.uploads.length === sentBefore && (typeof nokeyPost === 'string' || nokeyItems.every((i) => i.state === 'blocked')), typeof nokeyPost === 'string' ? nokeyPost : nokeyItems.map((i) => `${i.plan.platform}=${i.state}/${i.hold?.reason}`).join('; '));
+// The same care here: an error is not a hold.
+check('a show with no Upload-Post profile holds its Short visibly', fake.uploads.length === sentBefore && typeof nokeyPost !== 'string' && nokeyItems.length > 0 && nokeyItems.every((i) => i.state === 'blocked'), typeof nokeyPost === 'string' ? `refused, not held: ${nokeyPost}` : nokeyItems.map((i) => `${i.plan.platform}=${i.state}/${i.hold?.reason}`).join('; '));
 const batch = (await call<{ results: { destinationId: string; ok: boolean; detail: string }[] }>('approve', { items: [{ sessionId: 'sess-alpha', editId: 'e1', captions: captions('sess-alpha/e1'), destinationIds: ['nosuch.tiktok'], now: true }] })).body;
 check('the studio batch approve refuses an unknown destination and sends nothing', batch.results.every((r) => !r.ok) && fake.uploads.length === sentBefore, batch.results.map((r) => r.detail).join(' '));
 check('nothing at all went to main', uploadsTo(up('main')).length === 0);
@@ -225,8 +235,11 @@ check('nothing at all went to main', uploadsTo(up('main')).length === 0);
 // ---------- 4. Discovery, then what the tab says ----------
 
 phase = '4 discovery';
+// Only what the dry run itself sent: exactly one request, and it is the read of the profiles.
+const sentBeforeDry = fake.sent.length;
 const dry = (await call<{ ok: boolean; recorded: boolean; destinations: { id: string; change: string }[]; unclaimed: string[] }>('discover', { record: false })).body;
-check('a dry discovery reads (one GET) and records nothing', dry.ok && !dry.recorded && fake.sent.every((s) => s.method === 'GET' || s.url.includes('/upload')) && fake.sent.filter((s) => s.url.endsWith('/uploadposts/users')).length === 1, `unclaimed: ${dry.unclaimed.join(', ')}`);
+const drySent = fake.sent.slice(sentBeforeDry).map((s) => `${s.method} ${s.url.replace('https://api.upload-post.com', '')}`);
+check('a dry discovery reads (one GET) and records nothing', dry.ok && !dry.recorded && drySent.length === 1 && drySent[0] === 'GET /api/uploadposts/users', `sent: ${drySent.join(', ') || 'nothing'}; unclaimed: ${dry.unclaimed.join(', ')}`);
 const stillUnverified = (await call<ProfileView[]>('profiles')).body;
 check('after a dry run nothing reads as connected', stillUnverified.flatMap((p) => p.destinations).every((d) => !/^Connected/.test(d.healthLabel)));
 await call('discover', { record: true });
