@@ -14,6 +14,8 @@ import { LIVE_SAMPLE_RATE } from '@yapped/shared';
  */
 process.env.YAPPED_PROJECTS = fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-program-tap-'));
 delete process.env.YAPPED_INITIATIVE;
+// A show's scene change moves OBS when OBS control is on: here it is off, whatever .env says.
+(await import('../src/show/obs-link.js')).pinObsForTests('off');
 const { handleLiveSocket } = await import('../src/live/socket.js');
 const { program, programTap } = await import('../src/show/program.js');
 type SessionParts = import('../src/live/socket.js').SessionParts;

@@ -16,11 +16,10 @@ import { FakeObs, PASSWORD } from './fake-obs.js';
 
 const fake = await new FakeObs().listen();
 process.env.YAPPED_PROJECTS = fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-show-routes-'));
-process.env.YAPPED_OBS = 'on';
-process.env.OBS_WEBSOCKET_PORT = String(fake.port);
-process.env.OBS_WEBSOCKET_PASSWORD = PASSWORD;
 const { handleShow } = await import('../src/show/routes.js');
-const { closeEngineObs, engineObs } = await import('../src/show/obs-link.js');
+const { closeEngineObs, engineObs, pinObsForTests } = await import('../src/show/obs-link.js');
+// Pointed at the stand-in by hand, not through the environment: .env has the last word on what it lists.
+pinObsForTests({ port: fake.port, password: PASSWORD });
 const { chatDesk } = await import('../src/show/chat-desk.js');
 const { program } = await import('../src/show/program.js');
 const { CONFIRM_STREAM } = await import('../src/show/obs.js');

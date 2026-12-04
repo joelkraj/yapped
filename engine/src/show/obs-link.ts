@@ -18,14 +18,30 @@ export const OBS_SCENES: Record<ProgramScene, string> = {
 
 let made: ObsControl | null = null;
 
+/**
+ * Where a test points OBS control: a stand-in on a port of its own, or off. Under the test runner OBS
+ * control is off unless a test does this, whatever the environment says: .env has the last word on every
+ * key it lists (env.ts), so a test setting YAPPED_OBS or OBS_WEBSOCKET_PORT could find them replaced by the
+ * creator's own and move his real OBS, or start and stop its recording, in the middle of a recording.
+ */
+let pinned: { url: string; password: string } | 'off' | null = null;
+const underTestRunner = () => !!process.env.NODE_TEST_CONTEXT;
+
+export function pinObsForTests(target: { port: number; password: string } | 'off'): void {
+  void closeEngineObs();
+  pinned = target === 'off' ? 'off' : { url: `ws://127.0.0.1:${target.port}`, password: target.password };
+}
+
 export function obsOn(): boolean {
+  if (pinned) return pinned !== 'off';
+  if (underTestRunner()) return false;
   return env('YAPPED_OBS') === 'on';
 }
 
 export function engineObs(): ObsControl | null {
   if (!obsOn()) return null;
   if (!made) {
-    made = createObsControl();
+    made = createObsControl(pinned && pinned !== 'off' ? pinned : {});
     made.start();
   }
   return made;
