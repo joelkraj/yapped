@@ -1,0 +1,492 @@
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import type { Caption, Cut, KnowledgeLevel, Opportunity, PerformanceMode } from '@yapped/shared';
+import { createLedger, type LedgerEntry } from '../production/ledger.js';
+
+/**
+ * What the edit may build on (brief 7.2): the creator's own marks, the stretches they left out, the
+ * editorial ledger of what was actually observed, and the production the session was made under.
+ *
+ * The plan is not evidence. A brief's opportunities are things that might have happened; only the
+ * ledger says what did. So a title, a stake line or a description can assert a reversal, a win or a price
+ * only where the ledger (or the board) shows it inside the cut, and can describe the experience as blind
+ * or unscripted only where the production allows it. Anything read into what happened stays labelled as
+ * interpretation, apart from what was observed.
+ *
+ * Where it comes from:
+ * - `editorial.json`, written by the direction session when a recording ends: the markers on the session
+ *   clock, the leave-out intervals and the ledger.
+ * - The session log, for a recording whose editorial.json was never written (the engine stopped before
+ *   the session ended): its `marker` lines, and the ledger replayed from its lines, which gives the same
+ *   ledger every time (see production/ledger.ts).
+ * - `production.json`, for the policy and the planned opportunities. A session with none is an ordinary
+ *   one: blind and improvised, as the game has always been played.
+ */
+
+export interface Span {
+  startSec: number;
+  endSec: number;
+}
+
+/** How far before a "bad take" press the take it flags reaches: the exchange the creator just heard go wrong. */
+export const BAD_TAKE_REACH_SEC = 10;
+/** A mark covers the moment it was pressed after, and the setup just before it. */
+export const MARK_BEFORE_SEC = 20;
+export const MARK_AFTER_SEC = 5;
+
+export interface ObservedEntry {
+  id: string;
+  kind: LedgerEntry['kind'];
+  by: LedgerEntry['by'];
+  /** On the session clock. */
+  atSec: number;
+  observed: string;
+  /** Never a fact: what it might mean for the edit. */
+  interpretation?: string;
+  item?: string;
+  amount?: number;
+  stance?: 'for' | 'against';
+  resolves?: string;
+}
+
+export interface ProductionMode {
+  preset: string;
+  performance: PerformanceMode;
+  knowledge: { creator: KnowledgeLevel; cohost: KnowledgeLevel };
+  cues: boolean;
+  /** What the brief planned. None of it is evidence that it happened. */
+  planned: Opportunity[];
+}
+
+export interface Editorial {
+  /** Intervals the creator left out (exclude-start to exclude-end; one never ended runs to the end). */
+  exclusions: (Span & { ids: string[] })[];
+  /** What each "bad take" press flags. */
+  badTakes: (Span & { id: string })[];
+  /** What each "mark" press covers: kept in mind first when choosing. */
+  marks: (Span & { id: string; note?: string })[];
+  ledger: ObservedEntry[];
+  /** Null for an ordinary session. */
+  production: ProductionMode | null;
+  /** Where the markers and the ledger were read from. */
+  source: 'editorial.json' | 'log' | 'none';
+}
+
+interface LogEvent {
+  t: number;
+  type: string;
+  seq?: number;
+  marker?: { id?: string; kind?: string; note?: string };
+  atSessionSec?: number | null;
+  [key: string]: unknown;
+}
+
+const readJson = async <T>(file: string): Promise<T | null> => {
+  try {
+    return JSON.parse(await fsp.readFile(file, 'utf8')) as T;
+  } catch {
+    return null;
+  }
+};
+
+interface MarkerAt {
+  id: string;
+  kind: string;
+  atSec: number;
+  note?: string;
+}
+
+/** Pair leave-out starts with their ends, in time order; a start never ended is left out to the end. */
+function pairExclusions(markers: MarkerAt[], durationSec: number): Editorial['exclusions'] {
+  const out: Editorial['exclusions'] = [];
+  let open: MarkerAt | null = null;
+  for (const marker of [...markers].sort((a, b) => a.atSec - b.atSec)) {
+    if (marker.kind === 'exclude-start' && !open) open = marker;
+    else if (marker.kind === 'exclude-end' && open) {
+      out.push({ startSec: open.atSec, endSec: marker.atSec, ids: [open.id, marker.id] });
+      open = null;
+    }
+  }
+  if (open) out.push({ startSec: open.atSec, endSec: durationSec, ids: [open.id] });
+  return out;
+}
+
+/** The ledger replayed from the session log, on the session clock. */
+export function ledgerFromEvents(events: LogEvent[]): ObservedEntry[] {
+  const ledger = createLedger('replay', () => 0);
+  for (const event of events) ledger.observe(event, Math.round(event.t * 1000));
+  return ledger.entries().map((entry) => observedOf(entry, entry.at / 1000));
+}
+
+function observedOf(entry: LedgerEntry, atSec: number): ObservedEntry {
+  return {
+    id: entry.id,
+    kind: entry.kind,
+    by: entry.by,
+    atSec,
+    observed: entry.observed,
+    ...(entry.interpretation ? { interpretation: entry.interpretation } : {}),
+    ...(entry.item ? { item: entry.item } : {}),
+    ...(entry.amount !== undefined ? { amount: entry.amount } : {}),
+    ...(entry.stance ? { stance: entry.stance } : {}),
+    ...(entry.resolves ? { resolves: entry.resolves } : {}),
+  };
+}
+
+/** Everything the edit may build on for one recorded session. */
+export async function readEditorial(projectDir: string, events: LogEvent[], durationSec: number): Promise<Editorial> {
+  const file = await readJson<{
+    markers?: { id: string; kind: string; atSec: number | null; note?: string }[];
+    exclusions?: { fromSec: number | null; toSec: number | null; startId: string; endId: string | null }[];
+    ledger?: (LedgerEntry & { atSec: number | null })[];
+  }>(path.join(projectDir, 'editorial.json'));
+
+  // The log's marker lines, always: a recording cut short has them and no editorial.json.
+  const logged: MarkerAt[] = events
+    .filter((event) => event.type === 'marker' && event.marker?.kind)
+    .map((event, i) => ({ id: event.marker!.id ?? `log${i}`, kind: event.marker!.kind!, atSec: typeof event.atSessionSec === 'number' ? event.atSessionSec : event.t, ...(event.marker!.note ? { note: event.marker!.note } : {}) }));
+  const filed: MarkerAt[] = (file?.markers ?? []).filter((m) => typeof m.atSec === 'number').map((m) => ({ id: m.id, kind: m.kind, atSec: m.atSec!, ...(m.note ? { note: m.note } : {}) }));
+  // One marker can be in both: the file's copy wins, by id.
+  const markers = [...filed, ...logged.filter((m) => !filed.some((f) => f.id === m.id))];
+
+  const exclusions = pairExclusions(markers, durationSec);
+  // The file's own pairing too, in case it saw an end the log lost (both are left out: leaving out more is the safe side).
+  for (const one of file?.exclusions ?? []) {
+    if (typeof one.fromSec !== 'number') continue;
+    const endSec = typeof one.toSec === 'number' ? one.toSec : durationSec;
+    if (!exclusions.some((e) => Math.abs(e.startSec - one.fromSec!) < 0.01 && Math.abs(e.endSec - endSec) < 0.01)) exclusions.push({ startSec: one.fromSec, endSec, ids: [one.startId, ...(one.endId ? [one.endId] : [])] });
+  }
+  const badTakes = markers.filter((m) => m.kind === 'bad-take').map((m) => ({ id: m.id, startSec: Math.max(0, m.atSec - BAD_TAKE_REACH_SEC), endSec: m.atSec + 0.3 }));
+  const marks = markers.filter((m) => m.kind === 'mark').map((m) => ({ id: m.id, startSec: Math.max(0, m.atSec - MARK_BEFORE_SEC), endSec: Math.min(durationSec, m.atSec + MARK_AFTER_SEC), ...(m.note ? { note: m.note } : {}) }));
+
+  const ledger = file?.ledger?.length
+    ? file.ledger.filter((entry) => typeof entry.atSec === 'number').map((entry) => observedOf(entry, entry.atSec!))
+    : ledgerFromEvents(events);
+
+  return {
+    exclusions: exclusions.sort((a, b) => a.startSec - b.startSec),
+    badTakes,
+    marks,
+    ledger,
+    production: await productionMode(projectDir),
+    source: file ? 'editorial.json' : markers.length ? 'log' : 'none',
+  };
+}
+
+async function productionMode(projectDir: string): Promise<ProductionMode | null> {
+  const record = await readJson<{ preset?: string; policy?: { preset: string; performance: PerformanceMode; knowledge: { creator: KnowledgeLevel; cohost: KnowledgeLevel }; cues?: { on?: boolean } }; brief?: { opportunities?: Opportunity[] } }>(path.join(projectDir, 'production.json'));
+  if (!record?.policy) return null;
+  return {
+    preset: record.policy.preset ?? record.preset ?? 'unknown',
+    performance: record.policy.performance,
+    knowledge: record.policy.knowledge,
+    cues: !!record.policy.cues?.on,
+    planned: record.brief?.opportunities ?? [],
+  };
+}
+
+/** Every stretch no cut may contain: the leave-out intervals and the bad takes. */
+export const leftOut = (editorial: Pick<Editorial, 'exclusions' | 'badTakes'>): Span[] => [...editorial.exclusions, ...editorial.badTakes].map(({ startSec, endSec }) => ({ startSec, endSec }));
+
+const overlaps = (a: Span, b: Span) => a.startSec < b.endSec && b.startSec < a.endSec;
+
+/**
+ * The cuts with every left-out stretch taken out of them. A cut that straddles one is split around it;
+ * a sliver shorter than a tenth of a second is not worth a cut.
+ */
+export function subtract(cuts: Cut[], out: Span[]): Cut[] {
+  let left = cuts.map((cut) => ({ ...cut }));
+  for (const span of out) {
+    const next: Cut[] = [];
+    for (const cut of left) {
+      if (!overlaps(cut, span)) next.push(cut);
+      else {
+        if (span.startSec - cut.startSec >= 0.1) next.push({ ...cut, endSec: span.startSec });
+        if (cut.endSec - span.endSec >= 0.1) next.push({ ...cut, startSec: span.endSec });
+      }
+    }
+    left = next;
+  }
+  return left.sort((a, b) => a.startSec - b.startSec);
+}
+
+/** Whether a stretch of the session touches anything left out. */
+export const touchesLeftOut = (span: Span, out: Span[]) => out.some((one) => overlaps(span, one));
+
+/** How many of the given spans fall inside a mark. */
+export const markedCount = (spans: Span[], marks: Span[]) => spans.filter((span) => marks.some((mark) => overlaps(span, mark))).length;
+
+// ---------- Captions against the audio ----------
+
+/** A caption word may sit this far outside the audio it was heard in (word timings are not exact). */
+const HEARD_SLACK = 0.3;
+
+/** Who can be heard when, on the session clock: the mic for the creator, the voice track for the cohost and the reader. */
+export interface Heard {
+  creator: Span[];
+  cohost: Span[];
+  producer: Span[];
+}
+
+/**
+ * The caption words with no source audio under them: a line in the record that was never played, or a
+ * word timed into silence. They are not shown; the edit says how many there were.
+ */
+export function unheardWords(captions: Caption[], heard: Heard): { speaker: string; text: string; atSec: number }[] {
+  const out: { speaker: string; text: string; atSec: number }[] = [];
+  for (const caption of captions) {
+    const lane = heard[(caption.speaker as keyof Heard) ?? 'creator'] ?? heard.creator;
+    for (const word of caption.words ?? [{ text: caption.text, startSec: caption.startSec, endSec: caption.endSec }]) {
+      const under = lane.some((span) => word.startSec < span.endSec + HEARD_SLACK && span.startSec - HEARD_SLACK < word.endSec);
+      if (!under) out.push({ speaker: caption.speaker ?? 'creator', text: word.text, atSec: word.startSec });
+    }
+  }
+  return out;
+}
+
+/** The captions with the unheard words taken out, and a card with none left dropped. */
+export function onlyHeard(captions: Caption[], unheard: { atSec: number; speaker: string }[]): Caption[] {
+  if (!unheard.length) return captions;
+  const gone = (speaker: string | undefined, at: number) => unheard.some((w) => w.speaker === (speaker ?? 'creator') && Math.abs(w.atSec - at) < 1e-6);
+  const out: Caption[] = [];
+  for (const caption of captions) {
+    if (!caption.words?.length) {
+      if (!gone(caption.speaker, caption.startSec)) out.push(caption);
+      continue;
+    }
+    const words = caption.words.filter((word) => !gone(caption.speaker, word.startSec));
+    if (!words.length) continue;
+    out.push({ ...caption, words, text: words.map((word) => word.text).join(' '), startSec: words[0]!.startSec });
+  }
+  return out;
+}
+
+/** More than this share of a cut's caption words unheard, and its captions are not to be trusted at all. */
+export const UNHEARD_LIMIT = 0.25;
+
+/**
+ * The technical faults of a built cut, in plain words: captions with no audio under them, and a
+ * performer who has lines in it but cannot be heard.
+ */
+export function technicalFaults(captions: Caption[], unheard: { speaker: string }[], heard: Heard, cuts: Cut[], names: { creator: string; cohost: string }): string[] {
+  const faults: string[] = [];
+  const words = captions.reduce((sum, caption) => sum + (caption.words?.length ?? 1), 0) + unheard.length;
+  if (unheard.length) {
+    const share = unheard.length / Math.max(1, words);
+    faults.push(
+      share > UNHEARD_LIMIT
+        ? `captions not accurate: ${unheard.length} of ${words} caption words have no source audio under them`
+        : `${unheard.length} caption word${unheard.length === 1 ? '' : 's'} with no source audio under ${unheard.length === 1 ? 'it was' : 'them were'} taken out`,
+    );
+  }
+  for (const who of ['creator', 'cohost'] as const) {
+    const lines = captions.filter((caption) => caption.speaker === who).length + unheard.filter((w) => w.speaker === who).length;
+    if (!lines) continue;
+    const audible = heard[who].reduce((sum, span) => sum + cuts.reduce((inner, cut) => inner + Math.max(0, Math.min(span.endSec, cut.endSec) - Math.max(span.startSec, cut.startSec)), 0), 0);
+    if (audible < 0.3) faults.push(`${names[who]} has lines in this cut but cannot be heard in it`);
+  }
+  return faults;
+}
+
+/** Whether a set of faults rejects the cut (some only note a repair that was made). */
+export const rejectsCut = (faults: string[]) => faults.some((fault) => !/ taken out$/.test(fault));
+
+// ---------- Claims in titles, stake lines and descriptions ----------
+
+export interface ClaimContext {
+  ledger: ObservedEntry[];
+  production: ProductionMode | null;
+  names: { creator: string; cohost: string };
+  /** The game's states, for who won. */
+  events: LogEvent[];
+  /** The stretches the text describes: a Short's cuts, or the whole episode. */
+  within: Span[];
+}
+
+const REVERSAL =
+  /\b(?:chang(?:e|es|ed|ing) (?:his|her|their|its|my) mind|flip[- ]?flop\w*|u-?turns?|(?:eats?|ate|eating) (?:his|her|their|its) words|takes? it (?:all )?back|took it (?:all )?back|(?:went|goes|going) back on|backtrack\w*|contradict\w*|after (?:saying|swearing|claiming|insisting|vowing)|(?:said|swore|swears|says|claimed) (?:he|she|they|it|w+)? ?(?:would ?n[o']?t|wouldn't|would never|won'?t|didn'?t want|did not want)|(?:buys?|bought|gets?|got|takes?|took|pays? for|paid for|grabs?|grabbed) (?:it|them|one|the \w+) anyway|caves?|caved|hypocrit\w*|backfires?|backfired|regrets? (?:it|buying|paying)|eats crow)\b/i;
+const WIN = /\b(?:wins?|won|winning|beats?|beat|beating|destroys?|destroyed|crushes|crushed|defeats?|defeated|outsmarts?|outsmarted)\b/i;
+const LOSE = /\b(?:loses?|lost|losing)\b/i;
+const PAID = /\b(?:paid|pays|paying|spent|spends|spending|bids?|bidding|for)\s+\$\s?(\d+)/gi;
+const UNSCRIPTED = /\b(?:unscripted|no script|not scripted|improvised|improv)\b/i;
+const UNPLANNED = /\b(?:unplanned|nothing (?:was )?planned|spontaneous(?:ly)?|unrehearsed)\b/i;
+const BLIND = /\b(?:blind(?:ly|folded)?|without knowing|had no idea|has no idea|no idea what|(?:does|did)(?: no|n'?)t know what|not knowing)\b/i;
+
+const inside = (at: number, within: Span[], slack = 3) => within.some((span) => at >= span.startSec - slack && at <= span.endSec + slack);
+
+interface ScoredEvent extends LogEvent {
+  score?: { creator: number; cohost: number } | null;
+  format?: string;
+  phase?: string;
+  lastResult?: { winner?: unknown } | null;
+}
+
+/** Who has won, by the final score (null for a tie, or a game that keeps none). */
+function finalWinner(events: ScoredEvent[]): 'creator' | 'cohost' | null {
+  const last = events.filter((event) => event.type === 'game' && event.score).at(-1)?.score;
+  if (!last || last.creator === last.cohost) return null;
+  return last.creator > last.cohost ? 'creator' : 'cohost';
+}
+
+/** The rounds won inside the cut (an auction's `lastResult.winner` is who bought a thing, not who won). */
+function roundsWon(events: ScoredEvent[], within: Span[]): Set<'creator' | 'cohost'> {
+  const out = new Set<'creator' | 'cohost'>();
+  let score = { creator: 0, cohost: 0 };
+  for (const event of events) {
+    if (event.type !== 'game') continue;
+    if (event.score) {
+      for (const who of ['creator', 'cohost'] as const) if (event.score[who] > score[who] && inside(event.t, within, 1)) out.add(who);
+      score = event.score;
+    }
+    const winner = event.lastResult?.winner;
+    if (event.format !== 'blind-auction' && (winner === 'creator' || winner === 'cohost') && inside(event.t, within, 1)) out.add(winner);
+  }
+  return out;
+}
+
+/** Which player a phrase is about, by name or by role. */
+function subjectsIn(text: string, verb: RegExp, names: ClaimContext['names']): ('creator' | 'cohost')[] {
+  const out: ('creator' | 'cohost')[] = [];
+  const alias = {
+    creator: [names.creator, 'the human', 'human', 'humans'],
+    cohost: [names.cohost, 'the ai', 'ai', 'cohost', 'the cohost', 'robot', 'the robot', 'bot'],
+  };
+  for (const who of ['creator', 'cohost'] as const) {
+    for (const name of alias[who]) {
+      const escaped = name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`\\b${escaped}\\b[^.?!,]{0,24}?${verb.source}`, 'i');
+      if (re.test(text)) {
+        out.push(who);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The claims a piece of packaging makes that the evidence does not support, in plain words. Empty when
+ * it says nothing it cannot back. A question asks rather than asserts, but a question about a reversal
+ * still tells the viewer one happened, so it is held to the same evidence.
+ */
+export function unsupportedClaims(text: string, ctx: ClaimContext): string[] {
+  const out: string[] = [];
+  if (!text.trim()) return out;
+  const said = text.replace(/[’‘]/g, "'");
+
+  if (REVERSAL.test(said)) {
+    const reversals = ctx.ledger.filter((entry) => entry.kind === 'reversal');
+    const supported = reversals.some((entry) => {
+      if (!inside(entry.atSec, ctx.within)) return false;
+      // Both halves of it must be in the cut: the claim and what went against it.
+      const claim = entry.resolves ? ctx.ledger.find((other) => other.id === entry.resolves) : undefined;
+      return !claim || inside(claim.atSec, ctx.within, 5);
+    });
+    if (!supported) {
+      const planned = ctx.production?.planned.some((o) => o.when.kind === 'claim-contradicted');
+      out.push(
+        reversals.length
+          ? 'it says someone went back on what they said, and the reversal the ledger records is not in this cut'
+          : `it says someone went back on what they said, and the ledger records no reversal${planned ? ' (one was planned in the brief and never happened)' : ''}`,
+      );
+    }
+  }
+
+  const events = ctx.events as ScoredEvent[];
+  const winners = subjectsIn(said, WIN, ctx.names);
+  const losers = subjectsIn(said, LOSE, ctx.names);
+  if (winners.length || losers.length) {
+    const final = finalWinner(events);
+    const rounds = roundsWon(events, ctx.within);
+    for (const who of winners) if (final !== who && !rounds.has(who)) out.push(`it says ${ctx.names[who]} won, and neither the final score nor a round in this cut shows that`);
+    for (const who of losers) {
+      const other = who === 'creator' ? 'cohost' : 'creator';
+      if (final !== other && !rounds.has(other)) out.push(`it says ${ctx.names[who]} lost, and neither the final score nor a round in this cut shows that`);
+    }
+  }
+
+  for (const match of said.matchAll(PAID)) {
+    const amount = Number(match[1]);
+    const shown = ctx.ledger.some((entry) => entry.kind === 'choice' && entry.amount === amount && inside(entry.atSec, ctx.within));
+    if (!shown) out.push(`it says $${amount} was paid or bid, and no choice of $${amount} is in this cut`);
+  }
+
+  const mode = ctx.production;
+  if (UNSCRIPTED.test(said) && mode && mode.performance !== 'improvised') out.push(`it calls the game unscripted, and it was played as ${mode.performance}`);
+  if (UNPLANNED.test(said) && mode && (mode.preset !== 'blind-challenge' || mode.cues)) out.push(`it calls the game unplanned, and it was made under a ${mode.preset.replace(/-/g, ' ')} brief`);
+  if (BLIND.test(said) && mode && (mode.knowledge.creator !== 'blind' || mode.knowledge.cohost !== 'blind')) out.push(`it says the players went in blind, and they were briefed (${mode.knowledge.creator} / ${mode.knowledge.cohost})`);
+
+  return [...new Set(out)];
+}
+
+/** What the brief planned, and whether the ledger shows each one happening. A plan that never happened is still only a plan. */
+export function plannedOutcomes(editorial: Pick<Editorial, 'production' | 'ledger'>): { id: string; occurred: boolean; why: string }[] {
+  return (editorial.production?.planned ?? []).map((one) => {
+    const when = one.when;
+    let occurred: boolean | null = null;
+    if (when.kind === 'claim-contradicted') occurred = editorial.ledger.some((e) => e.kind === 'reversal');
+    else if (when.kind === 'spend-over') occurred = editorial.ledger.some((e) => e.kind === 'choice' && (e.amount ?? 0) >= when.amount && (when.player === 'either' || e.by === when.player));
+    return { id: one.id, occurred: !!occurred, why: one.why };
+  });
+}
+
+/** The ledger entries a cut shows, for the edit's own record: what was observed, and apart from it, any interpretation. */
+export const ledgerIn = (ledger: ObservedEntry[], within: Span[]) => ledger.filter((entry) => inside(entry.atSec, within, 0.5));
+
+/** The ledger as lines a model can be shown: observed facts, each interpretation marked as one. */
+export function ledgerLines(ledger: ObservedEntry[], at: (sec: number) => string = (sec) => `${sec.toFixed(1)}s`): string[] {
+  return ledger.map((entry) => `${at(entry.atSec)} ${entry.kind.toUpperCase()}: ${entry.observed}${entry.interpretation ? ` (interpretation, not a fact: ${entry.interpretation})` : ''}`);
+}
+
+/** What one built cut rests on, and what was wrong with it. Kept in the edit decision as `evidence`. */
+export interface EditEvidence {
+  /** How it was paced. */
+  style: 'tight' | 'moment';
+  /** Left-out stretches and bad takes the chosen beats reached into, taken out of the cuts. */
+  leftOut: Span[];
+  /** How many of its cuts fall inside something the creator marked. */
+  marked: number;
+  /** Caption words with no source audio under them. They are not shown. */
+  unheard: { speaker: string; text: string; atSec: number }[];
+  /** Technical faults, in plain words (see technicalFaults). */
+  technical: string[];
+  /** Whether those faults reject the cut (rather than note a repair). */
+  rejects: boolean;
+  /** The ledger entries inside the cut: what was observed, each interpretation kept apart as one. */
+  observed: ObservedEntry[];
+  /** The production it was made under; null for an ordinary session. */
+  production: Pick<ProductionMode, 'preset' | 'performance' | 'knowledge'> | null;
+  /** Sounds, ticks and pictures that fell outside the cut and were left off. */
+  cuesOutsideCut: number;
+  /** Where the markers and the ledger came from. */
+  source: Editorial['source'];
+}
+
+/** One piece of packaging checked against the evidence: what it said, what it could not back, and what replaced it. */
+export interface PackagingCheck {
+  field: 'title' | 'stake' | 'description' | 'thumbnail';
+  said: string;
+  unsupported: string[];
+  now: string;
+}
+
+/**
+ * A Short's title and stake line, checked. One that asserts what the evidence does not show is replaced
+ * by the plain fallback (a stake line by nothing): the cut is still made, under a name it can back.
+ */
+export function checkPackaging(fields: { title: string; stake?: string }, fallback: string, ctx: ClaimContext): { title: string; stake: string | undefined; checks: PackagingCheck[] } {
+  const checks: PackagingCheck[] = [];
+  let title = fields.title;
+  let stake = fields.stake;
+  const titleFaults = unsupportedClaims(title, ctx);
+  if (titleFaults.length) {
+    checks.push({ field: 'title', said: title, unsupported: titleFaults, now: fallback });
+    title = fallback;
+  }
+  const stakeFaults = stake ? unsupportedClaims(stake, ctx) : [];
+  if (stake && stakeFaults.length) {
+    checks.push({ field: 'stake', said: stake, unsupported: stakeFaults, now: '' });
+    stake = undefined;
+  }
+  return { title, stake, checks };
+}

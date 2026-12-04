@@ -6,13 +6,15 @@ import type { ContentKind, Timeline } from '@yapped/shared';
 import { getChannel, sessionInfo } from './channels.js';
 import { projectsDir, repoRoot } from './config.js';
 import { autopost } from './autopilot.js';
+import { checkPackaging, readEditorial, type Editorial } from './editing/evidence.js';
 import { referencedEdits } from './editing/references.js';
+import { editorialReasons, rejections, type Rejections } from './editing/review.js';
 import { hashFile, mediaIdentity, outputOf, sha256, stageKey, Stages, type StageRecord } from './editing/stages.js';
 import { makeEpisode, type Episode } from './episode.js';
 import { notify } from './push.js';
 import { UserError } from './http-util.js';
 import { getLlm, spending, type Tally } from './llm/llm.js';
-import { buildEdit, type BuiltEdit } from './render/autoedit.js';
+import { buildEdit, editStyle, type BuiltEdit, type SessionEvent } from './render/autoedit.js';
 import { pickMoments, PICKER_MODEL, type Moment } from './render/moments.js';
 import { renderShort, type Layout } from './render/layout.js';
 import { turnMoments, wholeGameMoment } from './render/whole-game.js';
@@ -55,8 +57,12 @@ export interface ProducedShort {
   /** The layout it was rendered in, and why it is not the studio when it is not. */
   layout?: Layout;
   fellBack?: string;
-  /** The reviewer did not think it was good enough to post. It is still made, for the creator to judge. */
+  /** The reviewer did not think it was good enough to post, or the cut has a technical fault. It is still made, for the creator to judge. */
   belowBar?: boolean;
+  /** Why it is below the bar, technical (measured in the file) and editorial (the reviewer's, and packaging) apart. */
+  rejected?: Rejections;
+  /** The title the picker wrote, when it asserted something the evidence does not show and was replaced. */
+  titleWas?: string;
   /** The whole game as one Short: the kind the channel to beat posts. Listed after the moments, and never posted by autopilot. */
   whole?: boolean;
   /** What the cohost was reminded of from earlier sessions inside this Short, so its views can be compared with the rest. */
@@ -90,7 +96,7 @@ const MIN_SESSION_SEC = 45;
  * The versions of the code each stage runs. Change one when a change to that code should make finished
  * work be done again; leave it when old results are still good.
  */
-export const STAGE_VERSIONS = { select: '1', edit: '2', render: '2', episode: '1' } as const;
+export const STAGE_VERSIONS = { select: '1', edit: '3', render: '2', episode: '1' } as const;
 
 const fileOf = (sessionId: string) => path.join(projectsDir, sessionId, 'produce.json');
 
@@ -109,10 +115,11 @@ async function write(sessionId: string, production: Production) {
 }
 
 /** Best first: the reviewer's marks, nudged up by lines where the audio and the game agree something happened. */
-export function scoreOf(moment: Pick<Moment, 'review' | 'hot'>): number {
+export function scoreOf(moment: Pick<Moment, 'review' | 'hot' | 'marked'>): number {
   const r = moment.review;
   const marks = r ? (r.hook + r.payoff + r.clarity + r.conflict) / 4 : 5;
-  return Math.round((marks + Math.min(moment.hot ?? 0, 2) * 0.5) * 100) / 100;
+  // Something the creator marked while recording counts like a line the audio marks hot, once.
+  return Math.round((marks + Math.min(moment.hot ?? 0, 2) * 0.5 + (moment.marked ? 0.5 : 0)) * 100) / 100;
 }
 
 /** What a candidate is, for the publishing policy. A whole game, or one Who Am I card played whole, is a complete challenge. */
@@ -161,6 +168,17 @@ interface Candidate {
 
 const errorOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
+async function readEvents(projectDir: string, timeline: Timeline): Promise<SessionEvent[]> {
+  try {
+    return (await fsp.readFile(path.join(projectDir, timeline.events ?? 'events/session.jsonl'), 'utf8'))
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as SessionEvent);
+  } catch {
+    return [];
+  }
+}
+
 /** Pick, build, render and rank one session's Shorts. */
 export async function produce(sessionId: string, options: ProduceOptions = {}): Promise<Production> {
   if (!SESSION.test(sessionId) || sessionId.startsWith('_')) throw new UserError('That is not a session.');
@@ -201,7 +219,11 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
     // read again after that stage has run.
     const track = (id: string) => timeline.tracks.find((t) => t.id === id);
     const source = sha256((await Promise.all(['creator-cam', 'creator-mic', 'cohost-voice'].map(async (id) => `${id}:${track(id) ? await mediaIdentity(path.join(projectDir, track(id)!.file)) : 'none'}`))).join('|'));
+    // editorial.json (the creator's marks and leave-outs, and the ledger) only when there is one, so a
+    // session recorded without it keeps the stages it already finished.
+    const editorialFile = path.join(projectDir, 'editorial.json');
     const sessionInputs = async () => ({
+      ...(fs.existsSync(editorialFile) ? { editorial: await hashFile(editorialFile) } : {}),
       transcript: await hashFile(path.join(projectDir, 'events', 'words.json')),
       events: await hashFile(path.join(projectDir, timeline.events ?? 'events/session.jsonl')),
       timeline: await hashFile(path.join(projectDir, 'timeline.json')),
@@ -265,6 +287,11 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
     const ranked = [...moments, ...whole];
     production.shorts = ranked.map(({ moment, score, kind }, i) => ({ id: moment.id, candidate: moment.id, title: moment.title, rank: i + 1, score, kind, why: moment.review?.note || moment.why, rendered: false, ...(moment.belowBar ? { belowBar: true } : {}), ...(moment.whole ? { whole: true } : {}), ...(moment.memories?.length ? { memories: moment.memories } : {}) }));
 
+    // What the packaging may claim: the ledger of what was observed, the board, and the production mode.
+    const events = await readEvents(projectDir, timeline);
+    const editorial: Editorial = await readEditorial(projectDir, events as never, timeline.durationSec);
+    const style = editStyle();
+
     await fsp.mkdir(path.join(projectDir, 'edits'), { recursive: true });
     const refs = await steps.references(sessionId).catch((err: unknown) => {
       // Not knowing what is posted is treated as everything being posted: nothing is overwritten.
@@ -281,10 +308,21 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       const editStage = `edit:${candidate}`;
       const renderStage = `render:${candidate}`;
       let edit: BuiltEdit;
+      // The title and stake line may only say what the cut and the session's evidence show. A planned
+      // payoff that never happened, a win nobody had, a price nobody paid: replaced, and the reason kept.
+      const fallback = moment.whole ? `${deckTitle || 'The game'}: the whole game` : `${deckTitle || 'The game'}: ${names.creator} vs ${names.cohost}`;
+      const packaged = checkPackaging({ title: moment.title, stake: moment.stake || undefined }, fallback, { ledger: editorial.ledger, production: editorial.production, names, events: events as never, within: moment.beats });
+      if (packaged.title !== moment.title) {
+        short.titleWas = moment.title;
+        short.title = packaged.title;
+        log(`Short ${i + 1}: the title "${moment.title}" says what the evidence does not show (${packaged.checks[0]!.unsupported.join('; ')}), so it is "${packaged.title}"`);
+      }
+      // (A replaced title is a repair, not a rejection: it is kept in `titleWas` and the edit's `packaging`.)
+      const editorialFaults = editorialReasons(moment.review, moment.post ?? (moment.review ? !moment.belowBar : undefined));
       try {
-        const hook = deckTitle ? { text: deckTitle, sub: moment.stake || undefined } : undefined;
-        const inputs = { ...(await sessionInputs()), decision: sha256(JSON.stringify({ beats: moment.beats, title: moment.title, hook, names })), poses };
-        const config = { version: STAGE_VERSIONS.edit };
+        const hook = deckTitle ? { text: deckTitle, sub: packaged.stake || undefined } : undefined;
+        const inputs = { ...(await sessionInputs()), decision: sha256(JSON.stringify({ beats: moment.beats, title: packaged.title, hook, names })), poses };
+        const config = { version: STAGE_VERSIONS.edit, style };
         const was = stages.get(editStage);
         const editFile = (id: string) => path.join(projectDir, 'edits', `${id}.json`);
         if (!options.fresh && was?.status === 'done' && was.key === stageKey(inputs, config) && was.editId && fs.existsSync(editFile(was.editId))) {
@@ -299,9 +337,9 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
           // A new revision of an edit a post names gets an id of its own; anything else is rebuilt in place.
           const fork = !!was && was.status === 'done' && named(was.editId);
           const editId = fork ? `${candidate}-r${was!.revision + 1}` : (was?.editId ?? candidate);
-          await at(`Making Short ${i + 1} of ${ranked.length}: ${moment.title}`);
+          await at(`Making Short ${i + 1} of ${ranked.length}: ${packaged.title}`);
           await stages.begin(editStage, { kind: 'edit', candidate, editId, contentKind: kind, inputs, config, ...(fork ? { previous: was!.editId } : {}) });
-          edit = { ...(await steps.build({ projectDir, timeline, id: editId, title: moment.title, beats: moment.beats, hook, names, avatarDir })), kind };
+          edit = { ...(await steps.build({ projectDir, timeline, id: editId, title: packaged.title, beats: moment.beats, hook, names, avatarDir, style })), kind, ...(packaged.checks.length ? { packaging: packaged.checks } : {}) };
           await fsp.writeFile(editFile(editId), JSON.stringify(edit, null, 2));
           await stages.done(editStage, [await outputOf(projectDir, editFile(editId))]);
         }
@@ -313,6 +351,11 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       }
       const built = stages.get(editStage)!;
       Object.assign(short, { id: edit.id, revision: built.revision, ...(built.previous ? { previous: built.previous } : {}) });
+      // Technical and editorial reasons apart. A technical fault that rejects the cut keeps it below the bar
+      // as surely as the reviewer's verdict does: autopilot never posts either.
+      const rejected = rejections(edit.evidence?.rejects ? edit.evidence.technical : [], editorialFaults);
+      if (rejected) short.rejected = rejected;
+      if (edit.evidence?.rejects) short.belowBar = true;
       if (options.render === false) continue;
 
       try {

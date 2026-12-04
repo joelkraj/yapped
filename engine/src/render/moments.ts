@@ -3,6 +3,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Cut, Timeline } from '@yapped/shared';
 import { tasteFileFor } from '../channels.js';
+import { leftOut, ledgerLines, markedCount, readEditorial, touchesLeftOut, type Editorial } from '../editing/evidence.js';
+import { ESSENTIAL } from '../editing/review.js';
 import { getLlm } from '../llm/llm.js';
 import { withCohostLines, type SessionEvent } from './autoedit.js';
 import { heat, signalNote, signalsFor, trackLevels } from './signals.js';
@@ -13,7 +15,7 @@ export const PICKER_MODEL = process.env.YAPPED_MOMENT_MODEL ?? 'anthropic/claude
 /** A cut the second reader scores below this, out of ten, is not made. */
 const WORTH_POSTING = 6.5;
 /** A Short cannot hide a weak opening, ending, or explanation behind one excellent score. */
-const ESSENTIAL_SCORE = 6;
+const ESSENTIAL_SCORE = ESSENTIAL;
 
 type Speaker = Word['speaker'];
 
@@ -138,8 +140,12 @@ export interface Moment {
   /** A few words under the game's name in the opening title: what is at stake. */
   stake: string;
   why: string;
-  /** What the second reader made of it: marks out of ten, and what it changed. */
-  review?: { hook: number; payoff: number; clarity: number; conflict: number; note: string };
+  /** What the second reader made of it: marks out of ten, and what it changed. (`premise` and `coherent` from 2026-12-04.) */
+  review?: { hook: number; payoff: number; clarity: number; conflict: number; premise?: number; coherent?: number; note: string };
+  /** Whether the second reader would post it at all. */
+  post?: boolean;
+  /** How many of its sentences fall inside something the creator marked during the recording. */
+  marked?: number;
   /** The sentences it is made of, by number, after repairs. */
   units: number[];
   /** How many of its lines the audio and the game mark as hot (two or more signals agreeing). */
@@ -164,7 +170,10 @@ export function passesEditorialGate(review: EditorialReview, post: boolean | und
     && mark >= WORTH_POSTING
     && review.hook >= ESSENTIAL_SCORE
     && review.payoff >= ESSENTIAL_SCORE
-    && review.clarity >= ESSENTIAL_SCORE;
+    && review.clarity >= ESSENTIAL_SCORE
+    // Asked for since 2026-12-04: whether a stranger gets the premise, and whether the exchange holds together.
+    && (review.premise === undefined || review.premise >= ESSENTIAL_SCORE)
+    && (review.coherent === undefined || review.coherent >= ESSENTIAL_SCORE);
 }
 
 const FILLER = /^(?:(?:um+|uh+|er+|hm+|oh|so|and|like|okay|ok|all right|alright|well|i mean|you know)\b[\s,.…-]*)+$/i;
@@ -193,8 +202,14 @@ export function memoriesIn(units: Unit[], kept: number[], reminders: { t: number
   return reminders.filter((r) => r.memory && kept.some((i) => units[i]!.speaker === 'cohost' && units[i]!.startSec >= r.t - 1 && units[i]!.startSec - r.t < MEMORY_REACH_SEC)).map((r) => r.memory);
 }
 
-/** The session as numbered sentences, in the order they were said. */
-export async function sessionUnits(projectDir: string, timeline: Timeline): Promise<{ units: Unit[]; events: SessionEvent[] }> {
+/**
+ * The session as numbered sentences, in the order they were said.
+ *
+ * A sentence that touches a stretch the creator left out, or a take they flagged as bad, is not among
+ * them: nothing chooses it, so no cut or title is built on it (the cutter takes the stretches out again,
+ * in case a cut reaches into one by its edges).
+ */
+export async function sessionUnits(projectDir: string, timeline: Timeline): Promise<{ units: Unit[]; events: SessionEvent[]; editorial: Editorial }> {
   const events = (await fsp.readFile(path.join(projectDir, timeline.events ?? 'events/session.jsonl'), 'utf8'))
     .split('\n')
     .filter(Boolean)
@@ -216,7 +231,9 @@ export async function sessionUnits(projectDir: string, timeline: Timeline): Prom
       last = word;
     }
   }
-  return { units: units.sort((a, b) => a.startSec - b.startSec), events };
+  const editorial = await readEditorial(projectDir, events as never, timeline.durationSec);
+  const out = leftOut(editorial);
+  return { units: units.filter((unit) => !touchesLeftOut(unit, out)).sort((a, b) => a.startSec - b.startSec), events, editorial };
 }
 
 /**
@@ -378,6 +395,10 @@ How to cut one:
 
 Markers after a line come from the audio and the game, not from the words: "<Joel laughs right after>", "<said loud>", "<fast back-and-forth>", "<round won here>". A laugh marks the line BEFORE it as the one that landed. One marker alone means little (a loud line can just be a loud line). Where two or more agree, the line is marked HOT: that is very likely a real moment, and a Short that builds to a HOT line and ends on it is usually the best one in the session. Still judge by the words: a HOT line with nothing set up before it is not a Short.
 
+A line ending "<MARKED>" is inside a moment the creator marked while recording it: they felt something happen there. Look there first, but a mark is not a Short by itself either: judge it by the words like any other line.
+
+WHAT HAPPENED, at the end, is the game's own account of what was observed: claims, choices, reversals and reactions. It is the only evidence of what happened. A title may say someone changed their mind, went back on a claim, won, lost or paid an amount ONLY if WHAT HAPPENED shows it inside that Short's sentences. A line marked as interpretation is a reading, not a fact. Something nobody did is never in a title, however good a story it would make.
+
 Propose the candidates you would genuinely post, best first, at most the number asked for. Fewer is fine; none is fine. They must not overlap.
 
 Reply with JSON only:
@@ -393,6 +414,8 @@ Decide your changes first (below), then mark the cut AS IT WILL BE once they are
 - payoff: does it end on its strongest line?
 - clarity: can a stranger follow every line? Where the session notes that the cohost was reminded of something from an EARLIER session, the viewer has not seen that session: a kept line that leans on it without saying what happened is a line a stranger cannot follow. Drop that exchange if the cut stands without it; mark clarity down if it does not.
 - conflict: is there something to take a side on, or a character worth watching?
+- premise: does a stranger understand what is going on and what is at stake (the game, and the question being argued)?
+- coherent: does every exchange hold together: each answer with its question, each reaction with what it reacts to, nobody answering something the viewer did not hear?
 
 You may make three kinds of change, and no others:
 - end_at: the number of the sentence the Short should END on, if a stronger ending comes earlier than where it ends now. Everything after it goes. Use null to leave the ending alone. A cut that trails off after its best line is the commonest fault: look for the punchline, the win or the last real blow of the argument, and end there.
@@ -401,7 +424,7 @@ You may make three kinds of change, and no others:
 Say "post": false only if no change could make it worth posting.
 
 Reply with JSON only:
-{"hook":0,"payoff":0,"clarity":0,"conflict":0,"end_at":null,"setup":null,"drop":[],"post":true,"note":"one sentence: the weakest thing about this cut"}`;
+{"hook":0,"payoff":0,"clarity":0,"conflict":0,"premise":0,"coherent":0,"end_at":null,"setup":null,"drop":[],"post":true,"note":"one sentence: the weakest thing about this cut"}`;
 
 function parse<T>(text: string): T | null {
   const json = text.match(/\{[\s\S]*\}/)?.[0];
@@ -422,7 +445,7 @@ function parse<T>(text: string): T | null {
  * dropped.
  */
 export async function pickMoments(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }, count: number, channel = 'main'): Promise<Moment[]> {
-  const { units, events } = await sessionUnits(projectDir, timeline);
+  const { units, events, editorial } = await sessionUnits(projectDir, timeline);
   if (!units.length) throw new Error('nobody says anything in this session');
   const llm = getLlm();
   if (!llm) throw new Error('Picking moments needs a language-model key (FAL_KEY or OPENROUTER_API_KEY) in the .env file.');
@@ -449,12 +472,20 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
   const playerSignals = signalsFor(players, await trackLevels(projectDir, timeline), await sessionSounds(projectDir, timeline).catch(() => []), wins);
   const byUnit = new Map<Unit, (typeof playerSignals)[number]>(players.map((unit, i) => [unit, playerSignals[i]!]));
   const signals = units.map((unit) => byUnit.get(unit) ?? { laugh: false, loud: false, fast: false, won: false });
-  const numbered = units.map((unit, i) => ({ t: unit.startSec, text: `[${i}] ${who(unit)}: ${unit.text}${i > 0 && unit.startSec < units[i - 1]!.endSec - 0.2 ? '  (talking over the line before)' : ''}${signalNote(signals[i]!, names.creator)}` }));
+  const numbered = units.map((unit, i) => ({ t: unit.startSec, text: `[${i}] ${who(unit)}: ${unit.text}${i > 0 && unit.startSec < units[i - 1]!.endSec - 0.2 ? '  (talking over the line before)' : ''}${signalNote(signals[i]!, names.creator)}${markedCount([unit], editorial.marks) ? '  <MARKED>' : ''}` }));
   const script = [...numbered, ...notes].sort((a, b) => a.t - b.t).map((entry) => entry.text);
+  // The ledger goes after the script, apart from it, so it reads as the record of what happened and not as more talk.
+  const out = leftOut(editorial);
+  // Each entry says which sentence it sits at, so the picker can tell whether a Short contains it.
+  const near = (sec: number) => {
+    const i = units.findIndex((unit) => unit.endSec >= sec - 0.5);
+    return `(at [${i < 0 ? units.length - 1 : i}])`;
+  };
+  const happened = ledgerLines(editorial.ledger.filter((entry) => !touchesLeftOut({ startSec: entry.atSec, endSec: entry.atSec + 0.01 }, out)), near);
 
   const first = await llm.complete(PICKER_MODEL, [
     { role: 'system', content: PICK + taste(channel) },
-    { role: 'user', content: `${names.creator} is the creator, ${names.cohost} is the AI cohost, and PRODUCER is the off-camera game conductor. Propose up to ${count + 1} Shorts.\n\n${script.join('\n')}` },
+    { role: 'user', content: `${names.creator} is the creator, ${names.cohost} is the AI cohost, and PRODUCER is the off-camera game conductor. Propose up to ${count + 1} Shorts.\n\n${script.join('\n')}\n\nWHAT HAPPENED\n${happened.join('\n') || '(nothing the game could observe)'}` },
   ]);
   const proposed = parse<{ shorts?: { title?: string; stake?: string; why?: string; ranges?: [number, number][] }[] }>(first.text);
   if (!proposed) throw new Error(`the picker did not answer with JSON: ${first.text.slice(0, 200)}`);
@@ -477,7 +508,7 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
       { role: 'system', content: REVIEW },
       { role: 'user', content: `THE OPENING TITLE\n${gameName || 'the name of the game'}\n${(short.stake ?? '').slice(0, 30) || '(no line under it)'}\n\nTHE CUT ("${short.title ?? ''}")\n${kept.map((i) => `[${i}] ${who(units[i]!)}: ${units[i]!.text}`).join('\n')}\n\nTHE WHOLE SESSION\n${around.join('\n')}` },
     ]);
-    const verdict = parse<{ hook?: number; payoff?: number; clarity?: number; conflict?: number; end_at?: number | null; setup?: [number, number] | null; drop?: [number, number][]; post?: boolean; note?: string }>(reviewed.text);
+    const verdict = parse<{ hook?: number; payoff?: number; clarity?: number; conflict?: number; premise?: number; coherent?: number; end_at?: number | null; setup?: [number, number] | null; drop?: [number, number][]; post?: boolean; note?: string }>(reviewed.text);
     if (!verdict) {
       console.log(`   dropped "${short.title}": reviewer returned no usable verdict`);
       continue;
@@ -488,7 +519,7 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
     // A setup is a short run from before the cut, not a second Short stapled on.
     if (verdict.setup && verdict.setup[1] < kept[0]! && verdict.setup[1] - verdict.setup[0] < 8) for (let i = verdict.setup[0]; i <= verdict.setup[1]; i++) next.add(i);
     kept = repair(units, [...next]);
-    const review: EditorialReview = { hook: verdict.hook ?? 0, payoff: verdict.payoff ?? 0, clarity: verdict.clarity ?? 0, conflict: verdict.conflict ?? 0, note: verdict.note ?? '' };
+    const review: EditorialReview = { hook: verdict.hook ?? 0, payoff: verdict.payoff ?? 0, clarity: verdict.clarity ?? 0, conflict: verdict.conflict ?? 0, ...(typeof verdict.premise === 'number' ? { premise: verdict.premise } : {}), ...(typeof verdict.coherent === 'number' ? { coherent: verdict.coherent } : {}), note: verdict.note ?? '' };
     const mark = (review.hook + review.payoff + review.clarity + review.conflict) / 4;
     // The bar marks a cut, it does not remove it: the creator chooses from all of them, and their Post
     // and Skip are what teach the picker. Only a cut with nothing left in it is dropped.
@@ -505,7 +536,8 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
     let id = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40).replace(/-$/, '') || `short-${moments.length + 1}`;
     while (moments.some((moment) => moment.id === id) || fs.existsSync(path.join(projectDir, 'edits', `${id}.json`))) id = `${id}-${moments.length + 2}`;
     const memories = memoriesIn(units, kept, reminders);
-    moments.push({ id, title, stake: (short.stake ?? '').slice(0, 30), why: short.why ?? '', review, ...(belowBar ? { belowBar } : {}), ...(memories.length ? { memories } : {}), units: kept, hot: kept.filter((i) => heat(signals[i]!) >= 2).length, beats: beatsFor(units, kept, timeline) });
+    const marked = markedCount(kept.map((i) => units[i]!), editorial.marks);
+    moments.push({ id, title, stake: (short.stake ?? '').slice(0, 30), why: short.why ?? '', review, post: verdict.post === true, ...(marked ? { marked } : {}), ...(belowBar ? { belowBar } : {}), ...(memories.length ? { memories } : {}), units: kept, hot: kept.filter((i) => heat(signals[i]!) >= 2).length, beats: beatsFor(units, kept, timeline) });
   }
   // The order is the first reader's, who saw the whole session. The second reader's marks are shown, not
   // ranked on: marking the same cut twice gives different numbers.

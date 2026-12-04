@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Caption, ContentKind, Cut, Deck, EditDecision, GameBoardFrame, GameBoardSlot, GameItem, Label, Persona, PicturePop, Player, PoseChange, Shot, SoundCue, Stamp, Timeline, TrackRef } from '@yapped/shared';
+import { ledgerIn, leftOut, markedCount, onlyHeard, readEditorial, rejectsCut, subtract, technicalFaults, unheardWords, type EditEvidence, type PackagingCheck } from '../editing/evidence.js';
 import { getDeck } from '../game/decks.js';
 import { think } from '../game/think.js';
 import { loudness, posesIn } from './avatar.js';
@@ -11,6 +12,23 @@ import { sessionWords, type Word } from './words.js';
 // (2026-11-15). Nobody leaves thinking time in: the longest silence is under a second and a new
 // speaker starts a fifth of a second after the last one. Shots average one and a half to two seconds.
 // Captions are two to four words. What follows turns a stretch of a session into an edit like that.
+//
+// That rhythm is one style, 'tight', and it stays the default. It is not a rule for every moment (brief
+// 7.3): the 'moment' style lets a pause, a reaction or an argument that is still developing keep its
+// time, holds on a long line before cutting away, and leaves a longer silence just before a game result
+// (the anticipation) or inside something the creator marked.
+
+/** How a cut is paced. */
+export type EditStyle = 'tight' | 'moment';
+export const PACING: Record<EditStyle, { longestGap: number; earnedGap: number; reactionAfter: number; zoomAfter: number }> = {
+  tight: { longestGap: 0.35, earnedGap: 0.35, reactionAfter: 3.5, zoomAfter: 3 },
+  moment: { longestGap: 0.6, earnedGap: 1.6, reactionAfter: 6, zoomAfter: 5 },
+};
+/** The style asked for: YAPPED_EDIT_STYLE=moment, or the tight default. */
+export const editStyle = (asked?: string): EditStyle => ((asked ?? process.env.YAPPED_EDIT_STYLE) === 'moment' ? 'moment' : 'tight');
+/** A pause this long before a game result, or this long after it, is the anticipation and the reaction. */
+const ANTICIPATION_SEC = 2.5;
+const REACTION_AFTER_RESULT_SEC = 1.5;
 
 /** Louder than this, as a share of full scale, is someone talking. */
 const TALKING = 0.015;
@@ -22,11 +40,9 @@ const TAIL = 0.14;
 const LONGEST_GAP = 0.35;
 /** The last frame is held this long, so the ending lands. */
 const FINAL_HOLD = 2.5;
-/** A shot of the cohost longer than this gets a look at the creator's face in the middle of it. */
-const REACTION_AFTER = 3.5;
+// (A shot of the cohost longer than PACING's `reactionAfter` gets a look at the creator's face in the
+// middle of it, for this long; a shot of the creator longer than `zoomAfter` punches in part of the way through.)
 const REACTION_SEC = 0.9;
-/** A shot of the creator longer than this punches in part of the way through. */
-const ZOOM_AFTER = 3;
 const WORDS_PER_CARD = 4;
 const YES = /^(yes|yeah|yep|yup)[.,!?]*$/i;
 const NO = /^(no|nope|nah)[.,!?]*$/i;
@@ -76,11 +92,13 @@ const clip = (span: Span, to: Span): Span | null => {
  * someone thinking, or taking a hit), every line keeps the breath before and after it, and only dead
  * air goes. The tight setting is for a Short cut from picked lines, where every gap is a jump.
  */
-export function cutsFromSpeech(beats: Cut[], spoken: Cut[], loose: boolean | number = false): Cut[] {
+export function cutsFromSpeech(beats: Cut[], spoken: Cut[], loose: boolean | number = false, earned: { spans: Cut[]; gap: number } = { spans: [], gap: 0 }): Cut[] {
   const lead = loose ? 0.22 : LEAD;
   const tail = loose ? 0.38 : TAIL;
   // (A number is the longest pause to leave in, for a conversation that has to be brought under a limit.)
   const longestGap = typeof loose === 'number' ? loose : loose ? 1.1 : LONGEST_GAP;
+  // A pause inside an earned stretch (just before a result, inside a mark) may run longer.
+  const allowed = (from: number, to: number) => (earned.spans.some((span) => from < span.endSec && to > span.startSec) ? Math.max(longestGap, earned.gap) : longestGap);
   const cuts: Cut[] = [];
   for (const beat of beats) {
     const said = spoken
@@ -89,7 +107,7 @@ export function cutsFromSpeech(beats: Cut[], spoken: Cut[], loose: boolean | num
       .sort((a, b) => a.startSec - b.startSec);
     let open: Cut | null = null;
     for (const span of said) {
-      if (open && span.startSec - open.endSec <= longestGap) open.endSec = Math.max(open.endSec, span.endSec);
+      if (open && span.startSec - open.endSec <= allowed(open.endSec, span.startSec)) open.endSec = Math.max(open.endSec, span.endSec);
       else {
         open = { ...span };
         cuts.push(open);
@@ -185,6 +203,8 @@ export interface BuildOptions {
   names: { creator: string; cohost: string };
   /** Folder of avatar art, to know which poses exist. */
   avatarDir: string;
+  /** How it is paced (see PACING). The tight default when not given. */
+  style?: EditStyle;
 }
 
 /** Who is talking when, on the session clock: the creator's mic, the cohost's voice, and the reader's lines (which share the voice track). */
@@ -213,7 +233,8 @@ export async function speechIn(projectDir: string, timeline: Timeline, events: S
  * from 21 to 27 Nov, the worst a second and a half). Beats now widen only up to where their neighbours,
  * as widened, begin and end, and the cuts are put in order and joined where they still touch.
  */
-export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>, readerSpans: Span[], durationSec: number): Cut[] {
+export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>, readerSpans: Span[], durationSec: number, pace: { style?: EditStyle; earned?: Cut[] } = {}): Cut[] {
+  const style = PACING[pace.style ?? 'tight'];
   // Cuts: everything said inside each beat, with the silences taken out. Producer lines share the
   // cohost WAV, but they remain editorial speech even though they never own an on-camera shot.
   // A beat ends where the written words say a line ends, and for a bid they are wrong: "uh, two dollars"
@@ -237,11 +258,12 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
   });
   // (One beat that runs for a minute or more is a whole conversation, not picked lines: see cutsFromSpeech.)
   const whole = beats.some((beat) => beat.endSec - beat.startSec > 30);
-  let cuts = cutsFromSpeech(beats, [...spoke.creator, ...spoke.cohost, ...readerSpans], whole);
+  const earned = { spans: pace.earned ?? [], gap: style.earnedGap };
+  let cuts = cutsFromSpeech(beats, [...spoke.creator, ...spoke.cohost, ...readerSpans], whole || (style.longestGap !== LONGEST_GAP ? style.longestGap : false), earned);
   // A Short stops at three minutes: a whole conversation over that gives up its longer pauses first.
   for (const gap of [0.9, 0.7, 0.5, 0.35]) {
     if (!whole || cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0) <= 176) break;
-    cuts = cutsFromSpeech(beats, [...spoke.creator, ...spoke.cohost, ...readerSpans], gap);
+    cuts = cutsFromSpeech(beats, [...spoke.creator, ...spoke.cohost, ...readerSpans], gap, earned);
   }
   // Beats the editor chose overlapping each other still make overlapping cuts: one stretch, said once.
   cuts = inOrder(cuts);
@@ -264,7 +286,21 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
     .filter(Boolean)
     .map((line) => JSON.parse(line) as SessionEvent);
   const { spoke, readerSpans } = await speechIn(projectDir, timeline, events);
-  const cuts = planCuts(opts.beats, spoke, readerSpans, timeline.durationSec);
+  const style = opts.style ?? 'tight';
+  const pace = PACING[style];
+  // What the creator marked or left out while recording, and the ledger of what was observed.
+  const editorial = await readEditorial(projectDir, events as never, timeline.durationSec);
+  const out = leftOut(editorial);
+  // The stretches a pause can earn its time in: just before and after a game result, and inside a mark.
+  const results = events.filter((event) => event.type === 'sound' && ['sale', 'lock', 'win', 'reveal'].includes(event.name ?? '')).map((event) => ({ startSec: event.t - ANTICIPATION_SEC, endSec: event.t + REACTION_AFTER_RESULT_SEC }));
+  const planned = planCuts(opts.beats, spoke, readerSpans, timeline.durationSec, { style, earned: style === 'moment' ? [...results, ...editorial.marks] : [] });
+  // Nothing left out goes in, however the beats were chosen or widened: the stretches are cut out of the
+  // finished cuts, the closing hold included.
+  // (A piece left with nobody speaking in it, the tail of a closing hold, is not a cut.)
+  const speech = [...spoke.creator, ...spoke.cohost, ...readerSpans];
+  const cuts = subtract(planned, out).filter((cut) => !out.length || speech.some((span) => span.startSec < cut.endSec && cut.startSec < span.endSec));
+  if (!cuts.length) throw new Error('everything in it is in a stretch the creator left out or flagged as a bad take');
+  const removed = out.filter((span) => planned.some((cut) => cut.startSec < span.endSec && span.startSec < cut.endSec));
   const kept = (at: number) => cuts.some((cut) => at >= cut.startSec && at < cut.endSec);
 
   // Turns: who is talking, inside the cuts.
@@ -308,7 +344,7 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   const withReactions: Shot[] = [];
   for (const shot of shots) {
     const length = shot.endSec - shot.startSec;
-    if (shot.on === 'cohost' && length > REACTION_AFTER) {
+    if (shot.on === 'cohost' && length > pace.reactionAfter) {
       const at = shot.startSec + length * 0.5;
       withReactions.push({ ...shot, endSec: at }, { startSec: at, endSec: at + REACTION_SEC, on: 'creator' }, { ...shot, startSec: at + REACTION_SEC });
     } else withReactions.push(shot);
@@ -373,7 +409,7 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   // The replies in this cut that are captioned from the audio, because their record says something else.
   const corrections = said.corrected.filter((line) => cuts.some((cut) => line.atSec < cut.endSec && line.atSec + line.durationSec > cut.startSec));
   const shown = oneCaptionAtATime(words);
-  const captions: Caption[] = [];
+  let captions: Caption[] = [];
   for (const speaker of ['creator', 'cohost', 'producer'] as Speaker[]) {
     let card: Word[] = [];
     const flush = () => {
@@ -457,7 +493,7 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
     const length = shot.endSec - shot.startSec;
     const winning = wins.some((at) => at >= shot.startSec - 0.5 && at <= shot.endSec + 2.5);
     if (winning) zooms.push({ startSec: shot.startSec, endSec: shot.endSec });
-    else if (length > ZOOM_AFTER) zooms.push({ startSec: shot.startSec + length * 0.45, endSec: shot.endSec });
+    else if (length > pace.zoomAfter) zooms.push({ startSec: shot.startSec + length * 0.45, endSec: shot.endSec });
   }
 
   const poses = await choosePoses(turns, words, posesIn(opts.avatarDir), opts.names, await editorialCharacter(opts.avatarDir));
@@ -465,7 +501,32 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   // A build-off's two builds, painted after the session (see builds.ts): there only if they have been made.
   await ensureBuilds(projectDir, events, items);
   const builds = await sessionBuilds(projectDir, timeline.durationSec);
-  return { id: opts.id, title: opts.title, layout: 'speaker', cuts, captions, labels, boards, poses, shots: withReactions, zooms, stamps, pops, sounds, hook: opts.hook, names: opts.names, ...(builds.length ? { builds } : {}), ...(corrections.length ? { corrections } : {}) };
+  // Every caption is a word somebody can be heard saying: one with no audio under it on its speaker's
+  // track (a line in the record that was never played, a word timed into silence) is not shown.
+  const heard = { creator: spoke.creator, cohost: [...spoke.cohost, ...readerSpans], producer: [...readerSpans, ...spoke.cohost] };
+  const unheard = unheardWords(captions, heard);
+  captions = onlyHeard(captions, unheard);
+  const technical = technicalFaults(captions, unheard, heard, cuts, opts.names);
+  // A sound, a tick or a picture is only heard or seen inside the cut: one at a moment that was cut away
+  // (a sale inside a left-out stretch) would mark something the viewer never sees happen.
+  const inCut = (at: number) => cuts.some((cut) => at >= cut.startSec - 0.05 && at <= cut.endSec);
+  const cues = sounds.length + pops.length + stamps.length;
+  const keptSounds = sounds.filter((cue) => inCut(cue.atSec));
+  const keptPops = pops.filter((pop) => inCut(pop.atSec));
+  const keptStamps = stamps.filter((stamp) => inCut(stamp.atSec));
+  const evidence: EditEvidence = {
+    style,
+    leftOut: removed,
+    marked: markedCount(cuts, editorial.marks),
+    unheard,
+    technical,
+    rejects: rejectsCut(technical),
+    observed: ledgerIn(editorial.ledger, cuts),
+    production: editorial.production ? { preset: editorial.production.preset, performance: editorial.production.performance, knowledge: editorial.production.knowledge } : null,
+    cuesOutsideCut: cues - keptSounds.length - keptPops.length - keptStamps.length,
+    source: editorial.source,
+  };
+  return { id: opts.id, title: opts.title, layout: 'speaker', cuts, captions, labels, boards, poses, shots: withReactions, zooms, stamps: keptStamps, pops: keptPops, sounds: keptSounds, hook: opts.hook, names: opts.names, ...(builds.length ? { builds } : {}), ...(corrections.length ? { corrections } : {}), evidence };
 }
 
 /** A reply whose captions go by the audio, because the session's record of it is not what was said. */
@@ -483,7 +544,8 @@ export interface CorrectedLine {
 
 /** An edit as the editor builds it: with a note of every reply in it whose captions were corrected against the audio. */
 /** `kind` is what the finished video is (a moment, a whole game), written by the producer for the publishing policy to read. */
-export type BuiltEdit = EditDecision & { corrections?: CorrectedLine[]; kind?: ContentKind };
+/** `evidence` is what the cut rests on and what was wrong with it; `packaging`, its title and stake line checked against that (see editing/evidence.ts). */
+export type BuiltEdit = EditDecision & { corrections?: CorrectedLine[]; kind?: ContentKind; evidence?: EditEvidence; packaging?: PackagingCheck[] };
 
 const UNITS = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
 const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
@@ -695,7 +757,8 @@ async function choosePoses(turns: Turn[], words: Word[], known: string[], names:
   const fallback = (turn: Turn) => (turn.speaker === 'cohost' ? 'smug' : 'suspicious');
   const picked: (string | undefined)[] = [];
   const BATCH = 10;
-  for (let from = 0; from < turns.length; from += BATCH) {
+  // With no art there is no face to choose: nothing is asked, and every turn takes the fallback.
+  for (let from = 0; known.length && from < turns.length; from += BATCH) {
     const lines = turns.slice(from, from + BATCH).map((turn, i) => `${from + i}. ${turn.speaker === 'cohost' ? names.cohost : names.creator}: ${said[from + i] || '(inaudible)'}`);
     const reply = await think(
       `${names.cohost}'s actual character is: ${character}. ${names.cohost} is playing a game against ${names.creator}. For each numbered line, choose the face ${names.cohost} is pulling: while saying its own lines, and while LISTENING to ${names.creator}'s lines. The faces: ${known.join(', ')}. Stay inside this character instead of assuming every cohost is smug or petty. Use a range of faces; the same face three lines running is dull. Reply with JSON only: an object mapping each line number to one face, like {"0":"smug","1":"shocked"}.`,

@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { PoseChange, Timeline } from '@yapped/shared';
 import { getChannel, sessionInfo } from './channels.js';
 import { projectsDir, repoRoot } from './config.js';
+import { leftOut, ledgerLines, readEditorial, unsupportedClaims, type ClaimContext, type PackagingCheck, type Span } from './editing/evidence.js';
 import { graphFromFile } from './editing/graph.js';
 import { ffmpeg } from './ffmpeg.js';
 import { UserError } from './http-util.js';
@@ -19,6 +20,11 @@ import { SESSION } from './shorts.js';
  *
  * Nothing is cut except the dead air before the first word and after the last. The Shorts are the
  * highlights; this is the game.
+ *
+ * It is one piece, so it honours what the creator left out only at its two ends: a leave-out or a bad take
+ * at the start or the end is trimmed off, and one in the middle means no episode is made (it would show
+ * it). Its title, description and thumbnail words are checked against the ledger and the production mode
+ * like a Short's title (see editing/evidence.ts).
  */
 
 export interface Chapter {
@@ -36,6 +42,22 @@ export interface Episode {
   madeAt: string;
   /** What it is, for the publishing policy: always a full-length episode. (Unset on ones made before it was written.) */
   kind?: 'episode';
+  /** Packaging the writer produced that the evidence did not back, and what replaced it. */
+  packaging?: PackagingCheck[];
+}
+
+/**
+ * The episode's stretch with anything left out trimmed off its ends, or the reason it cannot be made in
+ * one piece. `null` span means nothing is left.
+ */
+export function episodeSpan(span: Span, out: Span[]): { span: Span | null; inside: Span[] } {
+  let { startSec, endSec } = span;
+  const sorted = [...out].sort((a, b) => a.startSec - b.startSec);
+  // Trimmed from the front while one covers the start, and from the back while one covers the end.
+  for (const one of sorted) if (one.startSec <= startSec + 0.5 && one.endSec > startSec) startSec = one.endSec;
+  for (const one of [...sorted].reverse()) if (one.endSec >= endSec - 0.5 && one.startSec < endSec) endSec = one.startSec;
+  if (endSec - startSec < 1) return { span: null, inside: [] };
+  return { span: { startSec, endSec }, inside: sorted.filter((one) => one.startSec < endSec && one.endSec > startSec) };
 }
 
 interface GameEvent {
@@ -198,14 +220,14 @@ Reply with JSON only:
  "description":"two or three sentences on what the game is and what goes wrong in it. No hashtags, no timestamps.",
  "thumbnail":"2 to 4 words for the thumbnail, the sharpest thing said or the stakes"}`;
 
-async function describe(script: string, fallback: string): Promise<{ title: string; description: string; thumbnail: string }> {
+async function describe(script: string, fallback: string, happened: string[]): Promise<{ title: string; description: string; thumbnail: string }> {
   const plain = { title: fallback, description: fallback, thumbnail: fallback.split(' ').slice(0, 3).join(' ') };
   const llm = getLlm();
   if (!llm) return plain;
   try {
     const reply = await llm.complete(process.env.YAPPED_CAPTION_MODEL ?? 'anthropic/claude-sonnet-5.5', [
       { role: 'system', content: WRITE },
-      { role: 'user', content: `The game: ${fallback}\n\nWhat is said:\n${script}` },
+      { role: 'user', content: `The game: ${fallback}\n\nWhat is said:\n${script}${happened.length ? `\n\nWhat the game observed (the only evidence of what happened; an interpretation is not a fact):\n${happened.join('\n')}` : ''}` },
     ]);
     const got = JSON.parse(reply.text.match(/\{[\s\S]*\}/)?.[0] ?? '') as { title?: string; description?: string; thumbnail?: string };
     return {
@@ -216,6 +238,20 @@ async function describe(script: string, fallback: string): Promise<{ title: stri
   } catch {
     return plain;
   }
+}
+
+/** The written packaging with each field the evidence does not back put back to the plain words. */
+export function checkedPackaging(written: { title: string; description: string; thumbnail: string }, fallback: string, ctx: ClaimContext): { title: string; description: string; thumbnail: string; checks: PackagingCheck[] } {
+  const plain = { title: fallback, description: fallback, thumbnail: fallback.split(' ').slice(0, 3).join(' ') };
+  const checks: PackagingCheck[] = [];
+  const out = { ...written };
+  for (const field of ['title', 'description', 'thumbnail'] as const) {
+    const unsupported = unsupportedClaims(written[field], ctx);
+    if (!unsupported.length) continue;
+    checks.push({ field, said: written[field], unsupported, now: plain[field] });
+    out[field] = plain[field];
+  }
+  return { ...out, checks };
 }
 
 /** The description as YouTube reads it: the words, then the chapters as timestamps. */
@@ -254,9 +290,18 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
         .map((line) => JSON.parse(line) as GameEvent)
     : [];
   // The reader's voice shares the cohost's track: told apart here, so its lines are not drawn as the cohost's.
-  const words = withCohostLines(heard, events as SessionEvent[]);
-  const startSec = Math.max(0, words[0]!.startSec - 1);
-  const endSec = Math.min(timeline.durationSec, words.at(-1)!.endSec + 1.5);
+  const allWords = withCohostLines(heard, events as SessionEvent[]);
+  // What the creator left out: trimmed off the ends, or no episode if it is in the middle.
+  const editorial = await readEditorial(projectDir, events as never, timeline.durationSec);
+  const whole = episodeSpan({ startSec: Math.max(0, allWords[0]!.startSec - 1), endSec: Math.min(timeline.durationSec, allWords.at(-1)!.endSec + 1.5) }, leftOut(editorial));
+  if (!whole.span) throw new UserError('Everything said in this session is in a stretch the creator left out.');
+  if (whole.inside.length) {
+    const at = whole.inside.map((one) => `${clock(one.startSec)}-${clock(one.endSec)}`).join(', ');
+    throw new UserError(`The creator left out ${at}, in the middle of the game; a full episode in one piece would show it, so none is made.`);
+  }
+  const { startSec, endSec } = whole.span;
+  const words = allWords.filter((word) => word.startSec >= startSec && word.endSec <= endSec);
+  if (!words.length) throw new UserError('Nobody says anything in what is left of this session.');
   const durationSec = endSec - startSec;
 
   const out = episodeDir(sessionId);
@@ -282,7 +327,10 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
     .slice(0, 260)
     .map((line) => `${(line.speaker === 'cohost' ? names.cohost : line.speaker === 'producer' ? 'Reader' : names.creator).toUpperCase()}: ${line.text}`)
     .join('\n');
-  const written = await describe(script, deckTitle || `${names.creator} vs ${names.cohost}`);
+  const fallback = deckTitle || `${names.creator} vs ${names.cohost}`;
+  const observed = editorial.ledger.filter((entry) => entry.atSec >= startSec && entry.atSec <= endSec);
+  const written = checkedPackaging(await describe(script, fallback, ledgerLines(observed, (sec) => clock(sec - startSec))), fallback, { ledger: editorial.ledger, production: editorial.production, names, events: events as never, within: [{ startSec, endSec }] });
+  for (const check of written.checks) log(`The ${check.field} said what the evidence does not show (${check.unsupported.join('; ')}); the plain one is used`);
   const chapters = chaptersFor(events, startSec, endSec);
 
   log(`Rendering the full episode (${clock(durationSec)})`);
@@ -342,7 +390,7 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
     { cwd: out },
   ).catch(() => undefined);
 
-  const episode: Episode = { kind: 'episode', title: written.title, description: written.description, chapters, durationSec, thumbnailText: written.thumbnail, madeAt: new Date().toISOString() };
+  const episode: Episode = { kind: 'episode', title: written.title, description: written.description, chapters, durationSec, thumbnailText: written.thumbnail, madeAt: new Date().toISOString(), ...(written.checks.length ? { packaging: written.checks } : {}) };
   await fsp.writeFile(path.join(out, 'episode.json'), JSON.stringify(episode, null, 2));
   return episode;
 }
