@@ -50,6 +50,7 @@ import { openEars, whoAmIHotwords, type Ears, type EarsTiming } from './ears.js'
 import { micVoice } from './mic-voice.js';
 import { getChannel, writeSessionInfo } from '../channels.js';
 import { produceLater } from '../produce.js';
+import { sessionProduction, type SessionProduction } from '../production/session.js';
 import { createReader } from './reader.js';
 import type { Deck, GameItem, GameState } from '@yapped/shared';
 import { isChain, openCohost } from './cohost.js';
@@ -894,6 +895,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   let seen = 0;
   let standing: Standing | null = null; // what the cohost wanted and felt before this session (see cohost/character.ts)
   let creatorUsed = '';
+  /** The production this session was opened under (`?brief=` or `?preset=`), or null for an ordinary one. See production/session.ts. */
+  let production: SessionProduction | null = null;
   /**
    * This connection's id (its live log's name) and a count of what it has kept: every kept entry carries
    * `seq`, so a ledger line, a marker or an edit can point at exactly the event it rests on, as
@@ -2560,6 +2563,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     chainVoice = isChain(model);
     if (deckId) {
       deckUsed = await getDeck(deckId);
+      production = await sessionProduction(url, deckUsed, { persona: persona.id, channel: url.searchParams.get('channel') ?? undefined });
       // Automated tests ask for no memory, so a scripted game never becomes something the cohost "remembers" about the creator.
       if (url.searchParams.get('memory') !== 'off') memoryFile = path.join(projectsDir, '_memory', `${persona.id}.v2.json`);
       const past = memoryFile ? await fs.promises.readFile(memoryFile, 'utf8').then((raw) => JSON.parse(raw) as CohostMemory, () => null) : null;
@@ -2596,8 +2600,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
             .slice(-6)
             .map((row) => `- ${row.text}`);
       const who = `${characterOf(persona)}${argued.length ? `\nWhat ${persona.name} has argued in earlier games (written to it as "you"):\n${argued.join('\n')}` : ''}`;
-      game = parts.createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, creatorName, chain: chainVoice, ...(url.searchParams.get('who') === 'together' || url.searchParams.get('who') === 'turns' ? { whoStyle: url.searchParams.get('who') as 'together' | 'turns' } : {}), moveFirst: model === 'gemini' || isChain(model), spokenMoves: (model === 'gemini' || isChain(model)) && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
+      game = parts.createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, creatorName, chain: chainVoice, ...(url.searchParams.get('who') === 'together' || url.searchParams.get('who') === 'turns' ? { whoStyle: url.searchParams.get('who') as 'together' | 'turns' } : {}), moveFirst: model === 'gemini' || isChain(model), spokenMoves: (model === 'gemini' || isChain(model)) && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(production ? production.options : isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) });
       log({ type: 'reads', who: cohostReads ? 'cohost' : 'reader' });
+      if (production) keep(production.entry);
       log({ type: 'remembered', memories: recalled.map((m) => m.text) });
       // What it has worn out on this deck in earlier sessions: three words in a row said in two or more
       // of them (see cohost/worn.ts). Read from their logs while the reader's lines are being made. Not
@@ -2620,6 +2625,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       // What the deck is about may be newer than the voice knows: it spoke of a game released that morning as not yet out.
       const news = (deckUsed as { news?: string }).news;
       if (news) setup += `\n\nNEWER THAN YOU KNOW, AND TRUE: ${news} You know this the way everyone does this week. Never talk about it as something still to come.`;
+      // What the production has the cohost told, within its knowledge: nothing more for a blind cohost.
+      if (production) setup += production.cohostSetup;
     }
     // Whether it makes small sounds while they talk: asked for by the studio. A voice that hears the room
     // plays the ones recorded in its voice, if this cohost has any; a chain voice makes its own in its
@@ -3238,6 +3245,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
           .then((channel) => writeSessionInfo(project.dir, { channel: channel.id, ...(isTest ? { test: true } : {}), persona: personaUsed?.id ?? channel.persona, creator: creatorUsed || channel.creator }))
           .catch(() => undefined);
         if (deckUsed) void fs.promises.writeFile(path.join(project.dir, 'deck', `${deckUsed.id}.json`), JSON.stringify(deckUsed, null, 2)).catch(() => undefined);
+        if (production) void production.record(project.dir, command.startedAtEpochMs).catch(() => undefined);
       }
     } else if (command.type === 'frame' && typeof command.jpeg === 'string') {
       // A still from their camera. Every frame stays in what the voice service is billed for on each
