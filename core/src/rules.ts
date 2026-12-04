@@ -23,9 +23,14 @@ export interface Command {
   seat?: SeatId;
 }
 
-/** An order of play asked for instead of a shuffle: committed before the game by a producer, or taken from a recorded game. */
+/**
+ * An order of play asked for instead of the seed's shuffle: committed before the game by a producer,
+ * taken from a recorded game, or dealt by the host's own shuffle (the studio deals with Math.random, as
+ * it always has). With 'shuffle' the seed did not choose the order and cannot deal it again: the ids are
+ * the record of it.
+ */
 export interface OrderRequest {
-  source: 'curated' | 'replay';
+  source: 'curated' | 'replay' | 'shuffle';
   /** Item ids, first played first. Ids the deck does not have are dropped, and items left out are shuffled in after. */
   ids: string[];
   /** When a curated order was committed (ISO). */
@@ -34,7 +39,7 @@ export interface OrderRequest {
 
 /** The order a game was dealt in and where it came from. Written into the log's first event. */
 export interface OrderProvenance {
-  source: 'seeded' | 'curated' | 'replay';
+  source: 'seeded' | 'curated' | 'replay' | 'shuffle';
   ids: string[];
   seed: string;
   committedAt?: string;

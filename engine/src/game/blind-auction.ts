@@ -9,6 +9,7 @@ import { boastWords, createAsker } from '../cohost/chemistry.js';
 import { ANSWER_ROOM, ANSWER_ROOM_CHAIN, CALLS_NEXT, FACE_THEM, MOVES_ON_JUDGE, PRODUCER_ANSWERS, PRODUCER_VOICE, UNANSWERED_VOICE_MS, WANTS_START, WINDS_DOWN, asksForNext, firstItemDue, judgedMovesOn, madeOfNoise, mayAskMovesOn, movesOnAsk, nextIsLastWord, nextItemDue, requestDue, wantsAnswer, talkingPast, type Request } from './player.js';
 import { cohostGivesUp, numberInWords, readCohostBid, readSpokenMove, numbersIn, saysYouGotIt, weighsABid, wrongHandoverPrice, type SpokenMove } from './spoken.js';
 import { NOTES_RULE, firstNote, notesFor, prepareArguments } from './arguments.js';
+import { dealt, shuffle, withMust } from './deal.js';
 
 /** Wait this long for a sentence to finish being transcribed before asking the referee about it. */
 const SETTLE_BEFORE_JUDGING = 450;
@@ -779,41 +780,9 @@ type Source = 'voice' | 'hand' | 'cohost';
 
 const other = (player: Player): Player => (player === 'creator' ? 'cohost' : 'creator');
 
-/** The deck shuffled, or in the order asked for (a replay of a recorded game): those items first, the rest shuffled after them. */
-function dealt<T extends { id: string }>(items: T[], order?: string[]): T[] {
-  const first = (order ?? []).filter((id, at, all) => all.indexOf(id) === at).map((id) => items.find((item) => item.id === id)).filter((item): item is T => !!item);
-  return [...first, ...shuffle(items.filter((item) => !first.includes(item)))];
-}
-
-/**
- * The first `count` of a dealt list, with the deck's must-have items among them: one that fell outside
- * takes the place of one that is not a must, at random (or, with `late`, near the end, where the ranks
- * already used make it hurt).
- */
-export function withMust<T extends { id: string }>(list: T[], count: number, must: string[] = [], late = false): T[] {
-  const head = list.slice(0, count);
-  for (const id of must) {
-    const item = list.find((entry) => entry.id === id);
-    if (!item) continue;
-    const at = head.indexOf(item);
-    const free = head.map((entry, i) => (must.includes(entry.id) ? -1 : i)).filter((i) => i >= 0 && (!late || i >= count - 2));
-    if (at >= 0 && (!late || at >= count - 2)) continue;
-    if (!free.length) continue;
-    const spot = free[Math.floor(Math.random() * free.length)]!;
-    if (at >= 0) [head[at], head[spot]] = [head[spot]!, head[at]!];
-    else head[spot] = item;
-  }
-  return head;
-}
-
-function shuffle<T>(items: T[]): T[] {
-  const out = [...items];
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [out[i], out[j]] = [out[j]!, out[i]!];
-  }
-  return out;
-}
+// Dealing (the order, the shuffle and the must-haves) is in deal.ts, shared with the other games and the
+// portable core. withMust is still exported from here, where its callers have always found it.
+export { withMust } from './deal.js';
 
 /**
  * Blind Auction Lineup, played the way it is played on camera.
@@ -877,7 +846,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   const SHOW_AFTER_MS = 1300;
   let showAt = 0; // when the item now on the block appears on the board
   let shown = true;
-  const sealed = withMust(dealt(deck.items, options.order), deck.itemsPerGame ?? deck.items.length, options.order ? [] : deck.must);
+  const sealed = withMust(dealt(deck.items, options.order, options.dice), deck.itemsPerGame ?? deck.items.length, options.order ? [] : deck.must, false, options.dice);
   /** The reader answers what a thing is, from its card (see answerLine): a build-off with a reader, and a card on every thing dealt. */
   const readerAnswers = !secret && !cohostReads && sealed.length > 0 && sealed.every((item) => !!item.blurb?.trim());
   // Things to argue from, written for each item while the game is still being set up (see arguments.ts).

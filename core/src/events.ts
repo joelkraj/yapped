@@ -20,7 +20,7 @@ export type Stamped<E extends { type: string }> = E & Envelope;
 
 export class EventLogError extends Error {
   constructor(
-    readonly code: 'unsupported-version' | 'bad-line' | 'out-of-order' | 'not-a-game' | 'wrong-game',
+    readonly code: 'unsupported-version' | 'bad-line' | 'out-of-order' | 'not-a-game' | 'wrong-game' | 'incomplete',
     message: string,
   ) {
     super(message);

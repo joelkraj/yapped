@@ -5,10 +5,14 @@
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.test.json",
     "test": "tsx --test test/*.test.ts",
-    "harness": "tsx harness/two-humans.ts"
+    "harness": "tsx harness/two-humans.ts",
+    "import-check": "tsx harness/import-check.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

@@ -204,6 +204,16 @@ test('a must-have item is always dealt, late; a replayed order is dealt exactly 
   assert.deepEqual(provenance, { source: 'replay', ids: order, seed: 'replayed' });
 });
 
+test('an order dealt by the host\'s own shuffle is played as given and recorded as a shuffle, not as the seed\'s', () => {
+  const ids = ['thing-3', 'thing-9', 'thing-1', 'thing-6', 'thing-2'];
+  const { session } = start(blindRanking, { deck: deck(9, { must: ['thing-9'] }), seats: TWO, seed: 'host', order: { source: 'shuffle', ids } });
+  const order = session.view({ kind: 'privileged' }).order;
+  // The host already worked its must-haves in: the order is not dealt again around them.
+  assert.deepEqual(order, { source: 'shuffle', ids, seed: 'host' });
+  const started = startGame(blindRanking, { deck: deck(9), seats: TWO, seed: 'host', order: { source: 'guessed' as never, ids } }, testClock().now);
+  assert.equal(started.ok, false);
+});
+
 test('the recorded basketball ranking (2026-11-19) replays move for move, board for board', () => {
   type Snapshot = { t: number; phase: string; itemNumber: number; item?: string; placed: Record<'creator' | 'cohost', number | null>; sealed?: boolean; boards: Record<'creator' | 'cohost', (string | null)[]> };
   const { deck: recorded, game } = fixture<{ deck: RankingDeck; game: Snapshot[] }>('ranking-basketball-2026-11-19.json');

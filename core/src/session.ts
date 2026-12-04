@@ -45,8 +45,8 @@ export function startGame<T extends GameTypes>(rules: Rules<T>, setup: Setup<T['
   if (typeof setup.seed !== 'string' || !setup.seed) return refuse('bad-setup', 'A game needs a seed.');
   if (setup.hosts !== undefined && !(Array.isArray(setup.hosts) && setup.hosts.every((host) => typeof host === 'string' && host))) return refuse('bad-setup', 'Hosts are participant ids.');
   if (setup.order !== undefined && !(Array.isArray(setup.order.ids) && setup.order.ids.every((id) => typeof id === 'string'))) return refuse('bad-setup', 'An order is a list of item ids.');
-  // The provenance is written into the recording, so it says only what is true: curated before recording, or replayed from one.
-  if (setup.order !== undefined && setup.order.source !== 'curated' && setup.order.source !== 'replay') return refuse('bad-setup', 'An order is curated or a replay.');
+  // The provenance is written into the recording, so it says only what is true: curated before recording, replayed from one, or the host's own shuffle.
+  if (setup.order !== undefined && setup.order.source !== 'curated' && setup.order.source !== 'replay' && setup.order.source !== 'shuffle') return refuse('bad-setup', 'An order is curated, a replay or the host\'s shuffle.');
   const created = rules.create(setup, createRng(setup.seed));
   const first = { ...created, v: EVENT_VERSION, seq: 0, at: clock() } as Stamped<T['event']>;
   return { ok: true, session: open(rules, [first], clock) };
