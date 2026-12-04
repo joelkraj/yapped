@@ -1,4 +1,4 @@
-import type { Deck, KnowledgeLevel } from '@yapped/shared';
+import type { Deck, GameItem, GameState, KnowledgeLevel } from '@yapped/shared';
 import { bearsMark, categoryMarks, thingMarks } from '../cohost/memory.js';
 
 /**
@@ -36,9 +36,24 @@ export const hidesCategory = (deck: Deck) => deck.format === 'blind-auction' && 
  */
 export const shownTitle = (deck: Deck) => (hidesCategory(deck) ? `Mystery draft ${deck.id.split('-').at(-1)}` : deck.title);
 
+/**
+ * What the round has already put in front of both players: items revealed, the hidden category once it
+ * is out, the top-ten lists already played. None of it is a secret any more, so naming it is no leak.
+ */
+export interface Revealed {
+  ids: ReadonlySet<string>;
+  category?: boolean;
+  lists?: ReadonlySet<string>;
+}
+
 /** What a performer already knows from the studio and the rules: words in these are not a leak. */
-export function publicPhrases(deck: Deck): string[] {
+export function publicPhrases(deck: Deck, revealed?: Revealed): string[] {
   const out = [shownTitle(deck)];
+  if (revealed) {
+    for (const item of deck.items) if (revealed.ids.has(item.id)) out.push(item.name, ...(item.aliases ?? []));
+    if (revealed.category && deck.format === 'blind-auction') out.push(deck.goal, deck.noun ?? '');
+    if (deck.format === 'top-ten') for (const list of deck.lists) if (revealed.lists?.has(list)) out.push(list);
+  }
   switch (deck.format) {
     case 'blind-ranking':
       out.push(deck.topic);
@@ -65,23 +80,23 @@ interface Sealed {
 }
 
 /** Everything a blind performer must not be told about this deck, each with how it would be recognised. */
-function sealedOf(deck: Deck): { sealed: Sealed[]; numbers: number[] } {
-  const known = publicPhrases(deck).join(' ');
+function sealedOf(deck: Deck, revealed?: Revealed): { sealed: Sealed[]; numbers: number[] } {
+  const known = publicPhrases(deck, revealed).join(' ');
   // A word of the public premise is no secret: "Grand Theft Auto" in a ranking of GTA games.
   const distinct = (marks: string[][]) => marks.filter((mark) => !bearsMark(known, [mark]));
-  const sealed: Sealed[] = deck.items.map((item) => ({
+  const sealed: Sealed[] = deck.items.filter((item) => !revealed?.ids.has(item.id)).map((item) => ({
     kind: 'item',
     id: item.id,
     phrases: [item.name, ...(item.aliases ?? [])],
     marks: distinct(thingMarks(item.name)),
   }));
-  if (hidesCategory(deck) && deck.format === 'blind-auction') {
+  if (hidesCategory(deck) && deck.format === 'blind-auction' && !revealed?.category) {
     sealed.push({ kind: 'category', phrases: [deck.goal, deck.noun ?? '', deck.title].filter(Boolean), marks: distinct([...categoryMarks(deck.goal), ...(deck.noun ? categoryMarks(deck.noun) : [])]) });
   }
   if (deck.format === 'top-ten') {
-    for (const list of deck.lists) sealed.push({ kind: 'list', phrases: [list], marks: distinct(categoryMarks(list)) });
+    for (const list of deck.lists) if (!revealed?.lists?.has(list)) sealed.push({ kind: 'list', phrases: [list], marks: distinct(categoryMarks(list)) });
   }
-  const numbers = deck.format === 'guess-number' ? deck.items.map((item) => item.value).filter((value): value is number => typeof value === 'number') : [];
+  const numbers = deck.format === 'guess-number' ? deck.items.filter((item) => !revealed?.ids.has(item.id)).map((item) => item.value).filter((value): value is number => typeof value === 'number') : [];
   return { sealed, numbers };
 }
 
@@ -101,13 +116,13 @@ function numbersIn(text: string): number[] {
  * What this text gives away to a performer at this level, or nothing. 'coached' and 'scripted' may be
  * told everything, so nothing is a leak to them.
  */
-export function leaksIn(text: string, deck: Deck, level: KnowledgeLevel): Leak[] {
+export function leaksIn(text: string, deck: Deck, level: KnowledgeLevel, revealed?: Revealed): Leak[] {
   if (mayKnowItems(level) || !text.trim()) return [];
-  const { sealed, numbers } = sealedOf(deck);
+  const { sealed, numbers } = sealedOf(deck, revealed);
   // The public premise is taken out first, so an item whose name is inside it ("Grand Theft Auto" in
   // "a ranking of Grand Theft Auto games") is not found in it.
   let rest = norm(text);
-  for (const phrase of publicPhrases(deck).map(norm).sort((a, b) => b.length - a.length)) if (phrase.trim()) rest = rest.split(phrase).join('  ');
+  for (const phrase of publicPhrases(deck, revealed).map(norm).sort((a, b) => b.length - a.length)) if (phrase.trim()) rest = rest.split(phrase).join('  ');
   const leaks: Leak[] = [];
   for (const secret of sealed) {
     const named = secret.phrases.some((phrase) => {
@@ -121,12 +136,74 @@ export function leaksIn(text: string, deck: Deck, level: KnowledgeLevel): Leak[]
 }
 
 /** The sentences of a text that give nothing away to this level, joined again. */
-export function withinKnowledge(text: string, deck: Deck, level: KnowledgeLevel): string {
+export function withinKnowledge(text: string, deck: Deck, level: KnowledgeLevel, revealed?: Revealed): string {
   if (mayKnowItems(level)) return text.trim();
   return (text.match(/[^.!?\n]+[.!?]*/g) ?? [])
     .map((sentence) => sentence.trim())
-    .filter((sentence) => sentence && !leaksIn(sentence, deck, level).length)
+    .filter((sentence) => sentence && !leaksIn(sentence, deck, level, revealed).length)
     .join(' ');
+}
+
+/**
+ * What the board shows both players, as a Revealed set. Only what both can see counts: a card on
+ * somebody's own head, a secret number still in play, or a top-ten list shown to the creator while the
+ * cohost guesses it is still sealed, so each recipient is checked against the smaller set.
+ */
+export function revealedOf(state: GameState | null | undefined, deck: Deck): Revealed {
+  const ids = new Set<string>();
+  const lists = new Set<string>();
+  let category = false;
+  const byName = new Map(deck.items.map((item) => [item.name.toLowerCase(), item.id]));
+  const add = (item: Pick<GameItem, 'id' | 'name'> | string | null | undefined) => {
+    if (!item) return;
+    const name = typeof item === 'string' ? item : item.name;
+    const id = typeof item === 'string' ? byName.get(item.toLowerCase()) : deck.items.some((one) => one.id === item.id) ? item.id : byName.get(item.name.toLowerCase());
+    if (id) ids.add(id);
+    else if (name && byName.has(name.toLowerCase())) ids.add(byName.get(name.toLowerCase())!);
+  };
+  if (!state) return { ids };
+  switch (state.format) {
+    case 'blind-auction':
+      add(state.current);
+      for (const player of Object.values(state.players ?? {})) for (const owned of player.lineup ?? []) add(owned.item);
+      for (const item of state.unsold ?? []) add(item);
+      add(state.lastResult?.item);
+      // The goal is empty while it is kept from both of them, and filled in once it is out.
+      category = !state.secret || !!state.goal?.trim() || state.phase === 'finished';
+      break;
+    case 'blind-ranking':
+      add(state.current);
+      for (const board of Object.values(state.boards ?? {})) for (const item of board) add(item);
+      break;
+    case 'who-am-i':
+      // Only the cards of rounds that are over: a card in play is on somebody's head.
+      for (const card of Object.values(state.lastResult?.cards ?? {})) add(card);
+      for (const rows of Object.values(state.tally ?? {})) for (const row of rows) if (row !== rows.at(-1) || state.phase !== 'asking') add(row.card);
+      break;
+    case 'scale-battle':
+    case 'guess-number':
+      for (const secret of Object.values(state.lastResult?.secrets ?? {})) add(secret);
+      break;
+    case 'top-ten':
+      for (const item of state.found ?? []) add(item);
+      if (state.list) lists.add(state.list);
+      for (const rows of Object.values(state.tally ?? {})) for (const row of rows) lists.add(row.list);
+      break;
+  }
+  return { ids, category, lists };
+}
+
+/**
+ * The one check every text bound for a performer passes, whoever wrote it: a private cue, context for
+ * the cohost, a memory summary, the story of the show so far. It is checked against the deck and what
+ * the round has already revealed, at the recipient's knowledge level. `ok` is false when it gives
+ * anything away; `kept` is what is left with the sentences that do taken out, for a text that can lose
+ * a sentence (a summary), where a cue cannot and is dropped whole.
+ */
+export function forRecipient(text: string, deck: Deck | null, level: KnowledgeLevel, revealed?: Revealed): { ok: boolean; kept: string; leaks: Leak[] } {
+  if (!deck || mayKnowItems(level)) return { ok: true, kept: text.trim(), leaks: [] };
+  const leaks = leaksIn(text, deck, level, revealed);
+  return { ok: !leaks.length, kept: leaks.length ? withinKnowledge(text, deck, level, revealed) : text.trim(), leaks };
 }
 
 /** A leak described for someone who must not learn what it was. */
