@@ -11,6 +11,8 @@ import { closingLine } from './auction-closing';
 import { DirectorStrip } from './production/DirectorStrip';
 import { LiveControls } from './production/LiveControls';
 import { PrepPanel } from './production/PrepPanel';
+import { seeDevices } from './production/devices';
+import { useStartBlock } from './production/prep';
 import { ShowPanel } from './production/ShowPanel';
 
 type Status = 'idle' | 'connecting' | 'live' | 'saving';
@@ -77,6 +79,8 @@ export function Live() {
   const [cameraId, setCameraId] = useSaved('cameraId', '');
   const [micId, setMicId] = useSaved('micId', '');
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  /** A deck check that blocks a produced recording (see production/PrepPanel). */
+  const startBlock = useStartBlock();
   /** List the cameras and mics. Chrome only names them once the page has been allowed to use them. */
   const loadDevices = async (askFirst: boolean) => {
     if (askFirst) {
@@ -553,10 +557,10 @@ export function Live() {
             <textarea rows={3} value={setup} onChange={(e) => setSetup(e.target.value)} disabled={status !== 'idle'} style={{ marginTop: 0 }} />
           </label>
         )}
-        <PrepPanel idle={status === 'idle'} deckId={deckId} personaId={personaId} channelId={channelId} />
+        <PrepPanel idle={status === 'idle'} deckId={deckId} personaId={personaId} channelId={channelId} devices={{ model, see: () => seeDevices(navigator.mediaDevices, { ...pick(cameraId, cameras), ...facing(cameraId, cameras) }, pick(micId, mics)) }} />
         <div className="row">
           {status === 'idle' ? (
-            <button onClick={() => void start()} disabled={!personaId}>
+            <button onClick={() => void start()} disabled={!personaId || !!startBlock} title={startBlock ?? undefined}>
               {deckId ? 'Start the game' : 'Start talking'}
             </button>
           ) : (
@@ -576,7 +580,8 @@ export function Live() {
           </span>
         </div>
         <DirectorStrip live={status === 'live'} />
-        <LiveControls live={status === 'live'} captureStartedAtEpochMs={capture.current?.startedAtEpochMs ?? null} />
+        {startBlock && status === 'idle' && <p className="start-block">{startBlock}</p>}
+        <LiveControls live={status === 'live'} captureStartedAtEpochMs={capture.current?.startedAtEpochMs ?? null} onEnd={() => void end()} />
         <label className="field slider">
           <span>
             How easily you can talk over the cohost: <strong>{ease}</strong>

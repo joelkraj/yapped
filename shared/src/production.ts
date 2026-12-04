@@ -252,6 +252,10 @@ export interface ShowState {
   scene: ProgramScene;
   directionMuted: boolean;
   cohostMuted: boolean;
+  /** The creator asked to hold at the next safe boundary (and has not said carry on). */
+  held?: boolean;
+  /** The game has reached that boundary and is holding there now. */
+  holding?: boolean;
 }
 
 // ---------- Public program ----------

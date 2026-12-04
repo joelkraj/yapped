@@ -1,0 +1,115 @@
+{
+  "id": "mystery-b94d",
+  "title": "Mystery $20 draft",
+  "format": "blind-auction",
+  "goal": "things to bring to meet your partner's parents",
+  "budget": 20,
+  "slots": 4,
+  "itemsPerGame": 8,
+  "style": "draft",
+  "secret": true,
+  "items": [
+    {
+      "id": "a-samurai-sword",
+      "name": "A samurai sword",
+      "blurb": "Razor sharp, four hundred years old.",
+      "aliases": [
+        "Katana",
+        "The sword"
+      ],
+      "picture": "mystery-b94d/a-samurai-sword.jpg"
+    },
+    {
+      "id": "a-bottle-of-wine",
+      "name": "A bottle of wine",
+      "blurb": "A decent red.",
+      "aliases": [
+        "Wine"
+      ],
+      "picture": "mystery-b94d/a-bottle-of-wine.jpg"
+    },
+    {
+      "id": "a-pet-tiger",
+      "name": "A pet tiger",
+      "blurb": "Fully grown. Mostly tame.",
+      "aliases": [
+        "The tiger"
+      ],
+      "picture": "mystery-b94d/a-pet-tiger.jpg"
+    },
+    {
+      "id": "a-bunch-of-flowers",
+      "name": "A bunch of flowers",
+      "blurb": "Fresh, from a real florist.",
+      "aliases": [
+        "Flowers"
+      ],
+      "picture": "mystery-b94d/a-bunch-of-flowers.jpg"
+    },
+    {
+      "id": "a-lamborghini",
+      "name": "A Lamborghini",
+      "blurb": "Bright orange. Very loud.",
+      "aliases": [
+        "Lambo"
+      ],
+      "picture": "mystery-b94d/a-lamborghini.jpg"
+    },
+    {
+      "id": "a-homemade-lasagne",
+      "name": "A homemade lasagne",
+      "blurb": "Still warm.",
+      "aliases": [
+        "Lasagna"
+      ],
+      "picture": ""
+    },
+    {
+      "id": "a-fog-machine",
+      "name": "A fog machine",
+      "blurb": "Fills a room in seconds.",
+      "picture": ""
+    },
+    {
+      "id": "a-firm-handshake",
+      "name": "A firm handshake",
+      "blurb": "Practised.",
+      "aliases": [
+        "The handshake"
+      ],
+      "picture": "mystery-b94d/a-firm-handshake.jpg"
+    },
+    {
+      "id": "a-megaphone",
+      "name": "A megaphone",
+      "blurb": "Makes everything you say louder.",
+      "picture": "mystery-b94d/a-megaphone.jpg"
+    },
+    {
+      "id": "your-childhood-teddy-bear",
+      "name": "Your childhood teddy bear",
+      "blurb": "Missing one eye.",
+      "aliases": [
+        "Teddy bear",
+        "The teddy"
+      ],
+      "picture": "mystery-b94d/your-childhood-teddy-bear.jpg"
+    },
+    {
+      "id": "a-box-of-fireworks",
+      "name": "A box of fireworks",
+      "blurb": "Professional grade.",
+      "aliases": [
+        "Fireworks"
+      ],
+      "picture": "mystery-b94d/a-box-of-fireworks.jpg"
+    },
+    {
+      "id": "a-clean-shirt",
+      "name": "A clean shirt",
+      "blurb": "Ironed and everything.",
+      "picture": "mystery-b94d/a-clean-shirt.jpg"
+    }
+  ],
+  "pictureWiki": null
+}

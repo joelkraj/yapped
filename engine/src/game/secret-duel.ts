@@ -3,7 +3,7 @@ import { createFeelings } from '../cohost/feelings.js';
 import type { Game, GameOptions, Set } from './game.js';
 import { ANCHOR, PLAYER_LAYER } from './player.js';
 import { numberInWords, numbersIn, spokenValue } from './spoken.js';
-import { namesCard } from './who-am-i.js';
+import { firstAsked, namesCard } from './who-am-i.js';
 
 // Pacing at normal speed, in ms. The creator's pace setting scales all of it. As in Who Am I, the
 // producer waits: someone working out what to try next is the game, not a stall.
@@ -88,7 +88,7 @@ export function createDuel(deck: DuelDeck, set: Set, remembered: string[] = [], 
   const scale = deck.format === 'scale-battle';
   const gameName = scale ? 'Guessing Scale Battle' : 'Guess the Number';
   const rounds = Math.max(1, Math.min(deck.rounds ?? 2, Math.floor(deck.items.length / 2)));
-  const sealed = shuffle(deck.items).slice(0, rounds * 2);
+  const sealed = firstAsked(shuffle(deck.items), options.order).slice(0, rounds * 2);
   let phase: DuelState['phase'] = 'intro';
   let round = 0;
   let secrets: Record<Player, GameItem> | null = null;
