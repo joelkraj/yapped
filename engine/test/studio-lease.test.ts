@@ -217,8 +217,10 @@ test('the creator can let go of a stuck lease once shown what is still being wri
   assert.match((await lease.releaseStudioByCreator()).said, /not held/);
   // Held by this process: the creator ends it instead.
   const letGo = lease.holdStudio('here-live', 'live');
-  t.after(letGo);
   assert.match((await lease.releaseStudioByCreator({ force: true })).said, /held by this engine \(live here-live\)/);
+  // (Let go and written before the next test points the lease at its own folder.)
+  letGo();
+  await lease.leaseWritten();
 });
 
 test('a stale lease of a dead process is reclaimed only once its capture files have stopped growing', async (t) => {
