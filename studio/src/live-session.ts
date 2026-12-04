@@ -306,7 +306,11 @@ export async function startLive(
     } else if (event.type === 'cohost-done') {
       replyOpen = false;
       reportGaps();
-    } else if (event.type === 'reader') playReader(event.audio);
+    } else if (event.type === 'reader') {
+      playReader(event.audio);
+      // When it is heard, as for a reply's 'played': the engine logs the reader's delay from this.
+      if (typeof event.line === 'number') send({ type: 'reader-played', line: event.line, atEpochMs: Math.round(Date.now() + (player.outputLatency || 0) * 1000) });
+    }
     else if (event.type === 'murmur') playReader(event.audio, 0.5);
     else if (event.type === 'sound') playGameSound(event.name);
     else if (event.type === 'saved') onSaved?.(event);

@@ -49,6 +49,7 @@ const SEE_EVERY_MS = 12_000;
 import { openEars, whoAmIHotwords, type Ears, type EarsTiming } from './ears.js';
 import { micVoice } from './mic-voice.js';
 import { talkOverEntry } from './talk-over-log.js';
+import { readerAcks } from './reader-acks.js';
 import { judgeShortWord, readFrom, readSpan, STOCK_SURE, voiceTrail } from './short-words.js';
 import { getChannel, writeSessionInfo } from '../channels.js';
 import { produceLater } from '../produce.js';
@@ -1183,7 +1184,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       // Something new on the table: if the cohost remembers it, the producer says so before anyone speaks.
       // (Only what both of them can see: never a card still on somebody's head.)
       desk?.onTable(namesOnTable(entry as Parameters<typeof namesOnTable>[0]));
-    } else if (event.type === 'reader') keep({ type: 'reader', text: event.text, ms: Math.round(event.audio.length * 0.75 / (LIVE_SAMPLE_RATE * 2) * 1000) });
+    } else if (event.type === 'reader') keep({ type: 'reader', text: event.text, ms: Math.round(event.audio.length * 0.75 / (LIVE_SAMPLE_RATE * 2) * 1000), ...(event.line ? { line: event.line } : {}) });
     else if (event.type === 'sound') keep(event);
     // (Its small sounds are logged where they are made, by name: the sound itself is not written down again each time.)
     else if (event.type === 'murmur') void 0;
@@ -2310,6 +2311,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     desk?.personSpoke(who, text, Date.now(), gift);
   };
   let readerLines = 0;
+  const readerPlayed = readerAcks(); // when each reader line was actually heard, as the studio says (see reader-acks.ts)
   let memoryFile: string | null = null;
   // How much live voice this session used: the largest cost of a session, and until now a guess.
   const used = new LiveUsage();
@@ -2446,9 +2448,13 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         }
         const ms = (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
         readerUntil = Date.now() + ms;
-        send({ type: 'reader', text, audio: pcm.toString('base64') });
+        // Numbered, so the studio can say when it began to play (see reader-acks.ts).
+        const line = (readerLines += 1);
+        send({ type: 'reader', text, audio: pcm.toString('base64'), line });
+        readerPlayed.sent(line, Date.now(), ms);
         // The reader goes into the recording the same way a cohost reply does, under a number of its own.
-        const id = -(readerLines += 1);
+        // (Placed by a guess until the studio says when it was heard.)
+        const id = -line;
         recording.replyAudio(id, pcm);
         recording.replyText(id, text);
         recording.played(id, Date.now() + 80);
@@ -3205,7 +3211,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     // (A still from the camera is not written into the log: it is a picture of the creator, and a
     // session of them would be most of the file.)
     // Playback health is logged only after its counters are validated below.
-    if (command.type !== 'frame' && command.type !== 'playback-gaps' && command.type !== 'talk-over') log({ from: 'creator', ...command });
+    if (command.type !== 'frame' && command.type !== 'playback-gaps' && command.type !== 'talk-over' && command.type !== 'reader-played') log({ from: 'creator', ...command });
     // The studio's talk-over decisions and their evidence, checked first like the playback counters (see talk-over-log.ts).
     if (command.type === 'talk-over') {
       const entry = talkOverEntry(command);
@@ -3255,6 +3261,13 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         talkedOverAt = Date.now(); // the voice in the microphone now is the creator's, not an echo
         audibleUntil = Math.max(audibleUntil, Date.now() + 1500);
         cohost?.heldBack?.(false);
+      }
+    } else if (command.type === 'reader-played') {
+      // When a reader line was heard: logged with its delay, and the recording placed by it, not the guess.
+      const entry = readerPlayed.played(command);
+      if (entry) {
+        log({ from: 'creator', ...entry });
+        recording.played(-(entry.line as number), entry.atEpochMs as number, true);
       }
     } else if (command.type === 'played' && Number.isInteger(command.reply) && Number.isFinite(command.atEpochMs)) {
       recording.played(command.reply, command.atEpochMs, command.again === true);

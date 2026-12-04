@@ -736,6 +736,36 @@ test("the studio's talk-over decisions are written to the live log with their ev
   }
 });
 
+test('reader lines are numbered, and the studio saying when one was heard is logged with its delay, once, and only for a line that was sent (2026-12-04)', async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding' } };
+  const run = await session(t, { deck: 'draft-bunker', model: 'chain-sonnet' }, script, { chain: true, readerMs: 1500 });
+  const send = (command: Record<string, unknown>) => run.studio.emit('message', Buffer.from(JSON.stringify(command)), false);
+  const readerEvents = () =>
+    run.studio.received
+      .filter((one): one is string => typeof one === 'string')
+      .map((one) => JSON.parse(one) as { type: string; line?: number; text?: string })
+      .filter((one) => one.type === 'reader');
+  try {
+    const sentAt = Date.now();
+    run.set().read('Item one: a stand-up comedian.');
+    await run.pass(400);
+    run.set().read('Item two: a newborn baby.');
+    assert.deepEqual(readerEvents().map((one) => [one.line, one.text]), [[1, 'Item one: a stand-up comedian.'], [2, 'Item two: a newborn baby.']]);
+    // The first began to play 230 ms after it was sent, output latency and all.
+    send({ type: 'reader-played', line: 1, atEpochMs: sentAt + 230 });
+    send({ type: 'reader-played', line: 1, atEpochMs: sentAt + 900 }); // told twice: the first stands
+    send({ type: 'reader-played', line: 7, atEpochMs: sentAt + 500 }); // never sent
+    send({ type: 'reader-played', line: 2, atEpochMs: 'soon' });
+    await run.pass(40);
+    const written = run.logs.filter((entry) => entry.type === 'reader-played');
+    assert.deepEqual(written, [{ from: 'creator', type: 'reader-played', line: 1, atEpochMs: sentAt + 230, sentAtEpochMs: sentAt, delayMs: 230, audioMs: 1500 }]);
+    // And the log of what was sent carries the line's number, to pair them.
+    assert.deepEqual(run.logs.filter((entry) => entry.type === 'reader' && 'text' in entry).map((entry) => entry.line), [1, 2]);
+  } finally {
+    run.close();
+  }
+});
+
 // ---- The session review of 2026-11-25: Gemini's pieces of a sentence, a transcriber's scrap and the
 // open-talk clock, and its slang in a stream with no game on.
 
