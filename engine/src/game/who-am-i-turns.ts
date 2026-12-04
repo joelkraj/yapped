@@ -69,6 +69,7 @@ import {
   rewordsQuestion,
   sameQuestion,
   shuffle,
+  firstAsked,
   thinksAloud,
   thrownBackTold,
   tokens,
@@ -331,7 +332,7 @@ export function createWhoAmITurns(deck: WhoAmIDeck, set: Set, cohostName: string
   // (Every deck written so far says three, from when a game was three cards each. YAPPED_WHO_CARDS asks for more.)
   const rounds = Math.max(1, Math.min(Number(process.env.YAPPED_WHO_CARDS) || (process.env.NODE_TEST_CONTEXT ? (deck.rounds ?? 1) : 1), Math.floor(deck.items.length / 2)));
   const turns = rounds * 2;
-  const sealed = shuffle(deck.items, dice).slice(0, turns);
+  const sealed = firstAsked(shuffle(deck.items, dice), options.order).slice(0, turns);
   /** A chain voice is handed fixed words and silent notes; a live one can only be asked for a line (see GameOptions.chain). */
   const chain = options.chain === true;
   const answerRoom = chain ? ANSWER_ROOM_CHAIN : ANSWER_ROOM_LIVE;

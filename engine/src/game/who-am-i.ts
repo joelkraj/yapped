@@ -240,6 +240,16 @@ export function shuffle<T>(items: T[], dice: () => number = Math.random): T[] {
 }
 
 /**
+ * A dealt pile with the cards asked for on top, in that order (GameOptions.order: a production's committed
+ * order, or a replay's), and the rest as they were dealt. The shuffle is still made first, so the dice
+ * fall the same with an order as without one.
+ */
+export function firstAsked<T extends { id: string }>(dealt: T[], order?: string[]): T[] {
+  const first = (order ?? []).filter((id, at, all) => all.indexOf(id) === at).map((id) => dealt.find((item) => item.id === id)).filter((item): item is T => !!item);
+  return [...first, ...dealt.filter((item) => !first.includes(item))];
+}
+
+/**
  * Whether the cohost has said a line since the game last looked: its list of lines has changed. By the
  * words alone (until 2026-11-25) a second "No." straight after a first was not a new line, so their
  * question stood unanswered, and four seconds later a chain voice was asked for the answer again: "No."
@@ -592,7 +602,7 @@ export function createWhoAmI(deck: WhoAmIDeck, set: Set, remembered: string[] = 
   const chain = options.chain === true;
   const answerRoom = chain ? ANSWER_ROOM_CHAIN : ANSWER_ROOM_LIVE;
   const rounds = Math.max(1, Math.min(deck.rounds ?? 3, Math.floor(deck.items.length / 2)));
-  const sealed = shuffle(deck.items, dice).slice(0, rounds * 2);
+  const sealed = firstAsked(shuffle(deck.items, dice), options.order).slice(0, rounds * 2);
   /**
    * The name of the game and the stake in one breath, the first words of ten of the eleven
    * card-on-the-head Shorts measured on 2026-11-25, and their words for this way of playing. Said by
