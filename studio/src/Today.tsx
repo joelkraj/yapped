@@ -17,7 +17,8 @@ interface TodayChannel {
   nextPostAt: string | null;
   postingProblem: string;
   autopost: { on: boolean; perDay: number; today: number };
-  results: { posts: number; views: number; best: { title: string; views: number } | null };
+  /** Views per platform, never added across platforms: each counts a view its own way. */
+  results: { posts: number; views: Record<string, number>; unmeasured?: number; best: { title: string; platform: string; views: number } | null };
   picker: { firstPicks: { posted: number; decided: number }; otherPicks: { posted: number; decided: number } };
 }
 
@@ -62,7 +63,7 @@ interface ChannelSchedule {
   suggested: string[];
   basedOn: string[];
   scheduled: { key: string; title: string; at: string; platforms: string[]; auto: boolean; episode: boolean }[];
-  results: { time: string; posts: number; averageViews: number }[];
+  results: { time: string; platform: string; posts: number; averageViews: number }[];
 }
 
 const nice = (platform: string) => ({ tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram', facebook: 'Facebook' })[platform] ?? platform;
@@ -288,7 +289,7 @@ export function TodaySheet({
                       <span>When your {plan.basedOn.map(nice).join(' and ')} audience is most online. Posts already scheduled keep their times.</span>
                     </button>
                   )}
-                  {plan.results.length > 0 && <p className="today-note">Views per post so far: {plan.results.map((r) => `${r.time} ${r.averageViews.toLocaleString()} (${r.posts})`).join(', ')}.</p>}
+                  {plan.results.length > 0 && <p className="today-note">Views per post so far: {plan.results.map((r) => `${r.time} ${nice(r.platform)} ${r.averageViews.toLocaleString()} (${r.posts})`).join(', ')}.</p>}
                   {planProblem && <p className="today-note bad">{planProblem}</p>}
                 </>
               );
@@ -309,9 +310,14 @@ export function TodaySheet({
             {c.results.posts > 0 && (
               <div className="today-row">
                 <strong>
-                  {big(c.results.views)} views on {c.results.posts} post{c.results.posts === 1 ? '' : 's'} this week
+                  {Object.keys(c.results.views).length
+                    ? Object.entries(c.results.views)
+                        .map(([platform, n]) => `${big(n)} ${nice(platform)} views`)
+                        .join(', ')
+                    : 'No views measured yet'}{' '}
+                  on {c.results.posts} post{c.results.posts === 1 ? '' : 's'} this week
                 </strong>
-                <span>{c.results.best ? `Best: ${c.results.best.title} (${big(c.results.best.views)})` : 'No numbers back yet'}</span>
+                <span>{c.results.best ? `Best: ${c.results.best.title} (${big(c.results.best.views)} on ${nice(c.results.best.platform)})` : 'No numbers back yet'}</span>
               </div>
             )}
             {c.picker.firstPicks.decided > 0 && (

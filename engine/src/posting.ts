@@ -1,32 +1,40 @@
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { EditDecision } from '@yapped/shared';
-import { getChannel, listChannels, sessionInfo, type Channel } from './channels.js';
+import type { AccountBinding, ContentKind, CreatorProfile, Destination, EditDecision, HoldReason, OutboxItem, OutboxState, PublicationMetadata, PublicationPlan, PublishPlatform } from '@yapped/shared';
+import { findChannel, listChannels, sessionInfo, type Channel } from './channels.js';
 import { projectsDir, repoRoot } from './config.js';
 import { episodeDir, episodeOf, withChapters } from './episode.js';
 import { env } from './env.js';
 import { UserError } from './http-util.js';
 import { getLlm } from './llm/llm.js';
+import { recordAsset } from './publish/assets.js';
+import { cancelOne, dispatchOne, tick, type DispatchDeps } from './publish/dispatch.js';
+import { measureDue, measureItem, readSnapshots } from './publish/metrics.js';
+import { mintSubmission, move, sha256, type OutboxTx } from './publish/outbox.js';
+import { isPlatform, profileStanding, resolveProfile } from './publish/profiles.js';
+import { projectPosts } from './publish/projection.js';
+import { API, linkOf, readUploadReply, type PlatformReply, type UploadOutcome } from './publish/provider.js';
+import { publishing, type Publishing } from './publish/service.js';
+import { localLabel, nextSlotIn } from './publish/slots.js';
 import { addVerdict, verdictFor } from './render/moments.js';
 import { PART, SESSION, renderOf } from './shorts.js';
 
 /**
  * Posting finished Shorts, through Upload-Post (upload-post.com).
  *
- * Nothing goes out without the creator tapping Post on that Short. Each approved Short is handed to
- * Upload-Post straight away, with the next free posting time: Upload-Post holds it and publishes it then,
- * so this computer does not have to be on at that hour. Upload-Post has already been through each
- * platform's app review, which is why we do not talk to TikTok, YouTube and Instagram ourselves.
+ * Nothing goes out without the creator tapping Post on that Short (or a channel's autopilot, which the
+ * creator switches on). Each approval becomes one outbox item per destination (publish/), written down with
+ * the exact file, words, account and request ids before anything is sent, and each is handed to Upload-Post
+ * on its own, with the next free posting time: Upload-Post holds it and publishes it then, so this computer
+ * does not have to be on at that hour. Upload-Post has already been through each platform's app review,
+ * which is why we do not talk to TikTok, YouTube and Instagram ourselves.
  *
  * Every Post and every Skip is also a verdict for the clip picker's taste file, so it learns what gets posted.
  */
 
 export type Platform = 'tiktok' | 'youtube' | 'instagram' | 'facebook';
 export const PLATFORMS: Platform[] = ['tiktok', 'youtube', 'instagram', 'facebook'];
-/** Where a post can be kept to the creator's own eyes, for a test. */
-const CAN_BE_PRIVATE: Platform[] = ['tiktok', 'youtube'];
 
 export interface Captions {
   /** The caption on TikTok and Instagram, hashtags included. */
@@ -49,11 +57,28 @@ export interface Metrics {
   shares?: number;
 }
 
+/** One destination of a post, as the outbox has it. */
+export interface PostDestination {
+  /** The outbox item. */
+  id: string;
+  platform: PublishPlatform;
+  profileId: string;
+  destinationId?: string;
+  handle?: string;
+  state: OutboxState;
+  /** Why it is held, when it is. */
+  reason?: HoldReason;
+  detail?: string;
+  action?: string;
+}
+
 export interface Post {
   /** `<session>/<edit>` */
   key: string;
   /** The channel it is posted on. */
   channel?: string;
+  /** The publishing profile it went to. */
+  profile?: string;
   sessionId: string;
   editId: string;
   title: string;
@@ -62,6 +87,9 @@ export interface Post {
   captions?: Captions;
   /** When it goes out, ISO. Missing for "post now". */
   at?: string;
+  /** How the clock read where the profile posts at that time, and which timezone that is. */
+  localTime?: string;
+  timezone?: string;
   jobId?: string;
   requestId?: string;
   results?: Partial<Record<Platform, PlatformResult>>;
@@ -71,6 +99,8 @@ export interface Post {
   /** When it actually went out, ISO. */
   postedAt?: string;
   metrics?: Partial<Record<Platform, Metrics>>;
+  /** Per platform, whether each number was measured, or why there is none (not reported, unsupported, stale, a failed read). */
+  metricStates?: Partial<Record<Platform, Record<string, string>>>;
   metricsAt?: string;
   /** Posted by autopilot, not by the creator's tap, and when. */
   auto?: boolean;
@@ -81,13 +111,13 @@ export interface Post {
   test?: boolean;
   /** Skipped only because it repeats another Short: says nothing about the picker's taste. */
   duplicate?: boolean;
+  /** Each destination's own state in the outbox. */
+  destinations?: PostDestination[];
   updatedAt: string;
 }
 
-const API = 'https://api.upload-post.com/api';
+/** The old posts file. It now keeps only Skips; everything posted before the outbox was carried into it. */
 const store = path.join(projectsDir, '_posting', 'posts.json');
-/** Asking Upload-Post about one post more often than this is wasted. */
-const CHECK_EVERY_MS = 60_000;
 
 export interface PostingSettings {
   apiKey?: string;
@@ -105,17 +135,21 @@ export function settings(channel: Channel): PostingSettings {
   return { apiKey: env('UPLOAD_POST_API_KEY'), profile: channel.posting.profile, platforms, times, tiktokPrivacy: channel.posting.tiktokPrivacy };
 }
 
+const NO_KEY = 'Add UPLOAD_POST_API_KEY to the .env file (from the API Keys page on upload-post.com).';
+const NO_PROFILE = 'This channel has no Upload-Post profile. Add UPLOAD_POST_PROFILE to the .env file: the name of the profile your accounts are connected to.';
+const NO_PLATFORM = 'This channel names no platform to post on. Use tiktok, youtube and instagram.';
+
 /** Why posting cannot work yet, or '' when it can. */
 export function notReady(s: PostingSettings): string {
-  if (!s.apiKey) return 'Add UPLOAD_POST_API_KEY to the .env file (from the API Keys page on upload-post.com).';
-  if (!s.profile) return 'This channel has no Upload-Post profile. Add UPLOAD_POST_PROFILE to the .env file: the name of the profile your accounts are connected to.';
-  if (!s.platforms.length) return 'This channel names no platform to post on. Use tiktok, youtube and instagram.';
+  if (!s.apiKey) return NO_KEY;
+  if (!s.profile) return NO_PROFILE;
+  if (!s.platforms.length) return NO_PLATFORM;
   return '';
 }
 
 /**
  * The next posting time no other post has taken, at least ten minutes from now so the upload has time
- * to land. Times are the computer's local time of day.
+ * to land. Times are the computer's local time of day. Profiles use their own timezone (publish/slots.ts).
  */
 export function nextSlot(times: string[], taken: string[], now = new Date()): Date | null {
   const busy = new Set(taken.map((iso) => Math.round(new Date(iso).getTime() / 60_000)));
@@ -136,12 +170,25 @@ export function nextSlot(times: string[], taken: string[], now = new Date()): Da
   return null;
 }
 
+/** The old posts file. Missing is empty; unreadable is an error, never "no posts" (saving over it would erase them). */
 async function load(): Promise<Record<string, Post>> {
+  let text: string;
   try {
-    return JSON.parse(await fsp.readFile(store, 'utf8')) as Record<string, Post>;
-  } catch {
-    return {};
+    text = await fsp.readFile(store, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw err;
   }
+  try {
+    return JSON.parse(text) as Record<string, Post>;
+  } catch {
+    throw new UserError(`The posts file (${store}) cannot be read. Nothing is posted or skipped until it is fixed.`, 500);
+  }
+}
+
+/** The Shorts the creator skipped, by key: the review queue leaves them out. Read-only. */
+export async function skippedKeys(): Promise<Set<string>> {
+  return new Set(Object.values(await load()).filter((p) => p.status === 'skipped').map((p) => p.key));
 }
 
 async function save(posts: Record<string, Post>) {
@@ -211,18 +258,34 @@ export async function draftCaptions(sessionId: string, editId: string): Promise<
 
 type Fetch = typeof fetch;
 
-/** Hand one Short to Upload-Post. Returns what to record about it. */
+/** The ids one request goes out with, chosen and written down by the outbox before the request is made. */
+export interface UploadIds {
+  idempotencyKey: string;
+  /** Our request id: Upload-Post files the job's status and numbers under it. Null only on a migrated record. */
+  clientRequestId: string | null;
+  externalId: string;
+}
+
+/**
+ * Hand one Short to Upload-Post, for exactly one destination, under ids the outbox has already written
+ * down. One platform per request: each is sent, retried and reconciled on its own, so one platform's
+ * trouble never sends another again. Returns what the reply proves, and nothing more.
+ */
 export async function upload(
-  post: Pick<Post, 'key' | 'platforms' | 'captions' | 'at' | 'test'>,
+  post: Pick<Post, 'captions' | 'at' | 'test'> & { platforms: string[] },
   file: string,
   s: PostingSettings,
+  ids: UploadIds,
   doFetch: Fetch = fetch,
   thumbnail?: string,
-): Promise<Pick<Post, 'status' | 'jobId' | 'requestId' | 'results' | 'error'>> {
+  signal?: AbortSignal,
+): Promise<UploadOutcome> {
+  const platform = post.platforms[0];
+  if (post.platforms.length !== 1 || !platform || !isPlatform(platform)) throw new Error('One destination per request.');
   const c = post.captions!;
   const form = new FormData();
   form.append('user', s.profile!);
-  for (const p of post.platforms) form.append('platform[]', p);
+  form.append('platform[]', platform);
   form.append('video', await fs.openAsBlob(file, { type: 'video/mp4' }), 'short.mp4');
   // title is the TikTok and Instagram caption; YouTube gets its own.
   form.append('title', c.caption);
@@ -237,56 +300,20 @@ export async function upload(
   if (thumbnail && fs.existsSync(thumbnail)) form.append('thumbnail', await fs.openAsBlob(thumbnail, { type: 'image/jpeg' }), 'thumbnail.jpg');
   if (post.test) form.append('privacy_level', 'SELF_ONLY');
   else if (s.tiktokPrivacy) form.append('privacy_level', s.tiktokPrivacy);
-  // Our own id for the upload, so its results and numbers can be asked for later whatever kind of job it becomes.
-  const requestId = randomUUID();
-  form.append('request_id', requestId);
-  form.append('external_id', post.key);
+  // Our own ids, written down before this request, so its results and numbers can be found whatever becomes of the answer.
+  if (ids.clientRequestId) form.append('request_id', ids.clientRequestId);
+  form.append('external_id', ids.externalId);
   if (post.at) form.append('scheduled_date', new Date(post.at).toISOString());
   else form.append('async_upload', 'true');
 
   const res = await doFetch(`${API}/upload`, {
     method: 'POST',
-    // Sending the same Short twice by accident returns the first job instead of posting it again.
-    headers: { Authorization: `Apikey ${s.apiKey}`, 'Idempotency-Key': `yapped-${post.key}-${post.at ?? 'now'}` },
+    // The same key again within a day replays the first job instead of posting it twice.
+    headers: { Authorization: `Apikey ${s.apiKey}`, 'Idempotency-Key': ids.idempotencyKey },
     body: form,
+    ...(signal ? { signal } : {}),
   });
-  const body = (await res.json().catch(() => ({}))) as {
-    success?: boolean;
-    message?: string;
-    error?: string;
-    job_id?: string;
-    request_id?: string;
-    results?: Record<string, { success?: boolean; url?: string; post_url?: string; error?: string; message?: string }>;
-  };
-  if (!res.ok || body.success === false) return { status: 'failed', error: body.message ?? body.error ?? `Upload-Post said ${res.status}` };
-  // A background upload is given a job id too; only one with a time of its own is waiting for that time.
-  if (body.job_id) return { status: post.at ? 'scheduled' : 'posting', jobId: body.job_id, requestId: body.request_id ?? requestId };
-  if (body.request_id) return { status: 'posting', requestId: body.request_id };
-  const results = readResults(Object.entries(body.results ?? {}).map(([platform, r]) => ({ ...r, platform })));
-  return { status: Object.values(results).some((r) => !r?.ok) ? 'failed' : 'posted', results, requestId };
-}
-
-interface PlatformReply {
-  platform?: string;
-  success?: boolean;
-  /** Per platform: queued, processing, completed, failed, retryable, skipped. */
-  status?: string;
-  url?: string;
-  post_url?: string;
-  post_id?: string;
-  /** The same id, as a finished upload and the history name it. */
-  platform_post_id?: string | string[] | null;
-  error?: string;
-  error_message?: string | null;
-  message?: string;
-}
-
-/** Where a post can be watched, if Upload-Post said. A private upload has no address, only a sentence saying so; YouTube's can be made from its id. */
-function linkOf(r: PlatformReply): string | undefined {
-  const given = [r.post_url, r.url].find((u) => u && /^https?:/.test(u));
-  if (given) return given;
-  const id = r.post_id ?? (typeof r.platform_post_id === 'string' ? r.platform_post_id : undefined);
-  return r.success && r.platform === 'youtube' && id && /^[\w-]{6,20}$/.test(id) ? `https://www.youtube.com/shorts/${id}` : undefined;
+  return readUploadReply(res.status, res.headers, await res.json().catch(() => ({})), platform, !!post.at);
 }
 
 /**
@@ -305,7 +332,7 @@ function readResults(list: PlatformReply[], known: Partial<Record<Platform, Plat
   return results;
 }
 
-/** Ask Upload-Post how a scheduled or running post went. */
+/** Ask Upload-Post how a post went, in the old one-record-per-Short shape. The outbox asks per destination (publish/dispatch.ts). */
 export async function check(post: Post, s: PostingSettings, doFetch: Fetch = fetch): Promise<Partial<Post>> {
   const query = post.jobId ? `job_id=${encodeURIComponent(post.jobId)}` : post.requestId ? `request_id=${encodeURIComponent(post.requestId)}` : '';
   if (!query) return {};
@@ -316,7 +343,11 @@ export async function check(post: Post, s: PostingSettings, doFetch: Fetch = fet
   // Upload-Post's own id for the upload is the one its numbers are filed under.
   const ids = body.request_id ? { requestId: body.request_id } : {};
   const results = readResults(body.results ?? [], post.results);
-  if (body.status === 'completed') return { checkedAt, ...ids, results, postedAt: checkedAt, status: Object.values(results).some((r) => !r?.ok) ? 'failed' : 'posted' };
+  if (body.status === 'completed') {
+    // A finished job with a platform still working, or not mentioned, has not posted there: that is not "posted".
+    if (post.platforms.some((p) => !results[p])) return { checkedAt, ...ids, results };
+    return { checkedAt, ...ids, results, postedAt: checkedAt, status: Object.values(results).some((r) => !r?.ok) ? 'failed' : 'posted' };
+  }
   if (body.status === 'failed') return { checkedAt, ...ids, results, status: 'failed', error: 'Upload-Post could not post it.' };
   return { checkedAt, ...ids, results };
 }
@@ -333,7 +364,7 @@ export function metricsDue(post: Pick<Post, 'status' | 'postedAt' | 'updatedAt' 
 
 const count = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 
-/** Fetch a posted Short's links and numbers. The links come from the upload history, the numbers from each platform. */
+/** Fetch a posted Short's links and numbers, in the old one-record shape. The outbox keeps numbers as snapshots (publish/metrics.ts). */
 export async function measure(post: Post, s: PostingSettings, doFetch: Fetch = fetch): Promise<Partial<Post>> {
   const headers = { Authorization: `Apikey ${s.apiKey}` };
   const out: Partial<Post> = { metricsAt: new Date().toISOString() };
@@ -368,61 +399,337 @@ export async function measure(post: Post, s: PostingSettings, doFetch: Fetch = f
   return out;
 }
 
-/** Every view a post has had, across the places it went. */
-export const viewsOf = (post: Pick<Post, 'metrics'>) => Object.values(post.metrics ?? {}).reduce((sum, m) => sum + (m?.views ?? 0), 0);
+/**
+ * Each platform's own view count for a post, where one is known. They are kept apart, never added: each
+ * platform counts a view by its own rule. Undefined when no platform has a number: a post nobody could
+ * count is not a post with no views.
+ */
+export const viewsByPlatform = (post: Pick<Post, 'metrics'>): Partial<Record<Platform, number>> | undefined => {
+  const out: Partial<Record<Platform, number>> = {};
+  for (const [platform, m] of Object.entries(post.metrics ?? {})) if (typeof m?.views === 'number') out[platform as Platform] = m.views;
+  return Object.keys(out).length ? out : undefined;
+};
 
-const takenBy = (posts: Record<string, Post>, channel: string) =>
-  Object.values(posts)
-    .filter((p) => (p.channel ?? 'main') === channel && p.status === 'scheduled' && p.at)
-    .map((p) => p.at!);
+// ---------- The outbox, seen from here ----------
 
-/** Every post this computer has made or skipped, after asking Upload-Post about any that are due. */
+function depsFor(pub: Publishing, doFetch: Fetch): DispatchDeps {
+  return { doFetch, apiKey: env('UPLOAD_POST_API_KEY'), profiles: pub.profiles, upload, fileOf: (rel) => path.join(projectsDir, ...rel.split('/')) };
+}
+
+const relative = (file: string) => path.relative(projectsDir, file).split(path.sep).join('/');
+
+/** Which show a session was recorded for, read strictly: no session file is an old session; a broken one names no show. */
+async function sessionOf(dir: string): Promise<{ channel?: string; legacy: boolean }> {
+  let text: string;
+  try {
+    text = await fsp.readFile(path.join(dir, 'session.json'), 'utf8');
+  } catch (err) {
+    return { legacy: (err as NodeJS.ErrnoException).code === 'ENOENT' };
+  }
+  try {
+    const info = JSON.parse(text) as { channel?: unknown };
+    return typeof info.channel === 'string' && info.channel ? { channel: info.channel, legacy: false } : { legacy: false };
+  } catch {
+    return { legacy: false };
+  }
+}
+
+/** States in which a post still has its time: waiting here, being sent, or held by Upload-Post. */
+const HOLDS_A_TIME: OutboxState[] = ['ready', 'submitting', 'processing', 'remotely-scheduled', 'cancel-requested'];
+
+/** The times already taken on a profile, by every other Short waiting with one. */
+function takenSlots(items: OutboxItem[], profileId: string, except?: string): string[] {
+  return items
+    .filter((i) => i.plan.profileId === profileId && i.plan.key !== except && i.plan.scheduledAt && (HOLDS_A_TIME.includes(i.state) || (i.state === 'blocked' && i.hold?.remoteJobId)))
+    .map((i) => i.plan.scheduledAt!);
+}
+
+const metadataRevision = (m: PublicationMetadata, visibility: string, test: boolean) => `md-${sha256(JSON.stringify({ ...m, visibility, test })).slice(0, 16)}`;
+const planId = (base: string, repeat: number) => `pi-${sha256(`${base}|${repeat}`).slice(0, 24)}`;
+
+/** Whether a failed or held item can be sent again as it is: same account, same time still ahead, and nothing accepted under its ids. */
+function retryableInPlace(item: OutboxItem, destination: Destination, wantsTime: boolean, now: number): boolean {
+  if (item.plan.origin !== 'new' || !item.binding) return false;
+  const failedForSure = item.state === 'failed' && item.failure?.definite;
+  const heldBeforeSending = item.state === 'blocked' && ['auth', 'refused', 'unconfigured', 'disconnected'].includes(item.hold?.reason ?? '');
+  if (!failedForSure && !heldBeforeSending) return false;
+  const b = item.binding;
+  if (b.uploadPostProfile !== destination.uploadPostProfile || (b.accountId && destination.accountId && b.accountId !== destination.accountId)) return false;
+  if (destination.replaced && Date.parse(destination.replaced.at) > Date.parse(b.boundAt)) return false;
+  if (wantsTime !== !!item.plan.scheduledAt) return false;
+  return !item.plan.scheduledAt || Date.parse(item.plan.scheduledAt) > now + 10 * 60_000;
+}
+
+async function retryIn(tx: OutboxTx, item: OutboxItem) {
+  if (item.state === 'failed') {
+    // The provider said no to the last submission, so its key would only replay that no: this one gets its own.
+    item.submission = mintSubmission(item.plan, (item.submission?.n ?? 0) + 1, tx.at);
+    delete item.failure;
+  } else {
+    if (item.hold?.reason === 'auth') {
+      // The creator asked again after a refused key: one request will tell whether it is fixed.
+      const control = await tx.control();
+      delete control.authBlocked;
+      await tx.putControl(control);
+    }
+    delete item.hold;
+  }
+  delete item.nextAttemptAt;
+  move(item, 'ready', 'Approved again.', tx.at);
+}
+
+async function postFor(pub: Publishing, key: string): Promise<Post | undefined> {
+  const items = (await pub.outbox.list()).items.filter((i) => i.plan.key === key);
+  const snapshots = new Map(await Promise.all(items.filter((i) => i.state === 'published').map(async (i) => [i.plan.id, await readSnapshots(pub.store, i.plan.id)] as const)));
+  return projectPosts(items, await load(), snapshots, Date.now()).find((p) => p.key === key);
+}
+
+interface Approval {
+  key: string;
+  title: string;
+  sessionId: string;
+  editId: string;
+  dir: string;
+  file: string;
+  layout: string;
+  kind: ContentKind;
+  thumbnail?: string;
+  captions: Captions;
+  platforms?: string[];
+  profileId?: string;
+  now?: boolean;
+  test?: boolean;
+  auto?: boolean;
+  /** A long video: it uses the profile's long-form times. */
+  long?: boolean;
+  /** The only platforms this kind of video goes to. */
+  only?: PublishPlatform[];
+}
+
+/**
+ * A profile's autopilot rule as it stands, with a revision that changes whenever anything it decides
+ * changes, so a post can say exactly which version of the rule covered it.
+ */
+export function autopilotRule(profile: CreatorProfile): { id: string; revision: string } {
+  const { on, perDay, kinds } = profile.policy.autopilot;
+  return { id: 'autopilot', revision: `rule-${sha256(JSON.stringify({ profile: profile.id, on, perDay, kinds: [...kinds].sort() })).slice(0, 12)}` };
+}
+
+/**
+ * Write an approval into the outbox, one item per destination, each with the exact file, words, account
+ * and ids it will be sent with; then send each. A platform already posted or on its way is left alone, so
+ * "Try again" after a mixed result sends only the platforms that failed.
+ */
+async function approveItems(a: Approval, doFetch: Fetch): Promise<{ post: Post; firstTime: boolean }> {
+  const pub = await publishing();
+  const session = await sessionOf(a.dir);
+  const channel = await findChannel(session.channel ?? (session.legacy ? 'main' : undefined));
+  const resolved = await resolveProfile(pub.profiles, { ...(a.profileId !== undefined ? { profileId: a.profileId } : {}), ...(session.channel ? { channel: session.channel } : {}), legacySession: session.legacy });
+  const decided = !!(await load())[a.key];
+  const asset = await recordAsset(pub.store, { file: a.file, projectsDir, sessionId: a.sessionId, editId: a.editId, layout: a.layout, kind: a.kind });
+  const test = !!a.test;
+  const metadata: PublicationMetadata = {
+    title: a.captions.youtubeTitle.trim().slice(0, 100),
+    caption: a.captions.caption.trim(),
+    description: (a.captions.youtubeDescription ?? '').trim(),
+    ...(!test && channel?.posting.tiktokPrivacy ? { extras: { tiktokPrivacy: channel.posting.tiktokPrivacy } } : {}),
+  };
+  const planFor = (fields: { id: string; repeat: number; profileId: string; platform: PublishPlatform; destinationId?: string; visibility: PublicationPlan['visibility']; timezone: string; at?: { at: Date; local: string } | null; ruleRevision?: string }, approvedAt: string): PublicationPlan => {
+    const rev = metadataRevision(metadata, fields.visibility, test);
+    return {
+      v: 1,
+      id: fields.id,
+      key: a.key,
+      title: a.title,
+      ...(session.channel ? { channel: session.channel } : session.legacy ? { channel: 'main' } : {}),
+      profileId: fields.profileId,
+      platform: fields.platform,
+      ...(fields.destinationId ? { destinationId: fields.destinationId } : {}),
+      asset: { id: asset.id, sha256: asset.sha256, bytes: asset.bytes, path: relative(a.file), kind: a.kind, ...(a.thumbnail ? { thumbnail: a.thumbnail } : {}) },
+      metadata,
+      metadataRevision: rev,
+      visibility: fields.visibility,
+      ...(fields.at ? { scheduledAt: fields.at.at.toISOString(), localTime: fields.at.local } : {}),
+      timezone: fields.timezone,
+      approval: { by: a.auto ? 'rule' : 'creator', ...(a.auto ? { ruleId: 'autopilot', ...(fields.ruleRevision ? { ruleRevision: fields.ruleRevision } : {}) } : {}), at: approvedAt, assetSha256: asset.sha256, metadataRevision: rev },
+      repeat: fields.repeat,
+      ...(test ? { test: true } : {}),
+      ...(a.auto ? { auto: true } : {}),
+      origin: 'new',
+      createdAt: approvedAt,
+    };
+  };
+
+  /** Keep the approval, visibly held, without routing it anywhere: least of all to main. */
+  const holdAll = async (held: { reason: HoldReason; detail: string; action: string; profileId: string; timezone: string; platforms: string[]; ruleRevision?: string }) => {
+    const asked = (a.platforms?.length ? a.platforms : held.platforms).filter(isPlatform).filter((p) => !a.only || a.only.includes(p));
+    if (!asked.length) throw new UserError(held.detail);
+    const visibility = test ? 'private' : 'public';
+    const firstTime = await pub.outbox.atomically(async (tx) => {
+      const mine = (await tx.list()).filter((i) => i.plan.key === a.key);
+      for (const platform of asked) {
+        const id = planId(`held|${held.reason}|${held.profileId}|${platform}|${asset.sha256}|${metadataRevision(metadata, visibility, test)}`, 0);
+        await pub.outbox.createIn(tx, planFor({ id, repeat: 0, profileId: held.profileId, platform, visibility, timezone: held.timezone, ...(held.ruleRevision ? { ruleRevision: held.ruleRevision } : {}) }, tx.at), {
+          state: 'blocked',
+          hold: { reason: held.reason, detail: held.detail, action: held.action, since: tx.at },
+          why: held.detail,
+        });
+      }
+      return !mine.length;
+    });
+    return { post: (await postFor(pub, a.key))!, firstTime: firstTime && !decided };
+  };
+
+  if ('held' in resolved)
+    return holdAll({ reason: 'unknown-profile', ...resolved.held, profileId: a.profileId ?? session.channel ?? 'none', timezone: 'UTC', platforms: channel?.posting.platforms ?? [] });
+
+  const profile = resolved.profile;
+  // A rule posts only what its policy covers, under the exact version of the policy that covered it.
+  const rule = a.auto ? autopilotRule(profile) : undefined;
+  if (a.auto) {
+    const why = !profile.policy.autopilot.on
+      ? `Autopilot is off for "${profile.name}", so it posts nothing by itself.`
+      : !profile.policy.autopilot.kinds.includes(a.kind)
+        ? `"${profile.name}"'s autopilot does not cover ${a.kind === 'whole-game' ? 'whole-game cuts' : `${a.kind}s`}.`
+        : '';
+    if (why) return holdAll({ reason: 'policy', detail: why, action: 'Look at it and post it by hand, or change the profile\'s autopilot rule.', profileId: profile.id, timezone: profile.timezone, platforms: channel?.posting.platforms ?? [], ruleRevision: rule!.revision });
+  }
+  if (!env('UPLOAD_POST_API_KEY')) throw new UserError(NO_KEY);
+  const destinations = (await pub.profiles.destinations(profile.id)).filter((d) => d.health.state !== 'unconfigured' && d.uploadPostProfile);
+  if (!destinations.length)
+    return holdAll({
+      reason: 'no-destination',
+      detail: `"${profile.name}" has no account to post to yet.`,
+      action: NO_PROFILE,
+      profileId: profile.id,
+      timezone: profile.timezone,
+      platforms: [...new Set((await pub.profiles.destinations(profile.id)).map((d) => d.platform as string).concat(channel?.posting.platforms ?? []))],
+    });
+  const asked = a.platforms?.length ? a.platforms : destinations.map((d) => d.platform as string);
+  const targets = destinations.filter(
+    (d) => asked.includes(d.platform) && (!a.only || a.only.includes(d.platform)) && (!test || d.capabilities?.canBePrivate) && (!d.capabilities || d.capabilities.kinds.includes(a.kind)),
+  );
+  if (!targets.length) throw new UserError(test ? 'A private test needs TikTok or YouTube.' : a.only ? 'Full episodes go to YouTube, and this channel does not post there.' : 'Pick at least one place to post it.');
+  const visibility = test ? 'private' : profile.policy.visibility;
+  const rev = metadataRevision(metadata, visibility, test);
+  const times = a.long ? profile.policy.longTimes : profile.policy.shortTimes;
+  const wantsTime = !a.now && !test;
+
+  const { send, firstTime } = await pub.outbox.atomically(async (tx) => {
+    const all = await tx.list();
+    const mine = all.filter((i) => i.plan.key === a.key);
+    // One Short goes out at one time: a platform added to a Short already waiting joins it then.
+    const waiting = mine.find((i) => i.plan.scheduledAt && HOLDS_A_TIME.includes(i.state) && Date.parse(i.plan.scheduledAt) > tx.now + 10 * 60_000);
+    const slot = !wantsTime
+      ? null
+      : waiting
+        ? { at: new Date(waiting.plan.scheduledAt!), local: waiting.plan.localTime ?? localLabel(Date.parse(waiting.plan.scheduledAt!), profile.timezone) }
+        : nextSlotIn(times, takenSlots(all, profile.id, a.key), profile.timezone, tx.now);
+    const send: string[] = [];
+    let out = 0;
+    let busy = 0;
+    for (const d of targets) {
+      const here = mine.filter((i) => i.plan.platform === d.platform);
+      // A private test that went out does not stop the real post.
+      if (here.some((i) => i.state === 'published' && (!i.plan.test || test))) {
+        out += 1;
+        continue;
+      }
+      if (here.some((i) => !['published', 'failed', 'blocked', 'cancelled'].includes(i.state) || (i.state === 'blocked' && i.hold?.remoteJobId))) {
+        busy += 1;
+        continue;
+      }
+      const same = here.filter((i) => i.plan.destinationId === d.id && i.plan.asset.sha256 === asset.sha256 && i.plan.metadataRevision === rev);
+      const again = same.find((i) => retryableInPlace(i, d, wantsTime, tx.now));
+      if (again) {
+        await retryIn(tx, again);
+        await tx.put(again);
+        send.push(again.plan.id);
+        continue;
+      }
+      // What failed or was held before on this platform is replaced by this approval, and kept as taken back.
+      for (const old of here.filter((i) => i.state === 'failed' || i.state === 'blocked')) {
+        move(old, 'cancelled', 'Replaced by a newer approval.', tx.at);
+        await tx.put(old);
+      }
+      const plan = planFor({ id: planId(`${d.id}|${asset.sha256}|${rev}`, same.length), repeat: same.length, profileId: profile.id, platform: d.platform, destinationId: d.id, visibility, timezone: profile.timezone, at: slot, ...(rule ? { ruleRevision: rule.revision } : {}) }, tx.at);
+      const binding: AccountBinding = {
+        profileId: profile.id,
+        platform: d.platform,
+        destinationId: d.id,
+        ...(d.uploadPostProfile ? { uploadPostProfile: d.uploadPostProfile } : {}),
+        ...(d.accountId ? { accountId: d.accountId } : {}),
+        ...(d.handle ? { handle: d.handle } : {}),
+        origin: 'request',
+        boundAt: tx.at,
+      };
+      const { item } = await pub.outbox.createIn(tx, plan, { state: 'ready', binding, why: a.auto ? 'Approved by autopilot.' : test ? 'Approved as a private test.' : 'Approved by the creator.' });
+      send.push(item.plan.id);
+    }
+    if (!send.length) throw new UserError(out && !busy ? (a.kind === 'episode' ? 'That episode is already posted.' : 'That Short is already posted.') : a.kind === 'episode' ? 'That episode is already on its way.' : 'That Short is already on its way.');
+    return { send, firstTime: !mine.length };
+  });
+
+  const deps = depsFor(pub, doFetch);
+  for (const id of send) await dispatchOne(pub.outbox, id, deps).catch((err) => console.error(`[publish] ${id} could not be sent:`, err instanceof Error ? err.message : err));
+  return { post: (await postFor(pub, a.key))!, firstTime: firstTime && !decided };
+}
+
+/** What kind of Short an edit is, from its session's production record. */
+async function kindOf(dir: string, editId: string): Promise<ContentKind> {
+  const production = JSON.parse(await fsp.readFile(path.join(dir, 'produce.json'), 'utf8').catch(() => '{}')) as { shorts?: { id: string; whole?: boolean }[] };
+  return production.shorts?.find((s) => s.id === editId)?.whole ? 'whole-game' : 'moment';
+}
+
+/** Read the numbers of a few published posts that are due a look. */
+async function measureSome(pub: Publishing, deps: DispatchDeps, limit = 6) {
+  const now = Date.now();
+  const { items } = await pub.outbox.list();
+  let asked = 0;
+  for (const item of items) {
+    if (asked >= limit) break;
+    if (item.state !== 'published') continue;
+    const last = (await readSnapshots(pub.store, item.plan.id)).map((s) => s.observedAt).sort().pop();
+    if (!measureDue(item, last, now)) continue;
+    asked += 1;
+    await measureItem(pub.store, item, deps.apiKey!, deps.doFetch, now).catch(() => undefined);
+  }
+}
+
+/** Every post this computer has made or skipped, after looking after the outbox's open work. */
 export async function listPosts(doFetch: Fetch = fetch) {
   const channels = await listChannels();
-  const first = settings(channels[0]!);
-  const posts = await load();
-  const now = Date.now();
-  const due = Object.values(posts).filter(
-    (p) =>
-      (p.status === 'posting' || (p.status === 'scheduled' && p.at && new Date(p.at).getTime() <= now) || (p.status === 'posted' && PLATFORMS.some((pl) => p.platforms.includes(pl) && !p.results?.[pl]?.url) && now - new Date(p.updatedAt).getTime() < 86_400_000)) &&
-      (!p.checkedAt || now - new Date(p.checkedAt).getTime() > CHECK_EVERY_MS),
+  const pub = await publishing();
+  const deps = depsFor(pub, doFetch);
+  if (deps.apiKey) {
+    await tick(pub.outbox, deps).catch((err) => console.error('[publish] looking after the outbox failed:', err instanceof Error ? err.message : err));
+    await measureSome(pub, deps).catch(() => undefined);
+  }
+  const [{ items }, decisions] = await Promise.all([pub.outbox.list(), load()]);
+  const snapshots = new Map(await Promise.all(items.filter((i) => i.state === 'published').map(async (i) => [i.plan.id, await readSnapshots(pub.store, i.plan.id)] as const)));
+  const posts = projectPosts(items, decisions, snapshots, Date.now());
+  const views = await Promise.all(
+    channels.map(async (channel) => {
+      const resolved = await resolveProfile(pub.profiles, { channel: channel.id });
+      if ('held' in resolved) return { id: channel.id, name: channel.name, problem: deps.apiKey ? (channel.posting.profile ? resolved.held.detail : NO_PROFILE) : NO_KEY, platforms: [] as Platform[], nextSlot: null, standing: 'unconfigured' as const };
+      const profile = resolved.profile;
+      const all = await pub.profiles.destinations(profile.id);
+      const standing = profileStanding(all);
+      const destinations = all.filter((d) => d.health.state !== 'unconfigured' && d.uploadPostProfile);
+      const platforms = destinations.map((d) => d.platform).filter((p): p is Platform => (PLATFORMS as string[]).includes(p));
+      const problem = !deps.apiKey ? NO_KEY : !destinations.length ? (channel.posting.profile ? NO_PLATFORM : NO_PROFILE) : '';
+      const slot = nextSlotIn(profile.policy.shortTimes, takenSlots(items, profile.id), profile.timezone);
+      return { id: channel.id, name: channel.name, profile: profile.id, timezone: profile.timezone, problem, platforms, nextSlot: slot?.at.toISOString() ?? null, standing };
+    }),
   );
-  if (due.length && first.apiKey) {
-    const changes = await Promise.all(due.map((p) => check(p, first, doFetch).catch((): Partial<Post> => ({ checkedAt: new Date().toISOString() }))));
-    await locked(async () => {
-      const fresh = await load();
-      due.forEach((p, i) => {
-        if (fresh[p.key]) fresh[p.key] = { ...fresh[p.key]!, ...changes[i], updatedAt: changes[i]!.status ? new Date().toISOString() : fresh[p.key]!.updatedAt };
-      });
-      await save(fresh);
-      Object.assign(posts, fresh);
-    });
-  }
-  // Numbers for what is already out. A few at a time: each one is a call to every platform it went to.
-  const stale = Object.values(posts)
-    .filter((p) => metricsDue(p, now))
-    .slice(0, 6);
-  if (stale.length && first.apiKey) {
-    const changes = await Promise.all(stale.map((p) => measure(p, first, doFetch).catch((): Partial<Post> => ({ metricsAt: new Date().toISOString() }))));
-    await locked(async () => {
-      const fresh = await load();
-      stale.forEach((p, i) => {
-        if (fresh[p.key]) fresh[p.key] = { ...fresh[p.key]!, ...changes[i] };
-      });
-      await save(fresh);
-      Object.assign(posts, fresh);
-    });
-  }
   return {
     // The first channel's, for a studio that shows one channel.
-    problem: notReady(first),
-    platforms: first.platforms,
-    nextSlot: nextSlot(first.times, takenBy(posts, channels[0]!.id))?.toISOString() ?? null,
-    channels: channels.map((channel) => {
-      const s = settings(channel);
-      return { id: channel.id, name: channel.name, problem: notReady(s), platforms: s.platforms, nextSlot: nextSlot(s.times, takenBy(posts, channel.id))?.toISOString() ?? null };
-    }),
-    posts: Object.values(posts).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    problem: views[0]!.problem,
+    platforms: views[0]!.platforms,
+    nextSlot: views[0]!.nextSlot,
+    channels: views,
+    posts,
+    outbox: await pub.outbox.summary(),
   };
 }
 
@@ -431,6 +738,8 @@ export interface PostRequest {
   editId: string;
   captions: Captions;
   platforms?: Platform[];
+  /** The publishing profile to post to. Left out, the session's show decides; a profile that does not exist holds the post. */
+  profileId?: string;
   /** Post straight away instead of at the next free time. */
   now?: boolean;
   /** A private test: straight away, only where a post can be kept to the creator's own eyes. */
@@ -442,58 +751,31 @@ export interface PostRequest {
 /** The creator approved a Short: send it to be posted, and remember that they wanted it. */
 export async function approve(req: PostRequest, doFetch: Fetch = fetch): Promise<Post> {
   const { edit, dir } = await readEdit(req.sessionId, req.editId);
-  const channel = await getChannel((await sessionInfo(dir)).channel);
-  const s = settings(channel);
-  const problem = notReady(s);
-  if (problem) throw new UserError(problem);
   const render = await renderOf(dir, req.editId);
   if (!render) throw new UserError('That Short has not been rendered yet.');
   const c = req.captions;
   if (!c?.caption?.trim() || !c.youtubeTitle?.trim()) throw new UserError('A Short needs a caption and a YouTube title.');
-  const platforms = (req.platforms?.length ? req.platforms : s.platforms).filter((p) => s.platforms.includes(p) && (!req.test || CAN_BE_PRIVATE.includes(p)));
-  if (!platforms.length) throw new UserError(req.test ? 'A private test needs TikTok or YouTube.' : 'Pick at least one place to post it.');
-  const key = `${req.sessionId}/${req.editId}`;
-
-  // Claim the Short and its time before the upload, so a second tap cannot post it twice.
-  const claimed = await locked(async () => {
-    const posts = await load();
-    const was = posts[key];
-    if (was && was.status !== 'failed' && was.status !== 'skipped') throw new UserError(was.status === 'posted' ? 'That Short is already posted.' : 'That Short is already on its way.');
-    const at = req.now || req.test ? undefined : nextSlot(s.times, takenBy(posts, channel.id))?.toISOString();
-    const post: Post = {
-      key,
-      channel: channel.id,
+  const { post, firstTime } = await approveItems(
+    {
+      key: `${req.sessionId}/${req.editId}`,
+      title: edit.title,
       sessionId: req.sessionId,
       editId: req.editId,
-      title: edit.title,
-      status: 'posting',
-      platforms,
+      dir,
+      file: render.file,
+      layout: render.layout,
+      kind: await kindOf(dir, req.editId),
+      captions: c,
+      ...(req.platforms ? { platforms: req.platforms } : {}),
+      ...(req.profileId !== undefined ? { profileId: req.profileId } : {}),
+      ...(req.now ? { now: true } : {}),
       ...(req.test ? { test: true } : {}),
-      ...(req.auto ? { auto: true, autoAt: new Date().toISOString() } : {}),
-      captions: { caption: c.caption.trim(), youtubeTitle: c.youtubeTitle.trim().slice(0, 100), youtubeDescription: (c.youtubeDescription ?? '').trim() },
-      ...(at ? { at } : {}),
-      updatedAt: new Date().toISOString(),
-    };
-    posts[key] = post;
-    await save(posts);
-    return { post, firstTime: !was };
-  });
-
-  let outcome: Awaited<ReturnType<typeof upload>>;
-  try {
-    outcome = await upload(claimed.post, render.file, s, doFetch);
-  } catch (err) {
-    outcome = { status: 'failed', error: err instanceof Error ? err.message : String(err) };
-  }
-  const done = await locked(async () => {
-    const posts = await load();
-    const post: Post = { ...claimed.post, ...outcome, ...(outcome.status === 'posted' ? { postedAt: new Date().toISOString() } : {}), updatedAt: new Date().toISOString() };
-    posts[key] = post;
-    await save(posts);
-    return post;
-  });
-  if (claimed.firstTime && !req.test && !req.auto) await addVerdict(verdictFor(edit, true), channel.id).catch(() => undefined);
-  return done;
+      ...(req.auto ? { auto: true } : {}),
+    },
+    doFetch,
+  );
+  if (firstTime && !req.test && !req.auto) await addVerdict(verdictFor(edit, true), (await sessionInfo(dir)).channel).catch(() => undefined);
+  return post;
 }
 
 export interface EpisodeRequest {
@@ -503,80 +785,62 @@ export interface EpisodeRequest {
   now?: boolean;
   /** Upload it private, to look at before it is public. */
   test?: boolean;
+  profileId?: string;
 }
 
 /** The creator approved a session's full episode: send it to YouTube, with its chapters and thumbnail. */
 export async function approveEpisode(req: EpisodeRequest, doFetch: Fetch = fetch): Promise<Post> {
   if (!SESSION.test(req.sessionId) || req.sessionId.startsWith('_')) throw new UserError('That is not a session.');
   const episode = await episodeOf(req.sessionId);
-  if (!episode) throw new UserError('That session has no full episode yet.', 404);
-  const channel = await getChannel((await sessionInfo(path.join(projectsDir, req.sessionId))).channel);
-  const s = settings(channel);
-  const problem = notReady(s);
-  if (problem) throw new UserError(problem);
-  if (!s.platforms.includes('youtube')) throw new UserError('Full episodes go to YouTube, and this channel does not post there.');
+  const file = path.join(episodeDir(req.sessionId), 'episode.mp4');
+  if (!episode || !fs.existsSync(file)) throw new UserError('That session has no full episode yet.', 404);
   const title = (req.title ?? '').trim().slice(0, 100);
   if (!title) throw new UserError('An episode needs a title.');
-  const key = `${req.sessionId}/episode`;
-  const claimed = await locked(async () => {
-    const posts = await load();
-    const was = posts[key];
-    if (was && was.status !== 'failed' && !was.test) throw new UserError(was.status === 'posted' ? 'That episode is already posted.' : 'That episode is already on its way.');
-    const at = req.now || req.test ? undefined : nextSlot(s.times, takenBy(posts, channel.id))?.toISOString();
-    const post: Post = {
-      key,
-      channel: channel.id,
+  const thumb = path.join(episodeDir(req.sessionId), 'thumb.jpg');
+  const { post } = await approveItems(
+    {
+      key: `${req.sessionId}/episode`,
+      title,
       sessionId: req.sessionId,
       editId: 'episode',
-      title,
-      status: 'posting',
-      platforms: ['youtube'],
-      episode: true,
-      ...(req.test ? { test: true } : {}),
+      dir: path.join(projectsDir, req.sessionId),
+      file,
+      layout: 'episode',
+      kind: 'episode',
+      ...(fs.existsSync(thumb) ? { thumbnail: relative(thumb) } : {}),
       captions: { caption: title, youtubeTitle: title, youtubeDescription: withChapters((req.description ?? '').trim(), episode.chapters) },
-      ...(at ? { at } : {}),
-      updatedAt: new Date().toISOString(),
-    };
-    posts[key] = post;
-    await save(posts);
-    return post;
-  });
-  let outcome: Awaited<ReturnType<typeof upload>>;
-  try {
-    outcome = await upload(claimed, path.join(episodeDir(req.sessionId), 'episode.mp4'), s, doFetch, path.join(episodeDir(req.sessionId), 'thumb.jpg'));
-  } catch (err) {
-    outcome = { status: 'failed', error: err instanceof Error ? err.message : String(err) };
-  }
-  return locked(async () => {
-    const posts = await load();
-    const post: Post = { ...claimed, ...outcome, ...(outcome.status === 'posted' ? { postedAt: new Date().toISOString() } : {}), updatedAt: new Date().toISOString() };
-    posts[key] = post;
-    await save(posts);
-    return post;
-  });
+      only: ['youtube'],
+      long: true,
+      ...(req.profileId !== undefined ? { profileId: req.profileId } : {}),
+      ...(req.now ? { now: true } : {}),
+      ...(req.test ? { test: true } : {}),
+    },
+    doFetch,
+  );
+  return post;
 }
 
 /**
- * Take a scheduled post back before it goes out. Upload-Post drops the job and the Short returns to
- * the review queue, as if it had not been approved. A post that has already started cannot be stopped.
+ * Take a waiting post back. What has not been handed to Upload-Post is taken back here; what Upload-Post
+ * holds is cancelled there, and only its word counts: a cancel that raced the post going out ends as
+ * posted, and one it never confirmed stays visibly unconfirmed. The records are kept either way.
  */
 export async function cancelScheduled(key: string, doFetch: Fetch = fetch): Promise<void> {
-  const posts = await load();
-  const post = posts[key];
-  if (!post) throw new UserError('That post is not on the schedule.', 404);
-  if (post.status !== 'scheduled' || !post.jobId) throw new UserError(post.status === 'posted' ? 'That one has already gone out.' : 'That one is not waiting to go out.');
-  const res = await doFetch(`${API}/uploadposts/schedule/${encodeURIComponent(post.jobId)}`, { method: 'DELETE', headers: { Authorization: `Apikey ${env('UPLOAD_POST_API_KEY')}` } });
-  // 404 means Upload-Post no longer has it: check whether that is because it went out.
-  if (!res.ok && res.status !== 404) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-    throw new UserError(body.error ?? body.message ?? `Upload-Post would not cancel it (${res.status}).`, 502);
+  const pub = await publishing();
+  const mine = (await pub.outbox.list()).items.filter((i) => i.plan.key === key);
+  if (!mine.length) throw new UserError('That post is not on the schedule.', 404);
+  const waiting = mine.filter((i) => ['ready', 'draft', 'remotely-scheduled', 'blocked'].includes(i.state));
+  if (!waiting.length) throw new UserError(mine.some((i) => i.state === 'published') ? 'That one has already gone out.' : 'That one is not waiting to go out.');
+  const deps = depsFor(pub, doFetch);
+  const after: OutboxItem[] = [];
+  for (const item of waiting) {
+    const now = await cancelOne(pub.outbox, item.plan.id, deps);
+    if (now) after.push(now);
   }
-  if (res.status === 404 && post.at && new Date(post.at).getTime() <= Date.now() + 60_000) throw new UserError('Too late: it is going out now.');
-  await locked(async () => {
-    const fresh = await load();
-    delete fresh[key];
-    await save(fresh);
-  });
+  const out = after.filter((i) => i.state === 'published');
+  if (out.length) throw new UserError(`Too late: it already went out on ${out.map((i) => i.plan.platform).join(' and ')}.`);
+  const open = after.filter((i) => i.state !== 'cancelled');
+  if (open.length) throw new UserError(`Upload-Post has not confirmed the cancel on ${open.map((i) => i.plan.platform).join(' and ')}. It shows as unconfirmed until it is checked again.`, 502);
 }
 
 /** The creator passed on a Short. A reason other than "duplicate" teaches the picker. */
@@ -584,14 +848,25 @@ export async function skip(req: { sessionId: string; editId: string; why?: strin
   const { edit, dir } = await readEdit(req.sessionId, req.editId);
   const channel = (await sessionInfo(dir)).channel;
   const key = `${req.sessionId}/${req.editId}`;
+  const pub = await publishing();
+  // Only what failed or was held (and never handed over) can be skipped; it is kept, as taken back.
+  const hadItems = await pub.outbox.atomically(async (tx) => {
+    const mine = (await tx.list()).filter((i) => i.plan.key === key);
+    if (mine.some((i) => !['failed', 'blocked', 'cancelled'].includes(i.state) || (i.state === 'blocked' && i.hold?.remoteJobId))) throw new UserError('That Short is already sent to be posted.');
+    for (const item of mine.filter((i) => i.state === 'failed' || i.state === 'blocked')) {
+      move(item, 'cancelled', 'Skipped by the creator.', tx.at);
+      await tx.put(item);
+    }
+    return mine.length > 0;
+  });
   const post = await locked(async () => {
     const posts = await load();
     const was = posts[key];
-    if (was && was.status !== 'failed' && was.status !== 'skipped') throw new UserError('That Short is already sent to be posted.');
+    if (was && was.status !== 'failed' && was.status !== 'skipped' && !hadItems) throw new UserError('That Short is already sent to be posted.');
     const next: Post = { key, channel, sessionId: req.sessionId, editId: req.editId, title: edit.title, status: 'skipped', platforms: [], ...(req.duplicate ? { duplicate: true } : {}), updatedAt: new Date().toISOString() };
     posts[key] = next;
     await save(posts);
-    return { next, firstTime: !was };
+    return { next, firstTime: !was && !hadItems };
   });
   if (post.firstTime && !req.duplicate) await addVerdict(verdictFor(edit, false, (req.why ?? '').slice(0, 300)), channel).catch(() => undefined);
   return post.next;
