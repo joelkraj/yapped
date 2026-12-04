@@ -1,6 +1,6 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { Caption, Cut, Deck, EditDecision, GameBoardFrame, GameBoardSlot, GameItem, Label, Persona, PicturePop, Player, PoseChange, Shot, SoundCue, Stamp, Timeline, TrackRef } from '@yapped/shared';
+import type { Caption, ContentKind, Cut, Deck, EditDecision, GameBoardFrame, GameBoardSlot, GameItem, Label, Persona, PicturePop, Player, PoseChange, Shot, SoundCue, Stamp, Timeline, TrackRef } from '@yapped/shared';
 import { getDeck } from '../game/decks.js';
 import { think } from '../game/think.js';
 import { loudness, posesIn } from './avatar.js';
@@ -99,6 +99,17 @@ export function cutsFromSpeech(beats: Cut[], spoken: Cut[], loose: boolean | num
   return cuts;
 }
 
+/** Cuts in the order they play, none sharing any time with another: overlapping or touching ones become one. */
+export function inOrder(cuts: Cut[]): Cut[] {
+  const out: Cut[] = [];
+  for (const cut of [...cuts].sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec)) {
+    const last = out.at(-1);
+    if (last && cut.startSec <= last.endSec + 0.001) last.endSec = Math.max(last.endSec, cut.endSec);
+    else out.push({ ...cut });
+  }
+  return out;
+}
+
 /** Remove off-camera reader audio from the cohost's speaking spans without losing speech either side. */
 function without(spans: Span[], masks: Span[]): Span[] {
   let out = spans.map((span) => ({ ...span }));
@@ -176,6 +187,72 @@ export interface BuildOptions {
   avatarDir: string;
 }
 
+/** Who is talking when, on the session clock: the creator's mic, the cohost's voice, and the reader's lines (which share the voice track). */
+export async function speechIn(projectDir: string, timeline: Timeline, events: SessionEvent[]): Promise<{ spoke: Record<OnCameraSpeaker, Span[]>; readerSpans: Span[] }> {
+  const mic = timeline.tracks.find((track) => track.id === 'creator-mic');
+  const voice = timeline.tracks.find((track) => track.id === 'cohost-voice');
+  if (!mic || !voice) throw new Error('an edit needs the creator mic and the cohost voice');
+  const readerSpans = events
+    .filter((event) => event.type === 'reader' && event.ms && event.ms > 0)
+    .map((event) => ({ startSec: Math.max(0, event.t - 0.08), endSec: event.t + event.ms! / 1000 + 0.12 }));
+  const spoke: Record<OnCameraSpeaker, Span[]> = {
+    creator: await talking(projectDir, mic),
+    // The reader shares the voice WAV, but it has no shot. Keeping it out of this lane makes the edit
+    // hold on (or anticipate) a player's reaction while the producer names the item.
+    cohost: without(await talking(projectDir, voice), readerSpans),
+  };
+  return { spoke, readerSpans };
+}
+
+/**
+ * The stretches of the session a Short keeps, in order, from the editor's beats and who was talking when.
+ *
+ * Every cut starts after the one before it ends. A beat that is widened to take in the rest of a breath of
+ * speech could reach into the next beat, which was itself widened back to the start of the same breath:
+ * the two cuts then shared a few tenths of a second, and the Short played them twice (ten edits on disk
+ * from 21 to 27 Nov, the worst a second and a half). Beats now widen only up to where their neighbours,
+ * as widened, begin and end, and the cuts are put in order and joined where they still touch.
+ */
+export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>, readerSpans: Span[], durationSec: number): Cut[] {
+  // Cuts: everything said inside each beat, with the silences taken out. Producer lines share the
+  // cohost WAV, but they remain editorial speech even though they never own an on-camera shot.
+  // A beat ends where the written words say a line ends, and for a bid they are wrong: "uh, two dollars"
+  // is written "$2" and timed to its first third of a second, so the Short kept "uh" and cut the bid.
+  // A beat that stops while its speaker is still in the middle of a breath of speech runs on to the end
+  // of it, up to a second and a half, and never into the next beat.
+  const sorted = [...beatsIn].sort((a, b) => a.startSec - b.startSec);
+  // (And the other way round: the written "$2" was timed to the last sixth of a second of the breath it
+  // was said in, so a beat that opens in the middle of someone's speech starts where they started.)
+  const everyone = [...spoke.creator, ...spoke.cohost];
+  // Each beat widens back no further than where the beat before it now ends (not where it ended before
+  // it was widened), and on no further than where the next one starts.
+  const beats: Cut[] = [];
+  sorted.forEach((beat, i) => {
+    let { startSec, endSec } = beat;
+    const before = everyone.find((span) => span.startSec < startSec - 0.08 && span.endSec > startSec + 0.05);
+    if (before) startSec = Math.max(before.startSec - 0.05, startSec - 1.5, beats.at(-1)?.endSec ?? 0);
+    const going = everyone.find((span) => span.startSec < endSec - 0.05 && span.endSec > endSec + 0.08);
+    if (going) endSec = Math.max(endSec, Math.min(going.endSec + 0.05, endSec + 1.5, sorted[i + 1]?.startSec ?? Infinity));
+    beats.push({ ...beat, startSec: Math.min(startSec, beat.startSec), endSec });
+  });
+  // (One beat that runs for a minute or more is a whole conversation, not picked lines: see cutsFromSpeech.)
+  const whole = beats.some((beat) => beat.endSec - beat.startSec > 30);
+  let cuts = cutsFromSpeech(beats, [...spoke.creator, ...spoke.cohost, ...readerSpans], whole);
+  // A Short stops at three minutes: a whole conversation over that gives up its longer pauses first.
+  for (const gap of [0.9, 0.7, 0.5, 0.35]) {
+    if (!whole || cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0) <= 176) break;
+    cuts = cutsFromSpeech(beats, [...spoke.creator, ...spoke.cohost, ...readerSpans], gap);
+  }
+  // Beats the editor chose overlapping each other still make overlapping cuts: one stretch, said once.
+  cuts = inOrder(cuts);
+  if (!cuts.length) throw new Error('nobody says anything in those beats');
+  // The hold must not run into whatever was said next.
+  const lastCut = cuts.at(-1)!;
+  const nextWord = Math.min(durationSec, ...[...spoke.creator, ...spoke.cohost, ...readerSpans].map((span) => span.startSec).filter((start) => start > lastCut.endSec - TAIL + 0.02));
+  lastCut.endSec = Math.max(lastCut.endSec, Math.min(lastCut.endSec + FINAL_HOLD, nextWord - 0.04));
+  return cuts;
+}
+
 /** Turn chosen stretches of a session into a finished edit: cuts, shots, captions, graphics, sounds and poses. */
 export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   const { projectDir, timeline } = opts;
@@ -186,47 +263,8 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line) as SessionEvent);
-  const readerSpans = events
-    .filter((event) => event.type === 'reader' && event.ms && event.ms > 0)
-    .map((event) => ({ startSec: Math.max(0, event.t - 0.08), endSec: event.t + event.ms! / 1000 + 0.12 }));
-  const spoke: Record<OnCameraSpeaker, Span[]> = {
-    creator: await talking(projectDir, mic),
-    // The reader shares the voice WAV, but it has no shot. Keeping it out of this lane makes the edit
-    // hold on (or anticipate) a player's reaction while the producer names the item.
-    cohost: without(await talking(projectDir, voice), readerSpans),
-  };
-
-  // Cuts: everything said inside each beat, with the silences taken out. Producer lines share the
-  // cohost WAV, but they remain editorial speech even though they never own an on-camera shot.
-  // A beat ends where the written words say a line ends, and for a bid they are wrong: "uh, two dollars"
-  // is written "$2" and timed to its first third of a second, so the Short kept "uh" and cut the bid.
-  // A beat that stops while its speaker is still in the middle of a breath of speech runs on to the end
-  // of it, up to a second and a half, and never into the next beat.
-  const sorted = [...opts.beats].sort((a, b) => a.startSec - b.startSec);
-  // (And the other way round: the written "$2" was timed to the last sixth of a second of the breath it
-  // was said in, so a beat that opens in the middle of someone's speech starts where they started.)
-  const everyone = [...spoke.creator, ...spoke.cohost];
-  const beats = sorted.map((beat, i) => {
-    let { startSec, endSec } = beat;
-    const before = everyone.find((span) => span.startSec < startSec - 0.08 && span.endSec > startSec + 0.05);
-    if (before) startSec = Math.max(before.startSec - 0.05, startSec - 1.5, sorted[i - 1]?.endSec ?? 0);
-    const going = everyone.find((span) => span.startSec < endSec - 0.05 && span.endSec > endSec + 0.08);
-    if (going) endSec = Math.max(endSec, Math.min(going.endSec + 0.05, endSec + 1.5, sorted[i + 1]?.startSec ?? Infinity));
-    return { ...beat, startSec: Math.min(startSec, beat.startSec), endSec };
-  });
-  // (One beat that runs for a minute or more is a whole conversation, not picked lines: see cutsFromSpeech.)
-  const whole = beats.some((beat) => beat.endSec - beat.startSec > 30);
-  let cuts = cutsFromSpeech(beats, [...spoke.creator, ...spoke.cohost, ...readerSpans], whole);
-  // A Short stops at three minutes: a whole conversation over that gives up its longer pauses first.
-  for (const gap of [0.9, 0.7, 0.5, 0.35]) {
-    if (!whole || cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0) <= 176) break;
-    cuts = cutsFromSpeech(beats, [...spoke.creator, ...spoke.cohost, ...readerSpans], gap);
-  }
-  if (!cuts.length) throw new Error('nobody says anything in those beats');
-  // The hold must not run into whatever was said next.
-  const lastCut = cuts.at(-1)!;
-  const nextWord = Math.min(timeline.durationSec, ...[...spoke.creator, ...spoke.cohost, ...readerSpans].map((span) => span.startSec).filter((start) => start > lastCut.endSec - TAIL + 0.02));
-  lastCut.endSec = Math.max(lastCut.endSec, Math.min(lastCut.endSec + FINAL_HOLD, nextWord - 0.04));
+  const { spoke, readerSpans } = await speechIn(projectDir, timeline, events);
+  const cuts = planCuts(opts.beats, spoke, readerSpans, timeline.durationSec);
   const kept = (at: number) => cuts.some((cut) => at >= cut.startSec && at < cut.endSec);
 
   // Turns: who is talking, inside the cuts.
@@ -444,7 +482,8 @@ export interface CorrectedLine {
 }
 
 /** An edit as the editor builds it: with a note of every reply in it whose captions were corrected against the audio. */
-export type BuiltEdit = EditDecision & { corrections?: CorrectedLine[] };
+/** `kind` is what the finished video is (a moment, a whole game), written by the producer for the publishing policy to read. */
+export type BuiltEdit = EditDecision & { corrections?: CorrectedLine[]; kind?: ContentKind };
 
 const UNITS = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
 const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');

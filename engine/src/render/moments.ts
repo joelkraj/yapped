@@ -9,7 +9,7 @@ import { heat, signalNote, signalsFor, trackLevels } from './signals.js';
 import { sessionSounds, sessionWords, type Word } from './words.js';
 
 /** The model that reads a whole session and chooses what goes in a Short. It is asked a few times per session, so it can be a good one. */
-const PICKER_MODEL = process.env.YAPPED_MOMENT_MODEL ?? 'anthropic/claude-sonnet-5.5';
+export const PICKER_MODEL = process.env.YAPPED_MOMENT_MODEL ?? 'anthropic/claude-sonnet-5.5';
 /** A cut the second reader scores below this, out of ten, is not made. */
 const WORTH_POSTING = 6.5;
 /** A Short cannot hide a weak opening, ending, or explanation behind one excellent score. */

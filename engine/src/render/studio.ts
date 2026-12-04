@@ -7,6 +7,7 @@ import { repoRoot } from '../config.js';
 import { ffmpeg } from '../ffmpeg.js';
 import { picturePath } from '../game/pictures.js';
 import { sessionItems, type SessionEvent } from './autoedit.js';
+import { graphFromFile } from '../editing/graph.js';
 import { writeAvatarFrames } from './avatar.js';
 import { assTime, audioSegment, captionsOnOutputClock, type RenderOptions } from './render.js';
 import { matteCoverage, matteIsClean, NoCleanCutout } from './layout.js';
@@ -171,7 +172,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   const fresh = fs.existsSync(camCut) && fs.existsSync(matte) && fs.existsSync(keyFile) && (await fsp.readFile(keyFile, 'utf8')) === key;
   if (!fresh) {
     const parts = edit.cuts.map((cut, i) => `[0:v]trim=start=${Math.max(0, cut.startSec - cam.offsetSec).toFixed(4)}:end=${Math.max(0, cut.endSec - cam.offsetSec).toFixed(4)},setpts=PTS-STARTPTS,fps=${FPS},scale=${wide ? '1920:-2' : '1080:1920:force_original_aspect_ratio=increase,crop=1080:1920'},setsar=1[v${i}]`);
-    await ffmpeg(['-i', path.join(projectDir, cam.file), '-filter_complex', `${parts.join(';')};${edit.cuts.map((_, i) => `[v${i}]`).join('')}concat=n=${edit.cuts.length}:v=1:a=0[v]`, '-map', '[v]', '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-r', String(FPS), camCut]);
+    await ffmpeg(['-i', path.join(projectDir, cam.file), ...(await graphFromFile([...parts, `${edit.cuts.map((_, i) => `[v${i}]`).join('')}concat=n=${edit.cuts.length}:v=1:a=0[v]`], path.join(outDir, 'studio.cam.graph.txt'))), '-map', '[v]', '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-r', String(FPS), camCut]);
     say(`cutting the creator out of ${total.toFixed(0)} seconds of camera (on this machine: a few minutes)`);
     await run('python', [path.join(repoRoot, 'engine', 'scripts', 'cutout.py'), camCut, matte]);
     await fsp.writeFile(keyFile, key);
@@ -437,8 +438,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   // Rendered under another name and renamed when whole: a render cut off by a restart left an empty
   // studio.mp4 behind (2026-11-24), which is a Short to anything that only looks at the name.
   const partFile = path.join(outDir, 'studio.part.mp4');
-  await fsp.writeFile(path.join(outDir, 'studio.graph.txt'), graph.join(';\n'));
-  await ffmpeg([...inputs, '-filter_complex', graph.join(';'), '-map', '[v]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-c:a', 'aac', '-b:a', '192k', '-t', total.toFixed(3), '-movflags', '+faststart', partFile], { cwd: outDir });
+  await ffmpeg([...inputs, ...(await graphFromFile(graph, path.join(outDir, 'studio.graph.txt'))), '-map', '[v]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-c:a', 'aac', '-b:a', '192k', '-t', total.toFixed(3), '-movflags', '+faststart', partFile], { cwd: outDir });
   await fsp.rename(partFile, outFile);
   return outFile;
 }

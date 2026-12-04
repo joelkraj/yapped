@@ -5,6 +5,7 @@ import type { Caption, Cut, EditDecision, Player, Shot, SoundCue } from '@yapped
 import { ffmpeg } from '../ffmpeg.js';
 import { picturePath } from '../game/pictures.js';
 import { POP_SEC } from './autoedit.js';
+import { graphFromFile } from '../editing/graph.js';
 import { writeAvatarFrames } from './avatar.js';
 import { assTime, audioSegment, captionsOnOutputClock, type RenderOptions } from './render.js';
 
@@ -519,20 +520,23 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
   graph.push(mixed.length > 1 ? `${mixed.join('')}amix=inputs=${mixed.length}:duration=first:normalize=0[aout]` : '[ca]anull[aout]');
 
   const outFile = path.join(outDir, 'speaker.mp4');
-  await fsp.writeFile(path.join(outDir, 'speaker.graph.txt'), graph.join(';\n'));
+  // Written under another name and renamed when whole, as the studio render is: a render killed part way
+  // must not leave a speaker.mp4 that is taken for the finished Short.
+  const partFile = path.join(outDir, 'speaker.part.mp4');
   await ffmpeg(
     [
       ...inputs,
-      '-filter_complex', graph.join(';'),
+      ...(await graphFromFile(graph, path.join(outDir, 'speaker.graph.txt'))),
       '-map', '[v]', '-map', '[aout]',
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', String(FPS),
       '-c:a', 'aac', '-b:a', '192k',
       // The picture must not outlast the sound: a layer that never ends would otherwise hold the last frame.
       '-t', edit.cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0).toFixed(3),
       '-movflags', '+faststart',
-      outFile,
+      partFile,
     ],
     { cwd: outDir },
   );
+  await fsp.rename(partFile, outFile);
   return outFile;
 }

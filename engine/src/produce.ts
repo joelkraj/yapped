@@ -2,16 +2,18 @@ import { studioFree } from './live/open.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { Timeline } from '@yapped/shared';
+import type { ContentKind, Timeline } from '@yapped/shared';
 import { getChannel, sessionInfo } from './channels.js';
 import { projectsDir, repoRoot } from './config.js';
 import { autopost } from './autopilot.js';
-import { makeEpisode } from './episode.js';
+import { referencedEdits } from './editing/references.js';
+import { hashFile, mediaIdentity, outputOf, sha256, stageKey, Stages, type StageRecord } from './editing/stages.js';
+import { makeEpisode, type Episode } from './episode.js';
 import { notify } from './push.js';
 import { UserError } from './http-util.js';
-import { spending, type Tally } from './llm/llm.js';
-import { buildEdit } from './render/autoedit.js';
-import { pickMoments, type Moment } from './render/moments.js';
+import { getLlm, spending, type Tally } from './llm/llm.js';
+import { buildEdit, type BuiltEdit } from './render/autoedit.js';
+import { pickMoments, PICKER_MODEL, type Moment } from './render/moments.js';
 import { renderShort, type Layout } from './render/layout.js';
 import { turnMoments, wholeGameMoment } from './render/whole-game.js';
 import { SESSION } from './shorts.js';
@@ -22,9 +24,16 @@ import { SESSION } from './shorts.js';
  * It starts by itself when a live session is saved, and can be started again by hand or by an agent.
  * One session is worked on at a time: rendering uses the whole machine. Where it has got to is kept in
  * the session's own produce.json, so the studio can show it and a restart does not lose it.
+ *
+ * Each step is a stage with a durable record (see editing/stages.ts, kept in `production/stages.json`):
+ * what it read, what it was made with, and what it wrote. A restart does again only the stages that did
+ * not finish or whose inputs changed. One Short failing to build or render is written on that Short's
+ * stage and the rest carry on. A new revision of an edit that a post names is written beside it under a
+ * new edit id (`<candidate>-r<n>`), never over it.
  */
 
 export interface ProducedShort {
+  /** The edit id: where its decision (`edits/<id>.json`) and its video (`edits/<id>/`) are. */
   id: string;
   title: string;
   /** 1 is the one to post first. */
@@ -33,6 +42,16 @@ export interface ProducedShort {
   score: number;
   why: string;
   rendered: boolean;
+  /** What the video is, for the publishing policy: a moment, or a whole game (a complete challenge). */
+  kind?: ContentKind;
+  /** The picker's id for it, which stays the same when a later revision gets an edit id of its own. */
+  candidate?: string;
+  /** 1 for the first cut of it; more when its transcript or edit decision changed and it was made again. */
+  revision?: number;
+  /** The edit this revision was made beside, because a post names that one. */
+  previous?: string;
+  /** Why it could not be built or rendered. The other Shorts are made all the same. */
+  error?: string;
   /** The layout it was rendered in, and why it is not the studio when it is not. */
   layout?: Layout;
   fellBack?: string;
@@ -54,9 +73,11 @@ export interface Production {
   error?: string;
   shorts: ProducedShort[];
   /** The full-length video of the whole game, if it could be made. */
-  episode?: { title: string; durationSec: number };
+  episode?: { title: string; durationSec: number; kind?: 'episode' };
   /** What the language models cost for this session's edit. Voice and transcription are not counted yet. */
   spend: Tally;
+  /** Stages taken as they were from an earlier run instead of being done again. */
+  reused?: string[];
 }
 
 /**
@@ -64,6 +85,12 @@ export interface Production {
  * played in eighty-eight, which is the length of the Shorts this is all measured against, was refused.)
  */
 const MIN_SESSION_SEC = 45;
+
+/**
+ * The versions of the code each stage runs. Change one when a change to that code should make finished
+ * work be done again; leave it when old results are still good.
+ */
+export const STAGE_VERSIONS = { select: '1', edit: '2', render: '2', episode: '1' } as const;
 
 const fileOf = (sessionId: string) => path.join(projectsDir, sessionId, 'produce.json');
 
@@ -88,16 +115,56 @@ export function scoreOf(moment: Pick<Moment, 'review' | 'hot'>): number {
   return Math.round((marks + Math.min(moment.hot ?? 0, 2) * 0.5) * 100) / 100;
 }
 
+/** What a candidate is, for the publishing policy. A whole game, or one Who Am I card played whole, is a complete challenge. */
+export const kindOf = (moment: Pick<Moment, 'whole'>): ContentKind => (moment.whole ? 'whole-game' : 'moment');
+
+/** The work produce() hands out, replaceable so tests can run it without models, a GPU or ffmpeg. */
+export interface ProduceSteps {
+  pick: typeof pickMoments;
+  whole: typeof wholeGameMoment;
+  turns: typeof turnMoments;
+  build: typeof buildEdit;
+  render: typeof renderShort;
+  episode: (sessionId: string, log: (line: string) => void) => Promise<Episode>;
+  /** The edit ids of this session that a publication plan, an asset or an old post names. */
+  references: (sessionId: string) => Promise<Set<string>>;
+  /** Whether a language model is set up, which decides what the picker can do. */
+  hasModel: () => boolean;
+}
+
+const realSteps: ProduceSteps = {
+  pick: pickMoments,
+  whole: wholeGameMoment,
+  turns: turnMoments,
+  build: buildEdit,
+  render: renderShort,
+  episode: makeEpisode,
+  references: async (sessionId) => (await referencedEdits(projectsDir, sessionId)).edits,
+  hasModel: () => !!getLlm(),
+};
+
 export interface ProduceOptions {
   count?: number;
   creator?: string;
   render?: boolean;
   log?: (line: string) => void;
+  /** Choose the Shorts again even if the last choice is still good: "cut it again" on a finished session. */
+  fresh?: boolean;
+  steps?: Partial<ProduceSteps>;
 }
+
+interface Candidate {
+  moment: Moment;
+  score: number;
+  kind: ContentKind;
+}
+
+const errorOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 /** Pick, build, render and rank one session's Shorts. */
 export async function produce(sessionId: string, options: ProduceOptions = {}): Promise<Production> {
   if (!SESSION.test(sessionId) || sessionId.startsWith('_')) throw new UserError('That is not a session.');
+  const steps: ProduceSteps = { ...realSteps, ...options.steps };
   const projectDir = path.join(projectsDir, sessionId);
   const log = options.log ?? (() => undefined);
   let timeline: Timeline;
@@ -113,66 +180,244 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
   const names = { creator: options.creator ?? info.creator ?? channel.creator, cohost: persona[0]!.toUpperCase() + persona.slice(1) };
 
   const production: Production = { status: 'working', step: 'Reading the session', channel: channel.id, startedAt: new Date().toISOString(), shorts: [], spend: { usd: 0, calls: 0, unpriced: 0 } };
+  const reused: string[] = [];
   const at = async (step: string) => {
     production.step = step;
     log(step);
+    if (reused.length) production.reused = [...reused];
     await write(sessionId, production);
   };
 
   try {
     await at('Reading the session');
     if (timeline.durationSec < MIN_SESSION_SEC) throw new UserError(`Too short to cut (${Math.round(timeline.durationSec)} seconds).`);
+    const stages = await Stages.open(projectDir);
     // The opening title is the game's own name, from the deck that was played.
     const deckDir = path.join(projectDir, 'deck');
     const deckFile = fs.existsSync(deckDir) ? fs.readdirSync(deckDir).find((name) => name.endsWith('.json')) : undefined;
     const deckTitle = deckFile ? ((JSON.parse(await fsp.readFile(path.join(deckDir, deckFile), 'utf8')) as { title?: string }).title ?? '') : '';
 
-    await at('Picking the best moments');
-    const moments = await spending.run(production.spend, () => pickMoments(projectDir, timeline, names, options.count ?? channel.shortsPerSession, channel.id));
-    // The ones that cleared the bar first, then the rest, each group best first.
-    const ranked = moments.map((moment) => ({ moment, score: scoreOf(moment) })).sort((a, b) => Number(!!a.moment.belowBar) - Number(!!b.moment.belowBar) || b.score - a.score);
-    // The whole game as one Short goes after the moments: it is a different kind of video, not a rival for their rank.
-    const whole = await spending.run(production.spend, () => wholeGameMoment(projectDir, timeline, names)).catch((err: unknown) => {
-      log(`No whole-game Short: ${err instanceof Error ? err.message : err}`);
-      return null;
+    // What every stage reads, by hash. The transcript is made by the first stage that needs it, so it is
+    // read again after that stage has run.
+    const track = (id: string) => timeline.tracks.find((t) => t.id === id);
+    const source = sha256((await Promise.all(['creator-cam', 'creator-mic', 'cohost-voice'].map(async (id) => `${id}:${track(id) ? await mediaIdentity(path.join(projectDir, track(id)!.file)) : 'none'}`))).join('|'));
+    const sessionInputs = async () => ({
+      transcript: await hashFile(path.join(projectDir, 'events', 'words.json')),
+      events: await hashFile(path.join(projectDir, timeline.events ?? 'events/session.jsonl')),
+      timeline: await hashFile(path.join(projectDir, 'timeline.json')),
+      deck: deckFile ? await hashFile(path.join(deckDir, deckFile)) : 'none',
+      source,
     });
-    if (whole) ranked.push({ moment: whole, score: 0 });
-    // Who Am I a turn at a time has no whole game to post: each card is a Short of its own, whole.
-    const turns = whole ? [] : await turnMoments(projectDir, timeline, names).catch(() => []);
-    for (const turn of turns) ranked.push({ moment: turn, score: 0 });
-    production.shorts = ranked.map(({ moment, score }, i) => ({ id: moment.id, title: moment.title, rank: i + 1, score, why: moment.review?.note || moment.why, rendered: false, ...(moment.belowBar ? { belowBar: true } : {}), ...(moment.whole ? { whole: true } : {}), ...(moment.memories?.length ? { memories: moment.memories } : {}) }));
+    const model = steps.hasModel() ? PICKER_MODEL : 'none';
 
-    await fsp.mkdir(path.join(projectDir, 'edits'), { recursive: true });
-    for (const [i, { moment }] of ranked.entries()) {
-      await at(`Making Short ${i + 1} of ${ranked.length}: ${moment.title}`);
-      const edit = await buildEdit({ projectDir, timeline, id: moment.id, title: moment.title, beats: moment.beats, hook: deckTitle ? { text: deckTitle, sub: moment.stake || undefined } : undefined, names, avatarDir });
-      await fsp.writeFile(path.join(projectDir, 'edits', `${moment.id}.json`), JSON.stringify(edit, null, 2));
-      if (options.render === false) continue;
-      const made = await renderShort({ projectDir, timeline, edit, persona, soundDir: path.join(projectsDir, '_sounds'), say: log });
-      Object.assign(production.shorts[i]!, { rendered: true, layout: made.layout, ...(made.fellBack ? { fellBack: made.fellBack } : {}) });
-    }
-    if (options.render !== false) {
-      await at('Making the full episode');
-      // The Shorts stand without it: a session with no game, or a cohost with no art, has none.
-      const episode = await spending.run(production.spend, () => makeEpisode(sessionId, log)).catch((err: unknown) => {
-        log(`No full episode: ${err instanceof Error ? err.message : err}`);
+    // 1. Choosing. The moments (a model's choice) and the whole game (the game's own record, with a model's
+    // help when there is one) are kept apart, so one failing does not lose or redo the other.
+    const select = async (id: string, label: string, config: Record<string, string | number | boolean>, choose: () => Promise<{ candidates: Candidate[]; notes: string[] }>): Promise<Candidate[]> => {
+      const file = path.join(projectDir, 'production', `candidates-${id.split(':')[1]}.json`);
+      const inputs = await sessionInputs();
+      const was = !options.fresh && stages.usable(id, stageKey(inputs, config));
+      if (was) {
+        reused.push(id);
+        return JSON.parse(await fsp.readFile(file, 'utf8')) as Candidate[];
+      }
+      await at(label);
+      await stages.begin(id, { kind: 'select', inputs, config });
+      let got: Awaited<ReturnType<typeof choose>>;
+      try {
+        got = await choose();
+      } catch (err) {
+        await stages.failed(id, err);
+        log(`${label} failed: ${errorOf(err)}`);
+        return [];
+      }
+      await fsp.mkdir(path.dirname(file), { recursive: true });
+      await fsp.writeFile(file, JSON.stringify(got.candidates, null, 2));
+      await stages.done(id, [await outputOf(projectDir, file)], { inputs: await sessionInputs(), ...(got.notes.length ? { notes: got.notes } : {}) });
+      return got.candidates;
+    };
+
+    const count = options.count ?? channel.shortsPerSession;
+    const moments = await select('select:moments', 'Picking the best moments', { version: STAGE_VERSIONS.select, model, count, channel: channel.id }, async () => {
+      try {
+        const picked = await spending.run(production.spend, () => steps.pick(projectDir, timeline, names, count, channel.id));
+        // The ones that cleared the bar first, then the rest, each group best first.
+        const ranked = picked.map((moment) => ({ moment, score: scoreOf(moment), kind: kindOf(moment) })).sort((a, b) => Number(!!a.moment.belowBar) - Number(!!b.moment.belowBar) || b.score - a.score);
+        return { candidates: ranked, notes: [] };
+      } catch (err) {
+        // With no model there is nothing to pick with: that is the session's answer until a key is added
+        // (which changes this stage's model, so it is tried again then). Any other failure is tried again.
+        if (model === 'none') return { candidates: [], notes: [`No moments: ${errorOf(err)}`] };
+        throw err;
+      }
+    });
+    const whole = await select('select:whole', 'Cutting the whole game', { version: STAGE_VERSIONS.select, model, whole: process.env.YAPPED_WHOLE ?? '' }, async () => {
+      const notes: string[] = [];
+      // The whole game as one Short goes after the moments: it is a different kind of video, not a rival for their rank.
+      const one = await spending.run(production.spend, () => steps.whole(projectDir, timeline, names)).catch((err: unknown) => {
+        notes.push(`No whole-game Short: ${errorOf(err)}`);
         return null;
       });
-      if (episode) production.episode = { title: episode.title, durationSec: episode.durationSec };
+      // Who Am I a turn at a time has no whole game to post: each card is a Short of its own, whole.
+      const turns = one ? [] : await steps.turns(projectDir, timeline, names).catch(() => []);
+      return { candidates: [...(one ? [one] : []), ...turns].map((moment) => ({ moment, score: 0, kind: kindOf(moment) })), notes };
+    });
+    for (const note of stages.get('select:whole')?.notes ?? []) log(note);
+    const ranked = [...moments, ...whole];
+    production.shorts = ranked.map(({ moment, score, kind }, i) => ({ id: moment.id, candidate: moment.id, title: moment.title, rank: i + 1, score, kind, why: moment.review?.note || moment.why, rendered: false, ...(moment.belowBar ? { belowBar: true } : {}), ...(moment.whole ? { whole: true } : {}), ...(moment.memories?.length ? { memories: moment.memories } : {}) }));
+
+    await fsp.mkdir(path.join(projectDir, 'edits'), { recursive: true });
+    const refs = await steps.references(sessionId).catch((err: unknown) => {
+      // Not knowing what is posted is treated as everything being posted: nothing is overwritten.
+      log(`Could not read the publishing records, so no edit is overwritten: ${errorOf(err)}`);
+      return null;
+    });
+    const named = (editId: string | undefined) => !!editId && (refs === null || refs.has(editId));
+    const poses = sha256((fs.existsSync(avatarDir) ? fs.readdirSync(avatarDir) : []).sort().join('|'));
+
+    // 2. Each Short on its own: its edit decision, then its video. A failure stops that Short only.
+    for (const [i, { moment, kind }] of ranked.entries()) {
+      const short = production.shorts[i]!;
+      const candidate = moment.id;
+      const editStage = `edit:${candidate}`;
+      const renderStage = `render:${candidate}`;
+      let edit: BuiltEdit;
+      try {
+        const hook = deckTitle ? { text: deckTitle, sub: moment.stake || undefined } : undefined;
+        const inputs = { ...(await sessionInputs()), decision: sha256(JSON.stringify({ beats: moment.beats, title: moment.title, hook, names })), poses };
+        const config = { version: STAGE_VERSIONS.edit };
+        const was = stages.get(editStage);
+        const editFile = (id: string) => path.join(projectDir, 'edits', `${id}.json`);
+        if (!options.fresh && was?.status === 'done' && was.key === stageKey(inputs, config) && was.editId && fs.existsSync(editFile(was.editId))) {
+          edit = JSON.parse(await fsp.readFile(editFile(was.editId), 'utf8')) as BuiltEdit;
+          const now = await outputOf(projectDir, editFile(was.editId));
+          if (now.sha256 !== was.outputs[0]?.sha256) {
+            // Changed by hand since it was built (a cut moved in the editor): that is the decision now, as
+            // a new revision, and it is rendered again from it rather than built over.
+            await stages.patch(editStage, { revision: was.revision + 1, outputs: [now], notes: [...(was.notes ?? []), `revision ${was.revision + 1}: the edit decision was changed by hand`] });
+          } else reused.push(editStage);
+        } else {
+          // A new revision of an edit a post names gets an id of its own; anything else is rebuilt in place.
+          const fork = !!was && was.status === 'done' && named(was.editId);
+          const editId = fork ? `${candidate}-r${was!.revision + 1}` : (was?.editId ?? candidate);
+          await at(`Making Short ${i + 1} of ${ranked.length}: ${moment.title}`);
+          await stages.begin(editStage, { kind: 'edit', candidate, editId, contentKind: kind, inputs, config, ...(fork ? { previous: was!.editId } : {}) });
+          edit = { ...(await steps.build({ projectDir, timeline, id: editId, title: moment.title, beats: moment.beats, hook, names, avatarDir })), kind };
+          await fsp.writeFile(editFile(editId), JSON.stringify(edit, null, 2));
+          await stages.done(editStage, [await outputOf(projectDir, editFile(editId))]);
+        }
+      } catch (err) {
+        if (stages.get(editStage)?.status === 'running') await stages.failed(editStage, err);
+        short.error = `Could not build the edit: ${errorOf(err)}`;
+        log(`Short ${i + 1} (${moment.title}): ${short.error}`);
+        continue;
+      }
+      const built = stages.get(editStage)!;
+      Object.assign(short, { id: edit.id, revision: built.revision, ...(built.previous ? { previous: built.previous } : {}) });
+      if (options.render === false) continue;
+
+      try {
+        const config = { version: STAGE_VERSIONS.render, persona, layout: process.env.YAPPED_LAYOUT ?? '' };
+        const inputs = { edit: built.outputs[0]?.sha256 ?? 'none', source };
+        const key = stageKey(inputs, config);
+        const done = stages.usable(renderStage, key);
+        if (done && done.editId === edit.id) {
+          reused.push(renderStage);
+          Object.assign(short, { rendered: true, ...(done.result?.layout ? { layout: done.result.layout as Layout } : {}), ...(done.result?.fellBack ? { fellBack: done.result.fellBack } : {}) });
+          continue;
+        }
+        const was = stages.get(renderStage);
+        if (was?.status === 'done' && was.editId === edit.id && named(edit.id)) {
+          // The decision is the same but the renderer or its settings changed, and a post names the video
+          // there now: the new one is made under a new id, beside it.
+          const editId = `${candidate}-r${built.revision + 1}`;
+          edit = { ...edit, id: editId };
+          await fsp.writeFile(path.join(projectDir, 'edits', `${editId}.json`), JSON.stringify(edit, null, 2));
+          await stages.patch(editStage, { editId, previous: built.editId, revision: built.revision + 1, outputs: [await outputOf(projectDir, path.join(projectDir, 'edits', `${editId}.json`))] });
+          Object.assign(short, { id: editId, revision: built.revision + 1, previous: built.editId });
+        }
+        await at(`Rendering Short ${i + 1} of ${ranked.length}: ${moment.title}`);
+        await stages.begin(renderStage, { kind: 'render', candidate, editId: edit.id, contentKind: kind, inputs: { edit: stages.get(editStage)!.outputs[0]?.sha256 ?? 'none', source }, config });
+        const made = await steps.render({ projectDir, timeline, edit, persona, soundDir: path.join(projectsDir, '_sounds'), say: log });
+        await stages.done(renderStage, [await outputOf(projectDir, made.file)], { result: { layout: made.layout, ...(made.fellBack ? { fellBack: made.fellBack } : {}) } });
+        Object.assign(short, { rendered: true, layout: made.layout, ...(made.fellBack ? { fellBack: made.fellBack } : {}) });
+      } catch (err) {
+        if (stages.get(renderStage)?.status === 'running') await stages.failed(renderStage, err);
+        short.error = `Could not render it: ${errorOf(err)}`;
+        log(`Short ${i + 1} (${moment.title}): ${short.error}`);
+      }
     }
-    production.status = 'done';
-    await at(ranked.length ? `${ranked.length} Shorts ready` : 'Nothing in this session was worth a Short');
+
+    // 3. The full episode. The Shorts stand without it: a session with no game, or a cohost with no art, has none.
+    if (options.render !== false) await episodeStage(stages, sessionId, projectDir, production, steps, named, source, sessionInputs, reused, at, log);
+
+    const made = production.shorts.filter((short) => !short.error).length;
+    if (ranked.length && !made) {
+      production.status = 'failed';
+      production.error = `None of the ${ranked.length} Shorts could be made: ${production.shorts[0]?.error ?? ''}`;
+    } else production.status = 'done';
+    const failed = production.shorts.length - made;
+    await at(ranked.length ? `${made} Shorts ready${failed ? `, ${failed} could not be made` : ''}` : 'Nothing in this session was worth a Short');
   } catch (err) {
     production.status = 'failed';
-    production.error = err instanceof Error ? err.message : String(err);
+    production.error = errorOf(err);
     log(`Failed: ${production.error}`);
   }
   production.finishedAt = new Date().toISOString();
+  if (reused.length) production.reused = [...reused];
   await write(sessionId, production);
   return production;
 }
 
+async function episodeStage(
+  stages: Stages,
+  sessionId: string,
+  projectDir: string,
+  production: Production,
+  steps: ProduceSteps,
+  named: (editId: string | undefined) => boolean,
+  source: string,
+  sessionInputs: () => Promise<Record<string, string>>,
+  reused: string[],
+  at: (step: string) => Promise<void>,
+  log: (line: string) => void,
+) {
+  const id = 'episode';
+  const config = { version: STAGE_VERSIONS.episode, model: steps.hasModel() ? (process.env.YAPPED_CAPTION_MODEL ?? 'anthropic/claude-sonnet-5.5') : 'none' };
+  const inputs = { ...(await sessionInputs()), source };
+  const described = async () => JSON.parse(await fsp.readFile(path.join(projectDir, 'episode', 'episode.json'), 'utf8')) as Episode;
+  const done = stages.usable(id, stageKey(inputs, config));
+  if (done) {
+    reused.push(id);
+    const episode = await described().catch(() => null);
+    if (episode) production.episode = { title: episode.title, durationSec: episode.durationSec, kind: 'episode' };
+    return;
+  }
+  const was = stages.get(id) as StageRecord | undefined;
+  if (was?.status === 'done' && named('episode') && fs.existsSync(path.join(projectDir, 'episode', 'episode.mp4'))) {
+    // Its inputs changed, but a post names the episode as it is, and it has one place on disk. It is kept;
+    // making the new one is left to the creator.
+    await stages.begin(id, { kind: 'episode', inputs, config, contentKind: 'episode' });
+    await stages.failed(id, 'a post names the episode as it is, so it was not made again over it', 'held');
+    const episode = await described().catch(() => null);
+    if (episode) production.episode = { title: episode.title, durationSec: episode.durationSec, kind: 'episode' };
+    return;
+  }
+  await at('Making the full episode');
+  await stages.begin(id, { kind: 'episode', inputs, config, contentKind: 'episode' });
+  try {
+    const episode = await spending.run(production.spend, () => steps.episode(sessionId, log));
+    const outputs = await Promise.all(['episode.mp4', 'episode.json'].map((name) => path.join(projectDir, 'episode', name)).filter((file) => fs.existsSync(file)).map((file) => outputOf(projectDir, file)));
+    await stages.done(id, outputs);
+    production.episode = { title: episode.title, durationSec: episode.durationSec, kind: 'episode' };
+  } catch (err) {
+    await stages.failed(id, err);
+    log(`No full episode: ${errorOf(err)}`);
+  }
+}
+
 const waiting: string[] = [];
+/** Sessions the creator asked to have cut again from the start, choosing anew. */
+const fresh = new Set<string>();
 let busy = false;
 
 async function drain() {
@@ -185,7 +430,8 @@ async function drain() {
     // the creator is recording the next one, it slowed those ears enough that short bids went missing.
     // So it waits for the studio to be free (and gives up waiting after an hour).
     await studioFree(45_000, () => log('waiting for the studio to be free'));
-    await produce(sessionId, { log })
+    const again = fresh.delete(sessionId);
+    await produce(sessionId, { log, fresh: again })
       // A channel on autopilot posts what cleared the bar; every other channel waits for the creator.
       .then(async (production) => {
         await autopost(sessionId, production, log);
@@ -197,12 +443,18 @@ async function drain() {
   busy = false;
 }
 
-/** Queue a session to be cut. Does nothing if it is already queued, being worked on, or done. */
+/**
+ * Queue a session to be cut. Does nothing if it is already queued, being worked on, or done.
+ *
+ * `again` cuts it even so. A session that finished is chosen anew (the creator asked for another cut); one
+ * that failed or was cut off carries on from its finished stages.
+ */
 export function produceLater(sessionId: string, again = false): void {
   void (async () => {
     const was = await productionOf(sessionId);
     if (waiting.includes(sessionId) || (!again && was && was.status !== 'failed')) return;
     if (was?.status === 'working' && busy) return;
+    if (again && was?.status === 'done') fresh.add(sessionId);
     waiting.push(sessionId);
     const channel = was?.channel ?? (await sessionInfo(path.join(projectsDir, sessionId))).channel;
     await write(sessionId, { status: 'waiting', step: 'Waiting its turn', channel, startedAt: new Date().toISOString(), shorts: [], spend: { usd: 0, calls: 0, unpriced: 0 } }).catch(() => undefined);
@@ -210,7 +462,7 @@ export function produceLater(sessionId: string, again = false): void {
   })();
 }
 
-/** After a restart, pick up anything that was queued or cut off part way. */
+/** After a restart, pick up anything that was queued or cut off part way. Finished stages are not done again. */
 export async function resumeProductions() {
   const sessions = (await fsp.readdir(projectsDir).catch(() => [])).filter((name) => SESSION.test(name) && !name.startsWith('_'));
   for (const sessionId of sessions) {

@@ -2,6 +2,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Caption, Cut, EditDecision, Label, Shape, Timeline, TrackRef } from '@yapped/shared';
 import { ffmpeg } from '../ffmpeg.js';
+import { graphFromFile } from '../editing/graph.js';
 import { writeAvatarFrames } from './avatar.js';
 
 interface Box {
@@ -216,7 +217,7 @@ export async function renderShort(opts: RenderOptions): Promise<string> {
   await ffmpeg(
     [
       ...inputs,
-      '-filter_complex', graph.join(';'),
+      ...(await graphFromFile(graph, path.join(outDir, `${shape}.graph.txt`))),
       '-map', '[v]', '-map', '[ca]',
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', String(FPS),
       '-c:a', 'aac', '-b:a', '192k',

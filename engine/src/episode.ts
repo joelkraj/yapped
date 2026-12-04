@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { PoseChange, Timeline } from '@yapped/shared';
 import { getChannel, sessionInfo } from './channels.js';
 import { projectsDir, repoRoot } from './config.js';
+import { graphFromFile } from './editing/graph.js';
 import { ffmpeg } from './ffmpeg.js';
 import { UserError } from './http-util.js';
 import { getLlm } from './llm/llm.js';
@@ -33,6 +34,8 @@ export interface Episode {
   /** Words for the thumbnail, three or four at most. */
   thumbnailText: string;
   madeAt: string;
+  /** What it is, for the publishing policy: always a full-length episode. (Unset on ones made before it was written.) */
+  kind?: 'episode';
 }
 
 interface GameEvent {
@@ -307,9 +310,12 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
     '[me][them]amix=inputs=2:duration=longest:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[a]',
   ];
   await ffmpeg(
-    [...inputs, '-filter_complex', graph.join(';'), '-map', '[v]', '-map', '[a]', '-t', durationSec.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-movflags', '+faststart', 'episode.mp4'],
+    [...inputs, ...(await graphFromFile(graph, path.join(out, 'episode.graph.txt'))), '-map', '[v]', '-map', '[a]', '-t', durationSec.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-movflags', '+faststart', 'episode.part.mp4'],
     { cwd: out },
   );
+  // Written under another name and renamed when whole: a render killed part way left a half episode.mp4
+  // behind, which the phone lists as the finished episode.
+  await fsp.rename(path.join(out, 'episode.part.mp4'), path.join(out, 'episode.mp4'));
 
   // The thumbnail: a frame from a third of the way in, darkened, with the cohost gloating and a few big words.
   log('Making the thumbnail');
@@ -336,7 +342,7 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
     { cwd: out },
   ).catch(() => undefined);
 
-  const episode: Episode = { title: written.title, description: written.description, chapters, durationSec, thumbnailText: written.thumbnail, madeAt: new Date().toISOString() };
+  const episode: Episode = { kind: 'episode', title: written.title, description: written.description, chapters, durationSec, thumbnailText: written.thumbnail, madeAt: new Date().toISOString() };
   await fsp.writeFile(path.join(out, 'episode.json'), JSON.stringify(episode, null, 2));
   return episode;
 }
