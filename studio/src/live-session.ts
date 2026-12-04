@@ -1,43 +1,22 @@
-import { holdStep, holdsReply, type Held } from './hold';
+import type { Held } from './hold';
 import { voiceChunkStart } from './voice-clock';
 import type { GameAction, LiveCommand, LiveEvent } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { engineSocketUrl } from './engine';
 
 import { micReader, type MicReader } from './mic';
+import { talkOverReport, talkOverWatch } from './talk-over';
 import { productionParams, publishLiveEvent, setLiveCommand } from './production/bus';
 
 export type SavedRecording = Extract<LiveEvent, { type: 'saved' }>;
 
 const BLOCK = LIVE_SAMPLE_RATE / 10; // send the mic in 100 ms pieces
-const LEVEL_WINDOW = LIVE_SAMPLE_RATE / 50; // measure mic loudness every 20 ms
+const LEVEL_WINDOW = LIVE_SAMPLE_RATE / 50; // read the mic for a voice every 20 ms (see talk-over.ts)
 
 /** Where the talk-over slider starts: 0 is hardest to cut the cohost off, 100 is easiest. */
 export const DEFAULT_TALK_OVER_EASE = 88;
 
-/**
- * Turn the slider into the two things that decide a cut-off: how loud the
- * mic must be to count as speech, and how long the creator has to keep
- * talking over the cohost before it gives way. At 0 that is a second of a
- * clearly raised voice; at 100, about a third of a second of speech.
- *
- * It is never a single sound. A person who is talking does not stop dead
- * because the other one said "mm", scoffed, laughed or coughed, and a cohost
- * that does feels like a machine: it used to take a tenth of a second of
- * almost any noise, and in one two-minute game that cut it off five times,
- * twice before it had said a word.
- */
-function talkOverSettings(ease: number) {
-  const t = Math.max(0, Math.min(100, ease)) / 100;
-  return {
-    /** Mic loudness (0 to 1) below this never counts as the creator speaking. */
-    minLevel: 0.06 - t * 0.04,
-    /** How long the creator must keep talking over a reply that is already audible, in ms. */
-    holdMs: Math.round(1000 - t * 700),
-  };
-}
-/** A breath between words is not the end of what the creator is saying. A pause longer than this is. */
-const BREATH_MS = 240;
+// What the slider means, and how talk over a reply is told from the room, is in talk-over.ts.
 /** A reply has to have been audible this long before talking counts as talking over it (seconds). */
 const AUDIBLE_AFTER = 0.15;
 /** A reply that is cut off dies away over this long, the way a voice does, instead of stopping on a click. */
@@ -95,9 +74,23 @@ export async function startLive(
   let replyStart: number | null = null; // when the current reply began playing, on the player's clock
   let currentReply = 0; // the engine's number for the reply now arriving
   let onSaved: ((saved: SavedRecording | null) => void) | null = null;
+  // Everything the studio plays goes out through one bus, so the talk-over watch knows how loud it is
+  // and does not take its own sound coming back in through the speakers for the creator talking.
+  const speakers = player.createGain();
+  speakers.connect(player.destination);
+  const outTap = player.createAnalyser();
+  outTap.fftSize = 512;
+  speakers.connect(outTap);
+  const outFrame = new Float32Array(outTap.fftSize);
+  const outLevel = () => {
+    outTap.getFloatTimeDomainData(outFrame);
+    let sum = 0;
+    for (const x of outFrame) sum += x * x;
+    return Math.sqrt(sum / outFrame.length);
+  };
   // The cohost's voice goes through a volume control of its own, so a reply can be faded out.
   let voice = player.createGain();
-  voice.connect(player.destination);
+  voice.connect(speakers);
   const flushPlayback = (fadeMs = 0) => {
     const nodes = [...playing];
     playing.clear();
@@ -112,7 +105,7 @@ export async function startLive(
     old.gain.setValueAtTime(1, player.currentTime);
     old.gain.linearRampToValueAtTime(0.0001, player.currentTime + fadeMs / 1000);
     voice = player.createGain();
-    voice.connect(player.destination);
+    voice.connect(speakers);
     setTimeout(() => {
       for (const node of nodes) {
         try {
@@ -203,11 +196,11 @@ export async function startLive(
     for (let i = 0; i < pcm.length; i++) out[i] = pcm[i]! / 32768;
     const node = player.createBufferSource();
     node.buffer = buffer;
-    if (level === 1) node.connect(player.destination);
+    if (level === 1) node.connect(speakers);
     else {
       const quiet = player.createGain();
       quiet.gain.value = level;
-      node.connect(quiet).connect(player.destination);
+      node.connect(quiet).connect(speakers);
     }
     node.start();
   };
@@ -230,7 +223,7 @@ export async function startLive(
       level.gain.setValueAtTime(0.0001, at + delay);
       level.gain.exponentialRampToValueAtTime(name === 'lock' ? 0.12 : name === 'reveal' ? 0.16 : 0.22, at + delay + 0.008);
       level.gain.exponentialRampToValueAtTime(0.0001, at + delay + life);
-      tone.connect(level).connect(player.destination);
+      tone.connect(level).connect(speakers);
       tone.start(at + delay);
       tone.stop(at + delay + life + 0.05);
     }
@@ -240,7 +233,7 @@ export async function startLive(
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(command));
   };
 
-  let talkOver = talkOverSettings(DEFAULT_TALK_OVER_EASE);
+  const talkOver = talkOverWatch(LIVE_SAMPLE_RATE, DEFAULT_TALK_OVER_EASE);
   let localEars = false; // the mic is being watched here for talk-over
   let immuneUntil = 0; // until then, talking does not cut the cohost off (it is cutting in on purpose)
   let heardCreator = false; // the voice service heard the creator since the cohost last started
@@ -358,51 +351,31 @@ export async function startLive(
   const micOn = !!reader;
   if (reader) {
     localEars = true;
-    // The quiet-room level is tracked so a noisy mic does not count as speech.
-    let quietLevel = 0.005;
-    let overMs = 0; // how long the creator has been talking over the reply now playing
-    let gapMs = 0; // how long since their voice last carried
-    const onLevel = (level: number) => {
-      if (held) {
-        // The reply is waiting for them to finish: it starts again in their first real pause, or is
-        // dropped if they go on.
-        const speaking = level >= Math.max(talkOver.minLevel, quietLevel * 4);
-        if (!speaking) quietLevel = quietLevel * 0.95 + level * 0.05;
-        const next = holdStep(held, speaking, 20);
-        if (next === 'resume') resume();
-        else if (next === 'drop') {
-          replyOpen = false;
-          interrupt();
-          onEvent({ type: 'you-start' });
-        }
-        return;
-      }
-      if (level < Math.max(talkOver.minLevel, quietLevel * 4)) {
-        quietLevel = quietLevel * 0.95 + level * 0.05;
-        gapMs += 20;
-        if (gapMs > BREATH_MS) overMs = 0;
-        return;
-      }
-      gapMs = 0;
+    const onFrame = (frame: Float32Array) => {
       // Only speech over a reply that can already be heard counts. The end of the creator's own
       // sentence, still sounding as the reply begins, is not them cutting in: that used to kill
       // replies before a word of them was out.
       const audible = (playing.size > 0 || replyOpen) && !muted && replyStart !== null && player.currentTime - replyStart > AUDIBLE_AFTER;
-      if (!audible) {
-        overMs = 0;
-        return;
-      }
-      overMs += 20;
-      if (overMs >= talkOver.holdMs && performance.now() > immuneUntil) {
-        overMs = 0;
-        // Barely begun: it is held, to start again when they stop, instead of being thrown away.
-        if (holdsReply(player.currentTime - replyStart!, heldBefore)) return hold();
+      const step = talkOver.hear(frame, outLevel(), {
+        audible,
+        playedS: replyStart === null ? 0 : player.currentTime - replyStart,
+        heldBefore,
+        immune: performance.now() <= immuneUntil,
+        held,
+      });
+      if (step.action === 'none') return;
+      // Each decision goes to the engine's log with what it was made on.
+      const report = talkOverReport(step, currentReply, Date.now());
+      if (report) send(report);
+      if (step.action === 'resume') resume();
+      else if (step.action === 'hold') hold();
+      else {
         replyOpen = false;
         interrupt();
         onEvent({ type: 'you-start' });
       }
     };
-    void pumpMic(reader, ws, onLevel).catch(() => undefined);
+    void pumpMic(reader, ws, onFrame).catch(() => undefined);
   }
 
   return {
@@ -412,7 +385,7 @@ export async function startLive(
       send({ type: 'text', text });
     },
     setTalkOverEase(ease) {
-      talkOver = talkOverSettings(ease);
+      talkOver.setEase(ease);
     },
     finish() {
       return new Promise<SavedRecording | null>((resolve) => {
@@ -443,12 +416,12 @@ export async function startLive(
 
 /**
  * Read mic frames, convert to mono 16-bit at LIVE_SAMPLE_RATE, and send in
- * 100 ms blocks. Reports the loudness of every 20 ms as it goes.
+ * 100 ms blocks. Hands on every 20 ms of it, as it goes, to be read for a voice.
  */
-async function pumpMic(reader: MicReader, ws: WebSocket, onLevel: (level: number) => void): Promise<void> {
+async function pumpMic(reader: MicReader, ws: WebSocket, onFrame: (frame: Float32Array) => void): Promise<void> {
   const block = new Int16Array(BLOCK);
   let filled = 0;
-  let energy = 0;
+  const frame20 = new Float32Array(LEVEL_WINDOW);
   let measured = 0;
   let scratch = new Float32Array(0);
   let position = 0; // where the next output sample falls, in input samples, relative to this frame
@@ -466,10 +439,9 @@ async function pumpMic(reader: MicReader, ws: WebSocket, onLevel: (level: number
       const before = index === 0 ? previous : scratch[index - 1]!;
       const sample = before + (scratch[index]! - before) * (position - index);
       block[filled++] = Math.max(-32768, Math.min(32767, Math.round(sample * 32767)));
-      energy += sample * sample;
+      frame20[measured] = sample;
       if (++measured === LEVEL_WINDOW) {
-        onLevel(Math.sqrt(energy / LEVEL_WINDOW));
-        energy = 0;
+        onFrame(frame20);
         measured = 0;
       }
       if (filled === BLOCK) {

@@ -46,7 +46,9 @@ test('the room rises to a steady noise in the speech band within seconds, and a 
   const hiss = noise(0.02);
   const room = hear(mic, 10, hiss, clock);
   assert.deepEqual(room.slice(60).filter(Boolean), [], 'still taken for talk after six seconds of it');
-  assert.ok(mic.floor() > 0.01 && mic.floor() < 0.03, `the room is ${mic.floor()}`);
+  // White hiss of 0.02 carries about 0.01 between 250 and 3400 Hz (the speech band has had a top since
+  // 2026-12-04; it was 0.02 when the band ran to the top of the spectrum).
+  assert.ok(mic.floor() > 0.007 && mic.floor() < 0.015, `the room is ${mic.floor()}`);
   assert.ok(hear(mic, 1, mix(hiss, voice(0.15)), clock).every(Boolean));
 });
 

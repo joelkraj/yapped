@@ -48,6 +48,7 @@ const SEE_EVERY_MS = 12_000;
 // then brings up, is the open-talk clock's to say: see cohost/initiative.ts and `openTalk` below.)
 import { openEars, whoAmIHotwords, type Ears, type EarsTiming } from './ears.js';
 import { micVoice } from './mic-voice.js';
+import { talkOverEntry } from './talk-over-log.js';
 import { getChannel, writeSessionInfo } from '../channels.js';
 import { produceLater } from '../produce.js';
 import { createReader } from './reader.js';
@@ -3204,7 +3205,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     // (A still from the camera is not written into the log: it is a picture of the creator, and a
     // session of them would be most of the file.)
     // Playback health is logged only after its counters are validated below.
-    if (command.type !== 'frame' && command.type !== 'playback-gaps') log({ from: 'creator', ...command });
+    if (command.type !== 'frame' && command.type !== 'playback-gaps' && command.type !== 'talk-over') log({ from: 'creator', ...command });
+    // The studio's talk-over decisions and their evidence, checked first like the playback counters (see talk-over-log.ts).
+    if (command.type === 'talk-over') {
+      const entry = talkOverEntry(command);
+      if (entry) log({ from: 'creator', ...entry });
+    }
     if (command.type === 'text' || command.type === 'game') recording.note({ from: 'creator', ...command });
     if (command.type === 'text' && typeof command.text === 'string' && command.text.trim()) {
       const text = hisWords(command.text.trim().slice(0, 2000));

@@ -717,6 +717,25 @@ test('a bid said over its own line, plainly theirs and with the studio holding t
   }
 });
 
+test("the studio's talk-over decisions are written to the live log with their evidence, and a malformed one is not (2026-12-04)", async (t) => {
+  const run = await session(t, { model: 'gemini' }, null);
+  const send = (command: Record<string, unknown>) => run.studio.emit('message', Buffer.from(JSON.stringify(command)), false);
+  try {
+    send({ type: 'talk-over', reply: 2, decision: 'hold', atEpochMs: START + 1300, band: 0.031, room: 0.002, level: 0.05, voicing: 0.81, echo: 0.004, spokeMs: 400, note: 'not part of it' });
+    send({ type: 'talk-over', reply: 2, decision: 'resume', atEpochMs: START + 1700, band: 0.001, room: 0.002, level: 0.004 });
+    send({ type: 'talk-over', reply: 2, decision: 'mute', atEpochMs: START + 1800, band: 0.03, room: 0.002, level: 0.05 });
+    send({ type: 'talk-over', reply: 2, decision: 'cut', atEpochMs: START + 1900, band: 'loud', room: 0.002, level: 0.05 });
+    await run.pass(40);
+    const written = run.logs.filter((entry) => entry.type === 'talk-over');
+    assert.deepEqual(written, [
+      { from: 'creator', type: 'talk-over', reply: 2, decision: 'hold', atEpochMs: START + 1300, band: 0.031, room: 0.002, level: 0.05, voicing: 0.81, echo: 0.004, spokeMs: 400 },
+      { from: 'creator', type: 'talk-over', reply: 2, decision: 'resume', atEpochMs: START + 1700, band: 0.001, room: 0.002, level: 0.004 },
+    ]);
+  } finally {
+    run.close();
+  }
+});
+
 // ---- The session review of 2026-11-25: Gemini's pieces of a sentence, a transcriber's scrap and the
 // open-talk clock, and its slang in a stream with no game on.
 

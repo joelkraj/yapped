@@ -1,4 +1,4 @@
-import { LIVE_SAMPLE_RATE } from '@yapped/shared';
+import { ABOVE_ROOM, FRAME_MS, LIVE_SAMPLE_RATE, QUIETEST_VOICE, ROOM_SHARE, ROOM_SPAN_MS, SPEECH_FROM_HZ, SPEECH_TO_HZ, VOICED, speechDetector } from '@yapped/shared';
 
 /**
  * Whether the creator's microphone carries their voice: speech, not the room.
@@ -16,33 +16,34 @@ import { LIVE_SAMPLE_RATE } from '@yapped/shared';
  * is 0.002 to 0.015 a tenth of a second, and his speech 0.03 to 0.4.
  */
 
-/** Where the speech band starts. His voice's own fundamental (about 120 Hz) goes with the rumble; its harmonics carry the words. */
-export const SPEECH_FROM_HZ = 250;
+/**
+ * Since 2026-12-04 the evidence is shared with the studio's talk-over rule (@yapped/shared's
+ * speechDetector), so the two agree on what is a voice: the speech band (now also cut above 3400 Hz,
+ * where a voice has little and hiss has plenty), the room's level, and a voice's pitch. A stretch is
+ * theirs when it is loud enough by the rule above and some part of it repeats at a voice's pitch: music
+ * in the room (its bass and drums), a TV's hiss or a chair are loud without being a voice.
+ */
+
+export { SPEECH_FROM_HZ, ROOM_SPAN_MS, ROOM_SHARE, ABOVE_ROOM, QUIETEST_VOICE } from '@yapped/shared';
 /** The short windows the room is measured in: the gaps between words are this short, and they are what keep the room's level honest under talk. */
-export const ROOM_WINDOW_MS = 20;
-/** How far back the room's level is taken. */
-export const ROOM_SPAN_MS = 6000;
-/** The room is the level this share of those short windows are quieter than. */
-export const ROOM_SHARE = 0.1;
-/** A voice is this many times the room. */
-export const ABOVE_ROOM = 4;
-/** And never quieter than this, whatever the room: below it is a breath or a chair. */
-export const QUIETEST_VOICE = 0.006;
+export const ROOM_WINDOW_MS = FRAME_MS;
 /** The most that the bar learnt from their voice asks for (see MicVoice.voiceAt). */
 export const VOICE_AT_MOST = 0.02;
 
 export interface MicHeard {
   /** How loud the block was in the speech band (RMS, full scale 1). */
   level: number;
-  /** Whether that is a voice: clearly above the room, and loud enough to be theirs. */
+  /** Whether that is a voice: clearly above the room, loud enough to be theirs, and with a voice's pitch in it. */
   loud: boolean;
+  /** The strongest a part of it repeated at a voice's pitch (0 to 1; 0 where nothing was loud enough to ask). */
+  voicing: number;
   /** How long the block was. */
   ms: number;
 }
 
 export interface MicVoice {
   /** One block of microphone audio, 16-bit mono at the sample rate given; null for an empty block. */
-  hear(pcm: Buffer): MicHeard | null;
+  hear(pcm: Buffer | Int16Array): MicHeard | null;
   /** The room's level now, in the speech band. */
   floor(): number;
   /** How loud their own voice runs: learnt as they talk, and slow to forget. */
@@ -59,31 +60,6 @@ export interface MicVoice {
   voiceAt(): number;
 }
 
-/** One second-order high-pass section (a biquad, RBJ's cookbook), its state kept from block to block. */
-function highPass(rate: number, hz: number, q: number) {
-  const w = (2 * Math.PI * hz) / rate;
-  const alpha = Math.sin(w) / (2 * q);
-  const cos = Math.cos(w);
-  const a0 = 1 + alpha;
-  const b0 = (1 + cos) / 2 / a0;
-  const b1 = -(1 + cos) / a0;
-  const b2 = b0;
-  const a1 = (-2 * cos) / a0;
-  const a2 = (1 - alpha) / a0;
-  let x1 = 0;
-  let x2 = 0;
-  let y1 = 0;
-  let y2 = 0;
-  return (x: number) => {
-    const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-    x2 = x1;
-    x1 = x;
-    y2 = y1;
-    y1 = y;
-    return y;
-  };
-}
-
 /** What scripts/mic-voice-check.ts may try in place of the constants above (--try). */
 export interface MicVoiceSettings {
   fromHz: number;
@@ -94,51 +70,56 @@ export interface MicVoiceSettings {
   aboveRoom: number;
   quietest: number;
   voiceAtMost: number;
+  /** How strongly a voice repeats at its pitch; 0 is loudness alone, the rule before 2026-12-04. */
+  voiced: number;
+  /** Where the speech band ends; 0 for no end, as before 2026-12-04. */
+  toHz: number;
+}
+
+/** The block as 16-bit samples, without copying where its bytes already line up. */
+function samplesOf(pcm: Buffer | Int16Array): Int16Array {
+  if (pcm instanceof Int16Array) return pcm;
+  const count = pcm.length >> 1;
+  if (pcm.byteOffset % 2 === 0) return new Int16Array(pcm.buffer, pcm.byteOffset, count);
+  const out = new Int16Array(count);
+  for (let i = 0; i < count; i++) out[i] = pcm.readInt16LE(i * 2);
+  return out;
 }
 
 export function micVoice(rate = LIVE_SAMPLE_RATE, settings: Partial<MicVoiceSettings> = {}): MicVoice {
-  const { fromHz = SPEECH_FROM_HZ, sections = 2, roomMs = ROOM_SPAN_MS, roomShare = ROOM_SHARE, aboveRoom = ABOVE_ROOM, quietest = QUIETEST_VOICE, voiceAtMost = VOICE_AT_MOST } = settings;
-  // Fourth-order Butterworth: two sections. A second-order one leaves the rumble's 129 Hz at a quarter
-  // of its strength, and the longest quiet it found in the two stalls of 19-46-20 was 7 and 6 s, against
-  // 27 and 48 s through this. (Lower, at 200 Hz, 11 and 19 s.)
-  const first = sections === 2 ? highPass(rate, fromHz, 0.5412) : highPass(rate, fromHz, Math.SQRT1_2);
-  const second = sections === 2 ? highPass(rate, fromHz, 1.3066) : (x: number) => x;
-  const window = Math.max(1, Math.round((rate * ROOM_WINDOW_MS) / 1000));
-  // The room's short windows, oldest first. It starts as a quiet room, so the first seconds of a session
-  // are not taken for silence whatever is said in them.
-  const windows = new Float64Array(Math.round(roomMs / ROOM_WINDOW_MS)).fill(0.002);
-  let next = 0;
-  let inWindow = 0;
-  let windowSum = 0;
-  let room = 0.002;
+  const { fromHz = SPEECH_FROM_HZ, toHz = SPEECH_TO_HZ, sections = 2, roomMs = ROOM_SPAN_MS, roomShare = ROOM_SHARE, aboveRoom = ABOVE_ROOM, quietest = QUIETEST_VOICE, voiceAtMost = VOICE_AT_MOST, voiced = VOICED } = settings;
+  const ears = speechDetector(rate, { fromHz, toHz, sections, roomMs, roomShare, aboveRoom, quietest, voiced });
+  const frame = Math.max(1, Math.round((rate * FRAME_MS) / 1000));
+  let room = ears.room();
   let voice = 0.04;
   const voiceAt = () => Math.min(voiceAtMost, Math.max(quietest, voice * 0.1));
   return {
     hear(pcm) {
-      const samples = pcm.length >> 1;
-      if (!samples) return null;
+      const samples = samplesOf(pcm);
+      if (!samples.length) return null;
+      // The bar their own voice sets is part of what a frame has to clear.
+      ears.setQuietest(voiceAt());
       let sum = 0;
-      for (let i = 0; i < samples; i++) {
-        const s = second(first(pcm.readInt16LE(i * 2) / 32768));
-        sum += s * s;
-        windowSum += s * s;
-        if (++inWindow === window) {
-          windows[next] = Math.sqrt(windowSum / window);
-          next = (next + 1) % windows.length;
-          inWindow = 0;
-          windowSum = 0;
-        }
+      let pitched = false;
+      let voicing = 0;
+      for (let at = 0; at < samples.length; at += frame) {
+        const heard = ears.frame(samples.subarray(at, Math.min(samples.length, at + frame)));
+        sum += heard.band * heard.band * heard.ms;
+        if (heard.speech) pitched = true;
+        voicing = Math.max(voicing, heard.voicing);
       }
-      const level = Math.sqrt(sum / samples);
-      voice = Math.max(level, voice * 0.9995);
-      // The room is the quietest tenth of the last six seconds, taken in fiftieths of a second. It can rise
-      // to a steady noise in seconds. It cannot creep up under a long sentence until the sentence itself
-      // reads as silence, as the room level of the whole band once did (and was capped for): the gaps
-      // between words hold it down. (A sound with no gaps in it at all, held for five and a half seconds,
-      // does become the room. Nobody talks like that.)
-      const sorted = Float64Array.from(windows).sort();
-      room = sorted[Math.floor(sorted.length * roomShare)]!;
-      return { level, loud: level >= Math.max(quietest, room * aboveRoom, voiceAt()), ms: (samples / rate) * 1000 };
+      const ms = (samples.length / rate) * 1000;
+      const level = Math.sqrt(sum / ms);
+      // The room is the quietest tenth of the last six seconds, taken in fiftieths of a second (see
+      // roomFloor in @yapped/shared). It can rise to a steady noise in seconds, and the gaps between words
+      // keep it from creeping up under talk.
+      room = ears.room();
+      const loudEnough = level >= Math.max(quietest, room * aboveRoom, voiceAt());
+      // Their voice is learnt from what is theirs: a rumble or music that is loud and has no voice in it
+      // used to teach it too, and raise the bar for the quiet words after.
+      if (pitched) voice = Math.max(level, voice * 0.9995);
+      else voice = voice * 0.9995;
+      return { level, loud: loudEnough && pitched, voicing, ms };
     },
     floor: () => room,
     voiceLevel: () => voice,
