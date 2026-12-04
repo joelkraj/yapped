@@ -87,8 +87,9 @@ export interface LaneRecovery {
   /** How far the recorded cohost audio reaches on the session clock, where it was played. (Missing from lanes recovered before it was kept.) */
   audioUntilSec?: number | null;
   /**
-   * The cohost reply whose sound was still arriving and still playing when the writer stopped: only its
-   * first `recordedSec` were recorded, so compose marks it cut, keeping only the words heard in that part.
+   * The cohost reply whose sound was still arriving and still playing when the writer stopped, and whose
+   * words need clearly more sound than reached the disk: only its first `recordedSec` were recorded, so
+   * compose marks it cut, keeping only the words heard in that part.
    */
   cutShort?: { reply: number; recordedSec: number } | null;
   chunks: { kept: number; verified: number; damaged: number[]; keptAfterCheckpointBytes: number };
@@ -697,6 +698,16 @@ export async function readJournal<T>(file: string, each: (line: T) => void): Pro
 }
 
 /** A read buffer handed from one checksum to the next: checking a long show's chunks must not leave a buffer per chunk for the collector. */
+/**
+ * The least sound a whole run of words can take: 35 ms a letter or digit (stage directions in brackets
+ * are not spoken). Speech runs at about 70 ms a letter and a fast voice at about 50, so words with less
+ * sound than this were not all recorded: about half of them, or more, never reached the disk.
+ */
+const FEWEST_MS_PER_LETTER = 35;
+export function fewestMsFor(text: string): number {
+  return text.replace(/\[[^\]]*\]/g, '').replace(/[^\p{L}\p{N}]/gu, '').length * FEWEST_MS_PER_LETTER;
+}
+
 let spareHashBuffer: Buffer | null = null;
 
 /** sha256 of the first `bytes` bytes of a file, read through one small buffer. */
@@ -760,12 +771,19 @@ export async function recoverLane(dir: string, manifest: LaneManifest, now = Dat
   let missing = 0;
   // Each reply's sound and where it was played, by the same rules compose places it by, so the note can
   // say how far the recorded voice reaches and which reply the stop cut short.
-  const replies = new Map<number, { bytes: number; playedAt?: number; cutMs?: number }>();
-  const reply = (id: number) => replies.get(id) ?? replies.set(id, { bytes: 0 }).get(id)!;
+  const replies = new Map<number, { bytes: number; playedAt?: number; cutMs?: number; text: string; timed: boolean; lastSpan?: { text: string; atByte: number } }>();
+  const reply = (id: number) => replies.get(id) ?? replies.set(id, { bytes: 0, text: '', timed: false }).get(id)!;
   const segments = await readJournal<SegmentFact>(path.join(dir, manifest.files.segments), (fact) => {
     if (Number.isFinite(fact.at)) lastAt = Math.max(lastAt, fact.at);
     if (fact.kind === 'audio') reply(fact.reply).bytes += fact.bytes;
-    else if (fact.kind === 'played') {
+    else if (fact.kind === 'text') {
+      // (Its words, and its last sentence and where that began in its sound, as compose reads them.)
+      const state = reply(fact.reply);
+      state.text += fact.text;
+      if (fact.timed) state.timed = true;
+      if (state.lastSpan && state.lastSpan.atByte === fact.atByte) state.lastSpan.text += fact.text;
+      else state.lastSpan = { text: fact.text, atByte: fact.atByte };
+    } else if (fact.kind === 'played') {
       const state = reply(fact.reply);
       if (fact.again) state.playedAt = fact.playedAt;
       else state.playedAt ??= fact.playedAt;
@@ -800,21 +818,25 @@ export async function recoverLane(dir: string, manifest: LaneManifest, now = Dat
   }
   const audioUntilSec = Number.isFinite(audioUntilMs) ? Math.round(audioUntilMs) / 1000 : null;
 
-  // The reply the stop cut short. The lane has no mark for the end of a reply, so the last cohost reply
-  // (only one streams at a time, so only the last can still have been arriving) is taken as cut short
-  // when its recorded sound was still playing when the writer was last known to be alive (its last line
-  // or its last checkpoint, which it writes every few seconds even when idle). A reply that had played
-  // out by then with nothing more arriving was over. One the creator had already cut is placed as cut.
-  // (A whole reply that arrived just before a crash is taken as cut too: from the disk alone the two
-  // look the same, and keeping only the words heard is the safer mistake.)
+  // The reply the stop cut short. The lane has no mark for the end of a reply, so it is judged from
+  // what is on disk. Only the last cohost reply can have been still arriving (one streams at a time), and
+  // only if its recorded sound was still playing when the writer was last known to be alive (its last line
+  // or its last checkpoint, which it writes every few seconds even when idle). That alone is not enough:
+  // the sound arrives four to twenty times faster than it plays, so a crash at almost any moment of the
+  // last reply's playing finds it still playing though all of it was recorded. So it must also show it was
+  // cut: its words must need clearly more sound than reached the disk (the words of its last sentence,
+  // where they came with their sound; otherwise all of them, since they run ahead of it). No whole reply
+  // is spoken that fast, so a whole one is never taken as cut. A reply the crash cut late in its last
+  // sentence, or between sentences, is placed as whole, as before; its recorded sound is all placed anyway.
+  // One the creator had already cut is placed as cut by the creator.
   const aliveUntil = Math.max(lastAt, lastCheckpoint ? Date.parse(lastCheckpoint.at) : -Infinity);
   const cohost = [...replies.keys()].filter((id) => id > 0 && id < 1_000_000 && replies.get(id)!.bytes > 0);
   const last = cohost.length ? Math.max(...cohost) : null;
   const lastState = last === null ? null : replies.get(last)!;
-  const cutShort =
-    last !== null && lastState && lastState.playedAt !== undefined && lastState.playedAt >= start && lastState.cutMs === undefined && Number.isFinite(aliveUntil) && lastState.playedAt + msOf(lastState.bytes) > aliveUntil
-      ? { reply: last, recordedSec: secOf(lastState.bytes) }
-      : null;
+  const stillPlaying = !!lastState && lastState.playedAt !== undefined && lastState.playedAt >= start && lastState.cutMs === undefined && Number.isFinite(aliveUntil) && lastState.playedAt + msOf(lastState.bytes) > aliveUntil;
+  const wordsOutrunSound = (state: NonNullable<typeof lastState>) =>
+    state.timed && state.lastSpan ? msOf(Math.max(0, state.bytes - state.lastSpan.atByte)) < fewestMsFor(state.lastSpan.text) : msOf(state.bytes) < fewestMsFor(state.text);
+  const cutShort = last !== null && lastState && stillPlaying && wordsOutrunSound(lastState) ? { reply: last, recordedSec: secOf(lastState.bytes) } : null;
 
   const said: string[] = [`This lane was not sealed: its connection or the engine stopped without finishing it.`];
   if (lastDataSec === null) said.push('Nothing was recorded in it.');

@@ -96,13 +96,14 @@ test('a reply the crash cut short is placed as cut, with only the sentences whos
 test('a reply whose words arrived ahead of its sound, cut short by a crash, claims none of them as heard', async (t) => {
   const dir = await crashed(t, 'untimed', (recording, clock) => {
     clock.set(START + 100);
-    recording.replyText(1, 'Line one.');
+    // Words for about four seconds of speech, and only 1.1 s of their sound.
+    recording.replyText(1, 'Well that is the one line I had, and I meant every word of it.');
     recording.played(1, START + 200);
     recording.replyAudio(1, voice(1, 2 * RATE).subarray(0, 1.1 * RATE * 2));
   });
   await compose(dir, { staleAfterMs: 0, preview: false });
   const reply = (await sessionLines(dir)).find((line) => line.type === 'cohost-reply')!;
-  assert.deepEqual(reply, { t: 0.2, type: 'cohost-reply', reply: 1, durationSec: 1.1, cut: true, text: '', cutPartWay: 'Line one.', cutByCrash: true });
+  assert.deepEqual(reply, { t: 0.2, type: 'cohost-reply', reply: 1, durationSec: 1.1, cut: true, text: '', cutPartWay: 'Well that is the one line I had, and I meant every word of it.', cutByCrash: true });
   // (No sentence positions are claimed for words that did not come with their sound.)
   assert.equal((await placedLines(dir))[0]!.sentences, undefined);
 });
@@ -157,4 +158,45 @@ test('a reply the creator had already cut before the crash keeps the creator\'s 
   assert.equal(result.lanes[0]!.recovered!.audioUntilSec, 1.6);
   const reply = (await sessionLines(dir)).find((line) => line.type === 'cohost-reply')!;
   assert.deepEqual(reply, { t: 0.2, type: 'cohost-reply', reply: 1, durationSec: 1.4, cut: true, text: 'One sentence here.', cutPartWay: 'And another.' });
+});
+
+// The sound arrives several times faster than it plays, so a crash at almost any moment of the last
+// reply's playing finds it still playing though every bit of it was recorded. Such a reply is whole.
+test('a whole last reply still playing when the engine died is not taken as cut by the crash', async (t) => {
+  const dir = await crashed(t, 'whole-timed', async (recording, clock) => {
+    // Two sentences with their sound, all of it arrived by 0.2 s; it plays from 0.2 s to 2.2 s.
+    clock.set(START + 100);
+    recording.replyText(1, 'First thing I say. ', true);
+    recording.replyAudio(1, voice(1, 2 * RATE).subarray(0, RATE * 2));
+    recording.played(1, START + 200);
+    recording.replyText(1, 'And then the second one.', true);
+    recording.replyAudio(1, voice(1, 2 * RATE).subarray(RATE * 2));
+    // The writer is alive at 1 s (a checkpoint), and dies while the reply is still playing.
+    clock.set(START + 1_000);
+    await recording.flush();
+  });
+  const result = await compose(dir, { staleAfterMs: 0, preview: false });
+  const recovered = result.lanes[0]!.recovered!;
+  assert.equal(recovered.cutShort, null);
+  assert.equal(recovered.audioUntilSec, 2.2);
+  assert.doesNotMatch(recovered.note, /still arriving/);
+  const reply = (await sessionLines(dir)).find((line) => line.type === 'cohost-reply')!;
+  assert.deepEqual(reply, { t: 0.2, type: 'cohost-reply', reply: 1, durationSec: 2, cut: false, text: 'First thing I say. And then the second one.' });
+  const placed = (await placedLines(dir))[0]!;
+  assert.equal(placed.cut, false);
+  assert.equal(placed.cutByCrash, undefined);
+  assert.deepEqual((placed.sentences as { heard: string }[]).map((sentence) => sentence.heard), ['all', 'all']);
+});
+
+test('a whole reply whose words came ahead of its sound, still playing when the engine died, is whole', async (t) => {
+  const dir = await crashed(t, 'whole-untimed', (recording, clock) => {
+    clock.set(START + 100);
+    recording.replyText(1, 'Short and sweet.');
+    recording.played(1, START + 200);
+    recording.replyAudio(1, voice(1, 1.2 * RATE));
+  });
+  const result = await compose(dir, { staleAfterMs: 0, preview: false });
+  assert.equal(result.lanes[0]!.recovered!.cutShort, null);
+  const reply = (await sessionLines(dir)).find((line) => line.type === 'cohost-reply')!;
+  assert.deepEqual(reply, { t: 0.2, type: 'cohost-reply', reply: 1, durationSec: 1.2, cut: false, text: 'Short and sweet.' });
 });
