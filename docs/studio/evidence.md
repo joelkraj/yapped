@@ -422,3 +422,400 @@ After that, still not done:
 
 Starting a stream needs the explicit confirmation in `CONFIRM_STREAM`, and should be Joel's own
 deliberate action.
+
+## M1: Dependable recording
+
+Run on `personal-studio` at `152e9ed` (after the wave 2 editing work), on 4 December 2026, by the
+evidence-recording track. No product code was changed. Nothing left the machine:
+
+- no voice, model, OBS, Restream or Upload-Post service was called;
+- the worktree has no `.env`, and the runs were started with the shell's API variables removed;
+- every recording used below is a **copy** in a scratch folder (`YAPPED_PROJECTS` pointed there); the
+  real `projects/` folder was only read.
+
+The scratch folder is `%TEMP%/claude/.../scratchpad/wave2/evidence-recording/` on this computer. The
+outputs are in `evidence/m1/`, which git ignores.
+
+### 1. Before and after: the M0 baseline cut, made again
+
+```
+# a fresh copy of projects/2026-11-27-19-46-20-6b90ef and projects/_sounds in <scratch>/m1-whole/projects
+cd engine
+YAPPED_PROJECTS=<scratch>/m1-whole/projects npx tsx scripts/whole-game.ts 2026-11-27-19-46-20-6b90ef --plain --make
+```
+
+This is the same command, on the same recording, as the M0 baseline. Before is
+`evidence/m0/baseline-whole-game-plain.mp4` with `whole-game-plain.log`. After is
+`evidence/m1/after-whole-game-plain.mp4`, with `after-whole-game-plain.log`, the edit decisions
+`after-whole-game-plain.edit.json`, `after-frame-{5,25,45}.png`, `after-frames-strip.png` and
+`after-spectrogram.png`.
+
+The media was checked with ffprobe, ffmpeg `volumedetect`, `ebur128`, `silencedetect` (-45 dB, 1 s)
+and `showspectrumpic`:
+
+| | Before (M0) | After (M1) |
+|---|---|---|
+| Duration | 99.33 s | 92.83 s |
+| Streams | h264 1080x1920 30 fps, AAC 48 kHz stereo | the same |
+| Lines kept | 36, from "First up is a samurai sword." (13.7 s) to "Yeah, this is pretty bad" (353.9 s) | the same 36 lines, word for word |
+| The game's own wait, "What is going on with the producer?" (316 s) | kept | **still kept** |
+| Cuts | 30, adding up to 99.32 s, of which 6.50 s overlap | 24, adding up to 92.82 s, no overlap |
+| Sale sounds | 7, two of them (209.7 s, 224.4 s) at times the footage does not show | 5, each inside the footage it belongs to |
+| Loudness | mean -19.7 dB, peak -0.4 dB, -15.5 LUFS, LRA 9.1 LU | mean -19.6 dB, peak -0.4 dB, -15.5 LUFS, LRA 8.9 LU |
+| Silence over 1 s below -45 dB | none | none |
+
+What changed (**tested with fixtures/replays**, on a copy of a real recording through the real
+renderer):
+
+- The old edit played 6.5 s of footage twice, where one line's cut overlapped the next. The new one
+  joins overlapping cuts, which is the whole 6.5 s difference.
+- Two sale sounds that used to play over footage they did not belong to are gone.
+- The edit now carries an `evidence` block: the ledger choices it shows, and the two caption words
+  ("it.", at 86.6 s and 163.0 s) dropped because no source audio was under them.
+
+The spectrogram shows speech from start to end, the game's tones as short horizontal marks, and a
+steady low band. That band is the music that was playing in the room in this game. The three frames
+show the board moving on (budgets $20/$20, then $13/$18, then $5/$18) with Joel and Gremlin on screen.
+
+What did not change: the game's own wait line is still kept. The whole-game rule keeps it because it is
+the creator's line during the game. Whether it belongs in a whole-game cut is **awaiting Joel's
+performance review**.
+
+### 2. The failure replays, run again
+
+```
+npx tsx --test engine/test/auction-close.test.ts engine/test/judges.test.ts engine/test/short-words.test.ts engine/test/speech.test.ts
+```
+
+**38 of 38 pass** (`evidence/m1/replay-tests.txt`). All **tested with fixtures/replays**. The before
+and after numbers are asserted inside the tests:
+
+- **Auction close, `2026-11-27T21-11-16`** ("Alright, let's see what's next." with the cohost's $2
+  standing):
+  - before: the log has the sale 9.6 s after the call, and the next item read 40.3 s in;
+  - after: sold within 0.2 s of the call, and the next item read within 4 s, with both the old timings
+    and the live 5 s window.
+- **Auction close, `2026-11-27T21-05-06`** ("...What are we waiting on?" with the cohost's $6 standing):
+  - before: the sale came 16 s after the call;
+  - after: sold within 0.2 s, to the cohost at $6, and nothing of Joel's taken.
+- **Judges, "Got the rock who else" (`2026-11-27T21-11-16`)**:
+  - before: the 4,004 ms timeout was read as a no;
+  - after: it is "unknown" (reason timeout), the request is aborted, and the slower model is not asked
+    after the time is up.
+- **Short words, the stray "you" (`2026-11-27T22-05-56`, line 41, read at -0.94 with voice under it)**:
+  - before: the old rule kept it;
+  - after: dropped as "unsure-voiced".
+  - Over every stock reading of 27 Nov (at least 35): his small.en "Okay"s (at least 5, among them the
+    soft -0.53) are all kept. Of the room's at least 30 readings, none is kept with no voice in its
+    stretch, and at most 5 with the old loudness taken for a voice.
+- **Talk-over**: `speech.test.ts` uses synthetic music and TV sound (more than 80% of the music is over
+  the old loudness bar, and none of it cuts the cohost off now).
+
+The real-mic replay was also run (`evidence/m1/talk-over-replay.txt`):
+
+```
+YAPPED_PROJECTS=<scratch>/m1-whole/projects npx tsx scripts/talk-over-replay.ts <id>
+```
+
+- **`19-46-20`** (music in the room): the old rule made 4 holds or cuts (43.81, 62.45, 83.19,
+  331.43 s); the new rule made 0. The new rule heard 75% of his word frames against the old rule's 30%.
+- **`19-39-08`** (a quiet room): both rules make the same 5 decisions, to within 0.26 s.
+
+### 3. Heard-audio timing
+
+```
+npx tsx --test engine/test/heard.test.ts engine/test/heard-captions.test.ts engine/test/recording-lanes.test.ts engine/test/recover-session.test.ts engine/test/recording-socket.test.ts
+cd engine && npx tsx scripts/evidence-recording.ts --out ../evidence/m1/recording --keep-chunks 40
+```
+
+- **The tests: 33 of 33 pass** (`evidence/m1/heard-lanes-recover-tests.txt`).
+- **The script** (new, `engine/scripts/evidence-recording.ts`) replays the bunker draft
+  (`test/fixtures/lane-replay-bunker.json`):
+  - The fixture holds the events, reply lengths and the studio's played/held/cut acknowledgements of
+    `2026-11-25-03-13-11-41a022`. Each reply's sound is a stand-in tone.
+  - The replay goes into a real `LiveRecording`, with each sentence's words handed over at their first
+    sound, as the chain voice does.
+  - The lane is then composed.
+  - Results: 60 placed, 13 cut cohost replies (`evidence/m1/recording/report.txt`,
+    `heard-placed-cut-replies.jsonl`, `heard-placed.jsonl`).
+
+One composed cut-off reply, as `lanes/placed.jsonl` holds it:
+
+```
+{"lane":"bunker-replay","reply":21,"kind":"cohost","rate":24000,"startSample":3486360,"samples":70056,
+ "deliveredSamples":106056,"fromSec":145.265,"toSec":148.184,"cut":true,"sentences":[
+  {"text":"Ten years of food is the whole Eight, and I'm keeping it.","startSample":3486360,"samples":52800,"heard":"all"},
+  {"text":"Ten years of food is the whole plan.","startSample":3539160,"samples":53256,"heard":"part"}]}
+```
+
+Reply 21 was placed at 145.27 s and cut at 148.18 s (2.92 s of 4.42 s played):
+
+- its first sentence ended at 147.47 s and is "all";
+- the second began before the cut and ends after it, and is "part";
+- the event log records as heard only the whole first sentence.
+
+Reply 28, cut 1.34 s in during its first sentence, is recorded as heard "" (nothing whole). Its three
+later sentences are "none".
+
+Some of the fixture's sentences read oddly ("...the whole Eight, and I'm keeping it."). That is the
+logged text of that night, with the creator's words run into a held reply. The sentence offsets are
+spread over each reply as in the recording tests, so they are stand-in timings, not the chain voice's
+real ones. (**tested with fixtures/replays**)
+
+Captions and the mouth following the heard portion are covered by `heard-captions.test.ts` (6 tests).
+A studio browser was not used. (**implemented** for the real browser path)
+
+### 4. Recovery after an interruption
+
+**The interrupted session `2026-11-25-03-00-54-02fc58`** (zeroed mic header, no cohost track, no
+timeline), on a copy:
+
+```
+YAPPED_PROJECTS=<scratch>/m1-recover/projects npx tsx scripts/recover-session.ts 2026-11-25-03-00-54-02fc58
+```
+
+The first try **refused**: "tracks/creator-cam.raw.mp4 changed 7 s ago: it is still being written"
+(`evidence/m1/recover-02fc58-refused-fresh-copy.txt`). The copy had new file times. The guard did what
+it is for. The copy's file times were set back to the original's (`touch -r`), with no `--force`, and
+it ran (`evidence/m1/recover-02fc58.txt`):
+
+- **The mic rate**: "48000 Hz: the mic file's header was never written and it has no sidecar; at that
+  rate it runs 134.8 s, and the session ran 134.8 s by the live log". The rebuilt file now starts with a
+  real `RIFF/WAVE`, 48 kHz mono 16-bit header.
+- **The checks**: camera and mic written; mic length 134.80 s matches; camera and mic in sync (drift
+  -0.1 ms); no mic gaps.
+- **FAIL**: the camera length (131.26 s against 134.80 s). It is reported, not hidden.
+- **The events**: 91 rebuilt from the live log.
+- **The preview**: `evidence/m1/recover-02fc58-preview.mp4`, 131.26 s, h264 3840x2160 and AAC 48 kHz
+  mono, mean -15.0 dB and peak 0.0 dB. Its spectrogram (`recover-02fc58-spectrogram.png`) shows Joel's
+  speech through the whole 131 s.
+- **What it reports as not recovered**:
+  - the camera's last 3.5 s;
+  - the cohost's voice (17 replies, between 1.4 and 123.3 s, 6 talked over), which was held only in
+    memory then;
+  - anything after 134.8 s.
+
+**A crash in the middle of recording** (`evidence-recording.ts`, part 2):
+
+- `test/fixtures/lane-writer-child.ts` is a separate process recording into a lane with the real
+  writer. It was killed with SIGKILL (on Windows, ended at once) after 40 sealed chunks.
+- The project was then composed (`evidence/m1/recording-console.txt`, and the lane as the kill left it
+  in `recording/killed-lanes-as-left/`).
+- Results:
+  - the lane is `endedBy: "recovered"`;
+  - 40 of 40 chunks kept and verified, none damaged;
+  - 10 events, 104 segment lines, no torn bytes, 0 s of audio missing;
+  - all 10 placed replies are equal, sample for sample, to what was sent;
+  - composing again gives the same recovery and the same track.
+- The missing tail is reported in the recovery's note: "This lane was not sealed ... It holds what
+  happened up to 2.9 s on the session clock; anything after that ... was not recorded."
+- The 2.9 s is wall time since the lane began. The child sends audio 20 times faster than it plays, so
+  its 20 s of voice were all on disk by then.
+
+(**tested with fixtures/replays**: a real process kill and the real lane writer and compose, on a
+stand-in voice. No engine crash with a real camera and OBS running.)
+
+### What M1 still needs from Joel
+
+- **tested with actual providers/devices**: not done. No live session, mic, speakers, phone or voice
+  service was used for this evidence.
+- **Awaiting Joel's performance review**:
+  - how the new auction close, judges, stock-word filter and talk-over feel in a real recording;
+  - the after cut, `evidence/m1/after-whole-game-plain.mp4`: its pace and whether the producer wait
+    line belongs in it.
+
+## M2: A directed challenge end to end
+
+Run on `personal-studio` at `152e9ed`, on 4 December 2026. One existing challenge, the doomsday
+bunker draft (`games/decks/draft-bunker.json`), went from preparation to a rendered full-game
+candidate. No model key and no real voice were used. All keys were removed from the process
+environment, and the global `fetch` was replaced with a trap: **0 calls**. Outputs are in
+`evidence/m2/` (ignored by git).
+
+```
+cd engine
+npx tsx scripts/evidence-m2.ts --out ../evidence/m2 --work <scratch>/m2
+npx tsx scripts/evidence-m2-check.ts --out ../evidence/m2
+YAPPED_PROJECTS=<scratch>/m2/projects npx tsx scripts/produce-session.ts 2026-12-04-21-11-16-8c09c5
+pnpm --filter @yapped/game-core harness
+pnpm --filter @yapped/game-core import-check
+```
+
+`evidence-m2.ts` and `evidence-m2-check.ts` are new evidence scripts. They change no product code.
+
+### 1. Preparation (**tested with fixtures/replays**)
+
+- **The deck checks** (`prep-deck-checks.json`): 0 blocking. There is one warning: "A ten-year food
+  supply", "A hot tub" and "A guy who knows karate" have no picture.
+- **The brief**:
+  - `2026-12-04-draft-bunker-b434`, written by the **plain** producer (no model key), preset
+    `produced-challenge`;
+  - the creator knows the outline, the cohost is blind;
+  - 5 opportunities: creator spends 8+, cohost spends 8+, a claim contradicted, 20 s quiet, finished;
+  - files: `prep-brief-full.json` and the creator's view `prep-brief-creator-view.json`.
+- **The order**:
+  - It is a **curated** order, committed with `commitOrder`.
+  - It is the order Joel's 25 November recording of this deck dealt, so his real lines fit, with one
+    change. A ten-year food supply was third that night, has no picture, and **the checks block it**
+    ("has no picture but will be dealt"). The pictured water purifier takes its place.
+  - With the change, the brief's checks have 0 blocking.
+- **The preflight** (`prep-preflight.json`), with stand-in device readings:
+  - camera, mic, disk, studio, production, deck, layout and profile are ok;
+  - **voice fails**: Claude Haiku 5.5 + ElevenLabs is not set up, and the reader has no voice. That is
+    right on a machine with no keys.
+
+### 2. Recording through the real live socket (**tested with fixtures/replays**)
+
+`evidence-m2.ts` opens the real `handleLiveSocket` with `deck=draft-bunker&brief=<id>`. The game, the
+director, the ledger, the recording lanes and the program tap are the engine's own.
+
+What came from outside the engine on 25 November is played back at its logged times, from
+`projects/_live-logs/2026-11-25T03-13-11-614Z.jsonl` (only read):
+
+- Joel's words, as the ears and the voice service read them;
+- the studio's played, held and interrupted acknowledgements;
+- the cohost's 50 replies: their sentences, and their sound cut from that session's
+  `cohost-voice.wav`, through a stand-in voice.
+
+The reader is a stand-in with no voice, so no reader line was spoken. The game put each item on the
+board, and the producer's on-screen lines ("The next thing is a water purifier.") carried the reveals.
+
+On top of the replay, Joel's controls were pressed through the socket (`run-steps.txt`):
+
+| Time | Control | What happened |
+|---|---|---|
+| 42 s | a mark, with a planted private note | marker `k1` at 42.2 s |
+| 60 s | ask for direction | cue p1 "Make him defend that purchase" shown |
+| 118 s | **direction muted, in the middle of item 3's bidding** | |
+| 140 s | ask for direction | "Direction is muted. Unmute it to get a suggestion." on screen; no proposal |
+| 143 s | the cohost spends $8 on the water purifier, a cue trigger | no proposal while muted |
+| 205 s | direction let back | (no restart) |
+| 208 s | ask for direction | cue p2 shown, citing the $8 purchase (`#114`) |
+| 262 s to 294 s | an interval left out (Wi-Fi), with a planted note | exclusion 262.2 to 294.19 s |
+| 387 s | (the game finished) | cue p3 "Compare the final lineups", and an editor marker |
+| 414 s | finalize | |
+
+The game played through to "finished" with 6 sales and the rest handed out. Joel ended with $11 left
+(vending machine, doctor, generator, Wi-Fi); Gremlin had $1 left.
+
+The project (`2026-12-04-21-11-16-8c09c5`, in the scratch folder) holds:
+
+- `production.json`, `editorial.json` (14 ledger entries, 4 markers, 1 exclusion, 4 direction outcomes)
+  and `events/session.jsonl` (281 lines: 50 cohost replies, 38 game, 14 producer, 14 ledger, 4 markers,
+  4 proposals, 1 production);
+- the lane, composed: 50 replies placed, 409.6 s of cohost voice, 0 missing;
+- copies in `evidence/m2/`: `production.json`, `editorial.json`, `project-session.jsonl` and
+  `project-timeline.json`.
+
+How the media got into the project:
+
+- That session's real camera (3840x2160) and mic files were placed in `tracks/`, as the capture would
+  have finished them. The capture path itself is M1's.
+- The camera start was placed 190 ms before the connection opened, as it was on 25 November.
+- So `production.json` says `committedBeforeRecording: false`: the order was committed 20 ms before the
+  connection and after that placed camera start. The flag is right for those times.
+
+### 3. The edit (**tested with fixtures/replays**)
+
+`produce-session.ts` on the project (`produce-console.txt`):
+
+- **Moments**: none. "Picking moments needs a language-model key". This part **cannot run without a
+  model key**, so no shorter cuts were made, and none can be called justified here.
+- **The whole game**: one candidate, "Build your doomsday bunker: the whole game", rendered in the
+  studio layout. Transcription ran locally on faster-whisper.
+- **The full episode**: refused, with the reason "The creator left out 4:22-4:54, in the middle of the
+  game; a full episode in one piece would show it, so none is made." The exclusion was honoured.
+
+The rendered media, `evidence/m2/whole-game.mp4` (with `whole-game.edit.json`, `frame-{10,40,80,150}.png`,
+`frames-strip.png` and `spectrogram.png`):
+
+- 167.53 s, h264 1080x1920 30 fps, AAC 48 kHz stereo;
+- mean -18.8 dB, peak -1.3 dB, -14.0 LUFS, LRA 16.4 LU;
+- no silence over 1 s below -45 dB;
+- the spectrogram shows speech throughout, and the game's tones.
+
+The frames show the board moving on ($20/$20, $14/$6, $11/$1) and the item picture under the bid. The
+layout cuts between Joel (65 s) and Gremlin (103 s) by who is talking. The three frames happen to fall
+on Gremlin; frame 40 shows Joel.
+
+**The source spans support the edit:**
+
+- **The leave-out**: none of the 48 cuts (167.5 s in all) touches 262.2–294.19 s. The cuts jump from
+  260.4 s to 299.0 s.
+- **The ledger**: the edit's `evidence` block lists the ledger entries inside the cut, each citing the
+  exact event (`<connection>#<seq>`): L2 vending machine to Joel $6, L3 Gremlin's claim, L5 water
+  purifier to Gremlin $8, L9 doctor to Joel $2, L11 generator to Joel $1. Its `source` is
+  `editorial.json`, and it names the preset and knowledge levels.
+- **The title**: the deck's own title plus "the whole game". It claims nothing the ledger does not show.
+- **Dropped words**: 3 caption words with no source audio under them were taken out.
+
+### 4. The public view (**tested with fixtures/replays**)
+
+Every program snapshot the program tap made in the run was kept: 352, in
+`run-program-snapshots.jsonl`. Their only fields are `at, v, scene, title, board, cohost, caption,
+chat, status`.
+
+`evidence-m2-check.ts` searched them for 29 private strings (`public-check.txt` and
+`public-check.json`):
+
+- the mark note and the leave-out note, both planted;
+- the brief id and the creator's briefing;
+- the 5 opportunity cues and the 3 cues shown;
+- every item blurb and alias.
+
+**Result:**
+
+- **No leaks.** The only string found was "The cinema", Gremlin's own words in a caption after the home
+  cinema was on the board.
+- One alias, "Basketball court", is part of its item's name, so it cannot be told apart and was left
+  out of the check.
+- **No item's name was on the program before it was on the board.**
+
+The console line inside `run-console.txt` that lists "leaks" and "before it was revealed" is from a
+first version of the check. That version took reveals from reader lines, which a voiceless stand-in
+reader never logs, and did not allow for an alias inside its own item's name. It was replaced by
+`evidence-m2-check.ts`, and the in-run check was taken out of `evidence-m2.ts`. A rerun of the
+committed script is in `evidence/m2/rerun/`. It was not cut. It gave the same result:
+
+- 281 kept lines, 6 sales, the same 3 cues, 352 snapshots;
+- no leaks and no early item;
+- 0 fetch calls.
+
+Two counts moved by one with real-time timing: 15 producer lines and 1 referee line, against 14 and 2.
+
+### 5. The portable core, with no AI (**tested with fixtures/replays**)
+
+- **`harness`** (`core-harness.txt`, exit 0): two simulated people play a blind ranking (snacks) and a
+  mystery $20 draft. Each presses only what their own seat's view offers. Both games play to the end.
+- **`import-check`** (`core-import-check.txt`, exit 0): a ranking (14 events, 8 refusals, replayed from
+  14 lines) and a sealed auction, in a fresh process with an empty environment.
+- **The suite** at the time of this run: 51 of 51 core tests and 1239 of 1239 engine tests passed;
+  typecheck clean.
+
+### Observations (no product code was changed)
+
+- **Three draft-bunker items have no picture**, so a produced order cannot deal them: the ten-year food
+  supply, the hot tub and the karate guy. `games/decks/pictures/draft-bunker/a-hot-tub.jpg` exists, but
+  the deck's `picture` for the hot tub is empty. Deck content is Joel's call.
+- **Muting direction is in the live log only.** The `direction-mute` commands are in
+  `_live-logs/<connection>.jsonl`, but not in the project's `events/session.jsonl` or
+  `editorial.json`, so the edit cannot tell when direction was muted. The on-screen "Direction is muted"
+  notice is kept there as a `producer` event. It is not captioned, because captions come from the
+  transcript, not from producer events.
+- **A creator's mark makes no Short without a model key.** The mark at 42.2 s fell in a gap between the
+  whole-game cuts (39.2–46.4 s), and the moment picker needs a model, so nothing built on it.
+
+### What M2 still needs from Joel
+
+- **tested with actual providers/devices**: not done:
+  - no real cohost voice, reader voice, model-written brief, studio panel in a browser, phone, OBS or
+    real-time mute;
+  - the replayed cohost lines are the 25 November ones, so the direction could not change what Gremlin
+    said.
+- **Awaiting Joel's performance review**:
+  - whether `evidence/m2/whole-game.mp4` is a cut he would post;
+  - whether the cues ("Make him defend that purchase", twice; "Compare the final lineups") would have
+    helped;
+  - how the produced-challenge preset feels on camera.
+
+The next step is the first-use path in brief section 16: record one directed challenge for real.
