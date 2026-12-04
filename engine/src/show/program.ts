@@ -118,6 +118,13 @@ interface Feed {
   /** Takes the caption down when its time is up; null when no such timer is waiting. */
   cancelCaption: (() => void) | null;
   state: GameState | null;
+  /**
+   * The show's segment this session was opened for, or null for an ordinary session. Undefined when the
+   * opener did not say: then the first show state the session is sent names it.
+   */
+  segment: string | null | undefined;
+  /** The show this session belongs to, once its own show state has said so. */
+  showId: string | null;
 }
 
 /** Plain words only: no control or direction characters, no runs of space, cut to length. */
@@ -303,6 +310,13 @@ export function createProgram(clock: ProgramClock = realClock) {
   const feeds: Feed[] = [];
   /** The board of the last session to end, kept up until the next one starts. */
   let leftBoard: PublicBoard | null = null;
+  /**
+   * The last board a show's session left, and that show: its ending scene shows it. Kept apart from
+   * leftBoard because a session with no game between them (a conversation, a break) must not carry the
+   * board into its own scene, yet must not wipe it before the ending either. Already public: it is a
+   * board built the same way as any other on the program.
+   */
+  let showBoard: { showId: string; board: PublicBoard } | null = null;
   let lastCast: ProgramCast | null = null;
   /** The scene chosen for the program (by a show's segment, or by hand), or null to follow the session. */
   let scene: ProgramScene | null = null;
@@ -335,7 +349,9 @@ export function createProgram(clock: ProgramClock = realClock) {
   const build = (): ProgramSnapshot => {
     const now = clock.now();
     const feed = active();
-    const board = feed ? (feed.state ? publicBoard(feed.state, names(feed), link) : null) : leftBoard;
+    // A show's ending has no game of its own: it shows the board the show's last game left.
+    const ending = feed && !feed.state && scene === 'ending' && showBoard && feed.showId === showBoard.showId ? showBoard.board : null;
+    const board = feed ? (feed.state ? publicBoard(feed.state, names(feed), link) : ending) : leftBoard;
     const caption = feed?.caption && (feed.caption.until === null || feed.caption.until > now) ? { who: feed.caption.who, text: tail(feed.caption.text) } : null;
     const cast = feed ? feed.cast() : null;
     if (cast) lastCast = cast;
@@ -388,11 +404,14 @@ export function createProgram(clock: ProgramClock = realClock) {
 
   return {
     /** A session has begun. It is what the program shows until a newer one begins or it ends. */
-    open(id: string, cast: () => ProgramCast) {
+    open(id: string, cast: () => ProgramCast, segment?: string | null) {
       if (feeds.some((feed) => feed.id === id)) return;
-      feeds.push({ id, cast, ready: false, voiceDown: false, speaking: false, line: '', caption: null, cancelCaption: null, state: null });
-      // A new session follows its own scene: a show's segment sends one, an ordinary session goes by its game.
-      scene = null;
+      feeds.push({ id, cast, ready: false, voiceDown: false, speaking: false, line: '', caption: null, cancelCaption: null, state: null, segment, showId: null });
+      // An ordinary session goes by its game. A show's segment keeps the scene the program is showing until
+      // its own show state says which one is its: following the session here put up 'conversation' for a
+      // moment at every segment change (and at the show's start), before the segment's scene arrived.
+      if (!segment) scene = null;
+      else scene ??= last?.scene ?? 'break';
       publish();
     },
 
@@ -404,6 +423,7 @@ export function createProgram(clock: ProgramClock = realClock) {
       feed.cancelCaption?.();
       feed.cancelCaption = null;
       if (!feeds.length) leftBoard = feed.state ? publicBoard(feed.state, names(feed), link) : null;
+      if (feed.state && feed.showId) showBoard = { showId: feed.showId, board: publicBoard(feed.state, names(feed), link) };
       publish();
     },
 
@@ -420,6 +440,12 @@ export function createProgram(clock: ProgramClock = realClock) {
           if (event.health.component === 'voice') feed.voiceDown = event.health.state === 'down';
           break;
         case 'show':
+          // A session is only told its own segment's scene. When the show moves on, the session still on
+          // the program is sent the next segment's state before it closes: taking that scene would draw
+          // the next segment with this one's caption and board.
+          if (feed.segment === undefined) feed.segment = event.state.segmentId;
+          if (event.state.segmentId !== feed.segment) return;
+          feed.showId = event.state.showId;
           // (A second session open at the same time does not move the program's scene.)
           if (feed === active() && isScene(event.state.scene)) scene = event.state.scene;
           break;
@@ -530,7 +556,14 @@ export const program = createProgram();
  * break the session: whatever goes wrong here is written down once and the session carries on.
  */
 let taps = 0;
-export function programTap(ws: { once(event: 'close', listener: () => void): unknown }, connectionId: string, cast: () => ProgramCast, into: Program = program): (event: LiveEvent) => void {
+export function programTap(
+  ws: { once(event: 'close', listener: () => void): unknown },
+  connectionId: string,
+  cast: () => ProgramCast,
+  into: Program = program,
+  /** The show's segment the session was opened for (`segment=`), or null for an ordinary session. */
+  segment: string | null = null,
+): (event: LiveEvent) => void {
   // (Two sessions opened in the same millisecond share a log name: each gets a feed of its own.)
   const id = `${connectionId}/${++taps}`;
   let failed = false;
@@ -542,7 +575,7 @@ export function programTap(ws: { once(event: 'close', listener: () => void): unk
       failed = true;
     }
   };
-  safely(() => into.open(id, cast));
+  safely(() => into.open(id, cast, segment));
   ws.once('close', () => safely(() => into.close(id)));
   return (event) => safely(() => into.event(id, event));
 }

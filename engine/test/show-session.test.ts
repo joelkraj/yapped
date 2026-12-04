@@ -112,7 +112,9 @@ test('a show session is told where the show stands, and a segment change waits f
     const last = shows(studio.received).at(-1)!.state;
     assert.equal(last.segmentId, 'chat', 'moved the moment the line was over, and the session was told');
     assert.equal(last.participation, 'listening');
-    assert.equal(program.snapshot().scene, 'chat');
+    // The program waits for the chat segment's own session to put up its scene: the talk session is not
+    // drawn under the chat scene with its own caption while it closes.
+    assert.equal(program.snapshot().scene, 'conversation');
   } finally {
     studio.close();
     await settle();

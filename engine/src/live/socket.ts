@@ -930,7 +930,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   let keptSeq = 0;
   // The public program (OBS) is handed every event the studio is sent, and builds what it shows from an
   // allowlist of its own (see show/program.ts). Nothing of it can stop the session.
-  const toProgram = programTap(ws, connectionId, () => ({ personaId: personaUsed?.id ?? '', cohostName: personaUsed?.name ?? '', creatorName: creatorUsed }));
+  // A show's segment is named, so the program only ever takes this session's own segment's scene.
+  const toProgram = programTap(ws, connectionId, () => ({ personaId: personaUsed?.id ?? '', cohostName: personaUsed?.name ?? '', creatorName: creatorUsed }), undefined, url.searchParams.get('show') ? url.searchParams.get('segment') : null);
   // The same events tell the show (show=<id>&segment=<id>) when this segment is at a boundary, and the
   // show's state comes back the same way (see show/show-link.ts). Its participation and mutes arrive as the
   // studio's own commands would, through the same handler.
