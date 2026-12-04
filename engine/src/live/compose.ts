@@ -240,14 +240,14 @@ async function composeNow(dir: string, options: ComposeOptions): Promise<Compose
   for (const lane of lanes) {
     const startEpoch = lane.manifest.clock.sessionStartEpochMs;
     await readJournal<LaneEvent>(path.join(lane.dir, lane.manifest.files.events), ({ at, e }) => {
-      const line = { t: round((at - startEpoch) / 1000), ...e, ...(several ? { lane: lane.manifest.lane } : {}) };
+      const line = { t: round((at - startEpoch) / 1000), ...e, ...(several ? { lane: lane.manifest.lane } : {}), ...(lane.manifest.segment ? { segment: lane.manifest.segment } : {}) };
       lines.push({ t: line.t, line: JSON.stringify(line) });
     });
   }
   for (const p of placements) {
     // (A sentence the cut landed in is not in `text`: it is named apart, as cut part way.)
     const partial = p.cut ? p.heard?.partial : null;
-    const line = { t: round(p.startByte / BYTES_PER_SECOND), type: p.reply < 0 ? 'reader-line' : 'cohost-reply', reply: p.reply, durationSec: round(p.length / BYTES_PER_SECOND), cut: p.cut, text: p.text, ...(partial ? { cutPartWay: partial.text } : {}), ...(several ? { lane: p.lane.manifest.lane } : {}) };
+    const line = { t: round(p.startByte / BYTES_PER_SECOND), type: p.reply < 0 ? 'reader-line' : 'cohost-reply', reply: p.reply, durationSec: round(p.length / BYTES_PER_SECOND), cut: p.cut, text: p.text, ...(partial ? { cutPartWay: partial.text } : {}), ...(several ? { lane: p.lane.manifest.lane } : {}), ...(p.lane.manifest.segment ? { segment: p.lane.manifest.segment } : {}) };
     lines.push({ t: line.t, line: JSON.stringify(line) });
   }
   const sorted = lines.filter((line) => line.t >= 0).sort((a, b) => a.t - b.t);

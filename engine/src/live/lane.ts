@@ -99,6 +99,8 @@ export interface LaneManifest {
   epoch: number;
   /** The project (capture session) the lane belongs to. */
   project: string;
+  /** A show's segment this connection was opened for (show=<id>&segment=<id>); every line composed from the lane says so. */
+  segment?: string;
   audio: { format: 's16le'; sampleRate: number; channels: 1; chunkSamples: number };
   clock: {
     /** The session clock's zero: when the camera began recording, as the studio reported it (epoch ms, UTC). */
@@ -162,6 +164,8 @@ export interface LaneOptions {
   maxPendingLines?: number;
   /** A wall-clock step larger than this against the monotonic clock is recorded as a discontinuity. */
   clockStepMs?: number;
+  /** The show segment this connection records, written into the manifest. */
+  segment?: string;
 }
 
 /** Lanes being written by this process. Compose leaves them alone; one that is not here and not sealed was abandoned. */
@@ -294,6 +298,7 @@ export class LaneWriter {
       lane: id,
       epoch,
       project: path.basename(path.resolve(projectDir)),
+      ...(options.segment ? { segment: options.segment } : {}),
       audio: { format: 's16le', sampleRate: this.rate, channels: 1, chunkSamples: this.chunkBytes / BYTES_PER_SAMPLE },
       clock: {
         sessionStartEpochMs: sessionStartEpochMs,

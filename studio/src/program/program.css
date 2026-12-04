@@ -1,0 +1,119 @@
+/*
+ * The public program at 1920x1080. A clean, flat background; where the creator's camera goes the page is
+ * clear (the .p-cam hole), so OBS can put the camera under the Browser Source there. Positions per scene:
+ *   challenge     camera 48,48 1056x594 · cohost 1128,48 · item 1486,48 · board 48,666 1824x366
+ *   conversation  camera 48,48 1280x720 · cohost 1352,48 520x924 · caption under the camera
+ *   chat          camera 48,48 960x540  · cohost 1032,48 · chat line 48,612 1824x420
+ *   ending        camera 48,48 768x432  · cohost 840,48 · final board 48,504 1824x528
+ *   break         no camera: a card with the cohost
+ */
+:root {
+  --p-bg: #14161c;
+  --p-panel: #1d2029;
+  --p-line: #2e3340;
+  --p-text: #f2f3f7;
+  --p-muted: #a3a9b8;
+  --p-accent: #ff8a1f;
+  --p-cohost: #9b5de5;
+  color-scheme: dark;
+}
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  color: var(--p-text);
+  font: 600 28px/1.25 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+.p-viewport { width: 100vw; height: 100vh; overflow: hidden; }
+.p-stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; transform-origin: 0 0; }
+.p-stage.scene-break { background: var(--p-bg); }
+body.clear .p-stage { background: transparent; }
+
+/* The camera's place: everything round it is the clean background, the hole itself is clear. */
+.p-cam { position: absolute; border-radius: 18px; box-shadow: 0 0 0 4000px var(--p-bg); }
+body.clear .p-cam { box-shadow: none; }
+
+.p-cohost { position: absolute; }
+.p-name { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 4px 16px; border-radius: 999px; background: #000a; font-size: 24px; white-space: nowrap; }
+.p-den { position: relative; width: 100%; height: 100%; border-radius: 18px; overflow: hidden; background-size: cover; background-position: center; border: 4px solid #fff2; box-sizing: border-box; transition: border-color 0.12s; }
+.p-den.talking { border-color: var(--p-accent); }
+.p-den-body { position: absolute; left: -4%; bottom: 8%; width: 108%; animation: p-hop 180ms ease-out, p-bob 2.8s ease-in-out 180ms infinite; }
+@keyframes p-hop { 0% { transform: translateY(0) scale(1.06); } 50% { transform: translateY(-7%) scale(1.06); } 100% { transform: translateY(0) scale(1); } }
+@keyframes p-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2%); } }
+
+/* The thing on the block. */
+.p-current { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; box-sizing: border-box; border-radius: 18px; background: var(--p-panel); border: 2px solid var(--p-line); text-align: center; }
+.p-current img, .p-current-blank { width: 300px; height: 300px; border-radius: 16px; object-fit: cover; background: #fff1; }
+.p-current h2 { margin: 0; font-size: 40px; line-height: 1.1; }
+.p-current .p-current-title { font-size: 36px; color: var(--p-muted); }
+.p-progress { font-size: 22px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--p-accent); }
+.p-note { margin: 0; font-size: 24px; color: var(--p-muted); }
+
+/* Both sides of the board. */
+.p-board { position: absolute; box-sizing: border-box; padding: 20px 24px; border-radius: 18px; background: var(--p-panel); border: 2px solid var(--p-line); display: flex; flex-direction: column; gap: 12px; }
+.p-board-title { margin: 0; font-size: 40px; }
+.p-sides { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; min-height: 0; }
+.p-side { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.p-side + .p-side { border-left: 2px solid var(--p-line); padding-left: 24px; }
+.p-side header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+.p-side header strong { font-size: 34px; }
+.p-side header span { font-size: 26px; color: var(--p-accent); }
+.p-side ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 12px; align-content: flex-start; overflow: hidden; }
+.p-slot { width: 150px; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+.p-slot img, .p-slot-blank { width: 112px; height: 112px; border-radius: 12px; object-fit: cover; background: #fff1; }
+.p-slot.open .p-slot-blank { background: transparent; border: 3px dashed var(--p-line); box-sizing: border-box; }
+.p-slot-name { font-size: 20px; line-height: 1.15; max-height: 2.3em; overflow: hidden; }
+.p-slot em { font-style: normal; font-size: 20px; color: var(--p-accent); }
+
+/* What is being said. */
+.p-caption { position: absolute; box-sizing: border-box; padding: 14px 24px; border-radius: 16px; background: #000c; font-size: 40px; line-height: 1.2; }
+.p-caption span { display: block; font-size: 22px; color: var(--p-cohost); text-transform: uppercase; letter-spacing: 0.06em; }
+.p-caption p { margin: 0; }
+.p-caption.reader p { font-style: italic; color: #ffe1bf; }
+
+/* A chat line the creator approved. */
+.p-chat { position: absolute; box-sizing: border-box; padding: 16px 22px; border-radius: 16px; background: var(--p-panel); border: 2px solid var(--p-cohost); }
+.p-chat strong { display: block; font-size: 22px; color: var(--p-cohost); }
+.p-chat p { margin: 4px 0 0; font-size: 30px; }
+
+.p-title { position: absolute; left: 48px; bottom: 36px; font-size: 30px; color: var(--p-muted); }
+.p-thanks { position: absolute; left: 1107px; top: 48px; width: 765px; height: 432px; margin: 0; display: grid; place-items: center; text-align: center; font-size: 72px; }
+.p-badge { position: absolute; top: 24px; right: 24px; padding: 8px 20px; border-radius: 999px; background: #000b; color: var(--p-muted); font-size: 22px; }
+
+/* The break, and anything shown before the program has started. */
+.p-card { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 64px; text-align: center; }
+.p-card .p-den { width: 340px; height: 604px; }
+.p-card h1 { margin: 0; font-size: 88px; }
+.p-card p { margin: 16px 0 0; font-size: 36px; color: var(--p-muted); }
+
+/* Challenge. */
+.scene-challenge .p-cam { left: 48px; top: 48px; width: 1056px; height: 594px; }
+.scene-challenge .p-cohost { left: 1128px; top: 48px; width: 334px; height: 594px; }
+.scene-challenge .p-current { left: 1486px; top: 48px; width: 386px; height: 594px; }
+.scene-challenge .p-board { left: 48px; top: 666px; width: 1824px; height: 366px; }
+.scene-challenge .p-caption { left: 72px; bottom: 462px; max-width: 1008px; }
+.scene-challenge .p-chat { left: 72px; top: 72px; max-width: 620px; }
+
+/* Conversation. */
+.scene-conversation .p-cam { left: 48px; top: 48px; width: 1280px; height: 720px; }
+.scene-conversation .p-cohost { left: 1352px; top: 48px; width: 520px; height: 924px; }
+.scene-conversation .p-caption { left: 48px; top: 792px; width: 1280px; }
+.scene-conversation .p-chat { left: 72px; top: 72px; max-width: 640px; }
+
+/* Chat. */
+.scene-chat .p-cam { left: 48px; top: 48px; width: 960px; height: 540px; }
+.scene-chat .p-cohost { left: 1032px; top: 48px; width: 304px; height: 540px; }
+.scene-chat .p-caption { left: 1360px; top: 48px; width: 512px; }
+.scene-chat .p-chat { left: 48px; top: 612px; width: 1824px; height: 420px; padding: 40px 56px; display: flex; flex-direction: column; justify-content: center; }
+.scene-chat .p-chat strong { font-size: 36px; }
+.scene-chat .p-chat p { font-size: 64px; line-height: 1.15; }
+
+/* Ending. */
+.scene-ending .p-cam { left: 48px; top: 48px; width: 768px; height: 432px; }
+.scene-ending .p-cohost { left: 840px; top: 48px; width: 243px; height: 432px; }
+.scene-ending .p-board { left: 48px; top: 504px; width: 1824px; height: 528px; }
+.scene-ending .p-caption { left: 64px; bottom: 616px; max-width: 736px; font-size: 32px; }
+.scene-ending .p-chat { left: 1131px; top: 360px; max-width: 700px; }

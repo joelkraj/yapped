@@ -14,8 +14,19 @@ import { PrepPanel } from './production/PrepPanel';
 import { seeDevices } from './production/devices';
 import { useStartBlock } from './production/prep';
 import { ShowPanel } from './production/ShowPanel';
+import { showFlow } from './production/segment-flow';
 
 type Status = 'idle' | 'connecting' | 'live' | 'saving';
+
+/** A show's recording put together from its connections' lanes, or null when it had none. */
+async function composeShow(sessionId: string): Promise<SavedRecording | null> {
+  try {
+    const res = await engineFetch('/api/show/compose', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project: sessionId }) });
+    return res.ok ? ((await res.json()) as SavedRecording | null) : null;
+  } catch {
+    return null;
+  }
+}
 
 const DEFAULT_SETUP =
   'A Marvel blind ranking. Slots 1 to 8, where 1 is the most powerful. The creator reveals one character at a time and places it; you react and argue. Nothing is placed yet.';
@@ -197,7 +208,11 @@ export function Live() {
       .catch(() => setError('Could not reach the engine. Is `pnpm dev` running?'));
     void loadDevices(false);
     navigator.mediaDevices?.addEventListener?.('devicechange', () => void loadDevices(false));
-    return () => handle.current?.stop();
+    return () => {
+      // (Leaving the page ends the session; an armed show does not open it again.)
+      showFlow.ending();
+      handle.current?.stop();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -224,12 +239,17 @@ export function Live() {
 
   /** End the session. If it was being recorded, stop the camera and wait for everything to be written. */
   const end = async () => {
+    // An armed show does not take the connection closing now for a drop to reopen.
+    showFlow.ending();
     const live = handle.current;
     const cap = capture.current;
     if (!cap) return live?.stop();
     capture.current = null;
     setStatus('saving');
-    const [report, saved] = await Promise.all([cap.stop().catch(() => null), live ? live.finish() : Promise.resolve(null)]);
+    const [report, livesSaved] = await Promise.all([cap.stop().catch(() => null), live ? live.finish() : Promise.resolve(null)]);
+    // A show's connections each wrote a lane of the recording; with the camera's timeline written, they are
+    // put together into the one recording and cut (engine/src/show/lanes.ts).
+    const saved = showFlow.armed() && report ? ((await composeShow(cap.sessionId)) ?? livesSaved) : livesSaved;
     // On a phone the camera stays open for the viewfinder.
     if (camera.current !== stageRef.current) camera.current?.getTracks().forEach((t) => t.stop());
     camera.current = null;
@@ -239,7 +259,8 @@ export function Live() {
   };
 
   const start = async (deckOverride?: string) => {
-    const deck = deckOverride ?? deckId;
+    // An armed show starts on its current segment, with that segment's deck (none for a conversation).
+    const deck = deckOverride ?? showFlow.deck() ?? deckId;
     setError('');
     setNote('');
     setRecordNote('');
@@ -270,6 +291,20 @@ export function Live() {
         setRecordNote(`Not recording this session: ${why}.`);
       }
     }
+    try {
+      await openLive(deck, recordingInfo);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not start the session.');
+      if (capture.current) void end();
+      else setStatus('idle');
+    }
+  };
+
+  /**
+   * Open the live connection to the cohost, with a microphone of its own. Start opens one per session;
+   * an armed show opens one per segment while the capture keeps running (see production/segment-flow.ts).
+   */
+  const openLive = async (deck: string, recordingInfo: { sessionId: string; startedAtEpochMs: number } | null) => {
     let mic: MediaStream | null = null;
     try {
       // Echo cancellation is on here so the cohost does not hear itself through speakers.
@@ -282,19 +317,37 @@ export function Live() {
     try {
       handle.current = await startLive(personaId, setup, deck, { model: models.some((m) => m.id === model && m.ready) ? model : (models.find((m) => m.ready)?.id ?? 'grok'), voice: model === 'grok' ? voice : '', pace, name: creatorName, reads, who: whoStyle, channel: channelId, chat: chatSource, murmurs: murmurs === 'on', sees: cohostSees === 'on' && model === 'gemini' ? (stageRef.current?.getVideoTracks()[0] ?? null) : null, recording: recordingInfo }, mic, onEvent, () => {
         handle.current = null;
+        // A show changing segment, or opening a dropped connection again, keeps the capture running.
+        if (showFlow.closed()) return;
         // If the session dropped while recording, still stop the camera and keep what was recorded.
         if (capture.current) void end();
         else setStatus((s) => (s === 'saving' ? s : 'idle'));
       });
       handle.current.setTalkOverEase(ease);
+      showFlow.opened();
       if (mic && !handle.current.micOn) setNote('This browser cannot read the microphone, so this session is typed only.');
     } catch (err) {
       mic?.getTracks().forEach((t) => t.stop());
-      setError(err instanceof Error ? err.message : 'Could not start the session.');
-      if (capture.current) void end();
-      else setStatus('idle');
+      throw err;
     }
   };
+
+  // An armed show changes segment through these: the live connection only, never the capture.
+  useEffect(() => {
+    showFlow.bind({
+      open: async (deck) => {
+        setGame(null);
+        await openLive(deck, capture.current ? { sessionId: capture.current.sessionId, startedAtEpochMs: capture.current.startedAtEpochMs } : null);
+      },
+      close: async () => {
+        await handle.current?.finish();
+      },
+      end: () => endRef.current(),
+      liveOpen: () => handle.current !== null,
+      problem: setError,
+    });
+    return () => showFlow.bind(null);
+  });
 
   useEffect(() => {
     if (recording && preview.current) preview.current.srcObject = camera.current;
@@ -651,7 +704,7 @@ export function Live() {
         </section>
       )}
 
-      <ShowPanel status={status} />
+      <ShowPanel status={status} camera={camera} recording={capture.current?.sessionId ?? null} />
 
       {game?.format === 'blind-auction' && <AuctionBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
       {game?.format === 'who-am-i' && <WhoAmIBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}

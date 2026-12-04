@@ -1,0 +1,30 @@
+/* The Show panel (ShowPanel.tsx). Only health that was measured fine is green: unknown and stale are grey. */
+.show-panel h2 { margin: 0; }
+.show-head select { max-width: 320px; }
+.show-problem { color: #ff7a6b; }
+.show-over { color: #ffb347; font-weight: 600; font-variant-numeric: tabular-nums; }
+.show-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.show-chip { font-size: 12px; padding: 3px 9px; border-radius: 10px; border: 1px solid var(--line); cursor: help; }
+.show-chip.good { background: #1f6f3a; border-color: #1f6f3a; color: #fff; }
+.show-chip.warn { background: #8a6a12; border-color: #8a6a12; color: #fff; }
+.show-chip.bad { background: #a3271c; border-color: #a3271c; color: #fff; }
+.show-chip.unknown { background: transparent; color: var(--muted); border-style: dashed; }
+.show-rundown { margin: 12px 0 0; padding-left: 22px; display: grid; gap: 6px; }
+.show-rundown li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.show-rundown li.now { font-weight: 700; }
+.show-rundown li.done, .show-rundown li.skipped { opacity: 0.5; }
+.show-rundown li.skipped > span:nth-child(2) { text-decoration: line-through; }
+.show-rundown button { padding: 2px 10px; min-height: 0; }
+.show-kind { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); min-width: 92px; }
+.show-preflight { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+.show-preflight ul { margin: 0 0 10px; padding-left: 18px; display: grid; gap: 4px; }
+.show-preflight li.fail { color: #ff7a6b; }
+.show-preflight li.warn { color: #ffb347; }
+.show-preflight li.unknown { color: var(--muted); }
+.show-go-live { margin-left: 12px; background: #a3271c; color: #fff; }
+.show-go-live:disabled { opacity: 0.35; }
+.show-chat { margin-top: 12px; }
+.show-chat ul { padding-left: 18px; display: grid; gap: 4px; }
+.show-chat button { padding: 2px 10px; min-height: 0; margin-left: 8px; }
+.show-builder { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+.show-minutes { width: 56px; }

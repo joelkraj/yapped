@@ -13,6 +13,7 @@ import { handleLab } from './lab/routes.js';
 import { handleProduction } from './production/routes.js';
 import { handlePublishing } from './publish/routes.js';
 import { handleShow } from './show/routes.js';
+import { listenForProgram } from './show/program-server.js';
 import { listDecks } from './game/decks.js';
 import { writeDeck, type DeckRequest } from './game/deck-writer.js';
 import { liveModels } from './live/cohost.js';
@@ -311,6 +312,8 @@ export function startEngine(port: number): Promise<Engine> {
       // Carry on with any session that was being cut when the engine last stopped.
       void resumeProductions().catch(() => undefined);
       void settleRestock().catch(() => undefined);
+      // The public program for OBS, on a port of its own (see show/program-server.ts). The engine does not wait on it.
+      const programServer = listenForProgram(port);
       if (guard.phoneHost) console.log(`[engine] phone: open https://${guard.phoneHost} and pair it with the code ${guard.pairingCode()}`);
       resolve({
         port,
@@ -319,7 +322,7 @@ export function startEngine(port: number): Promise<Engine> {
           new Promise<void>((done) => {
             wss.close();
             server.closeAllConnections();
-            server.close(() => done());
+            server.close(() => void programServer.close().then(done, done));
           }),
       });
     });

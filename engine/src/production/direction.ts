@@ -484,6 +484,8 @@ export function createDirection(deps: DirectionDeps): Direction {
           return true;
         case 'participation':
           if (!PARTICIPATIONS.includes(command.mode)) return true;
+          // Told what it already is (the show says how the cohost takes part as a connection joins): no override.
+          if (command.mode === participation) return true;
           participation = command.mode;
           parts.push({ at: now(), mode: participation });
           override();
