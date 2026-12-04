@@ -75,9 +75,76 @@ export interface Editorial {
   ledger: ObservedEntry[];
   /** Null for an ordinary session. */
   production: ProductionMode | null;
+  /**
+   * When direction was off and when the cohost was silenced. Not left out: a muted stretch is still
+   * part of the game and may be cut in. It only says what could not have happened there, so nothing
+   * claims the producer set up a moment, or the cohost said a line, inside one. Empty for a session
+   * recorded before mutes were kept.
+   */
+  muted: Muted;
   /** Where the markers and the ledger were read from. */
   source: 'editorial.json' | 'log' | 'none';
 }
+
+/** A stretch when something was muted, on the session clock. `lane` is the connection whose mute it was, where the log says. */
+export interface MutedSpan extends Span {
+  lane?: string;
+}
+
+/** The stretches when direction was muted (the producer cued nothing) and when the cohost was muted (it said nothing). */
+export interface Muted {
+  direction: MutedSpan[];
+  cohost: MutedSpan[];
+}
+
+interface MuteAt {
+  what: 'direction' | 'cohost';
+  muted: boolean;
+  atSec: number;
+  lane?: string;
+}
+
+const MUTABLE = new Set(['direction', 'cohost']);
+
+/** The log's `mute` lines (see production/direction.ts), on the session clock. */
+function mutesFromEvents(events: LogEvent[]): MuteAt[] {
+  return events
+    .filter((event) => event.type === 'mute' && MUTABLE.has(event.what as string) && typeof event.muted === 'boolean')
+    .map((event) => ({
+      what: event.what as MuteAt['what'],
+      muted: event.muted as boolean,
+      atSec: typeof event.atSessionSec === 'number' ? event.atSessionSec : event.t,
+      ...(typeof event.lane === 'string' ? { lane: event.lane } : {}),
+    }));
+}
+
+/**
+ * Pair each mute with the unmute after it, for each connection apart. A mute never lifted runs to the
+ * end. A second press of the same state is no change (direction.ts never writes one, but an old or
+ * merged record might hold one), and a stretch of no length could hold nothing, so it is not kept.
+ */
+export function mutedStretches(mutes: MuteAt[], durationSec: number): Muted {
+  const out: Muted = { direction: [], cohost: [] };
+  const open = new Map<string, MuteAt>();
+  for (const one of [...mutes].sort((a, b) => a.atSec - b.atSec)) {
+    const key = `${one.what}\u0000${one.lane ?? ''}`;
+    const was = open.get(key);
+    if (one.muted && !was) open.set(key, one);
+    else if (!one.muted && was) {
+      open.delete(key);
+      if (one.atSec > was.atSec) out[one.what].push({ startSec: was.atSec, endSec: one.atSec, ...(was.lane ? { lane: was.lane } : {}) });
+    }
+  }
+  for (const was of open.values()) if (durationSec > was.atSec) out[was.what].push({ startSec: was.atSec, endSec: durationSec, ...(was.lane ? { lane: was.lane } : {}) });
+  for (const what of ['direction', 'cohost'] as const) out[what].sort((a, b) => a.startSec - b.startSec);
+  return out;
+}
+
+/** The muted stretches a set of cuts reaches into, for the edit's own record. */
+export const mutedIn = (muted: Muted, cuts: Span[]): Muted => ({
+  direction: muted.direction.filter((span) => cuts.some((cut) => overlaps(cut, span))),
+  cohost: muted.cohost.filter((span) => cuts.some((cut) => overlaps(cut, span))),
+});
 
 interface LogEvent {
   t: number;
@@ -198,6 +265,7 @@ export async function readEditorial(projectDir: string, events: LogEvent[], dura
     exclusions?: { fromSec: number | null; toSec: number | null; startId: string; endId: string | null }[];
     ledger?: (LedgerEntry & { atSec: number | null })[];
     connectionId?: string;
+    mutes?: { what?: string; muted?: boolean; atSec?: number | null }[];
   }>(path.join(projectDir, 'editorial.json'));
 
   // The log's marker lines, always: a recording cut short has them and no editorial.json.
@@ -222,13 +290,22 @@ export async function readEditorial(projectDir: string, events: LogEvent[], dura
     ? file.ledger.filter((entry) => typeof entry.atSec === 'number').map((entry) => observedOf(entry, entry.atSec!))
     : ledgerFromEvents(events, await connectionOfLog(projectDir, events, file?.connectionId));
 
+  // The mutes, from the log and the file alike, as with the markers: a recording cut short has only the
+  // log's. One in both (same what, same state, same moment) is counted once.
+  const loggedMutes = mutesFromEvents(events);
+  const filedMutes: MuteAt[] = (file?.mutes ?? [])
+    .filter((one) => MUTABLE.has(one.what as string) && typeof one.muted === 'boolean' && typeof one.atSec === 'number')
+    .map((one) => ({ what: one.what as MuteAt['what'], muted: one.muted!, atSec: one.atSec! }));
+  const mutes = [...loggedMutes, ...filedMutes.filter((f) => !loggedMutes.some((l) => l.what === f.what && l.muted === f.muted && Math.abs(l.atSec - f.atSec) < 0.01))];
+
   return {
     exclusions: exclusions.sort((a, b) => a.startSec - b.startSec),
     badTakes,
     marks,
     ledger,
     production: await productionMode(projectDir),
-    source: file ? 'editorial.json' : markers.length ? 'log' : 'none',
+    muted: mutedStretches(mutes, durationSec),
+    source: file ? 'editorial.json' : markers.length || mutes.length ? 'log' : 'none',
   };
 }
 
@@ -372,6 +449,11 @@ export interface ClaimContext {
    * allows for an event logged a moment late must not reach into a stretch cut out of the video.
    */
   out?: Span[];
+  /**
+   * When direction and the cohost were muted (see Editorial.muted). Read from the events' `mute` lines
+   * when not given, so every caller that passes the events is held to them.
+   */
+  muted?: Muted;
 }
 
 const REVERSAL =
@@ -382,6 +464,26 @@ const PAID = /\b(?:paid|pays|paying|spent|spends|spending|bids?|bidding|for)\s+\
 const UNSCRIPTED = /\b(?:unscripted|no script|not scripted|improvised|improv)\b/i;
 const UNPLANNED = /\b(?:unplanned|nothing (?:was )?planned|spontaneous(?:ly)?|unrehearsed)\b/i;
 const BLIND = /\b(?:blind(?:ly|folded)?|without knowing|had no idea|has no idea|no idea what|(?:does|did)(?: no|n'?)t know what|not knowing)\b/i;
+/** Packaging that credits the producer (direction) with setting something up. */
+const PRODUCER_SETUP =
+  /\b(?:(?:producer|director)(?:'s)?\b[^.?!]{0,40}?\b(?:sets? (?:\w+ ){0,2}up|setting (?:\w+ ){0,2}up|set-?ups?|cue[sd]?|cueing|planted|plants?|staged|stages|engineered|arranged|steered|prompted|twists?)|(?:set up|cued|planted|staged|engineered|arranged|steered|prompted) by (?:the |an? |ai )*(?:producer|director))\b/i;
+/** Packaging that has a player saying something. */
+const SAYS = /\b(?:says?|said|saying|tells?|told|roasts?|roasted|roasting|jokes?|joked|joking|laughs?|laughed|mocks?|mocked|claims?|claimed|swears?|swore|yells?|yelled|screams?|screamed|trash[- ]talks?|trash[- ]talked|calls? (?:him|her|them|it|\w+) out|called (?:him|her|them|it|\w+) out)\b/i;
+/** What the producer did that a viewer could see come of it: a cue shown, a note given to the cohost. */
+const DIRECTED = new Set(['shown', 'given']);
+
+/** The connections a ledger entry's events came from (`<connectionId>#<seq>`). */
+const connectionsOf = (refs: string[]) => new Set(refs.map((ref) => ref.slice(0, ref.lastIndexOf('#'))));
+
+/**
+ * Whether a moment falls in a muted stretch that applies to it. A stretch with no lane applies to every
+ * connection, and so does every stretch to a moment that cannot be tied to one: the safe side is to
+ * credit less. (The mute starts at once and the unmute lets it speak again at that same moment.)
+ */
+const mutedAt = (at: number, spans: MutedSpan[], lanes: Set<string>) => spans.some((span) => (!span.lane || !lanes.size || lanes.has(span.lane)) && at >= span.startSec && at < span.endSec);
+
+/** A ledger entry that rests on the cohost being heard: a line or a laugh, never a move on the board. */
+const heardFromCohost = (entry: ObservedEntry) => entry.by === 'cohost' && (entry.kind === 'claim' || entry.kind === 'reaction' || (entry.kind === 'reversal' && entry.amount === undefined));
 
 const inside = (at: number, within: Span[], slack = 3) => within.some((span) => at >= span.startSec - slack && at <= span.endSec + slack);
 /** Inside the cut and not in anything left out. */
@@ -452,14 +554,18 @@ export function unsupportedClaims(text: string, ctx: ClaimContext): string[] {
   const out: string[] = [];
   if (!text.trim()) return out;
   const said = text.replace(/[’‘]/g, "'");
+  // A session recorded before mutes were kept has none, and is held to exactly what it was before.
+  const muted = ctx.muted ?? mutedStretches(mutesFromEvents(ctx.events), Number.POSITIVE_INFINITY);
+  /** Shown, and not a line of the cohost's from a stretch it was muted in: nobody heard that. */
+  const credited = (entry: ObservedEntry, slack?: number) => shown(entry.atSec, ctx, slack) && !(heardFromCohost(entry) && mutedAt(entry.atSec, muted.cohost, connectionsOf(entry.refs)));
 
   if (REVERSAL.test(said)) {
     const reversals = ctx.ledger.filter((entry) => entry.kind === 'reversal');
     const supported = reversals.some((entry) => {
-      if (!shown(entry.atSec, ctx)) return false;
+      if (!credited(entry)) return false;
       // Both halves of it must be in the cut: the claim and what went against it.
       const claim = entry.resolves ? ctx.ledger.find((other) => other.id === entry.resolves) : undefined;
-      return !claim || shown(claim.atSec, ctx, 5);
+      return !claim || credited(claim, 5);
     });
     if (!supported) {
       const planned = ctx.production?.planned.some((o) => o.when.kind === 'claim-contradicted');
@@ -491,6 +597,25 @@ export function unsupportedClaims(text: string, ctx: ClaimContext): string[] {
     const amount = Number(match[1]);
     const paid = ctx.ledger.some((entry) => entry.kind === 'choice' && entry.amount === amount && shown(entry.atSec, ctx));
     if (!paid) out.push(`it says $${amount} was paid or bid, and no choice of $${amount} is in this cut`);
+  }
+
+  // The producer set nothing up while direction was muted: everything it had waiting was dropped, and
+  // it was asked for nothing more. A cut that reaches into such a stretch may credit the producer only
+  // with a cue it showed, or a note it gave, in this cut while direction was on. (A cut that never
+  // touches a muted stretch is not asked for this, as before mutes were kept.)
+  if (PRODUCER_SETUP.test(said) && muted.direction.some((span) => ctx.within.some((cut) => overlaps(cut, span)))) {
+    const acted = events.some((event) => event.type === 'proposal' && DIRECTED.has(event.outcome as string) && shown(event.t, ctx, 1) && !mutedAt(event.t, muted.direction, new Set(typeof event.lane === 'string' ? [event.lane] : [])));
+    if (!acted) out.push('it says the producer set something up, and direction was muted in this cut and set nothing up in it');
+  }
+
+  // The cohost said nothing while it was muted. Packaging that has it saying something is held to a cut
+  // with some stretch where it could be heard. (With more than one connection, only a mute that applies
+  // to all of them silences the cohost a viewer hears.)
+  if (subjectsIn(said, SAYS, ctx.names).includes('cohost') && muted.cohost.length) {
+    const lanes = new Set(ctx.events.map((event) => event.lane).filter((lane): lane is string => typeof lane === 'string'));
+    const silenced = muted.cohost.filter((span) => !span.lane || lanes.size <= 1);
+    const audible = subtract(subtract(ctx.within, ctx.out ?? []), silenced);
+    if (ctx.within.length && !audible.length) out.push(`it has ${ctx.names.cohost} saying something, and ${ctx.names.cohost} was muted for all of this cut`);
   }
 
   const mode = ctx.production;
@@ -542,6 +667,12 @@ export interface EditEvidence {
   cuesOutsideCut: number;
   /** Where the markers and the ledger came from. */
   source: Editorial['source'];
+  /**
+   * The muted stretches the cut reaches into (see mutedIn): when direction was off and when the cohost
+   * was silenced. Kept in, not cut out; noted so the record says why nothing was cued or said there.
+   * Absent from an edit made before mutes were read.
+   */
+  muted?: Muted;
 }
 
 /** One piece of packaging checked against the evidence: what it said, what it could not back, and what replaced it. */
