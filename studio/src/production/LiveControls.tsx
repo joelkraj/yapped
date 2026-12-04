@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import type { MarkerKind, Participation } from '@yapped/shared';
 import { liveCommand } from './bus';
 import { onSessionClock, useLiveProduction } from './prep';
@@ -31,16 +30,16 @@ const MARK_NAMES: Record<MarkerKind, string> = {
  */
 export function LiveControls(props: { live: boolean; captureStartedAtEpochMs: number | null; onEnd?: () => void }) {
   const { show, markers, health, excluding } = useLiveProduction(props.live);
-  // Before the engine has said (an ordinary session says once one of these is used), the defaults.
-  const [held, setHeld] = useState(false);
   if (!props.live) return null;
+  // Before the engine has said (it says once one of these is used), the defaults. All of it is the
+  // engine's: a hold pressed on the phone shows here, and nothing carries over into the next session
+  // (useLiveProduction starts empty each time).
   const cohostMuted = show?.cohostMuted ?? false;
   const participation = show?.participation ?? 'active';
+  const held = show?.held ?? false;
+  const holding = show?.holding ?? false;
   const mark = (kind: MarkerKind) => liveCommand({ type: 'mark', kind, atEpochMs: Date.now() });
-  const hold = () => {
-    liveCommand({ type: 'hold', on: !held });
-    setHeld(!held);
-  };
+  const hold = () => liveCommand({ type: 'hold', on: !held });
   const last = markers.at(-1);
   return (
     <div className="live-controls">
@@ -56,7 +55,7 @@ export function LiveControls(props: { live: boolean; captureStartedAtEpochMs: nu
           ))}
         </select>
         <button type="button" className={held ? 'chip on' : 'chip'} onClick={hold}>
-          {held ? 'Carry on' : 'Hold'}
+          {held ? (holding ? 'Holding · carry on' : 'Holding next · carry on') : 'Hold'}
         </button>
         <button type="button" className="chip" onClick={() => mark('mark')}>
           Mark

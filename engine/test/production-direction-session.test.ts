@@ -24,6 +24,14 @@ type LiveCohost = import('../src/live/grok-voice.js').LiveCohost;
 type LiveCohostHandlers = import('../src/live/grok-voice.js').LiveCohostHandlers;
 
 const START = Date.parse('2026-12-04T12:00:00Z');
+
+/** Sound as loud as a voice, this long. */
+const voice = (ms: number) => {
+  const samples = Math.round((LIVE_SAMPLE_RATE * ms) / 1000);
+  const pcm = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i++) pcm.writeInt16LE(Math.round(Math.sin(i / 8) * 0.3 * 32767), i * 2);
+  return pcm;
+};
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 class Studio extends EventEmitter {
@@ -55,7 +63,7 @@ interface Board {
   entry: Record<string, unknown>;
 }
 
-async function live(t: TestContext, query: Record<string, string>, opts: { board?: Board; createDirector?: SessionParts['createDirector'] } = {}) {
+async function live(t: TestContext, query: Record<string, string>, opts: { board?: Board; createDirector?: SessionParts['createDirector']; moves?: string[] } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START });
   const studio = new Studio();
   const logs: Record<string, unknown>[] = [];
@@ -101,6 +109,8 @@ async function live(t: TestContext, query: Record<string, string>, opts: { board
               state: () => board.state as unknown as GameState,
               logEntry: () => ({ ...board.entry }),
               memories: () => [],
+              // A bid said aloud is a move: the sentences the game was given, in order.
+              ...(opts.moves ? { onCohostSentence: (text: string) => (opts.moves!.push(text), /\bbid\b/i.test(text) ? { moved: text } : null) } : {}),
             };
           },
         }
@@ -277,6 +287,123 @@ test('an ordinary session gets no direction, and its cohost is passed every call
     run.voiceReplies(1, 'Mine.');
     await run.pass(500);
     assert.equal(run.studio.audio().length, 1);
+  } finally {
+    run.close();
+  }
+});
+
+const tone = (ms: number) => Buffer.alloc(Math.round((LIVE_SAMPLE_RATE * ms) / 1000) * 2, 1);
+const said = (run: { logs: Record<string, unknown>[] }) => run.logs.filter((entry) => entry.type === 'cohost-said').map((entry) => String(entry.text));
+const told = (run: { calls: unknown[][] }) => run.calls.filter((call) => call[0] === 'interrupted').map((call) => call[1]);
+
+test('muted after its line began and before any of it was heard: no move, no words said, nothing played', async (t) => {
+  // (The latency gap: the voice has opened its reply, its sound is still on the way.)
+  const moves: string[] = [];
+  const run = await live(t, { deck: 'draft-bunker' }, { board: auction('bidding'), moves });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    run.handlers().onEvent({ type: 'cohost-start', reply: 1, latencyMs: null });
+    await run.pass(150);
+    run.studio.command({ type: 'cohost-mute', on: true });
+    run.handlers().onEvent({ type: 'cohost-text', delta: 'I bid twelve. ' });
+    run.handlers().onAudio(tone(2_000));
+    run.handlers().onEvent({ type: 'cohost-text', delta: 'That generator is mine.' });
+    run.handlers().onEvent({ type: 'cohost-done' });
+    await run.pass(500);
+    assert.deepEqual(moves, [], 'the bid never reached the board');
+    assert.deepEqual(run.studio.audio(), [], 'none of it was played');
+    assert.deepEqual(said(run), [''], 'nothing of it was said, so nothing of it is remembered');
+    assert.deepEqual(told(run), [0], 'the voice is told none of it was heard, once');
+  } finally {
+    run.close();
+  }
+});
+
+test('muted mid-line: the studio\'s figure for what played is what was heard, and only those words stay said', async (t) => {
+  const run = await live(t, { deck: 'draft-bunker' }, { board: auction('bidding') });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    run.handlers().onEvent({ type: 'cohost-start', reply: 1, latencyMs: null });
+    // Four seconds of it arrive at once, faster than it plays.
+    run.handlers().onAudio(tone(4_000));
+    run.handlers().onEvent({ type: 'cohost-text', delta: 'Honestly that generator is overrated and I will tell you exactly why it is a terrible pick for a bunker.' });
+    await run.pass(1_000);
+    // The studio stops what it was sent and says how much played, then the mute goes (see commandLine).
+    run.studio.command({ type: 'interrupted', reply: 1, playedMs: 700, muted: true });
+    run.studio.command({ type: 'cohost-mute', on: true });
+    run.handlers().onAudio(tone(4_000));
+    run.handlers().onEvent({ type: 'cohost-done' });
+    await run.pass(500);
+    assert.equal(run.studio.audio().length, 1, 'nothing more was sent to be played');
+    assert.deepEqual(told(run), [700], 'the voice is told what the studio played, not the engine\'s guess, and only once');
+    const kept = said(run)[0]!;
+    assert.ok(kept.length > 0 && kept.length < 30, `only the share heard (700 of 8000 ms) is kept as said: "${kept}"`);
+    assert.ok('Honestly that generator is overrated'.startsWith(kept));
+  } finally {
+    run.close();
+  }
+});
+
+test('muted with no studio report: the engine\'s own measure of what was heard is used instead', async (t) => {
+  const run = await live(t, { deck: 'draft-bunker' }, { board: auction('bidding') });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    run.handlers().onEvent({ type: 'cohost-start', reply: 1, latencyMs: null });
+    run.handlers().onAudio(tone(4_000));
+    await run.pass(1_000);
+    run.studio.command({ type: 'cohost-mute', on: true });
+    assert.deepEqual(told(run), [1_000]);
+  } finally {
+    run.close();
+  }
+});
+
+test('a reply waiting for its turn when the cohost is muted never goes out: not played, shown, moved on or said', async (t) => {
+  const moves: string[] = [];
+  const run = await live(t, { deck: 'draft-bunker' }, { board: auction('bidding'), moves });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    // They have just spoken: a quick answer waits a breath before it goes out.
+    for (let i = 0; i < 20; i++) {
+      run.studio.emit('message', Buffer.from(voice(50)), true);
+      await run.pass(50);
+    }
+    const before = run.studio.events().length;
+    run.handlers().onEvent({ type: 'cohost-start', reply: 2, latencyMs: 100 });
+    run.handlers().onEvent({ type: 'cohost-text', delta: 'I bid twelve.' });
+    run.handlers().onAudio(tone(1_500));
+    run.handlers().onEvent({ type: 'cohost-done' });
+    assert.ok(!run.studio.events().slice(before).some((event) => event.type === 'cohost-start'), 'it is waiting (else this test proves nothing)');
+    run.studio.command({ type: 'cohost-mute', on: true });
+    await run.pass(3_000);
+    assert.ok(!run.studio.events().some((event) => event.type === 'cohost-start' || event.type === 'cohost-text'));
+    assert.deepEqual(run.studio.audio(), []);
+    assert.deepEqual(moves, []);
+    assert.deepEqual(said(run), []);
+    assert.ok(run.logs.some((entry) => entry.type === 'held-back' && entry.why === 'muted'));
+    // Unmuted, the next one is heard.
+    run.studio.command({ type: 'cohost-mute', on: false });
+    run.voiceReplies(3, 'Fine.');
+    await run.pass(3_000);
+    assert.equal(run.studio.audio().length, 1);
+  } finally {
+    run.close();
+  }
+});
+
+test('hold is what the engine says: asked for, then holding at the boundary, then carrying on', async (t) => {
+  const board = auction('bidding');
+  const run = await live(t, { deck: 'draft-bunker' }, { board });
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    const shows = () => run.studio.events().filter((event) => event.type === 'show').map((event) => event.state as { held?: boolean; holding?: boolean });
+    run.studio.command({ type: 'hold', on: true });
+    assert.deepEqual(shows().at(-1), { ...shows().at(-1), held: true, holding: false });
+    Object.assign(board, auction('sold'));
+    await run.pass(1_000);
+    assert.deepEqual(shows().at(-1), { ...shows().at(-1), held: true, holding: true }, 'the monitor learns it is holding now');
+    run.studio.command({ type: 'hold', on: false });
+    assert.deepEqual(shows().at(-1), { ...shows().at(-1), held: false, holding: false });
   } finally {
     run.close();
   }

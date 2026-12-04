@@ -5,7 +5,7 @@ import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { engineSocketUrl } from './engine';
 
 import { micReader, type MicReader } from './mic';
-import { productionParams, publishLiveEvent, setLiveCommand } from './production/bus';
+import { commandLine, productionParams, publishLiveEvent, setLiveCommand } from './production/bus';
 
 export type SavedRecording = Extract<LiveEvent, { type: 'saved' }>;
 
@@ -124,13 +124,14 @@ export async function startLive(
       old.disconnect();
     }, fadeMs + 40);
   };
-  /** Cut the cohost off and tell the engine how much of the reply was actually heard. */
-  const interrupt = () => {
+  /** Cut the cohost off and tell the engine how much of the reply was actually heard. (`byMute`: the emergency mute did, not their voice.) */
+  const interrupt = (byMute = false) => {
+    const why = byMute ? { muted: true } : {};
     if (held && ws.readyState === WebSocket.OPEN) {
       // It was waiting to start again and will not: what was heard of it is what was heard before it stopped.
-      ws.send(JSON.stringify({ type: 'interrupted', reply: currentReply, playedMs: heldAfterMs } satisfies LiveCommand));
+      ws.send(JSON.stringify({ type: 'interrupted', reply: currentReply, playedMs: heldAfterMs, ...why } satisfies LiveCommand));
     } else if (playing.size > 0 && replyStart !== null && ws.readyState === WebSocket.OPEN) {
-      const command: LiveCommand = { type: 'interrupted', reply: currentReply, playedMs: Math.max(0, Math.round((player.currentTime - replyStart) * 1000)) };
+      const command: LiveCommand = { type: 'interrupted', reply: currentReply, playedMs: Math.max(0, Math.round((player.currentTime - replyStart) * 1000)), ...why };
       ws.send(JSON.stringify(command));
     }
     held = null;
@@ -328,7 +329,7 @@ export async function startLive(
   });
 
   if (settings.recording) send({ type: 'recording', ...settings.recording });
-  setLiveCommand((command) => send(command));
+  setLiveCommand(commandLine(send, () => interrupt(true)));
 
   // A still of the camera for a cohost that may see them: small (it is billed for on every turn it
   // stays in view of), and no more often than the engine will pass one on.

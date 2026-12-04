@@ -33,6 +33,20 @@ export function setLiveCommand(command: ((command: LiveCommand) => void) | null)
   send = command;
 }
 
+/**
+ * The session's command line as the production pieces use it. The emergency mute first stops the
+ * cohost's sound the studio has already been sent (it arrives faster than it plays, so seconds of it
+ * can be waiting), and reports how much of the reply was actually played; only then is the mute sent.
+ * The engine takes that figure for what was heard, not its own guess, for the recording and the
+ * cohost's memory.
+ */
+export function commandLine(send: (command: LiveCommand) => void, stopPlaying: () => void): (command: LiveCommand) => void {
+  return (command) => {
+    if (command.type === 'cohost-mute' && command.on === true) stopPlaying();
+    send(command);
+  };
+}
+
 /** Send a command to the open live session. False when none is open. */
 export function liveCommand(command: LiveCommand): boolean {
   if (!send) return false;

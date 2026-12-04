@@ -144,6 +144,12 @@ export interface Direction {
   guard(cohost: LiveCohost): LiveCohost;
   /** One of the cohost's events, as it arrives: true when it must go no further (a reply nobody may hear). */
   drops(event: LiveEvent): boolean;
+  /**
+   * One of the cohost's events, as it goes out (after waiting behind the reader or for a breath): true
+   * for every event of a reply that begins going out while the cohost is muted or offstage. It passed drops() before
+   * the mute, so nothing else would stop it.
+   */
+  withholds(event: LiveEvent): boolean;
   /** Whether the cohost's sound may be played now. */
   audible(): boolean;
   /** Whether the cohost may start a line of its own now (in a quiet stretch, or a gap in the game). */
@@ -199,6 +205,8 @@ export function createDirection(deps: DirectionDeps): Direction {
   let itSpokeAt = 0;
   /** The reply now arriving is one nobody may hear. */
   let dropping: number | null = null;
+  /** The reply now going out is one that was muted while it waited. */
+  let withholding: number | null = null;
   let directorDown = false;
   /** The show's story so far, when this connection belongs to a show; saved a moment after it changes. */
   const keeper = deps.story ? createStoryKeeper(deps.story, { segmentId, names: { creator: deps.creatorName?.trim() || 'the creator', cohost: deps.cohostName }, now }) : null;
@@ -238,6 +246,8 @@ export function createDirection(deps: DirectionDeps): Direction {
     scene: deps.deck ? 'challenge' : 'conversation',
     directionMuted,
     cohostMuted,
+    held,
+    holding,
   });
   const announce = () => deps.send({ type: 'show', state: state() });
   /** A manual override: everything queued at an older revision is dropped when it comes to be checked. */
@@ -553,7 +563,22 @@ export function createDirection(deps: DirectionDeps): Direction {
       }
       return false;
     },
-    audible: () => !cohostMuted && dropping === null,
+    withholds(event) {
+      if (event.type === 'cohost-start') {
+        // (Taken offstage while it waited is the same: it was not to be heard.)
+        withholding = cohostMuted || participation === 'offstage' ? event.reply : null;
+        if (withholding !== null) deps.keep({ type: 'held-back', reply: event.reply, why: cohostMuted ? 'muted' : participation });
+        return withholding !== null;
+      }
+      if (event.type === 'cohost-text') return withholding !== null;
+      if (event.type === 'cohost-done') {
+        const was = withholding !== null;
+        withholding = null;
+        return was;
+      }
+      return false;
+    },
+    audible: () => !cohostMuted && dropping === null && withholding === null,
     mayStartItself: () => {
       if (cohostMuted) return false;
       if (participation === 'active') return true;
@@ -569,6 +594,7 @@ export function createDirection(deps: DirectionDeps): Direction {
         holding = true;
         deps.keep({ type: 'hold', on: true, at: at?.phase ?? null });
         deps.send({ type: 'producer', text: 'Holding here. Nothing new comes up until you carry on.' });
+        announce();
         return false;
       }
       return true;

@@ -977,6 +977,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   };
 
   const send = (event: LiveEvent) => {
+    // A reply that waited (behind the reader, or for a breath) and was muted meanwhile is never shown,
+    // played or said (see Direction.withholds).
+    if (directed?.withholds(event)) {
+      if (event.type === 'cohost-start') cohost?.interrupted(0);
+      return;
+    }
     if (event.type === 'cohost-text') {
       cohostSaid += event.delta;
       recording.replyText(currentReply, event.delta);
@@ -984,6 +990,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     } else if (event.type === 'cohost-done') {
       spokenMoves(true); // whatever it said last, with or without a full stop
       sentencesTaken = 0;
+      replyOpen = false;
       doneAt = Date.now();
       // The funny-line verdict can select a recorded laugh even when the voice itself returns no audio.
       // Let that laugh be the whole social answer, but never consume a move the game is still owed or
@@ -1010,7 +1017,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       if (currentReply === cutReply && cutHeardMs !== null) {
         const total = replyAudioMs;
         const cut = Math.floor(cohostSaid.length * Math.max(0, Math.min(1, total ? cutHeardMs / total : 0)));
-        if (cutHeardMs < total - 250) {
+        // (Muted, the rest of its sound never went out, but it is counted: so the share heard is the share
+        // of the words kept. Muted before any of it sounded, none of the words were said.)
+        if (cutHeardMs < total - 250 || (mutedCut === currentReply && (cutHeardMs < total || total === 0))) {
           log({ type: 'trace', what: `cut off: "${cohostSaid.slice(0, 80)}" was written, ${Math.round(cutHeardMs)} of ${Math.round(total)} ms heard` });
           cohostSaid = cohostSaid.slice(0, cohostSaid.lastIndexOf(' ', cut) + 1).trim();
         }
@@ -1156,6 +1165,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     } else if (event.type === 'cohost-start') {
       currentReply = event.reply;
       replyAudioMs = 0;
+      replyOpen = true;
       replyStartedAt = Date.now();
       audibleFrom = audibleUntil = Date.now();
       replyLoudMs = 0;
@@ -1591,17 +1601,24 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   let cutReply = -1; // the reply the studio stopped playing because the creator talked over it
   let cutHeardMs: number | null = null; // how much of that reply was played before it was stopped
   let replyAudioMs = 0; // how much sound the reply now arriving has had
+  let replyOpen = false; // a reply has begun and not yet ended (its words may still be arriving)
+  let mutedCut = -1; // the reply the emergency mute stopped
   /**
    * The emergency mute: the reply now playing stops where it stands, as if the creator had talked over
-   * it there. Only what was heard of it stays in the recording, the board and its memory.
+   * it there. Only what was heard of it stays in the recording, the board and its memory. That includes
+   * a reply that has begun and not yet been heard at all (its sound still on the way): none of it was
+   * said. The studio stops what it has already been sent and reports, before the mute, how much it
+   * played (see commandLine in studio/src/production/bus.ts); then the reply is cut already, and this
+   * estimate is only for a studio that did not.
    */
   const stopReplyNow = () => {
     const now = Date.now();
-    if (now >= audibleUntil || currentReply === cutReply) return;
+    if (currentReply === cutReply || (!replyOpen && now >= audibleUntil)) return;
     const heardMs = Math.max(0, Math.min(replyAudioMs, now - audibleFrom));
     cutReply = currentReply;
     cutHeardMs = heardMs;
-    audibleUntil = now;
+    mutedCut = currentReply;
+    audibleUntil = Math.min(audibleUntil, now);
     recording.cut(currentReply, heardMs);
     cohost?.interrupted(heardMs);
     log({ type: 'trace', what: `muted: the reply was stopped ${Math.round(heardMs)} ms in` });
@@ -3031,8 +3048,13 @@ ${storyTold}`;
         },
         onAudio: (pcm, recordedLaugh) => {
           if (!recordedLaugh) used.spoke(pcm.length);
-          if (directed && !directed.audible()) return;
           const ms = (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
+          if (directed && !directed.audible()) {
+            // Not played; but the reply the mute stopped is still as long as it is, and the words kept of
+            // it are the share that was heard (see cohost-done).
+            if (replyOpen && currentReply === mutedCut) replyAudioMs += ms;
+            return;
+          }
           replyAudioMs += ms;
           queuedAudioMs += ms;
           afterReader(() => {
@@ -3283,11 +3305,14 @@ ${storyTold}`;
     } else if (command.type === 'interrupted' && Number.isFinite(command.playedMs)) {
       const heardMs = Math.max(0, command.playedMs);
       const reply = Number.isInteger(command.reply) ? command.reply! : currentReply;
-      talkedOverAt = Date.now(); // a voice in the microphone during this reply was the creator's, not an echo
+      // A voice in the microphone during this reply was the creator's, not an echo. (Not so when it was
+      // the emergency mute that stopped it: nobody talked.)
+      if (command.muted !== true) talkedOverAt = Date.now();
       // The studio has stopped playing it: it cannot be heard any more, whatever of it is still arriving.
       if (reply === currentReply) {
         cutReply = reply;
         cutHeardMs = heardMs;
+        if (command.muted === true) mutedCut = reply;
         audibleUntil = Math.min(audibleUntil, Date.now());
       }
       recording.cut(reply, heardMs);

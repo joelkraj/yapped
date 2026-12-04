@@ -413,7 +413,7 @@ export type LiveCommand =
   | { type: 'playback-gaps'; reply: number; count: number; totalGapMs: number; maxGapMs: number }
   | { type: 'text'; text: string }
   /** The creator cut the cohost off after hearing this much of its reply. */
-  | { type: 'interrupted'; playedMs: number; reply?: number }
+  | { type: 'interrupted'; playedMs: number; reply?: number; muted?: boolean }
   /** This session is being recorded into a project whose camera started at this instant (epoch ms). */
   | { type: 'recording'; sessionId: string; startedAtEpochMs: number }
   /** The studio began playing this reply at this instant (epoch ms). */
