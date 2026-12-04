@@ -14,6 +14,7 @@ import { readAnswer } from '../game/who-am-i.js';
 import { UserError } from '../http-util.js';
 import { claudeClient, claudeCost } from '../llm/claude.js';
 import type { LiveCohost, LiveCohostHandlers, LiveCohostOptions } from './grok-voice.js';
+import { cutOffNote, heardOf, type Spoken } from './heard.js';
 
 /**
  * The cohost as a chain of three, not one voice model: the producer's own ears (Whisper, on this
@@ -860,8 +861,11 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
   let lastDoneAt = Date.now();
   let playbackEndsAt = 0;
 
-  /** A reply: `fixed` when its words were handed to it, `own` the turns of its own it has put into the conversation, `taken` the notes put in front of it (see handBack). */
-  type Reply = { id: number; stop: AbortController; started: boolean; text: string; audioBytes: number; startedAt: number; done: boolean; fixed: boolean; own: Turn[]; taken: Note[] };
+  /**
+   * A reply: `fixed` when its words were handed to it, `own` the turns of its own it has put into the conversation, `taken` the notes put in front of it (see handBack).
+   * `spans`: each sentence that went out and where in the reply's sound it begins, so a cut-off is turned into the words heard by sentence (see heard.ts).
+   */
+  type Reply = { id: number; stop: AbortController; started: boolean; text: string; audioBytes: number; startedAt: number; done: boolean; fixed: boolean; own: Turn[]; taken: Note[]; spans: Spoken[] };
   /** The reply being written and said. Only one at a time; a newer one stops it. */
   let current: Reply | null = null;
   /**
@@ -1212,7 +1216,7 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
 
   async function reply(overTalk: boolean, fixed?: string): Promise<void> {
     const stop = new AbortController();
-    const mine: Reply = { id: ++replyNumber, stop, started: false, text: '', audioBytes: 0, startedAt: 0, done: false, fixed: !!fixed, own: [], taken: [] };
+    const mine: Reply = { id: ++replyNumber, stop, started: false, text: '', audioBytes: 0, startedAt: 0, done: false, fixed: !!fixed, own: [], taken: [], spans: [] };
     current = mine;
     // Begun while a line begun at their pause is open: not heard until that line is confirmed (see heardEarly).
     const held = !fixed && !overTalk && early && !early.confirmed ? early : null;
@@ -1337,6 +1341,7 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
         // they were filed under the reply before, and a move in them went on the board early.)
         if (!texted) {
           texted = true;
+          mine.spans.push({ text: clean, atMs: mine.audioBytes / BYTES_PER_MS });
           mine.text = `${mine.text} ${clean}`.trim();
           handlers.onEvent({ type: 'cohost-text', delta: mine.text === clean ? clean : ` ${clean}` });
         }
@@ -1897,15 +1902,12 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       const text = cut?.text ?? '';
       const totalMs = (cut?.audioBytes ?? 0) / BYTES_PER_MS;
       if (text && !(playedMs >= totalMs - 250 && cut?.done)) {
-        const upTo = Math.floor(text.length * Math.max(0, Math.min(1, totalMs ? playedMs / totalMs : 0)));
-        const heardPart = text.slice(0, text.lastIndexOf(' ', upTo) + 1).trim();
-        notes.push({
-          text: heardPart
-            ? `The creator cut you off. The only part of your last reply anyone heard was: "${heardPart}" The rest was never said, so do not refer back to it.`
-            : 'The creator cut you off before any of your last reply was heard. It was never said, so do not refer back to it.',
-          passing: false,
-          asks: false,
-        });
+        // What was heard goes by sentence: each sentence's words went out at its first sound, so where
+        // each begins in the reply is known (see heard.ts). A sentence the cut landed in is said to have
+        // been cut part way, not guessed at word by word. (Of a reply still arriving, the last sentence
+        // may not have all its sound yet, so it is never taken as heard whole.)
+        const heard = heardOf(cut!.spans, totalMs, playedMs, { open: !cut!.done });
+        notes.push({ text: cutOffNote(heard), passing: false, asks: false });
         // A reply written behind that line and not yet begun took the whole line as said: it is written
         // again, with this in front of it. (Its sound waits for their voice to stop either way.)
         const next = current;

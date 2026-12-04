@@ -384,7 +384,7 @@ export type LiveEvent =
   | { type: 'you-text'; text: string }
   /** `reply` numbers the cohost's replies within the session, so the studio can report when each one was heard. */
   | { type: 'cohost-start'; reply: number; latencyMs: number | null; /** The cohost is deliberately talking over the creator, so their voice must not cut this reply off. */ overTalk?: boolean }
-  | { type: 'cohost-text'; delta: string }
+  | { type: 'cohost-text'; delta: string; /** Where in the reply's sound these words begin, in ms, when the voice hands its words over with their sound (the chain voice). The studio shows them once that much has played. */ atMs?: number }
   | { type: 'cohost-done' }
   /** A line from the producer, shown on screen. */
   | { type: 'producer'; text: string }

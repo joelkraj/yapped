@@ -127,7 +127,7 @@ export interface LaneManifest {
 /** A line of segments.jsonl. `at` is the engine's wall clock (epoch ms) when it happened. */
 export type SegmentFact =
   | { kind: 'audio'; reply: number; chunk: number | null; offset: number; bytes: number; at: number }
-  | { kind: 'text'; reply: number; text: string; atByte: number; at: number }
+  | { kind: 'text'; reply: number; text: string; atByte: number; at: number; /** Handed over with its first sound, so atByte is exactly where it begins (see heard.ts). */ timed?: true }
   | { kind: 'played'; reply: number; playedAt: number; again?: true; sample: number; rate: number; at: number }
   | { kind: 'held'; reply: number; sample: number; at: number }
   | { kind: 'cut'; reply: number; heardMs: number; heardSamples: number; at: number };
@@ -393,13 +393,13 @@ export class LaneWriter {
   }
 
   /** Words of a reply. `atByte` is how much of its audio had arrived: the writer hands each sentence over at its first sound. */
-  text(reply: number, text: string, at: number): void {
+  text(reply: number, text: string, at: number, timed = false): void {
     if (this.closed) return void (this.late += 1);
     const atByte = this.replyBytes.get(reply) ?? 0;
     this.touch(reply, atByte);
     const last = this.facts.at(-1);
     if (last?.kind === 'text' && last.reply === reply && last.atByte === atByte) last.text += text;
-    else this.addFact({ kind: 'text', reply, text, atByte, at });
+    else this.addFact({ kind: 'text', reply, text, atByte, at, ...(timed ? { timed: true as const } : {}) });
     this.mark();
   }
 

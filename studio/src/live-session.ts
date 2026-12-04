@@ -1,3 +1,4 @@
+import { captionGate } from './heard-captions';
 import { holdStep, holdsReply, type Held } from './hold';
 import { voiceChunkStart } from './voice-clock';
 import type { GameAction, LiveCommand, LiveEvent } from '@yapped/shared';
@@ -136,6 +137,7 @@ export async function startLive(
     held = null;
     flushPlayback(FADE_MS);
     muted = true;
+    captions.cut();
   };
   // A reply talked over as it starts is stopped and kept, to start again when the creator has
   // finished (see hold.ts). Everything of the reply that has arrived is kept for that.
@@ -264,6 +266,7 @@ export async function startLive(
     if (stopped) return;
     stopped = true;
     window.clearInterval(eyes);
+    window.clearInterval(captionClock);
     void reader?.cancel().catch(() => undefined);
     mic?.getTracks().forEach((t) => t.stop());
     flushPlayback();
@@ -274,8 +277,17 @@ export async function startLive(
     onClose();
   };
 
+  // The cohost's words go on screen as their sound is heard (see heard-captions.ts).
+  const captions = captionGate((event) => {
+    publishLiveEvent(event);
+    onEvent(event);
+  });
+  const playedMs = () => (held || replyStart === null ? null : (player.currentTime - replyStart) * 1000);
+  const captionClock = window.setInterval(() => captions.tick(playedMs(), performance.now()), 40);
+
   ws.onmessage = (msg) => {
     if (typeof msg.data !== 'string') {
+      captions.sound(((msg.data as ArrayBuffer).byteLength / 2 / LIVE_SAMPLE_RATE) * 1000);
       if (muted) return;
       replySound.push(msg.data as ArrayBuffer);
       // While the reply is held, the rest of it is kept, not played.
@@ -317,8 +329,7 @@ export async function startLive(
     else if (event.type === 'murmur') playReader(event.audio, 0.5);
     else if (event.type === 'sound') playGameSound(event.name);
     else if (event.type === 'saved') onSaved?.(event);
-    publishLiveEvent(event);
-    onEvent(event);
+    captions.take(event, playedMs(), performance.now());
   };
   ws.onclose = stop;
 

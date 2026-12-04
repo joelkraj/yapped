@@ -167,3 +167,85 @@ test('a live connection writes its own lane while the session runs, and finalize
   assert.ok(timeline.tracks.some((track: { id: string; file: string }) => track.id === 'cohost-voice' && track.file === 'tracks/cohost-voice.wav'));
   assert.ok(Date.now() - opened < 20_000);
 });
+
+test('a chain reply cut off part way: the studio learns where each sentence sounds, and the record and the log keep only the sentences heard', async (t) => {
+  const capture = await createSession();
+  await fsp.writeFile(
+    path.join(capture.dir, 'timeline.json'),
+    JSON.stringify({ version: 1, sessionId: capture.id, createdAt: capture.createdAt, durationSec: 30, tracks: [] }, null, 2),
+  );
+  const studio = new Studio();
+  t.after(() => studio.close());
+  let handlers!: LiveCohostHandlers;
+  const cut: number[] = [];
+  const cohost: LiveCohost = {
+    appendAudio: () => undefined,
+    sendText: () => undefined,
+    note: () => undefined,
+    remember: () => undefined,
+    interject: () => undefined,
+    creatorTalkingFor: () => 0,
+    interrupted: (playedMs) => void cut.push(playedMs),
+    floorBusy: () => false,
+    quietSince: () => 0,
+    close: () => undefined,
+  };
+  const parts: Partial<SessionParts> = {
+    openCohost: (_model, _persona, _given, h) => {
+      handlers = h;
+      return cohost;
+    },
+    createReader: () => ({ voice: 'test', prepare: async (lines: string[]) => ({ ready: lines.length, of: lines.length, failed: null }), get: () => null }),
+    openEars: async () => null,
+    think: async () => null,
+    thinkWell: async () => null,
+    judgeBid: async () => null,
+  };
+  const logs = path.join(projectsDir, '_live-logs');
+  const before = new Set(fs.existsSync(logs) ? fs.readdirSync(logs) : []);
+  const url = new URL(`ws://localhost/live?${new URLSearchParams({ persona: 'gremlin', memory: 'off', name: 'Joel', model: 'chain-haiku' })}`);
+  await handleLiveSocket(studio as unknown as import('ws').WebSocket, url, parts);
+  await settle();
+  const logName = await until('the live log', () => fs.readdirSync(logs).find((file) => file.endsWith('.jsonl') && !before.has(file)));
+  const startedAt = Date.now() - 200;
+  studio.command({ type: 'recording', sessionId: capture.id, startedAtEpochMs: startedAt });
+  await until('the lane', () => fs.existsSync(path.join(capture.dir, 'lanes', logName.replace(/\.jsonl$/, ''), 'manifest.json')));
+
+  // Reply 2 of the bunker draft, as the chain hands it over: each sentence's words, then its sound.
+  const tone = (ms: number) => {
+    const samples = Math.round((ms / 1000) * LIVE_SAMPLE_RATE);
+    const pcm = Buffer.alloc(samples * 2);
+    for (let i = 0; i < samples; i++) pcm.writeInt16LE(Math.round(Math.sin(i / 6) * 8000), i * 2);
+    return pcm;
+  };
+  handlers.onEvent({ type: 'cohost-start', reply: 1, latencyMs: 300 });
+  handlers.onEvent({ type: 'cohost-text', delta: 'Knew it.' });
+  handlers.onAudio(tone(700));
+  handlers.onEvent({ type: 'cohost-text', delta: " Then let's see how you handle it." });
+  handlers.onAudio(tone(900));
+  await until('the reply reaching the studio', () => studio.told().filter((event) => event.type === 'cohost-text').length === 2);
+  assert.deepEqual(studio.told().filter((event) => event.type === 'cohost-text').map((event) => event.atMs), [0, 700]);
+  studio.command({ type: 'played', reply: 1, atEpochMs: Date.now() });
+  // Talked over 0.9 s in: the second sentence had sounded for 0.2 s of its 0.9.
+  studio.command({ type: 'interrupted', reply: 1, playedMs: 900 });
+  handlers.onEvent({ type: 'cohost-done' });
+  assert.deepEqual(cut, [900]);
+
+  const log = () => fs.readFileSync(path.join(logs, logName), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+  const said = await until('what it said, in the log', () => log().find((line) => line.type === 'cohost-said'));
+  assert.equal(said.text, 'Knew it.');
+  assert.ok(log().some((line) => line.type === 'trace' && /cut off part way through "Then let's see how you handle it\."/.test(String(line.what))));
+
+  studio.command({ type: 'finalize' });
+  await until('the saved event', () => studio.told().find((event) => event.type === 'saved'), 20_000);
+  const lines = fs
+    .readFileSync(path.join(capture.dir, 'events', 'session.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  const reply = lines.find((line) => line.type === 'cohost-reply')!;
+  assert.equal(reply.cut, true);
+  assert.equal(reply.text, 'Knew it.');
+  assert.equal(reply.cutPartWay, "Then let's see how you handle it.");
+  assert.equal(reply.durationSec, 0.9);
+});

@@ -665,12 +665,25 @@ test('talked over, it is told what of its line was heard, and the reply is close
   const game = chain([line, 'Fine.'], { instantPlayback: false });
   game.cohost.heard!('Count to twelve for me, would you please?');
   await until(() => game.count('cohost-done') === 1);
-  // All of it has arrived, and a quarter of it has been played, when they cut in.
+  // All of it has arrived, and a quarter of it has been played, when they cut in. It is one sentence,
+  // and the voice does not say when each word ended: it is told it was cut part way through that
+  // sentence. (It used to be told "One two three" was heard, a guess from the share of the letters.)
   game.cohost.interrupted(Math.round((line.length * 65) / 4));
   game.cohost.heard!('Stop counting, that is plenty for me.');
   await until(() => game.count('cohost-done') === 2);
-  assert.match(lastShown(game.shown[1]!).join('\n'), /The only part of your last reply anyone heard was: "One two three"/);
+  assert.match(lastShown(game.shown[1]!).join('\n'), /cut you off part way through your first sentence, "One two three four five six seven eight nine ten eleven twelve\."/);
   game.cohost.close();
+  // Two sentences, cut just after the first one's sound: the first was heard whole, the second in part.
+  const first = 'One two three.';
+  const two = chain([`${first} Four five six seven eight nine ten eleven twelve.`, 'Fine.'], { instantPlayback: false });
+  two.cohost.heard!('Count to twelve for me, would you please?');
+  await until(() => two.count('cohost-done') === 1);
+  two.cohost.interrupted(first.length * 65 + 300);
+  two.cohost.heard!('Stop counting, that is plenty for me.');
+  await until(() => two.count('cohost-done') === 2);
+  const told = lastShown(two.shown[1]!).join('\n');
+  assert.match(told, /They heard all of: "One two three\." Then they cut in part way through "Four five six seven eight nine ten eleven twelve\."/);
+  two.cohost.close();
   // Cut off while it is still arriving: the reply ends there, and is said to have.
   const mid = chain([line], { instantPlayback: false, silentRush: 1 });
   mid.cohost.heard!('Count to twelve for me, would you please?');

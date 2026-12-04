@@ -26,6 +26,7 @@ import { judgeBid } from '../game/referee.js';
 import { think, thinkWell } from '../game/think.js';
 import { getSession } from '../project.js';
 import { LiveRecording } from './recording.js';
+import { heardByShare, ReplyWords } from './heard.js';
 import { LiveUsage, saveUsage } from './usage.js';
 import { characterOf, loadStanding, moodLine, moodNow, saveStanding, WANTS_WRITER, type Standing } from '../cohost/character.js';
 import { loadMemories, MemoryDesk, rememberSession, withoutCategory, type DeckSeal } from '../cohost/memory.js';
@@ -966,7 +967,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   const send = (event: LiveEvent) => {
     if (event.type === 'cohost-text') {
       cohostSaid += event.delta;
-      recording.replyText(currentReply, event.delta);
+      // The chain hands its words over at their first sound (this runs in turn with the sound, see
+      // afterReader), so where they begin in the reply is known: the recording keeps it, and the studio
+      // shows them when that sound plays, not before (see heard.ts).
+      const atMs = replyWords.words(event.delta);
+      recording.replyText(currentReply, event.delta, chainVoice);
+      if (chainVoice) event = { ...event, atMs: Math.round(atMs) };
       spokenMoves(false);
     } else if (event.type === 'cohost-done') {
       spokenMoves(true); // whatever it said last, with or without a full stop
@@ -994,12 +1000,16 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       if (heldForLine.length && Date.now() >= audibleUntil - 150) showHeld();
       // Of a line the creator talked over, only what was heard was said: the rest of it went into the
       // record, and from there into memory, as an argument it had made ("leads to a mental breakdown").
+      // (The chain's words are kept whole sentence by whole sentence; a sentence cut part way is not said.)
       if (currentReply === cutReply && cutHeardMs !== null) {
         const total = replyAudioMs;
-        const cut = Math.floor(cohostSaid.length * Math.max(0, Math.min(1, total ? cutHeardMs / total : 0)));
         if (cutHeardMs < total - 250) {
           log({ type: 'trace', what: `cut off: "${cohostSaid.slice(0, 80)}" was written, ${Math.round(cutHeardMs)} of ${Math.round(total)} ms heard` });
-          cohostSaid = cohostSaid.slice(0, cohostSaid.lastIndexOf(' ', cut) + 1).trim();
+          if (chainVoice) {
+            const heard = replyWords.heard(cutHeardMs);
+            if (heard.partial) log({ type: 'trace', what: `cut off part way through "${heard.partial.text.slice(0, 80)}": ${heard.partial.heardMs} of its ${heard.partial.ms} ms heard, so it is not taken as said` });
+            cohostSaid = heard.text;
+          } else cohostSaid = heardByShare(cohostSaid, total ? cutHeardMs / total : 0);
         }
       }
       cutHeardMs = null;
@@ -1142,6 +1152,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     } else if (event.type === 'cohost-start') {
       currentReply = event.reply;
       replyAudioMs = 0;
+      replyWords.begin();
       replyStartedAt = Date.now();
       audibleFrom = audibleUntil = Date.now();
       replyLoudMs = 0;
@@ -1579,6 +1590,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   let cutReply = -1; // the reply the studio stopped playing because the creator talked over it
   let cutHeardMs: number | null = null; // how much of that reply was played before it was stopped
   let replyAudioMs = 0; // how much sound the reply now arriving has had
+  const replyWords = new ReplyWords(); // its words, and how much of its sound had gone out before each (see heard.ts)
   const showHeld = () => {
     clearTimeout(heldTimer);
     const events = heldForLine;
@@ -1633,6 +1645,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       if (Math.sqrt(sum / (size / 2)) > 0.01) replyLoudMs += 20;
     }
     recording.replyAudio(currentReply, pcm);
+    replyWords.sound((pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000);
     deliveredAt = Date.now();
     if (ws.readyState === ws.OPEN) {
       ws.send(pcm);

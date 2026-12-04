@@ -18,7 +18,7 @@ export interface SavedRecording {
 type Early =
   | { op: 'event'; at: number; mono: number; entry: Record<string, unknown> }
   | { op: 'audio'; at: number; reply: number; pcm: Buffer }
-  | { op: 'text'; at: number; reply: number; text: string }
+  | { op: 'text'; at: number; reply: number; text: string; timed?: boolean }
   | { op: 'played'; at: number; reply: number; playedAt: number; again: boolean }
   | { op: 'held'; at: number; reply: number }
   | { op: 'cut'; at: number; reply: number; heardMs: number };
@@ -96,7 +96,7 @@ export class LiveRecording {
     const lane = this.lane!;
     if (item.op === 'event') lane.event(item.at, item.mono, item.entry);
     else if (item.op === 'audio') lane.audio(item.reply, item.pcm, item.at);
-    else if (item.op === 'text') lane.text(item.reply, item.text, item.at);
+    else if (item.op === 'text') lane.text(item.reply, item.text, item.at, item.timed === true);
     else if (item.op === 'played') lane.played(item.reply, item.playedAt, item.again, item.at);
     else if (item.op === 'held') lane.held(item.reply, item.at);
     else lane.cut(item.reply, item.heardMs, item.at);
@@ -128,10 +128,11 @@ export class LiveRecording {
     if (this.lane) this.lane.audio(id, pcm, at);
     else this.keep({ op: 'audio', at, reply: id, pcm });
   }
-  replyText(id: number, delta: string): void {
+  /** `timed`: the words were handed over with their first sound (the chain voice), so where they begin in the reply is exact, and a cut-off is turned into whole sentences heard (see heard.ts). */
+  replyText(id: number, delta: string, timed = false): void {
     const at = this.clock.now();
-    if (this.lane) this.lane.text(id, delta, at);
-    else this.keep({ op: 'text', at, reply: id, text: delta });
+    if (this.lane) this.lane.text(id, delta, at, timed);
+    else this.keep({ op: 'text', at, reply: id, text: delta, ...(timed ? { timed } : {}) });
   }
   /** `again`: it was stopped under the creator's voice as it began and has started again; where it starts again is where it is heard. */
   played(id: number, atEpochMs: number, again = false): void {

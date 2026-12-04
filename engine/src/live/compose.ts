@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { Timeline } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { ffmpeg } from '../ffmpeg.js';
+import { heardOf, type Heard } from './heard.js';
 import { chunkFile, hashFile, laneIsOpen, readJournal, readManifest, recoverLane, renameRetrying, type ClockDiscontinuity, type LaneEvent, type LaneGap, type LaneManifest, type LaneRecovery, type SegmentFact } from './lane.js';
 
 const BYTES_PER_SECOND = LIVE_SAMPLE_RATE * 2;
@@ -90,6 +91,10 @@ interface ReplyState {
   pieces: Piece[];
   bytes: number;
   text: string;
+  /** Each run of its words and how much of its sound had arrived before it (one sentence each, from the chain voice). */
+  spans: { text: string; atByte: number }[];
+  /** Its words came with their first sound, so the spans say exactly where each sentence begins (see heard.ts). */
+  timed: boolean;
   playedAt?: number;
   cutMs?: number;
   heldSamples: number[];
@@ -114,6 +119,8 @@ interface Placement {
   length: number;
   text: string;
   cut: boolean;
+  /** Sentence by sentence, for a reply whose words came with their sound. */
+  heard: Heard | null;
   state: ReplyState;
   cursor: { index: number; base: number };
 }
@@ -186,10 +193,13 @@ async function composeNow(dir: string, options: ComposeOptions): Promise<Compose
       const cut = reply.cutMs !== undefined && reply.cutMs < (reply.bytes / BYTES_PER_SECOND) * 1000 - 50;
       const heardBytes = cut ? Math.max(0, Math.round((reply.cutMs! / 1000) * LIVE_SAMPLE_RATE)) * 2 : reply.bytes;
       const length = Math.min(reply.bytes, heardBytes);
-      // If it was cut, keep roughly the words that were heard.
+      // If it was cut, keep the words that were heard: whole sentences, where the words came with their
+      // sound (see heard.ts); otherwise roughly the share of the words that matches the share of the sound.
+      const ms = (bytes: number) => (bytes / BYTES_PER_SECOND) * 1000;
+      const heard = reply.timed ? heardOf(reply.spans.map((span) => ({ text: span.text, atMs: ms(span.atByte) })), ms(reply.bytes), cut ? reply.cutMs! : ms(reply.bytes), { wholeWithinMs: 50 }) : null;
       const share = length / reply.bytes;
-      const text = cut ? reply.text.slice(0, reply.text.lastIndexOf(' ', Math.floor(reply.text.length * share)) + 1).trim() : reply.text.trim();
-      placements.push({ lane, order: placements.length, reply: id, startByte: Math.round(startSec * LIVE_SAMPLE_RATE) * 2, length, text, cut, state: reply, cursor: { index: 0, base: 0 } });
+      const text = !cut ? reply.text.trim() : heard ? heard.text : reply.text.slice(0, reply.text.lastIndexOf(' ', Math.floor(reply.text.length * share)) + 1).trim();
+      placements.push({ lane, order: placements.length, reply: id, startByte: Math.round(startSec * LIVE_SAMPLE_RATE) * 2, length, text, cut, heard, state: reply, cursor: { index: 0, base: 0 } });
     }
   }
   const dataBytes = placements.reduce((end, p) => Math.max(end, p.startByte + p.length), 0);
@@ -209,7 +219,9 @@ async function composeNow(dir: string, options: ComposeOptions): Promise<Compose
     });
   }
   for (const p of placements) {
-    const line = { t: round(p.startByte / BYTES_PER_SECOND), type: p.reply < 0 ? 'reader-line' : 'cohost-reply', reply: p.reply, durationSec: round(p.length / BYTES_PER_SECOND), cut: p.cut, text: p.text, ...(several ? { lane: p.lane.manifest.lane } : {}) };
+    // (A sentence the cut landed in is not in `text`: it is named apart, as cut part way.)
+    const partial = p.cut ? p.heard?.partial : null;
+    const line = { t: round(p.startByte / BYTES_PER_SECOND), type: p.reply < 0 ? 'reader-line' : 'cohost-reply', reply: p.reply, durationSec: round(p.length / BYTES_PER_SECOND), cut: p.cut, text: p.text, ...(partial ? { cutPartWay: partial.text } : {}), ...(several ? { lane: p.lane.manifest.lane } : {}) };
     lines.push({ t: line.t, line: JSON.stringify(line) });
   }
   const sorted = lines.filter((line) => line.t >= 0).sort((a, b) => a.t - b.t);
@@ -221,7 +233,9 @@ async function composeNow(dir: string, options: ComposeOptions): Promise<Compose
     path.join(lanesDir, 'placed.jsonl'),
     placements.map((p) => {
       const startSample = p.startByte / 2;
-      return JSON.stringify({ lane: p.lane.manifest.lane, reply: p.reply, kind: p.reply < 0 ? 'reader' : p.reply >= 1_000_000 ? 'murmur' : 'cohost', rate: LIVE_SAMPLE_RATE, startSample, samples: p.length / 2, deliveredSamples: p.state.bytes / 2, fromSec: round(startSample / LIVE_SAMPLE_RATE), toSec: round((startSample + p.length / 2) / LIVE_SAMPLE_RATE), cut: p.cut, ...(p.state.heldSamples.length ? { heldAtSec: p.state.heldSamples.map((sample) => round(sample / LIVE_SAMPLE_RATE)) } : {}), ...(p.state.playedAgain ? { playedAgain: p.state.playedAgain } : {}) });
+      // Each sentence where it sits on the session clock, and whether it was heard, for a reply whose words came with their sound.
+      const sentences = p.heard?.sentences.map((sentence) => ({ text: sentence.text.trim(), startSample: startSample + Math.round((sentence.fromMs / 1000) * LIVE_SAMPLE_RATE), samples: Math.round(((sentence.toMs - sentence.fromMs) / 1000) * LIVE_SAMPLE_RATE), heard: sentence.heard }));
+      return JSON.stringify({ lane: p.lane.manifest.lane, reply: p.reply, kind: p.reply < 0 ? 'reader' : p.reply >= 1_000_000 ? 'murmur' : 'cohost', rate: LIVE_SAMPLE_RATE, startSample, samples: p.length / 2, deliveredSamples: p.state.bytes / 2, fromSec: round(startSample / LIVE_SAMPLE_RATE), toSec: round((startSample + p.length / 2) / LIVE_SAMPLE_RATE), cut: p.cut, ...(p.state.heldSamples.length ? { heldAtSec: p.state.heldSamples.map((sample) => round(sample / LIVE_SAMPLE_RATE)) } : {}), ...(p.state.playedAgain ? { playedAgain: p.state.playedAgain } : {}), ...(sentences ? { sentences } : {}) });
     }),
   );
 
@@ -280,7 +294,7 @@ async function loadLane(dir: string, manifest: LaneManifest, verify: boolean): P
   const replies = new Map<number, ReplyState>();
   const reply = (id: number) => {
     let state = replies.get(id);
-    if (!state) replies.set(id, (state = { pieces: [], bytes: 0, text: '', heldSamples: [], playedAgain: 0 }));
+    if (!state) replies.set(id, (state = { pieces: [], bytes: 0, text: '', spans: [], timed: false, heldSamples: [], playedAgain: 0 }));
     return state;
   };
   await readJournal<SegmentFact>(path.join(dir, manifest.files.segments), (fact) => {
@@ -288,7 +302,14 @@ async function loadLane(dir: string, manifest: LaneManifest, verify: boolean): P
       const state = reply(fact.reply);
       state.pieces.push({ chunk: fact.chunk, offset: fact.offset, bytes: fact.bytes });
       state.bytes += fact.bytes;
-    } else if (fact.kind === 'text') reply(fact.reply).text += fact.text;
+    } else if (fact.kind === 'text') {
+      const state = reply(fact.reply);
+      state.text += fact.text;
+      if (fact.timed) state.timed = true;
+      const last = state.spans.at(-1);
+      if (last && last.atByte === fact.atByte) last.text += fact.text;
+      else state.spans.push({ text: fact.text, atByte: fact.atByte });
+    }
     else if (fact.kind === 'played') {
       const state = reply(fact.reply);
       if (fact.again) {

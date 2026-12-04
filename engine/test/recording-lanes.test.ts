@@ -146,6 +146,66 @@ test('a real session replayed through a lane composes to exactly the track, log 
   assert.deepEqual(placed.filter((p) => p.heldAtSec).map((p) => p.reply), [25, 28, 36]);
 });
 
+test('the same session with its words handed over at their sound: a cut reply keeps the sentences heard, whole, and nothing else changes', async (t) => {
+  // The bunker draft again, its cohost's words now marked as handed over with their first sound (as the
+  // chain voice does), beside the same story told the old way.
+  const fx = JSON.parse(fs.readFileSync(path.join(here, 'fixtures', 'lane-replay-bunker.json'), 'utf8')) as Replay;
+  const ops = replayOps(fx);
+  const clock = fakeClock(t, ops[0]!.at);
+  const [plainDir, timedDir] = await Promise.all([project('plain'), project('timed')]);
+  const plain = new LiveRecording({ clock: clock.clock, flushMs: 3_600_000 });
+  const timed = new LiveRecording({ clock: clock.clock, flushMs: 3_600_000 });
+  const cohostReply = (reply: number) => reply > 0 && reply < 1_000_000;
+  for (const op of ops) {
+    clock.set(op.at);
+    apply(plain, op, () => plain.attach(plainDir, fx.startEpoch, 'plain'));
+    if (op.kind === 'text' && cohostReply(op.reply)) timed.replyText(op.reply, op.text, true);
+    else apply(timed, op, () => timed.attach(timedDir, fx.startEpoch, 'timed'));
+  }
+  await Promise.all([plain.save(), timed.save()]);
+
+  // The sound is the same: only what is said to have been heard of a cut reply changes.
+  assert.ok((await read(timedDir, 'tracks/cohost-voice.wav')).equals(await read(plainDir, 'tracks/cohost-voice.wav')));
+  const [before, after] = await Promise.all([lines(plainDir), lines(timedDir)]);
+  assert.equal(after.length, before.length);
+  const sentencesOf = new Map(fx.replies.map((r) => [r.reply, r.text.map((text) => text.trim())]));
+  let cutLines = 0;
+  let guessedWrong = 0;
+  for (let i = 0; i < after.length; i++) {
+    const [was, now] = [before[i]!, after[i]!];
+    if (!(now.type === 'cohost-reply' && now.cut === true)) {
+      assert.deepEqual(now, was);
+      continue;
+    }
+    cutLines += 1;
+    const { text, cutPartWay, ...rest } = now;
+    const { text: guessed, ...restBefore } = was;
+    assert.deepEqual(rest, restBefore);
+    // Whole sentences of that reply, from its start, and nothing else.
+    const sentences = sentencesOf.get(now.reply as number)!;
+    const k = [...sentences.keys(), sentences.length].find((n) => sentences.slice(0, n).join(' ') === text);
+    assert.ok(k !== undefined, `reply ${now.reply}: "${text}" is not whole sentences of "${sentences.join(' ')}"`);
+    if (k < sentences.length) assert.ok(cutPartWay === undefined || sentences.slice(k).join(' ').startsWith(cutPartWay as string), `reply ${now.reply}: cut part way through "${cutPartWay}"`);
+    if (guessed !== text) guessedWrong += 1;
+  }
+  assert.equal(cutLines, fx.recorded.cut);
+  // (In this session the share of the letters and the whole sentences disagree on all 13 cut replies.)
+  assert.ok(guessedWrong > 0, 'the old guess and the sentences agreed on every cut reply');
+
+  // Each sentence is placed on the session clock, and a sentence marked heard had finished sounding before the cut.
+  const placed = (await fsp.readFile(path.join(timedDir, 'lanes', 'placed.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as { reply: number; startSample: number; samples: number; cut: boolean; sentences?: { text: string; startSample: number; samples: number; heard: string }[] });
+  for (const p of placed.filter((p) => cohostReply(p.reply))) {
+    assert.ok(p.sentences?.length, `reply ${p.reply} has its sentences`);
+    const end = p.startSample + p.samples; // where the cut fell (or the reply ended)
+    for (const sentence of p.sentences!) {
+      if (sentence.heard === 'all') assert.ok(sentence.startSample + sentence.samples - 0.15 * RATE <= end, `reply ${p.reply}: "${sentence.text}" ends after the cut`);
+      if (sentence.heard === 'none') assert.ok(sentence.startSample >= end, `reply ${p.reply}: "${sentence.text}" began before the cut`);
+      if (sentence.heard === 'part') assert.ok(sentence.startSample < end && end < sentence.startSample + sentence.samples);
+    }
+    if (!p.cut) assert.ok(p.sentences!.every((sentence) => sentence.heard === 'all'));
+  }
+});
+
 test('overlapping voices clip in the same order, and every odd thing the old save did with replies it still does', async (t) => {
   const start = 1_800_000_000_000;
   const at = (sec: number) => start + Math.round(sec * 1000);
