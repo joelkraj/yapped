@@ -34,7 +34,8 @@
     "make-episode": "tsx scripts/make-episode.ts",
     "remember": "tsx scripts/remember.ts",
     "long-test": "tsx scripts/long-test.ts",
-    "replay-test": "tsx scripts/replay-test.ts"
+    "replay-test": "tsx scripts/replay-test.ts",
+    "obs-collection": "tsx scripts/obs-collection.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",

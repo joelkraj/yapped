@@ -260,14 +260,23 @@ export function programLink(): { url: string; port: number } | null {
 }
 
 /**
+ * The program's port beside an engine on `enginePort`: YAPPED_PROGRAM_PORT, else the engine's plus one;
+ * null with YAPPED_PROGRAM_PORT=off. The OBS scene collection is made with the same answer.
+ */
+export function programPortFor(enginePort: number): number | null {
+  const setting = env('YAPPED_PROGRAM_PORT');
+  if (setting === 'off') return null;
+  return setting && /^\d{1,5}$/.test(setting) ? Number(setting) : enginePort ? enginePort + 1 : 0;
+}
+
+/**
  * Serve the program beside an engine on `enginePort` (on the next port up, YAPPED_PROGRAM_PORT, or none
  * with YAPPED_PROGRAM_PORT=off). The engine does not depend on it: if the port is taken, that is
  * written down and the studio works as it always has.
  */
 export function listenForProgram(enginePort: number): { close(): Promise<void> } {
-  const setting = env('YAPPED_PROGRAM_PORT');
-  if (setting === 'off') return { close: async () => undefined };
-  const port = setting && /^\d{1,5}$/.test(setting) ? Number(setting) : enginePort ? enginePort + 1 : 0;
+  const port = programPortFor(enginePort);
+  if (port === null) return { close: async () => undefined };
   let server: ProgramServer | null = null;
   let closed = false;
   const started = (async () => {

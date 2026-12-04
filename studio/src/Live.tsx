@@ -645,7 +645,7 @@ export function Live() {
         </section>
       )}
 
-      <ShowPanel status={status} />
+      <ShowPanel status={status} camera={camera} />
 
       {game?.format === 'blind-auction' && <AuctionBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
       {game?.format === 'who-am-i' && <WhoAmIBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
