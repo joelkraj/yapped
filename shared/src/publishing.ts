@@ -374,8 +374,11 @@ export interface DispatchControl {
   /** Nothing new is sent while paused. Work already handed to the provider is not stopped by this. */
   paused: boolean;
   pausedAt?: string;
-  /** The provider refused the API key: nothing is sent or asked until someone looks. */
-  authBlocked?: { at: string; detail: string };
+  /**
+   * The provider refused the API key: nothing is sent or asked until someone looks. keyTag is a short hash
+   * of the refused key (never the key), so a different key in .env lifts the block by itself.
+   */
+  authBlocked?: { at: string; detail: string; keyTag?: string };
   /** The provider asked for a pause (rate limit): no request before this time. */
   notBefore?: string;
   migrations: Record<string, { at: string; detail: string }>;
@@ -411,6 +414,12 @@ export interface StopState {
   remote: number;
   /** Sent, with no answer yet: they may already be with Upload-Post. */
   unknown: number;
+  /** Of those Upload-Post holds, the ones a cancel can still reach (a schedule not yet due). The rest still post. */
+  cancellable: number;
+  /** Upload-Post refused the API key: nothing is sent, whether paused or not. */
+  authBlocked?: { at: string; detail: string };
+  /** Upload-Post asked to wait: nothing is sent before then. */
+  notBefore?: string;
   everythingStopped: boolean;
 }
 

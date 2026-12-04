@@ -201,3 +201,35 @@ test('stopping this computer and cancelling what Upload-Post holds are separate,
   const resumed = (await call<StopState>('dispatch', { paused: false })).body;
   assert.equal(resumed.paused, false);
 });
+
+test('a refused key is lifted by the Try again tap on the held item, and the label never says sending is on meanwhile', async () => {
+  const before = fake.uploads.length;
+  fake.uploadScript = ['auth-401'];
+  const got = (await call<{ results: ApprovalResult[] }>('approve', { items: [{ sessionId: 'sess-cooking', editId: 'c2', captions: captions('sess-cooking/c2'), destinationIds: ['cooking.tiktok'], now: true }] })).body;
+  assert.equal(got.results[0]!.state, 'blocked');
+  assert.equal(fake.uploads.length, before + 1);
+  const blocked = (await call<OutboxView>('outbox')).body;
+  assert.ok(blocked.summary.authBlocked);
+  assert.ok(blocked.stop.authBlocked);
+  assert.doesNotMatch(blocked.stop.label, /^Sending/);
+  assert.match(blocked.stop.label, /refused the API key/);
+  const held = blocked.rows.find((r) => r.key === 'sess-cooking/c2' && r.platform === 'tiktok')!;
+
+  // The key is fixed in .env; the creator taps Try again on that item, and it goes out now.
+  const row = (await call<{ state: string }>('retry', { id: held.id })).body;
+  assert.notEqual(row.state, 'ready', 'it was sent, not left ready behind a block nobody can lift');
+  assert.equal(fake.uploads.length, before + 2);
+  const after = (await call<OutboxView>('outbox')).body;
+  assert.equal(after.summary.authBlocked, undefined);
+});
+
+test('a refused key found while only checking on posts holds no item, and the key-fixed action lifts it', async () => {
+  // The reconciler's 401 blocks everything without holding any one item: nothing to tap Try again on.
+  await (await publishing()).outbox.blockAuth('Upload-Post refused the API key while checking on a post.');
+  const blocked = (await call<OutboxView>('outbox')).body;
+  assert.ok(blocked.stop.authBlocked);
+  assert.ok(!blocked.rows.some((r) => r.state === 'blocked' && r.hold?.reason === 'auth'));
+  const lifted = (await call<OutboxView>('key-fixed', {})).body;
+  assert.equal(lifted.summary.authBlocked, undefined);
+  assert.equal(lifted.stop.authBlocked, undefined);
+});

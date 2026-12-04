@@ -15,21 +15,39 @@ import type { Outbox } from './outbox.js';
 /** Held by Upload-Post: a local pause does not stop these. */
 export const heldRemotely = (i: OutboxItem) => i.state === 'remotely-scheduled' || i.state === 'processing' || i.state === 'cancel-requested' || (i.state === 'blocked' && !!i.hold?.remoteJobId);
 
+/** What a cancel can still reach: a schedule Upload-Post holds, not a job it is already posting. */
+export const cancellable = (i: OutboxItem) => i.state === 'remotely-scheduled' || (i.state === 'blocked' && !!i.hold?.remoteJobId);
+
 export async function stopState(outbox: Outbox): Promise<StopState> {
   const [{ items }, control] = await Promise.all([outbox.list(), outbox.control()]);
   const local = items.filter((i) => i.state === 'ready' || i.state === 'draft').length;
   const sending = items.filter((i) => i.state === 'submitting').length;
   const remote = items.filter(heldRemotely).length;
   const unknown = items.filter((i) => i.state === 'outcome-unknown').length + sending;
+  const canCancel = items.filter(cancellable).length;
   const paused = control.paused;
+  const notBefore = control.notBefore && Date.parse(control.notBefore) > outbox.now() ? control.notBefore : undefined;
   const everythingStopped = paused && remote === 0 && unknown === 0;
   const parts: string[] = [];
-  if (!paused) parts.push(local ? `Sending: ${local} waiting here go out as they come due.` : 'Sending is on.');
-  else parts.push(local ? `Paused here: ${local} waiting on this computer will not be sent.` : 'Paused here: nothing new is sent.');
+  // The label never says sending is on while a refused key or a requested wait keeps anything from going.
+  if (paused) parts.push(local ? `Paused here: ${local} waiting on this computer will not be sent.` : 'Paused here: nothing new is sent.');
+  else if (control.authBlocked) parts.push(`Not sending: Upload-Post refused the API key${local ? `, so ${local} waiting here stay here` : ''} until the key is fixed.`);
+  else if (notBefore) parts.push(`Waiting: Upload-Post asked for a pause until ${notBefore}${local ? `; ${local} waiting here go after that` : ''}.`);
+  else parts.push(local ? `Sending: ${local} waiting here go out as they come due.` : 'Sending is on.');
   if (remote) parts.push(`${remote} already with Upload-Post still go out at their times${paused ? ' — the pause does not stop them; cancel them there to stop them' : ''}.`);
   if (unknown) parts.push(`${unknown} sent with no answer yet: they may already be with Upload-Post.`);
   if (everythingStopped) parts.push('Nothing is with Upload-Post, so nothing will go out.');
-  return { paused, label: parts.join(' '), local, remote, unknown, everythingStopped };
+  return {
+    paused,
+    label: parts.join(' '),
+    local,
+    remote,
+    unknown,
+    cancellable: canCancel,
+    ...(control.authBlocked ? { authBlocked: { at: control.authBlocked.at, detail: control.authBlocked.detail } } : {}),
+    ...(notBefore ? { notBefore } : {}),
+    everythingStopped,
+  };
 }
 
 /** Pause or resume this computer's sending. Touches nothing Upload-Post holds. */
@@ -57,7 +75,7 @@ export interface CancelReport {
 export async function cancelRemote(outbox: Outbox, deps: DispatchDeps, only: { profileId?: string; ids?: string[] } = {}): Promise<CancelReport[]> {
   const { items } = await outbox.list();
   const targets = items.filter(
-    (i) => (i.state === 'remotely-scheduled' || (i.state === 'blocked' && !!i.hold?.remoteJobId)) && (!only.profileId || i.plan.profileId === only.profileId) && (!only.ids || only.ids.includes(i.plan.id)),
+    (i) => cancellable(i) && (!only.profileId || i.plan.profileId === only.profileId) && (!only.ids || only.ids.includes(i.plan.id)),
   );
   const out: CancelReport[] = [];
   for (const item of targets) {

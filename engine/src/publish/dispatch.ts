@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { HoldReason, OutboxItem, OutboxState, PublishedPost } from '@yapped/shared';
 import type { PostingSettings, UploadIds } from '../posting.js';
 import { fingerprint as hashFile } from './assets.js';
@@ -110,6 +111,47 @@ async function bindingProblem(item: OutboxItem, deps: DispatchDeps): Promise<{ r
   return null;
 }
 
+/** A short hash that tells one key from another without keeping the key. */
+export const keyTag = (apiKey: string) => createHash('sha256').update(apiKey).digest('hex').slice(0, 12);
+
+/**
+ * A refused key blocks everything until someone acts. If the key in use now is not the one that was
+ * refused (the .env was fixed and the engine restarted), the block is lifted: the next request is the
+ * check, and one more refusal blocks again after a single request.
+ */
+export async function liftIfKeyChanged(outbox: Outbox, apiKey: string | undefined): Promise<void> {
+  if (!apiKey) return;
+  const blocked = (await outbox.control()).authBlocked;
+  if (blocked?.keyTag && blocked.keyTag !== keyTag(apiKey)) await outbox.clearAuth();
+}
+
+/** Lift a refused-key block on a person's word that the key is fixed, and let the items it held go again. */
+export async function keyFixed(outbox: Outbox): Promise<OutboxItem[]> {
+  await outbox.clearAuth();
+  const { items } = await outbox.list();
+  const released: OutboxItem[] = [];
+  for (const i of items.filter((x) => x.state === 'blocked' && x.hold?.reason === 'auth'))
+    released.push(await outbox.retry(i.plan.id, 'The creator said the API key is fixed.').catch((err) => current(outbox, i.plan.id, err).then((x) => x ?? i)));
+  return released;
+}
+
+/**
+ * Why an item may not go to Upload-Post as approved right now. Checked before the first send and before
+ * any resend of a lost answer alike: a resend uploads whatever file is on disk now, under the old key.
+ */
+async function sendProblem(item: OutboxItem, deps: DispatchDeps, now: number): Promise<{ reason: HoldReason; detail: string; action: string } | null> {
+  const problem = await bindingProblem(item, deps);
+  if (problem) return problem;
+  // A time that passed while it waited is not quietly turned into "now".
+  if (item.plan.scheduledAt && Date.parse(item.plan.scheduledAt) < now + 60_000)
+    return {
+      reason: 'missed-schedule',
+      detail: `Its time (${item.plan.localTime ?? item.plan.scheduledAt}) passed before it could be handed to Upload-Post.`,
+      action: 'Approve it again for a new time, or post it now.',
+    };
+  return null;
+}
+
 async function holdReady(outbox: Outbox, id: string, reason: HoldReason, detail: string, action: string) {
   return outbox.hold(id, reason, detail, action, ['ready']).catch((err) => current(outbox, id, err));
 }
@@ -122,11 +164,8 @@ export async function dispatchOne(outbox: Outbox, id: string, deps: DispatchDeps
   if (Outbox.stopped(await outbox.control(), now)) return item;
   if (item.nextAttemptAt && Date.parse(item.nextAttemptAt) > now) return item;
   if (!deps.apiKey) return holdReady(outbox, id, 'unconfigured', 'Posting is not set up: there is no Upload-Post API key.', 'Add UPLOAD_POST_API_KEY to the .env file, then try again.');
-  const problem = await bindingProblem(item, deps);
+  const problem = await sendProblem(item, deps, now);
   if (problem) return holdReady(outbox, id, problem.reason, problem.detail, problem.action);
-  // A time that passed while it waited here is not quietly turned into "now".
-  if (item.plan.scheduledAt && Date.parse(item.plan.scheduledAt) < now + 60_000)
-    return holdReady(outbox, id, 'missed-schedule', `Its time (${item.plan.localTime ?? item.plan.scheduledAt}) passed before it could be handed to Upload-Post.`, 'Approve it again for a new time, or post it now.');
   const claimed = await outbox.claim(id);
   if (!claimed) return outbox.get(id);
   return send(outbox, claimed, deps);
@@ -210,7 +249,7 @@ async function send(outbox: Outbox, item: OutboxItem, deps: DispatchDeps): Promi
       });
     case 'auth':
       // One refused key stops everything: every other item would only be refused the same way.
-      await outbox.blockAuth(reply.error ?? 'Upload-Post refused the API key.');
+      await outbox.blockAuth(reply.error ?? 'Upload-Post refused the API key.', keyTag(deps.apiKey!));
       return settle(outbox, id, 'blocked', 'Upload-Post refused the API key.', (i, at) => {
         record(i, at, 'auth');
         i.hold = { reason: 'auth', detail: `Upload-Post refused the API key: ${reply.error}`, action: 'Check UPLOAD_POST_API_KEY in the .env file, then let sending go again.', since: at };
@@ -318,7 +357,7 @@ async function applyLookup(outbox: Outbox, item: OutboxItem, found: Lookup, deps
     });
 
   if (found.problem === 'auth') {
-    await outbox.blockAuth('Upload-Post refused the API key while checking on a post.');
+    await outbox.blockAuth('Upload-Post refused the API key while checking on a post.', keyTag(deps.apiKey!));
     return outbox.get(id);
   }
   if (found.problem === 'rate-limited') {
@@ -371,6 +410,10 @@ async function applyLookup(outbox: Outbox, item: OutboxItem, found: Lookup, deps
   switch (item.state) {
     case 'outcome-unknown': {
       if (outbox.canResend(item, now)) {
+        // The same key with different bytes, a different account or a time already gone is not a replay of
+        // what was approved. It stays unknown, saying why, and is never sent like that.
+        const problem = await sendProblem(item, deps, now);
+        if (problem) return later(`Upload-Post shows no trace of it, and it is not sent again: ${problem.detail} ${problem.action}`, 6 * HOUR);
         const again = await outbox.resend(id, 'No trace at Upload-Post inside its 24-hour window: sent again under the same key, which replays the original job if there was one.');
         return again ? send(outbox, again, deps) : outbox.get(id);
       }
@@ -425,7 +468,7 @@ export async function cancelOne(outbox: Outbox, id: string, deps: DispatchDeps):
     case 'refused':
       return outbox.transition(id, 'remotely-scheduled', `Upload-Post would not cancel it: ${got.error}`, { from: ['cancel-requested'], patch: note('refused') }).catch((err) => current(outbox, id, err));
     case 'auth':
-      await outbox.blockAuth(got.error ?? 'Upload-Post refused the API key.');
+      await outbox.blockAuth(got.error ?? 'Upload-Post refused the API key.', keyTag(deps.apiKey));
       return outbox.touch(id, note('auth'));
     case 'unreachable': {
       const now = outbox.now();
@@ -457,6 +500,7 @@ export async function holdForAccount(outbox: Outbox, destinationId: string): Pro
 
 /** One round of the outbox's background work: look after open items, then send what is ready. Bounded, one request at a time. */
 export async function tick(outbox: Outbox, deps: DispatchDeps, limit = 10): Promise<void> {
+  await liftIfKeyChanged(outbox, deps.apiKey);
   const { items } = await outbox.list();
   const now = outbox.now();
   const open = items

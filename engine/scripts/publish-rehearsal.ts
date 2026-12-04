@@ -213,9 +213,9 @@ await dispatchOne(B.pub.outbox, charlie2.plan.id, B.deps);
 for (const i of await itemsOf('sess-delta/e2')) await dispatchOne(B.pub.outbox, i.plan.id, B.deps);
 check('one refused key, one request: nothing else is tried', fake.uploads.length === before + 1 && !!(await B.pub.outbox.control()).authBlocked);
 check('the other profile’s work waits, unsent', (await itemsOf('sess-delta/e2')).every((i) => i.state === 'ready'));
-// A person fixes the key and lets sending go again.
-await B.pub.outbox.clearAuth();
+// A person fixes the key and taps the item's Try again, which is what lifts the block.
 await B.pub.outbox.retry(charlie2.plan.id, 'Key fixed.');
+check('trying the held item again lifts the refused-key block', !(await B.pub.outbox.control()).authBlocked);
 await dispatchOne(B.pub.outbox, charlie2.plan.id, B.deps);
 for (const i of await itemsOf('sess-delta/e2')) await dispatchOne(B.pub.outbox, i.plan.id, B.deps);
 check('after the fix each is sent once, to its own account', uploadsTo(up('charlie')).filter((u) => u.fields.external_id?.[0] === charlie2.submission!.externalId).length === 2 && uploadsTo(up('delta')).filter((u) => u.fields.external_id?.[0]?.startsWith('sess-delta/e2')).length === 2);

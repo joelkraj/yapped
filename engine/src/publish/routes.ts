@@ -9,7 +9,7 @@ import { readJson, sendJson, UserError } from '../http-util.js';
 import { approve, skippedKeys, upload, type Platform } from '../posting.js';
 import { listShorts } from '../shorts.js';
 import { cancelRemote, setDispatch, stopState } from './control.js';
-import { dispatchOne, type DispatchDeps } from './dispatch.js';
+import { dispatchOne, keyFixed, type DispatchDeps } from './dispatch.js';
 import { discover } from './discovery.js';
 import { resolveProfile } from './profiles.js';
 import { publishing, type Publishing } from './service.js';
@@ -222,6 +222,13 @@ export async function handlePublishing(req: http.IncomingMessage, res: http.Serv
     // Trying again is the creator's tap, so it is sent now rather than on the next look.
     const after = (await dispatchOne(pub.outbox, item.plan.id, dispatchDeps(pub, deps)).catch(() => undefined)) ?? item;
     return answer(outboxRow(after));
+  }
+  if (post && route === 'key-fixed') {
+    // The creator's word that the API key is fixed: lift the block and let what it held go again, now.
+    const released = await keyFixed(pub.outbox);
+    const d = dispatchDeps(pub, deps);
+    for (const i of released) if (i.state === 'ready') await dispatchOne(pub.outbox, i.plan.id, d).catch(() => undefined);
+    return answer(await outboxView(pub));
   }
   if (post && route === 'discover') {
     const body = await readJson<{ record?: unknown }>(req);

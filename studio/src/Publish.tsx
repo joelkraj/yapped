@@ -68,14 +68,18 @@ export function Publish() {
     });
   const setPaused = (paused: boolean) => act('dispatch', async () => void (await call<StopState>('/api/publishing/dispatch', { paused })));
   const cancelRemote = () => {
-    const n = outbox?.stop.remote ?? 0;
-    if (!window.confirm(`Ask Upload-Post to cancel the ${n} post${n === 1 ? '' : 's'} it holds? Each is only cancelled if Upload-Post says so.`)) return;
+    // Only schedules can be cancelled. A job Upload-Post is already working on still posts, and is said so.
+    const n = outbox?.stop.cancellable ?? 0;
+    const busyThere = (outbox?.stop.remote ?? 0) - n;
+    const rest = busyThere > 0 ? ` ${busyThere} more ${busyThere === 1 ? 'is' : 'are'} already being posted or waiting on an earlier cancel, and cannot be cancelled from here.` : '';
+    if (!window.confirm(`Ask Upload-Post to cancel the ${n} scheduled post${n === 1 ? '' : 's'} it holds? Each is only cancelled if Upload-Post says so.${rest}`)) return;
     void act('cancel', async () => {
       const got = await call<{ reports: { key: string; platform: string; ok: boolean; detail: string }[] }>('/api/publishing/cancel-remote', { confirm: true });
       setCancelNote(got.reports.map((r) => `${r.key} ${nice(r.platform)}: ${r.detail}`));
     });
   };
   const discover = () => act('discover', async () => void (await call('/api/publishing/discover', { record: true })));
+  const keyFixed = () => act('key', async () => void (await call('/api/publishing/key-fixed', {})));
   const retry = (id: string) => act('retry', async () => void (await call('/api/publishing/retry', { id })));
   const openDrawer = async (id?: string) => {
     try {
@@ -212,14 +216,21 @@ export function Publish() {
             </button>
           </div>
           <p className={outbox.stop.everythingStopped ? 'today-note' : outbox.stop.paused ? 'today-note bad' : 'today-note'}>{outbox.stop.label}</p>
-          {outbox.summary.authBlocked && <p className="today-note bad">Upload-Post refused the API key: {outbox.summary.authBlocked.detail}</p>}
+          {outbox.summary.authBlocked && (
+            <div className="post-row">
+              <p className="today-note bad">Upload-Post refused the API key: {outbox.summary.authBlocked.detail}</p>
+              <button className="pill" disabled={!!busy} onClick={() => void keyFixed()} title="After fixing UPLOAD_POST_API_KEY in .env. One request checks it; a second refusal stops sending again.">
+                {busy === 'key' ? 'Trying…' : 'Key fixed: let sending go again'}
+              </button>
+            </div>
+          )}
           {outbox.summary.notBefore && <p className="today-note">Upload-Post asked to wait until {new Date(outbox.summary.notBefore).toLocaleTimeString()}.</p>}
           <div className="post-row">
             <button className="pill" disabled={!!busy} onClick={() => void setPaused(!outbox.stop.paused)}>
               {outbox.stop.paused ? 'Resume sending from this computer' : 'Stop sending from this computer'}
             </button>
-            <button className="pill" disabled={!!busy || outbox.stop.remote === 0} onClick={cancelRemote}>
-              {busy === 'cancel' ? 'Cancelling…' : `Cancel what Upload-Post holds (${outbox.stop.remote})`}
+            <button className="pill" disabled={!!busy || outbox.stop.cancellable === 0} onClick={cancelRemote}>
+              {busy === 'cancel' ? 'Cancelling…' : `Cancel what Upload-Post holds (${outbox.stop.cancellable})`}
             </button>
           </div>
           {cancelNote.length > 0 && (

@@ -285,6 +285,15 @@ export class Outbox {
       } else if (item.state === 'blocked') {
         const reason = item.hold?.reason;
         if (reason !== 'auth' && reason !== 'refused' && reason !== 'unconfigured' && reason !== 'disconnected') throw new Error(item.hold?.action ?? 'That one is held.');
+        // Trying again an item held for a refused key is the person saying the key is fixed. Leaving the
+        // outbox-wide block in place would make it "ready" and still never sent, with everything else.
+        if (reason === 'auth') {
+          const control = await tx.control();
+          if (control.authBlocked) {
+            delete control.authBlocked;
+            await tx.putControl(control);
+          }
+        }
         delete item.hold;
       } else throw new TransitionRefused(id, item.state, 'ready');
       delete item.nextAttemptAt;
@@ -317,10 +326,11 @@ export class Outbox {
     });
   }
 
-  blockAuth(detail: string): Promise<DispatchControl> {
+  /** Stop all sending for a refused key. The key's tag (a short hash, never the key) lets a changed key lift it. */
+  blockAuth(detail: string, keyTag?: string): Promise<DispatchControl> {
     return this.atomically(async (tx) => {
       const control = await tx.control();
-      control.authBlocked ??= { at: tx.at, detail };
+      control.authBlocked ??= { at: tx.at, detail, ...(keyTag ? { keyTag } : {}) };
       await tx.putControl(control);
       return control;
     });
@@ -350,7 +360,7 @@ export class Outbox {
     const count = (...states: OutboxState[]) => items.filter((i) => states.includes(i.state)).length;
     return {
       paused: control.paused,
-      ...(control.authBlocked ? { authBlocked: control.authBlocked } : {}),
+      ...(control.authBlocked ? { authBlocked: { at: control.authBlocked.at, detail: control.authBlocked.detail } } : {}),
       ...(control.notBefore && Date.parse(control.notBefore) > this.now() ? { notBefore: control.notBefore } : {}),
       local: count('draft', 'ready', 'submitting'),
       remote: items

@@ -20,7 +20,8 @@ process.env.YAPPED_EDITING = path.join(root, 'editing');
 
 const { check, upload, viewsByPlatform } = await import('../src/posting.js');
 const { openPublishing } = await import('../src/publish/service.js');
-const { cancelOne, dispatchOne, holdForAccount, reconcileOne, tick } = await import('../src/publish/dispatch.js');
+const { cancelOne, dispatchOne, holdForAccount, keyFixed, reconcileOne, tick } = await import('../src/publish/dispatch.js');
+const { cancelRemote, stopState } = await import('../src/publish/control.js');
 const { recordAsset } = await import('../src/publish/assets.js');
 const { defaultPolicy } = await import('../src/publish/profiles.js');
 const { Outbox, TransitionRefused, move } = await import('../src/publish/outbox.js');
@@ -399,12 +400,116 @@ test('a refused API key holds everything after one request, with something to do
   assert.ok(!w.fake.sent.some((s) => s.method === 'GET'));
   assert.ok((await w.pub.outbox.summary()).authBlocked);
 
-  await w.pub.outbox.clearAuth();
+  // Trying the held item again is the creator saying the key is fixed: that alone lifts the block.
   await w.pub.outbox.retry(held[0]!.plan.id, 'The key was fixed.');
+  assert.equal((await w.pub.outbox.control()).authBlocked, undefined);
   await tick(w.pub.outbox, w.deps);
   // The five, and the lost one: inside its window and still unseen, it goes again under its own key.
   assert.equal(w.fake.uploads.length, 8);
   assert.equal(w.fake.uploads.filter((u) => u.headers['Idempotency-Key'] === unknown.submission!.idempotencyKey).length, 2);
+});
+
+test('a refused key met while only checking on posts is lifted by the key-fixed action, or by a different key', async () => {
+  const w = await world();
+  await profile(w, 'alpha', ['tiktok', 'youtube']);
+  const lost = await approveFor(w, { key: 'auth2/e1', profileId: 'alpha', platform: 'tiktok' });
+  w.fake.uploadScript = ['unreachable'];
+  await dispatchOne(w.pub.outbox, lost.plan.id, w.deps);
+  // Every read now gets a 401, as after the key was rotated on Upload-Post.
+  const refusing = (async (input: string | URL | Request, init: RequestInit = {}) =>
+    (init.method ?? 'GET') === 'GET' ? new Response(JSON.stringify({ message: 'Invalid API key' }), { status: 401 }) : w.fake.fetch(input, init)) as typeof fetch;
+  clock += MIN;
+  await tick(w.pub.outbox, { ...w.deps, doFetch: refusing });
+  assert.ok((await w.pub.outbox.control()).authBlocked);
+  const { items } = await w.pub.outbox.list();
+  assert.ok(!items.some((i) => i.hold?.reason === 'auth'), 'no item holds the block, so no Try again can lift it');
+  const waiting = await approveFor(w, { key: 'auth2/e2', profileId: 'alpha', platform: 'youtube' });
+  await tick(w.pub.outbox, w.deps);
+  assert.equal((await get(w, waiting.plan.id)).state, 'ready');
+  const stop = await stopState(w.pub.outbox);
+  assert.ok(stop.authBlocked);
+  assert.doesNotMatch(stop.label, /^Sending/);
+
+  await keyFixed(w.pub.outbox);
+  await tick(w.pub.outbox, w.deps);
+  assert.equal((await get(w, waiting.plan.id)).state, 'processing');
+
+  // Blocked again under the old key; the engine comes back with a different key in .env.
+  clock += MIN;
+  w.fake.uploadScript = ['auth-401'];
+  const third = await approveFor(w, { key: 'auth2/e3', profileId: 'alpha', platform: 'youtube' });
+  await dispatchOne(w.pub.outbox, third.plan.id, w.deps);
+  assert.ok((await w.pub.outbox.control()).authBlocked);
+  await tick(w.pub.outbox, w.deps);
+  assert.ok((await w.pub.outbox.control()).authBlocked, 'the same key does not lift its own block');
+  await tick(w.pub.outbox, { ...w.deps, apiKey: 'a-new-key' });
+  assert.equal((await w.pub.outbox.control()).authBlocked, undefined);
+  const raw = fs.readFileSync(path.join(w.projects, '_publishing', 'control.json'), 'utf8');
+  assert.ok(!raw.includes('test-key') && !raw.includes('a-new-key'), 'the key itself is never written down');
+});
+
+test('a lost answer is not sent again once the file was rendered again, its time has passed, or the account changed', async () => {
+  const w = await world();
+  await profile(w, 'alpha', ['tiktok', 'youtube', 'instagram']);
+  w.fake.uploadScript = ['unreachable', 'unreachable', 'unreachable'];
+
+  // Re-rendered in place after approval: the same key must never carry the new bytes.
+  const rerendered = await approveFor(w, { key: 'lost/e1', profileId: 'alpha', platform: 'tiktok' });
+  await dispatchOne(w.pub.outbox, rerendered.plan.id, w.deps);
+  render(w, 'lost/e1', 'lost/e1 take 2');
+
+  // Its time came and went while nobody knew what happened.
+  const timed = await approveFor(w, { key: 'lost/e2', profileId: 'alpha', platform: 'youtube', at: clock + 3 * MIN });
+  await dispatchOne(w.pub.outbox, timed.plan.id, w.deps);
+
+  // A different account is now behind the destination.
+  const moved = await approveFor(w, { key: 'lost/e3', profileId: 'alpha', platform: 'instagram' });
+  await dispatchOne(w.pub.outbox, moved.plan.id, w.deps);
+  await w.pub.profiles.saveDestination({ profileId: 'alpha', platform: 'instagram', uploadPostProfile: 'up-someone-else' });
+
+  assert.equal(w.fake.uploads.length, 3);
+  clock += 5 * MIN;
+  await tick(w.pub.outbox, w.deps);
+  clock += HOUR;
+  await tick(w.pub.outbox, w.deps);
+  assert.equal(w.fake.uploads.length, 3, 'nothing was sent again under the old keys');
+  for (const [item, why] of [
+    [rerendered, /rendered again/],
+    [timed, /passed/],
+    [moved, /different account/],
+  ] as const) {
+    const now = await get(w, item.plan.id);
+    assert.equal(now.state, 'outcome-unknown');
+    assert.match(now.unknown!.detail, why);
+  }
+
+  // The control: an untouched lost answer inside the window is replayed under its own key.
+  const plain = await approveFor(w, { key: 'lost/e4', profileId: 'alpha', platform: 'tiktok' });
+  w.fake.uploadScript = ['unreachable'];
+  await dispatchOne(w.pub.outbox, plain.plan.id, w.deps);
+  clock += MIN;
+  await tick(w.pub.outbox, w.deps);
+  const replays = w.fake.uploads.filter((u) => u.headers['Idempotency-Key'] === plain.submission!.idempotencyKey);
+  assert.equal(replays.length, 2);
+  assert.equal(replays[1]!.videoSha, replays[0]!.videoSha);
+});
+
+test('cancelling what Upload-Post holds counts only the schedules a cancel can reach', async () => {
+  const w = await world();
+  await profile(w, 'alpha', ['tiktok', 'youtube', 'instagram']);
+  const scheduled = await approveFor(w, { key: 'can/e1', profileId: 'alpha', platform: 'tiktok', at: clock + 3 * HOUR });
+  const working1 = await approveFor(w, { key: 'can/e1', profileId: 'alpha', platform: 'youtube' });
+  const working2 = await approveFor(w, { key: 'can/e1', profileId: 'alpha', platform: 'instagram' });
+  for (const i of [scheduled, working1, working2]) await dispatchOne(w.pub.outbox, i.plan.id, w.deps);
+  assert.equal((await get(w, working1.plan.id)).state, 'processing');
+  const stop = await stopState(w.pub.outbox);
+  assert.equal(stop.remote, 3);
+  assert.equal(stop.cancellable, 1);
+  const reports = await cancelRemote(w.pub.outbox, w.deps);
+  assert.deepEqual(
+    reports.map((r) => r.id),
+    [scheduled.plan.id],
+  );
 });
 
 test('a rate limit waits as long as the provider asked, then goes again under the same ids', async () => {
