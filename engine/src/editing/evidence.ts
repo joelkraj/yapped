@@ -48,6 +48,12 @@ export interface ObservedEntry {
   amount?: number;
   stance?: 'for' | 'against';
   resolves?: string;
+  /**
+   * The exact events it rests on, as `<connectionId>#<seq>` (see live/socket.ts), so the edit can say
+   * which events in the log it was built on. Empty where the source cannot name them: a log written
+   * before events carried `seq`, or one whose connection cannot be told.
+   */
+  refs: string[];
 }
 
 export interface ProductionMode {
@@ -79,6 +85,8 @@ interface LogEvent {
   seq?: number;
   marker?: { id?: string; kind?: string; note?: string };
   atSessionSec?: number | null;
+  /** Whose connection the line came from, when a recording was composed from more than one (see live/compose.ts). */
+  lane?: string;
   [key: string]: unknown;
 }
 
@@ -112,12 +120,31 @@ function pairExclusions(markers: MarkerAt[], durationSec: number): Editorial['ex
   return out;
 }
 
-/** The ledger replayed from the session log, on the session clock. */
-export function ledgerFromEvents(events: LogEvent[]): ObservedEntry[] {
-  const ledger = createLedger('replay', () => 0);
-  for (const event of events) ledger.observe(event, Math.round(event.t * 1000));
-  return ledger.entries().map((entry) => observedOf(entry, entry.at / 1000));
+const REPLAY = 'replay';
+
+/**
+ * The ledger replayed from the session log, on the session clock.
+ *
+ * Each entry names the events it rests on as the live ledger would have, `<connectionId>#<seq>`. A
+ * composed log can hold several connections whose `seq` each start again from 1, so the replay is fed
+ * each line's place in the log in place of its `seq`, and every ref is turned back into the line's own
+ * connection and `seq` afterwards. A line with no `seq`, or whose connection `connectionOf` cannot tell,
+ * is named by nothing rather than by a guess.
+ */
+export function ledgerFromEvents(events: LogEvent[], connectionOf: (event: LogEvent) => string | null = (event) => (typeof event.lane === 'string' ? event.lane : null)): ObservedEntry[] {
+  const ledger = createLedger(REPLAY, () => 0);
+  events.forEach((event, i) => ledger.observe({ ...event, seq: i }, Math.round(event.t * 1000)));
+  const realRef = (ref: string): string | null => {
+    const event = ref.startsWith(`${REPLAY}#`) ? events[Number(ref.slice(REPLAY.length + 1))] : undefined;
+    if (!event || typeof event.seq !== 'number') return null;
+    const connection = connectionOf(event);
+    return connection ? `${connection}#${event.seq}` : null;
+  };
+  return ledger.entries().map((entry) => observedOf({ ...entry, refs: entry.refs.map(realRef).filter((ref): ref is string => !!ref) }, entry.at / 1000));
 }
+
+/** The refs as written, keeping only names: an editorial.json from before entries carried refs has none. */
+const refsOf = (refs: unknown): string[] => (Array.isArray(refs) ? [...new Set(refs.filter((ref): ref is string => typeof ref === 'string' && ref.includes('#')))] : []);
 
 function observedOf(entry: LedgerEntry, atSec: number): ObservedEntry {
   return {
@@ -131,7 +158,37 @@ function observedOf(entry: LedgerEntry, atSec: number): ObservedEntry {
     ...(entry.amount !== undefined ? { amount: entry.amount } : {}),
     ...(entry.stance ? { stance: entry.stance } : {}),
     ...(entry.resolves ? { resolves: entry.resolves } : {}),
+    refs: refsOf(entry.refs),
   };
+}
+
+/**
+ * Whose connection a log line came from, for naming its events: the line's own lane in a composed log
+ * of several, else the one connection the recording had. That is told by editorial.json, the project's
+ * only lane (a lane is named after its connection), or the refs the live ledger wrote into the log.
+ * Null when none of them says, and then nothing is named.
+ */
+async function connectionOfLog(projectDir: string, events: LogEvent[], filed: string | undefined): Promise<(event: LogEvent) => string | null> {
+  let only: string | null = typeof filed === 'string' && filed ? filed : null;
+  if (!only) {
+    const lanesDir = path.join(projectDir, 'lanes');
+    const lanes: string[] = [];
+    for (const entry of await fsp.readdir(lanesDir, { withFileTypes: true }).catch(() => [])) {
+      if (!entry.isDirectory()) continue;
+      const manifest = await readJson<{ lane?: string }>(path.join(lanesDir, entry.name, 'manifest.json'));
+      if (typeof manifest?.lane === 'string') lanes.push(manifest.lane);
+    }
+    if (lanes.length === 1) only = lanes[0]!;
+  }
+  if (!only) {
+    const written = new Set<string>();
+    for (const event of events) {
+      if (event.type !== 'ledger' || typeof event.lane === 'string') continue;
+      for (const ref of refsOf((event.entry as { refs?: unknown } | undefined)?.refs)) written.add(ref.slice(0, ref.lastIndexOf('#')));
+    }
+    if (written.size === 1) only = [...written][0]!;
+  }
+  return (event) => (typeof event.lane === 'string' ? event.lane : only);
 }
 
 /** Everything the edit may build on for one recorded session. */
@@ -140,6 +197,7 @@ export async function readEditorial(projectDir: string, events: LogEvent[], dura
     markers?: { id: string; kind: string; atSec: number | null; note?: string }[];
     exclusions?: { fromSec: number | null; toSec: number | null; startId: string; endId: string | null }[];
     ledger?: (LedgerEntry & { atSec: number | null })[];
+    connectionId?: string;
   }>(path.join(projectDir, 'editorial.json'));
 
   // The log's marker lines, always: a recording cut short has them and no editorial.json.
@@ -162,7 +220,7 @@ export async function readEditorial(projectDir: string, events: LogEvent[], dura
 
   const ledger = file?.ledger?.length
     ? file.ledger.filter((entry) => typeof entry.atSec === 'number').map((entry) => observedOf(entry, entry.atSec!))
-    : ledgerFromEvents(events);
+    : ledgerFromEvents(events, await connectionOfLog(projectDir, events, file?.connectionId));
 
   return {
     exclusions: exclusions.sort((a, b) => a.startSec - b.startSec),
