@@ -86,13 +86,19 @@ if (!bidding.ok) throw new Error(`import-check: the auction would not start: ${b
 const lot = bidding.session;
 now += 3000;
 check(lot.command({ type: 'next', by: 'ana' }).ok, 'the first lot goes up');
-check(lot.command({ type: 'bid', by: 'ana', amount: 3 }).ok && lot.command({ type: 'bid', by: 'ben', amount: 5 }).ok, 'both bid, sealed');
+check(lot.command({ type: 'bid', by: 'ana', amount: 3 }).ok, 'Ana bids, sealed');
+// While Ben is still deciding, his phone knows Ana has bid but not what; hers shows her own bid.
+const bens = lot.view({ kind: 'seat', seat: 'right' });
+check(bens.yourBid === null && !JSON.stringify(bens).includes('"amount":3'), "Ben's phone shows Ana's sealed bid");
+check(lot.view({ kind: 'seat', seat: 'left' }).yourBid === 3, "Ana's phone has lost her own bid");
+check(lot.command({ type: 'bid', by: 'ben', amount: 5 }).ok, 'Ben bids, sealed');
+// The last sealed bid in opens them all at once, and the higher one takes the lot.
+const opened = lot.view({ kind: 'public' });
+check(opened.lastResult?.seat === 'right' && opened.lastResult.bids?.length === 2, 'both bids open together when the last is in');
 for (const seat of seats) {
   const shown = JSON.stringify(lot.view({ kind: 'seat', seat: seat.id }));
   check(!shown.includes(picnic.goal), `${seat.name}'s phone shows the secret goal`);
 }
-const other = JSON.stringify(lot.view({ kind: 'seat', seat: 'left' }));
-check(!other.includes('"amount":5'), "Ana's phone shows Ben's sealed bid");
 
 // Run on its own: say what happened. (No node types are needed to build this file.)
 const host = globalThis as { console?: { log(...args: unknown[]): void } };
