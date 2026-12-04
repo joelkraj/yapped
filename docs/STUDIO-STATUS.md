@@ -183,28 +183,233 @@ Two other measures:
 
 ## M1: Make recording dependable
 
-Not started.
+Nothing in this build ran against a real provider or device. Voice services, OBS, Upload-Post and
+Restream were all stand-ins. The merged branch passes typecheck, 1159 engine tests and 51 core tests,
+and the studio Vite build succeeds (**tested with fixtures/replays**).
+
+**What changed.**
+- Talk-over is decided by evidence of a voice, not loudness alone: speech-band level, that band's share, a room level, voice pitch, and an allowance for the studio's own sound coming back. One detector (`shared/src/speech.ts`) serves the studio and the engine. Every hold, resume and cut goes to the live log as a `talk-over` entry. (**tested with fixtures/replays**)
+- The quick judge and the referee answer yes, no or unknown with a reason, and stop the request they gave up on. Unknown is never a no:
+  - the referee is asked once more; if still unknown, the item stays open and the screen asks for the bid again;
+  - a call for the next item that gets no answer twice shows "Want the next one? Say "next"." (**tested with fixtures/replays**)
+- A sale that comes due waits while the ears are writing a line down, his voice is going, or a bid is with the referee. A listening hold lasts at most 2 s, and nothing waits more than 9 s past due. "Sold." or a plain call for the next item ends bidding at once. The board says "Closing: going to Gremlin" or "Holding a moment: ..." with no countdown. (**tested with fixtures/replays**)
+- Live auctions keep the game's own windows: 8 s for an unanswered Gremlin bid, 5 s for other bids. A shorter window is an env switch (see flags). (**tested with fixtures/replays**)
+- A stock word ("you", "Okay.", "Thank you.") becomes his subtitle only if the ears were sure (-0.5 or better), or the mic carried 100 ms of voice inside the word's own span and the reading was -0.6 or better. Otherwise it is dropped before any subtitle goes out. (**tested with fixtures/replays**)
+- Reader lines are numbered. The engine logs each `reader-played` ack with `delayMs` and places the line at that time in the recording, not send time + 80 ms. (**tested with fixtures/replays**)
+- The studio sends `reader-played`, output latency included, when a reader line starts playing. (**implemented**)
+- Each live connection writes its recording to disk as it goes, in `lanes/<connection>/`: 60 s audio chunks, journals and a manifest, flushed every second and synced every 5 s. A crash loses about the last second of cohost voice and events, not all of it. The mic file has a real WAV header from its first byte and a sidecar with its rate. (**tested with fixtures/replays**)
+- A cut-off reply is recorded and remembered by whole sentences heard, for the chain voice. Gemini and Grok keep the old letter-share estimate. Studio captions and the mouth follow what has actually played. (**tested with fixtures/replays**)
+- `recover-session` works out a zeroed mic header's rate from the live log, refuses to guess, rebuilds events and lists what was lost (commit `a47968c`, under M5). (**tested with fixtures/replays**)
+
+**Commits.** `ps/speech`, merged in `9ad0a82`:
+- `91b6375` Judges say when they had no answer, and stop the request they gave up on
+- `cfe202f` An auction lot waits for words still being written down and for the referee before it sells
+- `dc3f727` Talking over the cohost is read from a voice's evidence, not loudness alone, and each decision is logged
+- `63f4ea8` A short word is judged on the voice in its own stretch before it becomes his subtitle
+- `f3def3b` Reader lines are numbered, and when the studio began playing one is logged with its delay
+- `9a05968` A latency report from the live logs, and the baseline of 25 to 27 November
+- `85e976b` A called sale keeps its hold limit, the 5 s live close is a switch, and a judge with no answer asks on screen
+
+`ps/recording`, merged in `f5445fe`: `edc4210` (lanes and compose) and `f2a7602` (heard by whole sentences, captions as they sound).
+
+**What was run** (all **tested with fixtures/replays**).
+- `ps/speech` final: 868 of 868. The three review findings were each reproduced as a failing test first.
+- Auction replays 2026-11-27T21-11-16 and T21-05-06: the lot sells within 0.2 s of Joel's call (the logs sat 9.6 s and 16 s). The next item is read within 4 s of the call (the log had 18.6 s).
+- `talk-over-replay.ts` on the raw saved mic: in the music game 19-46-20 the old rule made 4 holds or cuts with none of his words under them (43.81, 62.45, 83.19, 331.43 s) and the new rule made none. In the quiet game 19-39-08 both rules hold or cut the same replies (16, 18, 19, 50).
+- Stock words: over 41 readings of 27 Nov, the stray "you" (22-05-56 line 41) is dropped and his small.en "Okay"s (-0.17 to -0.53) are kept.
+- Lanes (833 of 833 at that step): the bunker session `2026-11-25-03-13-11-41a022` (60 replies) composes byte-for-byte as the old save; a writer killed with SIGKILL keeps its sealed chunks; a torn tail is reported.
+- Heard by sentence: on the bunker replay all 13 cut replies differ from the old letter-share guess; uncut lines and the mix are byte-identical.
+- Latency report over the 11 logs of 25–27 Nov. Speech end to final reading p50: 500 ms on chain-sonnet, 900 ms on gemini. Cue to audible reply p50: 2057 ms and 1427 ms.
+
+**Where to look.** `shared/src/speech.ts`, `studio/src/talk-over.ts`, `engine/src/live/{mic-voice,talk-over-log,short-words,reader-acks,latency,lane,compose,heard}.ts`, `engine/src/game/{close-window,think,referee}.ts`, `studio/src/{auction-closing,heard-captions}.ts`. Scripts: `engine/scripts/talk-over-replay.ts`, `engine/scripts/latency-report.ts`. Baseline: `docs/studio/latency-baseline.md`.
+
+**Still open.**
+- **tested with actual providers/devices**: not done. No live session, browser, mic, speakers, phone or voice provider was used. Provider request cancelling (Anthropic, OpenAI-compatible, Gemini) was never exercised.
+- The replays use the raw saved mic. The live feed had echo cancellation, noise suppression and gain control, so the live cut at 26–28 s in 19-46-20 is not explained. (**implemented**)
+- The echo allowance (-15 dB) and slider levels were tuned on synthetic sound and two replays. Music with sung vocals can still count as talk. (**implemented**)
+- Holding a sale for the ears assumes whisper-live's partial readings arrive within 2 s. The phone's auction view does not show the closing line. (**implemented**)
+- Reader delay has no real numbers yet; the next live log gives the first. The M0 baseline cut was not re-rendered with this code. (**implemented**)
+
+**Flags for Joel.**
+- The 5 s live close for an unanswered Gremlin bid shipped on in `cfe202f`, which made the "needle" line (also at 5 s) unable to come before the sale. `85e976b` turned it into a switch: `YAPPED_CLOSE_AFTER_ITS_BID_MS` (and `YAPPED_CLOSE_AFTER_MS` for other bids), in ms, empty by default. Empty means the game's own 8 s, with the needle at 5 s. Set shorter, the needle comes 3 s before the sale but never sooner than 2 s after the bid. Values from 1000 to 60000 are accepted, so at 2000 or less the needle still cannot come first. Whether to turn it on, and the 2 s floor, are his call. (**awaiting Joel's performance review**)
+- The wording "Want the next one? Say "next"." and the board's closing lines are the builder's choice; he has not heard or seen them. (**awaiting Joel's performance review**)
+- How talk-over feels with music or a TV in the room, and with his real speakers or headphones. (**awaiting Joel's performance review**)
+- Whether stray "you" subtitles are gone and his quiet "Okay"s stay, in the next recording. (**awaiting Joel's performance review**)
 
 ## M2: A directed challenge end to end
 
-Not started.
+**What changed.**
+- A recording can be opened under a preset (blind challenge, produced challenge, planned entertainment) or a saved brief, from a folded Production panel above Start. Set to "none", it plays as before. (**tested with fixtures/replays**)
+- A brief holds the promise, rule, opening, ending, fallback, items, opportunities and prep. It is written by the configured model, or by plain rules when there is none. A blind or outline briefing never names an item, the hidden category or an answer. (**tested with fixtures/replays**)
+- Deck checks block a produced recording on duplicates, near-duplicates, must-have problems and a dealt item with no picture. A blind creator sees what is wrong without the item names. Start is disabled with the reason while a check blocks. (**tested with fixtures/replays**)
+- The order says where it came from. Blind challenge deals from a recorded seed that also drives the dice. A curated order is committed and timestamped before recording. A seeded order is recorded as seeded (`9a4e911`). `production.json` records what each performer was told. (**tested with fixtures/replays**)
+- Preflight reports camera, mic, voice, disk, open sessions, profile, mode and deck checks, each problem with a fix. It opens the chosen camera and mic briefly and reports their real names. (**tested with fixtures/replays**, with a stand-in for the browser's devices)
+- Under a production, a bounded director offers the brief's opportunities only when their trigger is seen. Each proposal is checked on arrival and again before it acts. Cues reach only the creator's monitor, one at a time, and are never spoken. A director that throws is switched off; the game and recording carry on. (**tested with fixtures/replays**)
+- Joel's controls: mute direction, ask for a cue, mute the cohost, participation (active, occasional, listening, offstage), hold, mark, bad take, leave-out. Marks and exclusions go to the log, the recording and `editorial.json`. (**tested with fixtures/replays**)
+- In the engine, a reply cut by the emergency mute keeps only what was heard on the board, in the log and in memory, using the studio's played-ms figure when it sends one. A line muted before anyone heard it is not said: no bid, no log line, no memory. (**tested with fixtures/replays**)
+- In the studio, the mute first flushes the cohost audio already queued and reports how much played. (**implemented**)
+- An editorial ledger records claims, choices and reversals against exact events. One knowledge check filters cues, context and memory for each performer. The cohost's show story carries between segments at a fixed size, filtered for the current deck's secrets. (**tested with fixtures/replays**)
+- The public program projection is built from an allowlist: no direction, hidden answers, deck order or paths. It is served on a listener of its own that only sends, needs its own key and replays no speech. (**tested with fixtures/replays**)
+- Blind ranking plays on the portable core's rules with unchanged cues, timings and snapshot shapes, and writes `game-event` records beside them. (**tested with fixtures/replays**)
+
+**Commits.** `ps/direct`, merged in `fe3d507`: `94f2cdc`, `ccf97cc`, `d6d3641` (presets, brief, deck checks, preflight, routes), `aada33d` (ledger, revision, knowledge check), `6a2bc4b` (director, cues, participation, mute, hold, markers), `35d1517` (show story, summary filter, bounds), `a7e5961` (studio panels), `2880911` (the mute silences queued audio), `19a0e72` (plan edits, preflight opens the devices).
+`ps/show`, merged in `cec5566`: `ebf16e3` (the public program). `ps/core`, merged in `685c15f`: `c25fe76`, `e3357ed` (WIP), `8d87a5c` (blind ranking on the core), `9a4e911` (sealed host rank, seeded order).
+At merge (`cec5566`), the show's state and direction's state became one combined show state: the show gives segment and scene, direction gives participation, the mutes and the hold.
+
+**What was run** (all **tested with fixtures/replays**).
+- `ps/direct` final: 914 of 914. 3 of the 5 new mute and hold tests failed against the code from before the fixes.
+- Briefings checked for leaks over every repo deck under every preset, and against a fake model that puts secrets in every field.
+- Replay of the 27 Nov mystery draft: the ledger finds all eight sales; the memory naming the samurai sword 1.7 s before its reveal is now removed for a blind cohost.
+- `ps/show` program step: 26 tests, including a replay of the 27 Nov $20 draft. `ps/core` step 2: 50 core and 832 engine tests.
+- Merged branch: typecheck clean, 1159 engine and 51 core tests, studio Vite build succeeds.
+
+**Where to look.** `engine/src/production/*`, `engine/src/cohost/{story,context,memory}.ts`, `engine/src/show/{program,program-server}.ts`, `engine/src/game/{decks,deal,ranking-table,game-record}.ts`, `studio/src/production/{PrepPanel,DirectorStrip,LiveControls,PhoneDirector}.tsx` with `prep.ts`, `devices.ts` and `bus.ts`, `studio/program.html`, `studio/src/program/*`.
+
+**Still open.**
+- **tested with actual providers/devices**: not done. No studio panel or program page has been opened in a browser or OBS. No real model has written a brief or reworded a cue. The mute has not been heard in a real room with a real voice.
+- Hold freezes game ticks, but a spoken or manual "next" can still move the game on while held. (**implemented**)
+- Listening mode counts a question with "you" in it as an invitation, so with guests a question meant for a guest would invite the cohost. (**implemented**)
+- The story's same-deck filter leans towards leaving things out (it dropped "pineapple pizza" next to a deck holding a pizza delivery guy). (**implemented**)
+- The step 2 report said ordinary sessions kept only the old deck seal for memory reminders; step 3 filters the desk's summary in every session. Whether reminders in ordinary sessions are now filtered is not stated in the reports. (**implemented**)
+
+**Flags for Joel.**
+- Two decks have no pictures and are refused: `dream-pizza` and `rank-gta-6-story-missions-cd0a`. The reports say any preset refuses them, not only produced challenge. The three new ranking decks in his main checkout were not inspected. (**tested with fixtures/replays**)
+- The brief model defaults to `anthropic/claude-sonnet-5.5` (`YAPPED_BRIEF_MODEL`); cue rewording is off unless `YAPPED_DIRECTOR_REWORD=on`. (**implemented**)
+- The studio's program shows viewers a mystery draft's goal; the core keeps it out of public views, so a broadcast takes it from the privileged view on purpose. (**implemented**)
+- Whether cues, participation modes and the show story make recordings better, and whether the knowledge limits feel right on camera. (**awaiting Joel's performance review**)
 
 ## M3: Five-profile publishing
 
-Not started.
+**What changed.**
+- Posting goes through a durable outbox under `projects/_publishing/`, one record per destination. The idempotency key, request id, external id, account binding, file hash and caption revision are on disk before any request. Each request carries one platform. (**tested with fixtures/replays**)
+- The four audit faults are fixed: ids survive a throw; an empty or skipped reply is never "posted"; a partial failure resends only the failed platform; an unknown profile or show is held, never sent to main. (**tested with fixtures/replays**)
+- A lost answer is looked up first. It is resent under the same key only inside the 24-hour window, and only if file bytes, account, destination and time are still as approved. (**tested with fixtures/replays**)
+- A refused key stops all sending after one request. It can be lifted by Try again, by "Key fixed", or by starting with a different key; only a 12-character hash of the key is stored. Rate-limit headers set a global wait. (**tested with fixtures/replays**)
+- Every show is a profile with posting times in its own time zone (default `YAPPED_TIMEZONE`, else America/New_York). Views are never added across platforms. Numbers carried over from the old posts file are stale, never measured. (**tested with fixtures/replays**)
+- Account checking only reads, and only a recorded run marks an account connected. A mocked connector is never "connected". (**tested with fixtures/replays**)
+- The Publishing tab (`#publish`): profiles, review cards, batch approval to ticked destinations, the outbox, "Stop sending from this computer" kept apart from "Cancel what Upload-Post holds", and a diagnostics drawer. (**implemented**)
+
+**Commits.** `ps/publish`, merged in `b2cf266`:
+- `912314e` A publishing outbox that writes its ids down before it sends, and never calls an empty reply posted
+- `d3b277b` Every show is a profile, views stay per platform, and carried-over numbers are stale
+- `fe1b49a` Publishing routes, read-only discovery, and stopping kept apart from cancelling
+- `d3efcbb` The Publishing tab: profiles, review cards, batch approval, the outbox and two stop controls
+- `9dc624b` A five-profile publishing rehearsal against a stand-in Upload-Post
+- `beef908` A refused key can be lifted from the studio, and a lost answer is never resent with changed bytes
+
+**What was run** (all **tested with fixtures/replays**).
+- `ps/publish` final: 864 of 864. Four review findings were real and fixed, each with a regression test.
+- `publish-rehearsal.ts`: five profiles interleaved with injected faults (answer lost, partial failure, empty results, refused key, rate limit, renamed handle, replaced account, restart mid-send): 38 of 38 checks, no identity crossover and no duplicate submission.
+- The old `posts.json` migration ran on a read-only copy of the real file: nothing sent, nothing set ready.
+- Merged branch: typecheck clean, 1159 engine and 51 core tests, studio Vite build succeeds.
+
+**Where to look.** `shared/src/publishing.ts`, `engine/src/publish/*`, `engine/src/{posting,channels,autopilot,today,schedule,plan}.ts`, `studio/src/{Publish.tsx,publish-view.ts,Today.tsx}`. Script: `cd engine && npx tsx scripts/publish-rehearsal.ts [--out dir]` (writes to `lab/runs/publish-rehearsal/`, ignored by git). The fake service is `engine/test/fake-upload-post.ts`.
+
+**Still open.**
+- **tested with actual providers/devices**: not done. No request went to the real Upload-Post. Idempotency replay, the status, history and schedule lookups, DELETE on a schedule, rate-limit headers and the accounts reply are modelled from its docs. Every destination reads "unverified" until a real recorded discovery run.
+- The Publishing tab has not been opened in a browser. (**implemented**)
+- `engine/scripts/publish-discover.ts` (planned in M0) was not written; the tab's account check records straight away, so the first real run should be read with care. (**implemented**)
+- The same Short cannot go to two profiles' accounts on one platform. Try again on a held or failed row sends at once. Autopilot stays off. (**tested with fixtures/replays**)
+- The first engine start with this code carries Joel's real `projects/_posting/posts.json` into the outbox once; nothing in it is sent. (**implemented**)
+- Whether the tab's layout and wording work for Joel. (**awaiting Joel's performance review**)
 
 ## M4: The outgoing live program
 
-Not started.
+**What changed.**
+- OBS control over obs-websocket 5 (`engine/src/show/obs.ts`): password from `OBS_WEBSOCKET_PASSWORD`, 127.0.0.1 only, explicit operations, never a toggle. After a reconnect it reads the actual scene, recording and stream before acting on the latest wish. StartStream needs an explicit confirm and nothing calls it. Off unless `YAPPED_OBS=on`. (**tested with fixtures/replays**, against a stand-in OBS)
+- `obs-collection` writes a Yapped scene collection (five scenes: Challenge, Conversation, Chat, Break, Ending) and a profile (hybrid MP4, NVENC, 1920x1080, 30 fps, three audio tracks, no stream service). It refuses OBS's own folder and never touches "Just Chatting". (**tested with fixtures/replays**)
+- The studio keeps the camera; with `?obs=1` a clean "Yapped camera" window shares its stream for OBS to capture. (**implemented**)
+- Shows (`projects/_shows/<id>/`) have a rundown and change segment only at a legal boundary: nobody mid-line, the reader done, no challenge mid-round. Manual changes bump a revision; older automation is dropped. Every new show starts in rehearsal. (**tested with fixtures/replays**)
+- The studio opens one live connection per segment while the camera keeps recording. End ends an armed show. A dropped connection reopens up to 3 times in 2 minutes. (**tested with fixtures/replays**, with a fake host)
+- At merge (`cec5566`), a show connection writes its lane through the recording track's lanes, tagged with its segment in the lane manifest; `/api/show/compose` uses the recording track's compose. (**tested with fixtures/replays**)
+- Health lines for OBS output and control, recording, disk, voice, listening, chat, Restream and each destination: unmeasured is unknown, old is stale, never ok. (**tested with fixtures/replays**)
+- Chat lines that give orders, ask for hidden answers or carry links never reach the cohost word for word or the program; a flagged display name becomes "Someone". In a show, chat inspires the cohost at most 4 times in 5 minutes, 15 s apart. (**tested with fixtures/replays**)
+- A broadcast start is refused in rehearsal, without OBS control or stream settings, or without the confirm; the stream key is never returned. (**tested with fixtures/replays**)
+- No test can reach the real OBS, whatever `.env` says. (**tested with fixtures/replays**)
+
+**Commits.** `ps/show`, merged in `cec5566`: `4050cee` (OBS control), `0fc620f` (collection, profile, camera window, source plan), `dd3c6fe` (shows, health, chat), `5cb9b15` (Show panel, one connection per segment), `d74cdf5` (tests kept away from the real OBS), `b02114f` (End ends a show, lanes per connection, participation reaches the session, narrower chat checks). The program page `ebf16e3` is under M2.
+
+**What was run** (all **tested with fixtures/replays**).
+- `ps/show` final, before the merge: 907 of 907; six review findings, all real, fixed. Studio Vite build passed.
+- Replay against the 27 Nov $20 draft: an advance asked for during item 2 went at 349.6 s, when the cohost finished its line after the result.
+- Two offline live sessions recorded into one capture, the second 40 minutes in; both segments' voice and events reach `timeline.json`. This test was adjusted at merge to keep the capture recording while segments run.
+- Merged branch: typecheck clean, 1159 engine and 51 core tests, studio Vite build succeeds.
+
+**Where to look.** `engine/src/show/{obs,obs-link,obs-collection,shows,health,show-link,chat-desk,broadcast,lanes,routes}.ts`, `engine/scripts/obs-collection.ts`, `config/obs/`, `studio/src/production/{ShowPanel.tsx,segment-flow.ts,show-view.ts,camera-window.ts}`, `docs/studio/sources.md` (with the 11-step device test). The panel is opt-in with `?show=1` or `?obs=1`.
+
+**Still open.**
+- **tested with actual providers/devices**: not done. Nothing ran against the real OBS 33.0.1, the camera, Restream or a stream. Whether OBS imports the generated collection and profile is unknown. The Restream destination endpoint is from memory of its docs and was never called. Start broadcast has never been pressed, by design.
+- The 11-step device test in `docs/studio/sources.md` has not been run. (**implemented**)
+- A whole multi-segment show has not run in a real browser: End calling `/api/show/compose`, the preview mix and the auto-cut on a show project. (**implemented**)
+- If the browser closes before End, lanes stay on disk uncomposed until `/api/show/compose` is called by hand. (**implemented**)
+- OBS's `RecordStateChanged` is not yet written into the session's events, so the OBS recording is not mapped onto Yapped's timeline. (**implemented**)
+- Joel's calls: the OBS recording path (default `C:/Users/Yeyian PC/Videos/Yapped`, or E: with `--record-path`), and the camera arrangement (studio keeps the camera, not OBS plus Virtual Camera). How the program and show feel on a real stream. (**awaiting Joel's performance review**)
 
 ## M5: Multi-hour operation
 
-Not started.
+**What changed.**
+- Renders and transcription wait on a lease kept at `projects/_leases/studio.json`, held by every live connection and capture track. The one-hour escape is gone. (**tested with fixtures/replays**)
+- A stale lease is reclaimed only when its owner's files and probes say nothing is recording. A live process id gets three ttls (90 s) before that, so a reused Windows pid cannot wedge it. Decisions go to `decisions.jsonl`, one line per wait, repeated every 10 minutes. (**tested with fixtures/replays**)
+- `pnpm --filter @yapped/engine release-studio [--force]` clears a stuck lease by hand. A phone whose track handshake fails lets the studio go. (**tested with fixtures/replays**)
+- Ordinary sessions keep 30 minutes, and the ceiling now fires whatever the wall clock says. A session opened with `show=<id>` gets 6 h, a 20-minute idle limit and a $40 voice-cost ceiling across its connections, each warned about first. (**tested with fixtures/replays**)
+- Disk is counted in minutes at 115 MB a minute: a warning below 120 minutes, optional work paused below 15. Nothing is deleted. (**tested with fixtures/replays**, with fake free-space readings)
+- Free space is read with statfs. It read this PC's own disk during the tests, but no disk was filled, so this is not counted as a device test. (**implemented**)
+- `recover-session` refuses a session still being recorded or finished (`--force` overrides). Show segments opened after minute 10 now record, and a segment's end no longer holds a live place for 45 s. (**tested with fixtures/replays**)
+- Session state that grew with length is bounded: held boards (a WeakMap), desk lines (4,200), chat people (500), ledger (3,000) and direction outcomes (2,000), the last two also written to the log. (**tested with fixtures/replays**)
+
+**Commits.** `ps/recording`, merged in `f5445fe`: `eceb12f` (WIP), `a47968c` (lease, lifespan, disk, recovery), `e57e310` (later segments record), `79f20ff` (endurance harness), `3945295` (track handshake), `157a868` (reused pid, release-studio, log once), `1a6c9b6` (ceiling timer), `f590543` (recovery guard), `611395b` (test fix). From `ps/direct`: `35d1517` (memory bounds).
+
+**What was run** (all **tested with fixtures/replays**).
+- `ps/recording` final: 883 of 883, run in a scratch clone of the branch because the session could not write to its worktree; the commits were then merged. Four regression tests failed against the old code.
+- Endurance, 10 real minutes (`endurance.ts`, scripted stand-in cohost and stand-in camera), on `ps/recording` before the show merge:
+  - heap 25.1 MB after the first minute and 24.8 MB at the end (-0.3 MB after a forced GC); rss high-water 163.8 MB;
+  - lane writes waiting peaked at 151,680 bytes; 4 connections (3 segments plus a forced reconnect at 272 s), 4 lanes sealed, 0 gaps;
+  - 73 replies placed; reply 19 crosses a chunk file at 149.55 s and matches sample for sample;
+  - the render queued at 180 s ran at 646 s, after the lease was released at 600 s;
+  - one check failed: the camera file was 601.01 s against a 599.98 s session.
+- A 60-minute run at 15x passed every capture check: 6 lanes, 334 replies, 0 gaps, 0 MB heap growth.
+- Merged branch: typecheck clean, 1159 engine and 51 core tests, studio Vite build succeeds.
+
+**Where to look.** `engine/src/live/{open,lifespan,disk,recover}.ts`, `engine/src/track-socket.ts`, `engine/scripts/{endurance,release-studio,recover-session}.ts`. Run: `cd engine && npx tsx --expose-gc scripts/endurance.ts --minutes 300 [--fast 20]`.
+
+**Still open.**
+- **tested with actual providers/devices**: not done. No real multi-hour show, real engine crash with OBS still recording, or full disk. The endurance cohost is scripted, with no reader, game, ears or memory.
+- The 5-hour run has not been done, and the endurance run was not repeated on the merged branch. (**implemented**)
+- No OBS probe is registered with `watchStudioState`, so crash recovery checks capture files and live logs only, not whether OBS is still encoding. (**implemented**)
+- The 1.03 s camera overshoot is believed to be the stand-in ffmpeg stream; not confirmed. The 10-minute samples have not been listened to or checked on a spectrogram. (**implemented**)
+- `log()` and `ws.send` still ignore backpressure. (**implemented**)
+- Joel's call: the $40 show cost ceiling and the 20-minute idle limit are the builder's defaults (Gemini measured about $6.20 an hour); idle does not count chat. (**awaiting Joel's performance review**)
 
 ## M6: Long-session editing and learning
 
-Not started.
+Wave 2; not started. Found to belong here during wave 1:
+- the cutter honouring `editorial.json` exclusions and markers (nothing in `engine/src/render` or `produce.ts` reads them yet);
+- downstream tools that key on the reply number (the cutter, caption timing, `ref-scorecard`) checked against a multi-lane log, where reply numbers restart per connection;
+- the memory note of a multi-segment show, which is copied from the first lane only;
+- stage checkpoints in `produce.ts`, the title evidence check from the ledger, the long-session index, overlap and lineage, and metric snapshots, as planned in M0.
 
 ## M7: Extraction documentation and migrations
 
-Not started.
+**What changed.**
+- `core/` is a workspace package, `@yapped/game-core`, with no runtime dependencies and no Node or browser types. It has neutral seats, deck checks, commands that refuse with a code and a reason, seeded luck, an injected clock, versioned events (`v:1`) and public, per-seat and privileged views. (**tested with fixtures/replays**)
+- Blind ranking (2 to 8 seats, optional sealed mode) and the auction (open or sealed bids, budgets, a clock close with a bounded hold, draft keep-or-give, a secret goal) are in the core. Only blind ranking runs on it in the studio. (**tested with fixtures/replays**)
+- A host who also has a seat can no longer take back their own sealed rank once ranks are showing (`9a4e911`). (**tested with fixtures/replays**)
+- `docs/friends-extraction.md` sets out the package boundary, what moves to the friends app, what stays personal, record versions (0 for snapshot-only recordings, 1 for game events) and the migration order: auction, top ten, secret duel, Who Am I. (**implemented**)
+
+**Commits.** `ps/core`, merged in `685c15f`: `c25fe76` A portable game core that two people can play without the studio; `e3357ed` WIP: step 2; `8d87a5c` Blind ranking plays on the portable core, and a map of what moves to the friends app; `9a4e911` A host who plays cannot take back their own sealed rank, and a seeded order is recorded as seeded.
+
+**What was run** (all **tested with fixtures/replays**).
+- Step 2: 50 core and 832 engine tests. The merged branch has 51 core tests, the extra one being the sealed-host regression test.
+- The core replays the 2026-11-19 basketball ranking and the 2026-11-27 $20 mystery draft move for move, to the same boards, budgets and goal reveal.
+- Secret views: every public and seat view, at every step of 24 whole games, holds no unrevealed item or secret goal.
+- `import-check` plays a ranking and a sealed auction in a fresh process with an empty environment; it loads only the harness and the package's own files.
+- Two simulated people play whole rankings and auctions, open and sealed, pressing only what their own view shows.
+
+**Where to look.** `core/src/*`, `core/harness/{two-humans,import-check}.ts`, `core/test/*`, `engine/src/game/{deal,ranking-table,game-record,blind-ranking}.ts`, `docs/friends-extraction.md`. Run: `pnpm --filter @yapped/game-core import-check` and `pnpm --filter @yapped/game-core harness`.
+
+**Still open.**
+- **tested with actual providers/devices**: not done. No friends-app client or real devices; all participants are simulated. No ranking on the core has been played on Joel's set.
+- The studio's auction uses only the core's dealing; its bids, closes and hand-outs are still its own. The core's auction differs from the studio's (one 5 s close window, no self-outbid). (**implemented**)
+- The studio deals with Math.random, not a seed, so its games replay from the recorded order and moves. (**implemented**)
+- No network layer exists, so a client claiming to be the table is not yet shown to be prevented. (**implemented**)
+- How the friends app feels with real people. (**awaiting Joel's performance review**)
