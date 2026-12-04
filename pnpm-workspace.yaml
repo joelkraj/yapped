@@ -1,5 +1,6 @@
 packages:
   - shared
+  - core
   - engine
   - studio
 onlyBuiltDependencies:

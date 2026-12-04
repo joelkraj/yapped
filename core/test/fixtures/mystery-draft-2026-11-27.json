@@ -1,0 +1,1473 @@
+{
+ "source": "projects/2026-11-27-19-46-20-6b90ef: deck/mystery-b94d.json and the game entries of events/session.jsonl, copied read-only",
+ "deck": {
+  "id": "mystery-b94d",
+  "title": "Mystery $20 draft",
+  "format": "blind-auction",
+  "goal": "things to bring to meet your partner's parents",
+  "budget": 20,
+  "slots": 4,
+  "itemsPerGame": 8,
+  "style": "draft",
+  "secret": true,
+  "items": [
+   {
+    "id": "a-samurai-sword",
+    "name": "A samurai sword",
+    "blurb": "Razor sharp, four hundred years old.",
+    "aliases": [
+     "Katana",
+     "The sword"
+    ],
+    "picture": "mystery-b94d/a-samurai-sword.jpg"
+   },
+   {
+    "id": "a-bottle-of-wine",
+    "name": "A bottle of wine",
+    "blurb": "A decent red.",
+    "aliases": [
+     "Wine"
+    ],
+    "picture": "mystery-b94d/a-bottle-of-wine.jpg"
+   },
+   {
+    "id": "a-pet-tiger",
+    "name": "A pet tiger",
+    "blurb": "Fully grown. Mostly tame.",
+    "aliases": [
+     "The tiger"
+    ],
+    "picture": "mystery-b94d/a-pet-tiger.jpg"
+   },
+   {
+    "id": "a-bunch-of-flowers",
+    "name": "A bunch of flowers",
+    "blurb": "Fresh, from a real florist.",
+    "aliases": [
+     "Flowers"
+    ],
+    "picture": "mystery-b94d/a-bunch-of-flowers.jpg"
+   },
+   {
+    "id": "a-lamborghini",
+    "name": "A Lamborghini",
+    "blurb": "Bright orange. Very loud.",
+    "aliases": [
+     "Lambo"
+    ],
+    "picture": "mystery-b94d/a-lamborghini.jpg"
+   },
+   {
+    "id": "a-homemade-lasagne",
+    "name": "A homemade lasagne",
+    "blurb": "Still warm.",
+    "aliases": [
+     "Lasagna"
+    ],
+    "picture": ""
+   },
+   {
+    "id": "a-fog-machine",
+    "name": "A fog machine",
+    "blurb": "Fills a room in seconds.",
+    "picture": ""
+   },
+   {
+    "id": "a-firm-handshake",
+    "name": "A firm handshake",
+    "blurb": "Practised.",
+    "aliases": [
+     "The handshake"
+    ],
+    "picture": "mystery-b94d/a-firm-handshake.jpg"
+   },
+   {
+    "id": "a-megaphone",
+    "name": "A megaphone",
+    "blurb": "Makes everything you say louder.",
+    "picture": "mystery-b94d/a-megaphone.jpg"
+   },
+   {
+    "id": "your-childhood-teddy-bear",
+    "name": "Your childhood teddy bear",
+    "blurb": "Missing one eye.",
+    "aliases": [
+     "Teddy bear",
+     "The teddy"
+    ],
+    "picture": "mystery-b94d/your-childhood-teddy-bear.jpg"
+   },
+   {
+    "id": "a-box-of-fireworks",
+    "name": "A box of fireworks",
+    "blurb": "Professional grade.",
+    "aliases": [
+     "Fireworks"
+    ],
+    "picture": "mystery-b94d/a-box-of-fireworks.jpg"
+   },
+   {
+    "id": "a-clean-shirt",
+    "name": "A clean shirt",
+    "blurb": "Ironed and everything.",
+    "picture": "mystery-b94d/a-clean-shirt.jpg"
+   }
+  ],
+  "pictureWiki": null
+ },
+ "game": [
+  {
+   "t": 12.573,
+   "phase": "intro",
+   "itemNumber": 0,
+   "itemCount": 8,
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 20,
+    "cohost": 20
+   },
+   "lineups": {
+    "creator": [],
+    "cohost": []
+   },
+   "lastResult": null
+  },
+  {
+   "t": 13.648,
+   "phase": "bidding",
+   "itemNumber": 1,
+   "itemCount": 8,
+   "item": "A samurai sword",
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 20,
+    "cohost": 20
+   },
+   "lineups": {
+    "creator": [],
+    "cohost": []
+   },
+   "lastResult": null
+  },
+  {
+   "t": 18.019,
+   "phase": "bidding",
+   "itemNumber": 1,
+   "itemCount": 8,
+   "item": "A samurai sword",
+   "highBid": {
+    "by": "cohost",
+    "amount": 2
+   },
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 20,
+    "cohost": 20
+   },
+   "lineups": {
+    "creator": [],
+    "cohost": []
+   },
+   "lastResult": null
+  },
+  {
+   "t": 23.004,
+   "phase": "sold",
+   "itemNumber": 1,
+   "itemCount": 8,
+   "item": "A samurai sword",
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 20,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A samurai sword",
+    "winner": "cohost",
+    "price": 2
+   }
+  },
+  {
+   "t": 34.596,
+   "phase": "bidding",
+   "itemNumber": 2,
+   "itemCount": 8,
+   "item": "A bottle of wine",
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 20,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A samurai sword",
+    "winner": "cohost",
+    "price": 2
+   }
+  },
+  {
+   "t": 37.466,
+   "phase": "bidding",
+   "itemNumber": 2,
+   "itemCount": 8,
+   "item": "A bottle of wine",
+   "highBid": {
+    "by": "cohost",
+    "amount": 3
+   },
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 20,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A samurai sword",
+    "winner": "cohost",
+    "price": 2
+   }
+  },
+  {
+   "t": 39.355,
+   "phase": "bidding",
+   "itemNumber": 2,
+   "itemCount": 8,
+   "item": "A bottle of wine",
+   "highBid": {
+    "by": "creator",
+    "amount": 4
+   },
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 20,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A samurai sword",
+    "winner": "cohost",
+    "price": 2
+   }
+  },
+  {
+   "t": 40.145,
+   "phase": "bidding",
+   "itemNumber": 2,
+   "itemCount": 8,
+   "item": "A bottle of wine",
+   "highBid": {
+    "by": "cohost",
+    "amount": 5
+   },
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 20,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A samurai sword",
+    "winner": "cohost",
+    "price": 2
+   }
+  },
+  {
+   "t": 42.037,
+   "phase": "bidding",
+   "itemNumber": 2,
+   "itemCount": 8,
+   "item": "A bottle of wine",
+   "highBid": {
+    "by": "creator",
+    "amount": 7
+   },
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 20,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A samurai sword",
+    "winner": "cohost",
+    "price": 2
+   }
+  },
+  {
+   "t": 42.98,
+   "phase": "sold",
+   "itemNumber": 2,
+   "itemCount": 8,
+   "item": "A bottle of wine",
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 13,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A bottle of wine",
+    "winner": "creator",
+    "price": 7
+   }
+  },
+  {
+   "t": 74.717,
+   "phase": "bidding",
+   "itemNumber": 3,
+   "itemCount": 8,
+   "item": "A clean shirt",
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 13,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A bottle of wine",
+    "winner": "creator",
+    "price": 7
+   }
+  },
+  {
+   "t": 76.203,
+   "phase": "bidding",
+   "itemNumber": 3,
+   "itemCount": 8,
+   "item": "A clean shirt",
+   "highBid": {
+    "by": "cohost",
+    "amount": 0
+   },
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 13,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A bottle of wine",
+    "winner": "creator",
+    "price": 7
+   }
+  },
+  {
+   "t": 78.649,
+   "phase": "bidding",
+   "itemNumber": 3,
+   "itemCount": 8,
+   "item": "A clean shirt",
+   "highBid": {
+    "by": "creator",
+    "amount": 2
+   },
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 13,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A bottle of wine",
+    "winner": "creator",
+    "price": 7
+   }
+  },
+  {
+   "t": 79.547,
+   "phase": "bidding",
+   "itemNumber": 3,
+   "itemCount": 8,
+   "item": "A clean shirt",
+   "highBid": {
+    "by": "cohost",
+    "amount": 3
+   },
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 13,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A bottle of wine",
+    "winner": "creator",
+    "price": 7
+   }
+  },
+  {
+   "t": 81.508,
+   "phase": "bidding",
+   "itemNumber": 3,
+   "itemCount": 8,
+   "item": "A clean shirt",
+   "highBid": {
+    "by": "creator",
+    "amount": 5
+   },
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 13,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A bottle of wine",
+    "winner": "creator",
+    "price": 7
+   }
+  },
+  {
+   "t": 82.603,
+   "phase": "bidding",
+   "itemNumber": 3,
+   "itemCount": 8,
+   "item": "A clean shirt",
+   "highBid": {
+    "by": "cohost",
+    "amount": 6
+   },
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 13,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A bottle of wine",
+    "winner": "creator",
+    "price": 7
+   }
+  },
+  {
+   "t": 85.338,
+   "phase": "bidding",
+   "itemNumber": 3,
+   "itemCount": 8,
+   "item": "A clean shirt",
+   "highBid": {
+    "by": "creator",
+    "amount": 8
+   },
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 13,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A bottle of wine",
+    "winner": "creator",
+    "price": 7
+   }
+  },
+  {
+   "t": 85.7,
+   "phase": "sold",
+   "itemNumber": 3,
+   "itemCount": 8,
+   "item": "A clean shirt",
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 5,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     },
+     {
+      "item": "A clean shirt",
+      "price": 8
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A clean shirt",
+    "winner": "creator",
+    "price": 8
+   }
+  },
+  {
+   "t": 154.748,
+   "phase": "bidding",
+   "itemNumber": 4,
+   "itemCount": 8,
+   "item": "A fog machine",
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 5,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     },
+     {
+      "item": "A clean shirt",
+      "price": 8
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A clean shirt",
+    "winner": "creator",
+    "price": 8
+   }
+  },
+  {
+   "t": 161.22,
+   "phase": "bidding",
+   "itemNumber": 4,
+   "itemCount": 8,
+   "item": "A fog machine",
+   "highBid": {
+    "by": "creator",
+    "amount": 0
+   },
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 5,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     },
+     {
+      "item": "A clean shirt",
+      "price": 8
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A clean shirt",
+    "winner": "creator",
+    "price": 8
+   }
+  },
+  {
+   "t": 161.941,
+   "phase": "sold",
+   "itemNumber": 4,
+   "itemCount": 8,
+   "item": "A fog machine",
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 5,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     },
+     {
+      "item": "A clean shirt",
+      "price": 8
+     },
+     {
+      "item": "A fog machine",
+      "price": 0
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A fog machine",
+    "winner": "creator",
+    "price": 0
+   }
+  },
+  {
+   "t": 204.151,
+   "phase": "bidding",
+   "itemNumber": 5,
+   "itemCount": 8,
+   "item": "Your childhood teddy bear",
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 5,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     },
+     {
+      "item": "A clean shirt",
+      "price": 8
+     },
+     {
+      "item": "A fog machine",
+      "price": 0
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A fog machine",
+    "winner": "creator",
+    "price": 0
+   }
+  },
+  {
+   "t": 206.445,
+   "phase": "bidding",
+   "itemNumber": 5,
+   "itemCount": 8,
+   "item": "Your childhood teddy bear",
+   "highBid": {
+    "by": "cohost",
+    "amount": 2
+   },
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 5,
+    "cohost": 18
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     },
+     {
+      "item": "A clean shirt",
+      "price": 8
+     },
+     {
+      "item": "A fog machine",
+      "price": 0
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A fog machine",
+    "winner": "creator",
+    "price": 0
+   }
+  },
+  {
+   "t": 209.658,
+   "phase": "sold",
+   "itemNumber": 5,
+   "itemCount": 8,
+   "item": "Your childhood teddy bear",
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 5,
+    "cohost": 16
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     },
+     {
+      "item": "A clean shirt",
+      "price": 8
+     },
+     {
+      "item": "A fog machine",
+      "price": 0
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     },
+     {
+      "item": "Your childhood teddy bear",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "Your childhood teddy bear",
+    "winner": "cohost",
+    "price": 2
+   }
+  },
+  {
+   "t": 212.548,
+   "phase": "bidding",
+   "itemNumber": 6,
+   "itemCount": 8,
+   "item": "A bunch of flowers",
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 5,
+    "cohost": 16
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     },
+     {
+      "item": "A clean shirt",
+      "price": 8
+     },
+     {
+      "item": "A fog machine",
+      "price": 0
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     },
+     {
+      "item": "Your childhood teddy bear",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "Your childhood teddy bear",
+    "winner": "cohost",
+    "price": 2
+   }
+  },
+  {
+   "t": 219.287,
+   "phase": "bidding",
+   "itemNumber": 6,
+   "itemCount": 8,
+   "item": "A bunch of flowers",
+   "highBid": {
+    "by": "creator",
+    "amount": 5
+   },
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 5,
+    "cohost": 16
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     },
+     {
+      "item": "A clean shirt",
+      "price": 8
+     },
+     {
+      "item": "A fog machine",
+      "price": 0
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     },
+     {
+      "item": "Your childhood teddy bear",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "Your childhood teddy bear",
+    "winner": "cohost",
+    "price": 2
+   }
+  },
+  {
+   "t": 221.738,
+   "phase": "bidding",
+   "itemNumber": 6,
+   "itemCount": 8,
+   "item": "A bunch of flowers",
+   "highBid": {
+    "by": "cohost",
+    "amount": 6
+   },
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 5,
+    "cohost": 16
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     },
+     {
+      "item": "A clean shirt",
+      "price": 8
+     },
+     {
+      "item": "A fog machine",
+      "price": 0
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     },
+     {
+      "item": "Your childhood teddy bear",
+      "price": 2
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "Your childhood teddy bear",
+    "winner": "cohost",
+    "price": 2
+   }
+  },
+  {
+   "t": 224.448,
+   "phase": "sold",
+   "itemNumber": 6,
+   "itemCount": 8,
+   "item": "A bunch of flowers",
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 5,
+    "cohost": 10
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     },
+     {
+      "item": "A clean shirt",
+      "price": 8
+     },
+     {
+      "item": "A fog machine",
+      "price": 0
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     },
+     {
+      "item": "Your childhood teddy bear",
+      "price": 2
+     },
+     {
+      "item": "A bunch of flowers",
+      "price": 6
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A bunch of flowers",
+    "winner": "cohost",
+    "price": 6
+   }
+  },
+  {
+   "t": 230.47,
+   "phase": "bidding",
+   "itemNumber": 7,
+   "itemCount": 8,
+   "item": "A Lamborghini",
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 5,
+    "cohost": 10
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     },
+     {
+      "item": "A clean shirt",
+      "price": 8
+     },
+     {
+      "item": "A fog machine",
+      "price": 0
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     },
+     {
+      "item": "Your childhood teddy bear",
+      "price": 2
+     },
+     {
+      "item": "A bunch of flowers",
+      "price": 6
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A bunch of flowers",
+    "winner": "cohost",
+    "price": 6
+   }
+  },
+  {
+   "t": 233.842,
+   "phase": "bidding",
+   "itemNumber": 7,
+   "itemCount": 8,
+   "item": "A Lamborghini",
+   "highBid": {
+    "by": "creator",
+    "amount": 5
+   },
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 5,
+    "cohost": 10
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     },
+     {
+      "item": "A clean shirt",
+      "price": 8
+     },
+     {
+      "item": "A fog machine",
+      "price": 0
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     },
+     {
+      "item": "Your childhood teddy bear",
+      "price": 2
+     },
+     {
+      "item": "A bunch of flowers",
+      "price": 6
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A bunch of flowers",
+    "winner": "cohost",
+    "price": 6
+   }
+  },
+  {
+   "t": 234.64,
+   "phase": "sold",
+   "itemNumber": 7,
+   "itemCount": 8,
+   "item": "A Lamborghini",
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "budgets": {
+    "creator": 0,
+    "cohost": 10
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     },
+     {
+      "item": "A clean shirt",
+      "price": 8
+     },
+     {
+      "item": "A fog machine",
+      "price": 0
+     },
+     {
+      "item": "A Lamborghini",
+      "price": 5
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     },
+     {
+      "item": "Your childhood teddy bear",
+      "price": 2
+     },
+     {
+      "item": "A bunch of flowers",
+      "price": 6
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A Lamborghini",
+    "winner": "creator",
+    "price": 5
+   }
+  },
+  {
+   "t": 311.851,
+   "phase": "sold",
+   "itemNumber": 8,
+   "itemCount": 8,
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "ending": "handing",
+   "budgets": {
+    "creator": 0,
+    "cohost": 10
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     },
+     {
+      "item": "A clean shirt",
+      "price": 8
+     },
+     {
+      "item": "A fog machine",
+      "price": 0
+     },
+     {
+      "item": "A Lamborghini",
+      "price": 5
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     },
+     {
+      "item": "Your childhood teddy bear",
+      "price": 2
+     },
+     {
+      "item": "A bunch of flowers",
+      "price": 6
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A Lamborghini",
+    "winner": "creator",
+    "price": 5
+   }
+  },
+  {
+   "t": 327.694,
+   "phase": "sold",
+   "itemNumber": 8,
+   "itemCount": 8,
+   "item": "A pet tiger",
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "handOut": true,
+   "ending": "handing",
+   "budgets": {
+    "creator": 0,
+    "cohost": 10
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     },
+     {
+      "item": "A clean shirt",
+      "price": 8
+     },
+     {
+      "item": "A fog machine",
+      "price": 0
+     },
+     {
+      "item": "A Lamborghini",
+      "price": 5
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     },
+     {
+      "item": "Your childhood teddy bear",
+      "price": 2
+     },
+     {
+      "item": "A bunch of flowers",
+      "price": 6
+     },
+     {
+      "item": "A pet tiger",
+      "price": 0
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A pet tiger",
+    "winner": "cohost",
+    "price": 0
+   }
+  },
+  {
+   "t": 344.435,
+   "phase": "finished",
+   "itemNumber": 8,
+   "itemCount": 8,
+   "highBid": null,
+   "category": "things to bring to meet your partner's parents",
+   "secret": true,
+   "chooser": null,
+   "ending": "reveal",
+   "budgets": {
+    "creator": 0,
+    "cohost": 10
+   },
+   "lineups": {
+    "creator": [
+     {
+      "item": "A bottle of wine",
+      "price": 7
+     },
+     {
+      "item": "A clean shirt",
+      "price": 8
+     },
+     {
+      "item": "A fog machine",
+      "price": 0
+     },
+     {
+      "item": "A Lamborghini",
+      "price": 5
+     }
+    ],
+    "cohost": [
+     {
+      "item": "A samurai sword",
+      "price": 2
+     },
+     {
+      "item": "Your childhood teddy bear",
+      "price": 2
+     },
+     {
+      "item": "A bunch of flowers",
+      "price": 6
+     },
+     {
+      "item": "A pet tiger",
+      "price": 0
+     }
+    ]
+   },
+   "lastResult": {
+    "item": "A pet tiger",
+    "winner": "cohost",
+    "price": 0
+   }
+  }
+ ]
+}

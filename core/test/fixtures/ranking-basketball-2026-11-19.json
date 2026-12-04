@@ -1,0 +1,496 @@
+{
+ "source": "projects/2026-11-19-03-35-00-424877: deck/rank-basketball-a29d.json and the game entries of events/session.jsonl, copied read-only",
+ "deck": {
+  "id": "rank-basketball-a29d",
+  "title": "Blind ranking: Basketball players",
+  "format": "blind-ranking",
+  "topic": "basketball players, greatest to worst",
+  "slots": 5,
+  "items": [
+   {
+    "id": "michael-jordan",
+    "name": "Michael Jordan",
+    "blurb": "Six-time champion Bulls legend, wore number 23",
+    "aliases": [
+     "Jordan",
+     "MJ",
+     "Air Jordan"
+    ],
+    "picture": ""
+   },
+   {
+    "id": "lebron-james",
+    "name": "LeBron James",
+    "blurb": "Four-time champion, NBA all-time leading scorer",
+    "aliases": [
+     "LeBron",
+     "King James",
+     "Bron"
+    ],
+    "picture": "rank-basketball-a29d/lebron-james.jpg"
+   },
+   {
+    "id": "kobe-bryant",
+    "name": "Kobe Bryant",
+    "blurb": "Lakers guard, five rings, the Black Mamba",
+    "aliases": [
+     "Kobe",
+     "Black Mamba"
+    ],
+    "picture": "rank-basketball-a29d/kobe-bryant.jpg"
+   },
+   {
+    "id": "stephen-curry",
+    "name": "Stephen Curry",
+    "blurb": "Warriors guard, greatest three-point shooter ever",
+    "aliases": [
+     "Steph Curry",
+     "Steph",
+     "Curry"
+    ],
+    "picture": "rank-basketball-a29d/stephen-curry.jpg"
+   },
+   {
+    "id": "shaquille-o-neal",
+    "name": "Shaquille O'Neal",
+    "blurb": "Dominant giant center, terrible free throw shooter",
+    "aliases": [
+     "Shaq",
+     "Shaquille"
+    ],
+    "picture": "rank-basketball-a29d/shaquille-o-neal.jpg"
+   },
+   {
+    "id": "allen-iverson",
+    "name": "Allen Iverson",
+    "blurb": "Tiny 76ers guard with cornrows and crossover",
+    "aliases": [
+     "Iverson",
+     "AI",
+     "The Answer"
+    ],
+    "picture": "rank-basketball-a29d/allen-iverson.jpg"
+   },
+   {
+    "id": "dennis-rodman",
+    "name": "Dennis Rodman",
+    "blurb": "Rebounding king with wild hair and colors",
+    "aliases": [
+     "Rodman",
+     "The Worm"
+    ],
+    "picture": "rank-basketball-a29d/dennis-rodman.jpg"
+   },
+   {
+    "id": "larry-bird",
+    "name": "Larry Bird",
+    "blurb": "Celtics forward, legendary shooter and trash talker",
+    "aliases": [
+     "Bird"
+    ],
+    "picture": "rank-basketball-a29d/larry-bird.jpg"
+   },
+   {
+    "id": "kevin-durant",
+    "name": "Kevin Durant",
+    "blurb": "Tall smooth scorer who joined the Warriors",
+    "aliases": [
+     "KD",
+     "Durant"
+    ],
+    "picture": "rank-basketball-a29d/kevin-durant.jpg"
+   },
+   {
+    "id": "space-jam-michael-jordan",
+    "name": "Space Jam Michael Jordan",
+    "blurb": "Cartoon-fighting Jordan from the Looney Tunes movie",
+    "aliases": [
+     "Space Jam Jordan"
+    ],
+    "picture": "rank-basketball-a29d/space-jam-michael-jordan.jpg"
+   }
+  ],
+  "pictureWiki": null
+ },
+ "game": [
+  {
+   "t": 2.407,
+   "phase": "intro",
+   "itemNumber": 0,
+   "itemCount": 5,
+   "placed": {
+    "creator": null,
+    "cohost": null
+   },
+   "boards": {
+    "creator": [
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    "cohost": [
+     null,
+     null,
+     null,
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 11.953,
+   "phase": "placing",
+   "itemNumber": 1,
+   "itemCount": 5,
+   "item": "Michael Jordan",
+   "placed": {
+    "creator": null,
+    "cohost": null
+   },
+   "sealed": true,
+   "boards": {
+    "creator": [
+     null,
+     null,
+     null,
+     null,
+     null
+    ],
+    "cohost": [
+     null,
+     null,
+     null,
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 14.872,
+   "phase": "placed",
+   "itemNumber": 1,
+   "itemCount": 5,
+   "item": "Michael Jordan",
+   "placed": {
+    "creator": 1,
+    "cohost": 1
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     null,
+     null,
+     null,
+     null
+    ],
+    "cohost": [
+     "Michael Jordan",
+     null,
+     null,
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 25.38,
+   "phase": "placing",
+   "itemNumber": 2,
+   "itemCount": 5,
+   "item": "LeBron James",
+   "placed": {
+    "creator": null,
+    "cohost": null
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     null,
+     null,
+     null,
+     null
+    ],
+    "cohost": [
+     "Michael Jordan",
+     null,
+     null,
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 27.688,
+   "phase": "placing",
+   "itemNumber": 2,
+   "itemCount": 5,
+   "item": "LeBron James",
+   "placed": {
+    "creator": null,
+    "cohost": 2
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     null,
+     null,
+     null,
+     null
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     null,
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 28.216,
+   "phase": "placed",
+   "itemNumber": 2,
+   "itemCount": 5,
+   "item": "LeBron James",
+   "placed": {
+    "creator": 2,
+    "cohost": 2
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     null,
+     null,
+     null
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     null,
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 36.152,
+   "phase": "placing",
+   "itemNumber": 3,
+   "itemCount": 5,
+   "item": "Allen Iverson",
+   "placed": {
+    "creator": null,
+    "cohost": null
+   },
+   "sealed": true,
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     null,
+     null,
+     null
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     null,
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 39.96,
+   "phase": "placed",
+   "itemNumber": 3,
+   "itemCount": 5,
+   "item": "Allen Iverson",
+   "placed": {
+    "creator": 5,
+    "cohost": 3
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     null,
+     null,
+     "Allen Iverson"
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     "Allen Iverson",
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 70.469,
+   "phase": "placing",
+   "itemNumber": 4,
+   "itemCount": 5,
+   "item": "Larry Bird",
+   "placed": {
+    "creator": null,
+    "cohost": null
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     null,
+     null,
+     "Allen Iverson"
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     "Allen Iverson",
+     null,
+     null
+    ]
+   }
+  },
+  {
+   "t": 72.354,
+   "phase": "placing",
+   "itemNumber": 4,
+   "itemCount": 5,
+   "item": "Larry Bird",
+   "placed": {
+    "creator": null,
+    "cohost": 4
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     null,
+     null,
+     "Allen Iverson"
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     "Allen Iverson",
+     "Larry Bird",
+     null
+    ]
+   }
+  },
+  {
+   "t": 74.115,
+   "phase": "placed",
+   "itemNumber": 4,
+   "itemCount": 5,
+   "item": "Larry Bird",
+   "placed": {
+    "creator": 3,
+    "cohost": 4
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     "Larry Bird",
+     null,
+     "Allen Iverson"
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     "Allen Iverson",
+     "Larry Bird",
+     null
+    ]
+   }
+  },
+  {
+   "t": 84.249,
+   "phase": "placing",
+   "itemNumber": 5,
+   "itemCount": 5,
+   "item": "Kobe Bryant",
+   "placed": {
+    "creator": null,
+    "cohost": null
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     "Larry Bird",
+     null,
+     "Allen Iverson"
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     "Allen Iverson",
+     "Larry Bird",
+     null
+    ]
+   }
+  },
+  {
+   "t": 85.544,
+   "phase": "placing",
+   "itemNumber": 5,
+   "itemCount": 5,
+   "item": "Kobe Bryant",
+   "placed": {
+    "creator": null,
+    "cohost": 5
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     "Larry Bird",
+     null,
+     "Allen Iverson"
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     "Allen Iverson",
+     "Larry Bird",
+     "Kobe Bryant"
+    ]
+   }
+  },
+  {
+   "t": 88.482,
+   "phase": "placed",
+   "itemNumber": 5,
+   "itemCount": 5,
+   "item": "Kobe Bryant",
+   "placed": {
+    "creator": 4,
+    "cohost": 5
+   },
+   "boards": {
+    "creator": [
+     "Michael Jordan",
+     "LeBron James",
+     "Larry Bird",
+     "Kobe Bryant",
+     "Allen Iverson"
+    ],
+    "cohost": [
+     "Michael Jordan",
+     "LeBron James",
+     "Allen Iverson",
+     "Larry Bird",
+     "Kobe Bryant"
+    ]
+   }
+  }
+ ]
+}

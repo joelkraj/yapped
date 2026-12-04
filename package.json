@@ -7,7 +7,7 @@
     "dev": "pnpm -r --parallel dev",
     "build": "pnpm --filter @yapped/studio build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @yapped/engine test",
+    "test": "pnpm --filter @yapped/game-core test && pnpm --filter @yapped/engine test",
     "test:capture": "pnpm --filter @yapped/studio build && pnpm --filter @yapped/engine capture-test",
     "phone": "pnpm --filter @yapped/studio build && pnpm --filter @yapped/engine start",
     "shorts": "pnpm --filter @yapped/engine auto-edit",
