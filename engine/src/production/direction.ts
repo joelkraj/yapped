@@ -86,7 +86,7 @@ const BOUNDARY_ELSE = new Set(['intro', 'solved', 'finished']);
 const MARKS_BY_CREATOR: ReadonlySet<MarkerKind> = new Set(['mark', 'bad-take', 'exclude-start', 'exclude-end']);
 const RANK = { low: 0, normal: 1, high: 2 } as const;
 /** Entries this module writes itself: never read back as something that happened. */
-const OWN = new Set(['ledger', 'proposal', 'marker', 'direction', 'show', 'health', 'participation', 'hold']);
+const OWN = new Set(['ledger', 'proposal', 'marker', 'direction', 'show', 'health', 'participation', 'hold', 'mute']);
 
 /** Direction outcomes kept for editorial.json: a five-hour show must not grow this without end (each is in the log too). */
 const OUTCOMES_KEPT = 2000;
@@ -184,6 +184,8 @@ export function createDirection(deps: DirectionDeps): Direction {
   /** How many outcomes were let go to keep the list a size (every one is in the log as well). */
   let outcomesDropped = 0;
   const parts: { at: number; mode: Participation }[] = [];
+  /** Every mute and unmute, for the edit: when direction was off, and when the cohost was silenced. */
+  const mutes: { what: 'direction' | 'cohost'; muted: boolean; at: number }[] = [];
   let participation: Participation = policy?.participation ?? 'active';
   let directionMuted = false;
   let cohostMuted = false;
@@ -394,6 +396,16 @@ export function createDirection(deps: DirectionDeps): Direction {
     deps.keep({ type: 'marker', marker, atSessionSec: sessionSec(marker.at) });
     if (tell) deps.send({ type: 'marker', marker });
   }
+  /**
+   * A mute or unmute, kept the way a creator's marker is: on the session clock in the log and the
+   * recording (so the composed events carry it), and in editorial.json. The edit could not otherwise tell
+   * a stretch where the cohost was silenced, or direction was off, from one where it simply had nothing to say.
+   */
+  const noteMute = (what: 'direction' | 'cohost', muted: boolean) => {
+    const at = now();
+    mutes.push({ what, muted, at });
+    deps.keep({ type: 'mute', what, muted, at, atSessionSec: sessionSec(at) });
+  };
   const exclusions = () => {
     const out: { from: number; to: number | null; startId: string; endId: string | null }[] = [];
     let open: EditorialMarker | null = null;
@@ -454,7 +466,10 @@ export function createDirection(deps: DirectionDeps): Direction {
           }
           return true;
         case 'direction-mute': {
+          const was = directionMuted;
           directionMuted = command.on === true;
+          // (Only a change is noted: a second press of the same button changes nothing the edit needs.)
+          if (directionMuted !== was) noteMute('direction', directionMuted);
           if (directionMuted) {
             // Everything stops at once: the cue up, the one waiting, and any still being worded.
             generation += 1;
@@ -474,14 +489,17 @@ export function createDirection(deps: DirectionDeps): Direction {
           else if (directorDown) deps.send({ type: 'producer', text: 'The producer stopped earlier in this session; the game carries on without it.' });
           else ask('request', (d) => d.request(ledger.entries()));
           return true;
-        case 'cohost-mute':
+        case 'cohost-mute': {
+          const was = cohostMuted;
           cohostMuted = command.on === true;
+          if (cohostMuted !== was) noteMute('cohost', cohostMuted);
           // Whatever it is saying stops now; whatever it was about to say is never asked for.
           if (cohostMuted) deps.cutCohost();
           override();
           deps.keep({ type: 'participation', mode: participation, cohostMuted });
           announce();
           return true;
+        }
         case 'participation':
           if (!PARTICIPATIONS.includes(command.mode)) return true;
           // Told what it already is (the show says how the cohost takes part as a connection joins): no override.
@@ -629,8 +647,8 @@ export function createDirection(deps: DirectionDeps): Direction {
       clearTimeout(showingTimer);
       pending = null;
       if (keeper) await saveStory();
-      // An ordinary session gets the file only if the creator marked something in it.
-      if (!project || (!production && !markers.length)) return;
+      // An ordinary session gets the file only if the creator marked or muted something in it.
+      if (!project || (!production && !markers.length && !mutes.length)) return;
       const record = {
         v: 1,
         connectionId: deps.connectionId,
@@ -645,6 +663,7 @@ export function createDirection(deps: DirectionDeps): Direction {
         direction: outcomes,
         ...(outcomesDropped ? { directionDropped: outcomesDropped } : {}),
         participation: parts,
+        mutes: mutes.map((one) => ({ ...one, atSec: sessionSec(one.at) })),
       };
       const file = path.join(project.dir, 'editorial.json');
       const part = `${file}.${randomBytes(3).toString('hex')}.part`;
