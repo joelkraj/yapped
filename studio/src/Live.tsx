@@ -11,6 +11,7 @@ import { DirectorStrip } from './production/DirectorStrip';
 import { LiveControls } from './production/LiveControls';
 import { PrepPanel } from './production/PrepPanel';
 import { ShowPanel } from './production/ShowPanel';
+import { showFlow } from './production/segment-flow';
 
 type Status = 'idle' | 'connecting' | 'live' | 'saving';
 
@@ -234,7 +235,8 @@ export function Live() {
   };
 
   const start = async (deckOverride?: string) => {
-    const deck = deckOverride ?? deckId;
+    // An armed show starts on its current segment, with that segment's deck (none for a conversation).
+    const deck = deckOverride ?? showFlow.deck() ?? deckId;
     setError('');
     setNote('');
     setRecordNote('');
@@ -265,6 +267,20 @@ export function Live() {
         setRecordNote(`Not recording this session: ${why}.`);
       }
     }
+    try {
+      await openLive(deck, recordingInfo);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not start the session.');
+      if (capture.current) void end();
+      else setStatus('idle');
+    }
+  };
+
+  /**
+   * Open the live connection to the cohost, with a microphone of its own. Start opens one per session;
+   * an armed show opens one per segment while the capture keeps running (see production/segment-flow.ts).
+   */
+  const openLive = async (deck: string, recordingInfo: { sessionId: string; startedAtEpochMs: number } | null) => {
     let mic: MediaStream | null = null;
     try {
       // Echo cancellation is on here so the cohost does not hear itself through speakers.
@@ -277,19 +293,37 @@ export function Live() {
     try {
       handle.current = await startLive(personaId, setup, deck, { model: models.some((m) => m.id === model && m.ready) ? model : (models.find((m) => m.ready)?.id ?? 'grok'), voice: model === 'grok' ? voice : '', pace, name: creatorName, reads, who: whoStyle, channel: channelId, chat: chatSource, murmurs: murmurs === 'on', sees: cohostSees === 'on' && model === 'gemini' ? (stageRef.current?.getVideoTracks()[0] ?? null) : null, recording: recordingInfo }, mic, onEvent, () => {
         handle.current = null;
+        // A show changing segment, or opening a dropped connection again, keeps the capture running.
+        if (showFlow.closed()) return;
         // If the session dropped while recording, still stop the camera and keep what was recorded.
         if (capture.current) void end();
         else setStatus((s) => (s === 'saving' ? s : 'idle'));
       });
       handle.current.setTalkOverEase(ease);
+      showFlow.opened();
       if (mic && !handle.current.micOn) setNote('This browser cannot read the microphone, so this session is typed only.');
     } catch (err) {
       mic?.getTracks().forEach((t) => t.stop());
-      setError(err instanceof Error ? err.message : 'Could not start the session.');
-      if (capture.current) void end();
-      else setStatus('idle');
+      throw err;
     }
   };
+
+  // An armed show changes segment through these: the live connection only, never the capture.
+  useEffect(() => {
+    showFlow.bind({
+      open: async (deck) => {
+        setGame(null);
+        await openLive(deck, capture.current ? { sessionId: capture.current.sessionId, startedAtEpochMs: capture.current.startedAtEpochMs } : null);
+      },
+      close: async () => {
+        await handle.current?.finish();
+      },
+      end: () => endRef.current(),
+      liveOpen: () => handle.current !== null,
+      problem: setError,
+    });
+    return () => showFlow.bind(null);
+  });
 
   useEffect(() => {
     if (recording && preview.current) preview.current.srcObject = camera.current;
@@ -645,7 +679,7 @@ export function Live() {
         </section>
       )}
 
-      <ShowPanel status={status} camera={camera} />
+      <ShowPanel status={status} camera={camera} recording={capture.current?.sessionId ?? null} />
 
       {game?.format === 'blind-auction' && <AuctionBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
       {game?.format === 'who-am-i' && <WhoAmIBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
