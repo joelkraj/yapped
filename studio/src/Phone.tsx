@@ -8,6 +8,7 @@ import { TodaySheet } from './Today';
 import { Picture } from './Picture';
 import { DenWindow } from './Den';
 import { cohostTalking, onPhone, type Line } from './lines';
+import { PhoneDirector } from './production/PhoneDirector';
 
 /** Whether the studio is on a phone: a narrow screen worked by touch. The full studio can be asked for instead. */
 export function usePhone(): [boolean, (full: boolean) => void] {
@@ -172,6 +173,7 @@ export function PhoneLive(p: PhoneProps) {
       )}
 
       <div className="phone-top">
+        <PhoneDirector live={live} />
         <div className="phone-bar">
           <span className={live ? 'pill rec' : 'pill'}>
             {p.status === 'idle' && `${p.channelName ? `${p.channelName} · ` : ''}${p.record === 'on' ? 'Ready' : 'Not recording'}`}

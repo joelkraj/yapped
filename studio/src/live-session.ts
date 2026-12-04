@@ -5,6 +5,7 @@ import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { engineSocketUrl } from './engine';
 
 import { micReader, type MicReader } from './mic';
+import { productionParams, publishLiveEvent, setLiveCommand } from './production/bus';
 
 export type SavedRecording = Extract<LiveEvent, { type: 'saved' }>;
 
@@ -54,6 +55,8 @@ export interface LiveHandle {
   finish(): Promise<SavedRecording | null>;
   /** Change how fast the producer moves the game along (1 slowest, 100 fastest). Takes effect at once. */
   setPace(value: number): void;
+  /** Send any other command to the engine (direction, mutes, markers...). */
+  command(command: LiveCommand): void;
   stop(): void;
 }
 
@@ -78,7 +81,7 @@ export async function startLive(
   onEvent: (event: LiveEvent) => void,
   onClose: () => void,
 ): Promise<LiveHandle> {
-  const ws = new WebSocket(await engineSocketUrl('/ws/live', { persona: personaId, setup, deck: deckId, model: settings.model, voice: settings.voice, pace: String(settings.pace), name: settings.name, reads: settings.reads, ...(settings.who ? { who: settings.who } : {}), channel: settings.channel, ...(settings.chat?.trim() ? { chat: settings.chat.trim() } : {}), ...(settings.sees ? { sees: 'on' } : {}), ...(settings.murmurs ? { murmurs: 'on' } : {}), ...(new URLSearchParams(location.search).has('livetest') ? { memory: 'off' } : {}) }));
+  const ws = new WebSocket(await engineSocketUrl('/ws/live', { persona: personaId, setup, deck: deckId, model: settings.model, voice: settings.voice, pace: String(settings.pace), name: settings.name, reads: settings.reads, ...(settings.who ? { who: settings.who } : {}), channel: settings.channel, ...(settings.chat?.trim() ? { chat: settings.chat.trim() } : {}), ...(settings.sees ? { sees: 'on' } : {}), ...(settings.murmurs ? { murmurs: 'on' } : {}), ...(new URLSearchParams(location.search).has('livetest') ? { memory: 'off' } : {}), ...productionParams() }));
   ws.binaryType = 'arraybuffer';
 
   const player = new AudioContext({ sampleRate: LIVE_SAMPLE_RATE });
@@ -267,6 +270,7 @@ export async function startLive(
     void player.close();
     if (ws.readyState <= WebSocket.OPEN) ws.close();
     onSaved?.(null);
+    setLiveCommand(null);
     onClose();
   };
 
@@ -313,6 +317,7 @@ export async function startLive(
     else if (event.type === 'murmur') playReader(event.audio, 0.5);
     else if (event.type === 'sound') playGameSound(event.name);
     else if (event.type === 'saved') onSaved?.(event);
+    publishLiveEvent(event);
     onEvent(event);
   };
   ws.onclose = stop;
@@ -323,6 +328,7 @@ export async function startLive(
   });
 
   if (settings.recording) send({ type: 'recording', ...settings.recording });
+  setLiveCommand((command) => send(command));
 
   // A still of the camera for a cohost that may see them: small (it is billed for on every turn it
   // stays in view of), and no more often than the engine will pass one on.
@@ -427,6 +433,9 @@ export async function startLive(
     },
     sendGame(action) {
       send({ type: 'game', action });
+    },
+    command(command) {
+      send(command);
     },
     stop,
   };

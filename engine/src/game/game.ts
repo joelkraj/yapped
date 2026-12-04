@@ -1,5 +1,5 @@
 import type { Want } from '../cohost/character.js';
-import type { Deck, GameAction, GameState, Player } from '@yapped/shared';
+import type { Deck, GameAction, GameState, OrderProvenance, Player, ProductionPolicy } from '@yapped/shared';
 import type { CohostTool } from '../live/grok-voice.js';
 import { createBlindAuction } from './blind-auction.js';
 import { createBlindRanking } from './blind-ranking.js';
@@ -20,6 +20,39 @@ export interface CueWhen {
    * never while the game waits on the creator's move; dropped when it cannot go.
    */
   unasked?: boolean | number;
+  /**
+   * The game's revision (Game.revision) when the cue was made. The cue is dropped unsent if the board has
+   * moved on since: a cue for one round never becomes valid again because a later round reached the same phase.
+   */
+  revision?: number;
+  /** Epoch ms after which the cue is stale and dropped unsent. */
+  expiresAt?: number;
+  /** The show segment it was made in: dropped if the show has moved to another segment. */
+  segmentId?: string;
+}
+
+/**
+ * The answer to a question put to a judge (the referee, a quick model): a yes with its value, a plain no,
+ * or unknown, which is never the same as no. A timeout, an error or a missing model is unknown.
+ */
+export type Judgement<T> =
+  | { kind: 'yes'; value: T; ms: number; model?: string }
+  | { kind: 'no'; ms: number; model?: string }
+  | { kind: 'unknown'; why: 'timeout' | 'error' | 'no-model' | 'unparsed'; ms: number; model?: string };
+
+/**
+ * How long an unanswered bid waits before it sells, and how long the sale may be held for speech still
+ * being written down or a bid still being checked. Defaults are the timings the game has always used.
+ */
+export interface CloseWindow {
+  /** A bid of the cohost's that the creator may be weighing (the old fixed 8 s). */
+  afterItsBidMs?: number;
+  /** Any other standing bid (the old 5 s). */
+  afterMs?: number;
+  /** Extra time a sale waits while the creator's words are still being written down or a bid is being checked. */
+  listenGraceMs?: number;
+  /** The most a sale is ever held past its time, whatever is pending: the game never stalls. */
+  maxGraceMs?: number;
 }
 
 /**
@@ -93,6 +126,8 @@ export interface Set {
    * bid. Resolves to the amount if the creator really is bidding, else null.
    */
   judgeBid(line: string, situation: string): Promise<number | null>;
+  /** The same check, telling a timeout or failure (unknown) apart from a no. Missing on a set that cannot. */
+  judgeBidOutcome?(line: string, situation: string): Promise<Judgement<number>>;
   /**
    * A private thought: one question to a small language model that is not the cohost and shares nothing
    * with it. Resolves to its reply, or null if there is none. Missing on a set with no model.
@@ -100,6 +135,8 @@ export interface Set {
   think?(system: string, user: string): Promise<string | null>;
   /** The same, asked of the careful model: for a judgement made once a game that the rest of it hangs on. */
   thinkWell?(system: string, user: string): Promise<string | null>;
+  /** `think`, telling a timeout or failure (unknown) apart from an answer. Missing on a set that cannot. */
+  thinkOutcome?(system: string, user: string): Promise<Judgement<string>>;
 }
 
 /**
@@ -138,6 +175,11 @@ export interface Game {
   logEntry(): Record<string, unknown>;
   /** What the cohost should remember about this game next time, as short plain phrases. */
   memories(): string[];
+  /**
+   * A number that goes up every time the board changes (a move, a reveal, a sale, the end). Queued
+   * direction made at an older revision is stale. Missing on a game that does not count.
+   */
+  revision?(): number;
   /** What the cohost decided it wants of the things in this game, and the mood it is left in: kept for the next game. */
   character?(): { wants: Record<string, Want>; mood: { anger: number; glee: number; about: string } };
   /**
@@ -242,6 +284,18 @@ export interface GameOptions {
    * be told something by being asked for a line.
    */
   chain?: boolean;
+  /**
+   * The production this game is part of: who may know what, how the order was chosen (with its
+   * provenance, which the game logs once), and how it is meant to be performed. Missing for an
+   * ordinary session, which plays exactly as before.
+   */
+  production?: { policy: ProductionPolicy; order?: OrderProvenance };
+  /** A source of randomness for dealing (0 <= x < 1). Math.random when left out. */
+  dice?: () => number;
+  /** The clock, epoch ms. Date.now when left out. */
+  now?: () => number;
+  /** How bidding closes in an auction (see CloseWindow). The long-standing timings when left out. */
+  close?: CloseWindow;
 }
 
 export function createGame(deck: Deck, set: Set, cohostName: string, remembered: string[] = [], options: GameOptions = {}): Game {

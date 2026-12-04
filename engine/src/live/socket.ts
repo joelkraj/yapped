@@ -894,10 +894,18 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   let seen = 0;
   let standing: Standing | null = null; // what the cohost wanted and felt before this session (see cohost/character.ts)
   let creatorUsed = '';
+  /**
+   * This connection's id (its live log's name) and a count of what it has kept: every kept entry carries
+   * `seq`, so a ledger line, a marker or an edit can point at exactly the event it rests on, as
+   * `<connectionId>#<seq>`.
+   */
+  const connectionId = path.basename(logFile, '.jsonl');
+  let keptSeq = 0;
   /** Log something that belongs in the recording too. */
   const keep = (entry: Record<string, unknown>) => {
-    log(entry);
-    recording.note(entry);
+    const stamped = { ...entry, seq: ++keptSeq };
+    log(stamped);
+    recording.note(stamped);
   };
 
   /**

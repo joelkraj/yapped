@@ -1,0 +1,312 @@
+/**
+ * The personal studio's production contracts: shared by the engine and the studio.
+ *
+ * A production has three settings that are independent of each other (who knows what, how the reveal
+ * order is chosen, and how the performance is meant to go), bundled into presets so nothing has to be
+ * configured during a recording. A show is a run of segments (challenges, conversation, chat, breaks);
+ * each segment says how the cohost takes part in it. The creative producer can only ever propose the
+ * narrow actions listed here, each stamped with where it applies and when it stops being true.
+ *
+ * Everything here is data: the engine owns the behaviour.
+ */
+
+// ---------- Policy ----------
+
+/** How much a performer knows going in. The producer always sees the whole prepared deck. */
+export type KnowledgeLevel =
+  /** Nothing beyond the rules: the competitive blind game. */
+  | 'blind'
+  /** The premise and shape of the round, never upcoming items or answers. */
+  | 'outline'
+  /** Fuller coaching: a position to take, beats to look for, possibly items. */
+  | 'coached'
+  /** An agreed script. */
+  | 'scripted';
+
+/** How the order items are revealed in is chosen. */
+export type RevealSelection =
+  /** A random order from a recorded seed, so it can be replayed. */
+  | 'seeded'
+  /** An order the producer committed to before recording. */
+  | 'curated'
+  /** The producer may pick the next item during the round (only where the format permits it). */
+  | 'discretionary';
+
+/** How the round is meant to be performed. */
+export type PerformanceMode = 'improvised' | 'directed' | 'beats' | 'scripted';
+
+export type PresetId =
+  /** Existing blind gameplay, with technical and pacing help only. */
+  | 'blind-challenge'
+  /** The producer plans the premise and order and cues within each performer's knowledge. The recommended start. */
+  | 'produced-challenge'
+  /** Performers may know more of the setup, take assigned positions, follow planned beats. */
+  | 'planned-entertainment';
+
+/** How the cohost takes part. */
+export type Participation =
+  /** A full partner: answers, starts things, plays. */
+  | 'active'
+  /** Answers when spoken to and plays its moves, starts things rarely. */
+  | 'occasional'
+  /** Quiet until invited by name or asked something directly. */
+  | 'listening'
+  /** No unsolicited speech at all, and no answers until brought back. */
+  | 'offstage';
+
+export interface ProductionPolicy {
+  v: 1;
+  preset: PresetId;
+  knowledge: { creator: KnowledgeLevel; cohost: KnowledgeLevel };
+  reveal: RevealSelection;
+  performance: PerformanceMode;
+  /** Private cues to the creator. At most one at a time, no more often than `minIntervalMs`, gone after `expireMs`. */
+  cues: { on: boolean; minIntervalMs: number; expireMs: number };
+  /** How the cohost takes part when a segment does not say. */
+  participation: Participation;
+}
+
+/** The order of a deck's items and where it came from. Persisted with the recording. */
+export interface OrderProvenance {
+  source: 'seeded' | 'curated' | 'replay' | 'shuffle';
+  /** Item ids in reveal order. */
+  ids: string[];
+  /** The seed a seeded order was dealt from. */
+  seed?: string;
+  /** When a curated order was committed (ISO), before recording began. */
+  committedAt?: string;
+}
+
+// ---------- Preproduction ----------
+
+/** Something observable during a round that makes a planned direction worth offering. */
+export type OpportunityTrigger =
+  /** A player spends at least this much on one item. */
+  | { kind: 'spend-over'; player: 'creator' | 'cohost' | 'either'; amount: number }
+  /** A later choice contradicts a claim or boast recorded earlier in the round. */
+  | { kind: 'claim-contradicted' }
+  /** This item comes up. */
+  | { kind: 'item'; itemId: string }
+  /** The two take opposite sides on something. */
+  | { kind: 'disagreement' }
+  /** Nothing has happened for this long. */
+  | { kind: 'quiet'; ms: number }
+  /** The game reaches this phase. */
+  | { kind: 'phase'; phase: string };
+
+/** A conditional direction planned before recording. It is only offered if its trigger is actually observed. */
+export interface Opportunity {
+  id: string;
+  when: OpportunityTrigger;
+  /** The private cue for the creator, three to seven words. */
+  cue?: string;
+  /** A compatible motivation or focus for the cohost (never words to recite). */
+  cohost?: string;
+  /** Why this could matter to the edit. */
+  why: string;
+}
+
+/** A problem found in a deck before recording. 'block' stops the recording until fixed. */
+export interface DeckCheck {
+  severity: 'block' | 'warn' | 'info';
+  code: string;
+  message: string;
+  itemIds?: string[];
+}
+
+/** The small structured plan made before recording, persisted with the recording it produced. */
+export interface ProductionBrief {
+  v: 1;
+  id: string;
+  createdAt: string;
+  deckId: string;
+  format: string;
+  title: string;
+  theme: string;
+  /** Cohost persona id. */
+  cohost: string;
+  /** The publishing profile the recording is meant for, if chosen. */
+  profileId?: string;
+  audience: string;
+  /** One sentence: what the viewer is promised. */
+  promise: string;
+  /** The one rule a viewer needs to follow it. */
+  rule: string;
+  /** The first choice, stake or disagreement that can become clear quickly. */
+  opening: string;
+  policy: ProductionPolicy;
+  order: OrderProvenance;
+  /** Recognizable names, spoken aliases, pictures and how the reader says them. */
+  items: { id: string; name: string; aliases: string[]; picture?: string; say?: string }[];
+  opportunities: Opportunity[];
+  /** How it ends, and what to do if the hoped-for tension never happens. */
+  ending: string;
+  fallback: string;
+  prep: { picturesMissing: string[]; readerLinesCached: boolean | null; voiceWarm: boolean | null; layout: string };
+  deliverables: ('complete-challenge' | 'moments' | 'segment')[];
+  checks: DeckCheck[];
+  /** What each performer is told before recording, within their knowledge level. */
+  briefing: { creator: string; cohost: string };
+  /** How the brief was written: by a model (which) or by the plain fallback. */
+  madeBy: string;
+}
+
+// ---------- Direction during a round ----------
+
+/** A private cue on the creator's monitor. Never spoken, never on the program. */
+export interface DirectorCue {
+  id: string;
+  showId: string;
+  segmentId: string;
+  /** The game's revision when the cue was made: a cue from an older revision is dropped, not shown late. */
+  revision: number;
+  /** Three to seven words. */
+  text: string;
+  /** More, shown only when asked for. */
+  context?: string;
+  /** Epoch ms. */
+  createdAt: number;
+  expiresAt: number;
+  /** The observed events that justify it (log refs or ledger ids). */
+  because: string[];
+  /** The creator asked for a suggestion. */
+  requested?: boolean;
+}
+
+/** Where a marker or a proposal applies. */
+export type MarkerKind = 'mark' | 'bad-take' | 'exclude-start' | 'exclude-end' | 'producer' | 'segment-start' | 'segment-end';
+
+/** An editorial marker made during recording. Times are epoch ms; the recording places them on the session clock. */
+export interface EditorialMarker {
+  id: string;
+  kind: MarkerKind;
+  at: number;
+  by: 'creator' | 'producer';
+  note?: string;
+}
+
+/** The only things the creative producer may propose. Anything else is refused. */
+export type ProducerAction =
+  | { kind: 'cue'; cue: DirectorCue }
+  | { kind: 'cohost-context'; text: string }
+  | { kind: 'suggest-segment'; segmentId: string; why: string }
+  | { kind: 'advance'; boundary: string }
+  | { kind: 'scene'; scene: ProgramScene }
+  | { kind: 'mark'; marker: EditorialMarker };
+
+/** A proposal, stamped so it can be validated on receipt and again just before it is carried out. */
+export interface Proposal {
+  id: string;
+  showId: string;
+  segmentId: string;
+  revision: number;
+  because: string[];
+  recipient: 'creator' | 'cohost' | 'program' | 'editor';
+  priority: 'low' | 'normal' | 'high';
+  createdAt: number;
+  expiresAt: number;
+  /** The game phase it was made for: an old proposal is not valid in a later round with the same phase name, because the revision differs. */
+  phase?: string;
+  /** The knowledge level of the recipient it was checked against. */
+  knowledge: KnowledgeLevel;
+  action: ProducerAction;
+}
+
+// ---------- Shows ----------
+
+export type SegmentKind = 'challenge' | 'conversation' | 'chat' | 'break';
+
+/** Scenes of the public program. */
+export type ProgramScene = 'challenge' | 'conversation' | 'chat' | 'break' | 'ending';
+
+export interface Segment {
+  id: string;
+  kind: SegmentKind;
+  title: string;
+  deckId?: string;
+  briefId?: string;
+  /** A time budget, in seconds, or none. */
+  budgetSec?: number;
+  participation: Participation;
+  scene: ProgramScene;
+}
+
+/** A show's plan: its segments in order. */
+export interface Rundown {
+  v: 1;
+  showId: string;
+  title: string;
+  segments: Segment[];
+}
+
+/** Where a show stands, as the creator's monitor sees it. */
+export interface ShowState {
+  showId: string;
+  segmentId: string | null;
+  segmentIndex: number;
+  /** Epoch ms. */
+  startedAt: number;
+  /** Bumped by every manual override, segment change, mute and voice reconnect: queued automation from an older revision is discarded. */
+  revision: number;
+  participation: Participation;
+  scene: ProgramScene;
+  directionMuted: boolean;
+  cohostMuted: boolean;
+}
+
+// ---------- Public program ----------
+
+/** A board as the public may see it: names and pictures of what has been revealed, never what has not. */
+export interface PublicBoard {
+  format: string;
+  title: string;
+  progress?: string;
+  current?: { name: string; picture?: string } | null;
+  sides: { name: string; stat?: string; items: { name: string; picture?: string; meta?: string }[] }[];
+  note?: string;
+}
+
+/** What the public program may show. Built from an allowlist at the server boundary. */
+export interface ProgramSnapshot {
+  v: 1;
+  at: number;
+  scene: ProgramScene;
+  title: string;
+  board: PublicBoard | null;
+  cohost: { name: string; pose: string; speaking: boolean } | null;
+  caption: { who: 'creator' | 'cohost' | 'reader'; text: string } | null;
+  chat: { who: string; text: string } | null;
+  status: 'live' | 'reconnecting' | 'hold' | 'idle';
+}
+
+/** The program socket only ever carries snapshots. It accepts nothing. */
+export type ProgramEvent = { type: 'snapshot'; snapshot: ProgramSnapshot };
+
+// ---------- Health and preflight ----------
+
+export type HealthComponent = 'voice' | 'listening' | 'chat' | 'recording' | 'disk' | 'obs-output' | 'obs-control' | 'restream' | 'destination' | 'program' | 'producer';
+
+/** One component's health. 'unknown' means no data, 'stale' means old data: neither is shown as fine. */
+export interface HealthState {
+  component: HealthComponent;
+  state: 'ok' | 'degraded' | 'down' | 'unknown' | 'stale';
+  detail: string;
+  /** Epoch ms of the observation. */
+  at: number;
+  /** Which one, when there are several (a destination id, say). */
+  id?: string;
+}
+
+export interface PreflightItem {
+  id: string;
+  label: string;
+  state: 'ok' | 'warn' | 'fail' | 'unknown';
+  detail: string;
+  /** What to do about it, in plain words. */
+  fix?: string;
+}
+
+export interface PreflightReport {
+  at: string;
+  items: PreflightItem[];
+}

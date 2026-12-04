@@ -7,6 +7,10 @@ import { ChatSource } from './Chat';
 import { DEFAULT_TALK_OVER_EASE, startLive, type LiveHandle, type SavedRecording } from './live-session';
 import { NEW_GAMES, PhoneLive, deckLabel, usePhone } from './Phone';
 import { linesAfter, type Line } from './lines';
+import { DirectorStrip } from './production/DirectorStrip';
+import { LiveControls } from './production/LiveControls';
+import { PrepPanel } from './production/PrepPanel';
+import { ShowPanel } from './production/ShowPanel';
 
 type Status = 'idle' | 'connecting' | 'live' | 'saving';
 
@@ -548,6 +552,7 @@ export function Live() {
             <textarea rows={3} value={setup} onChange={(e) => setSetup(e.target.value)} disabled={status !== 'idle'} style={{ marginTop: 0 }} />
           </label>
         )}
+        <PrepPanel idle={status === 'idle'} deckId={deckId} personaId={personaId} channelId={channelId} />
         <div className="row">
           {status === 'idle' ? (
             <button onClick={() => void start()} disabled={!personaId}>
@@ -569,6 +574,8 @@ export function Live() {
             {status === 'idle' && 'Headphones are best. Each minute of session is billed by the voice service.'}
           </span>
         </div>
+        <DirectorStrip live={status === 'live'} />
+        <LiveControls live={status === 'live'} captureStartedAtEpochMs={capture.current?.startedAtEpochMs ?? null} />
         <label className="field slider">
           <span>
             How easily you can talk over the cohost: <strong>{ease}</strong>
@@ -637,6 +644,8 @@ export function Live() {
           <p className="meta">Project folder: {result.saved?.projectDir ?? result.report?.projectDir ?? 'nothing was written'}</p>
         </section>
       )}
+
+      <ShowPanel status={status} />
 
       {game?.format === 'blind-auction' && <AuctionBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
       {game?.format === 'who-am-i' && <WhoAmIBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}

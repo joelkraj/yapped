@@ -6,6 +6,10 @@
  * `sourceTime = sessionTime - offsetSec`.
  */
 
+import type { DirectorCue, EditorialMarker, HealthState, MarkerKind, Participation, ShowState } from './production.js';
+
+export * from './production.js';
+
 export type Shape = 'vertical' | 'square';
 
 export interface TrackRef {
@@ -385,7 +389,7 @@ export type LiveEvent =
   /** A line from the producer, shown on screen. */
   | { type: 'producer'; text: string }
   /** The reader says a line. `audio` is the recording as base64 16-bit PCM at LIVE_SAMPLE_RATE. */
-  | { type: 'reader'; text: string; audio: string }
+  | { type: 'reader'; text: string; audio: string; /** Numbers the reader's lines, so the studio can say when each began to play. */ line?: number }
   /** A small sound from the cohost while the creator is talking ("mm", a short laugh). `audio` as for `reader`; played quietly, under them. */
   | { type: 'murmur'; name: string; audio: string }
   /** A semantic result sound: auction sale, ranking lock, round win, or no-winner reveal. */
@@ -394,7 +398,15 @@ export type LiveEvent =
   | { type: 'game'; state: GameState }
   /** The session's recording was written into its project folder. */
   | { type: 'saved'; projectDir: string; cohostVoiceSec: number; eventCount: number; onTimeline: boolean; preview: string | null }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string }
+  /** A private cue for the creator's monitor, or null to clear it. Never spoken, never on the program. */
+  | { type: 'direction'; cue: DirectorCue | null }
+  /** Where the show stands: segment, participation, mutes, revision. */
+  | { type: 'show'; state: ShowState }
+  /** One component's health changed. */
+  | { type: 'health'; health: HealthState }
+  /** A marker was recorded (the creator's own, or the producer's). */
+  | { type: 'marker'; marker: EditorialMarker };
 
 /** Live session: what the studio tells the engine. Mic audio travels separately as binary PCM in the same format. */
 export type LiveCommand =
@@ -417,7 +429,25 @@ export type LiveCommand =
   /** A still from the creator's camera, as a base64 JPEG, for a cohost that has been allowed to see them. */
   | { type: 'frame'; jpeg: string }
   /** Someone in the stream's chat said something; with `gift`, they sent money with it ("$5"). */
-  | { type: 'chat'; who: string; text: string; gift?: string };
+  | { type: 'chat'; who: string; text: string; gift?: string }
+  /** Dismiss the cue on the monitor. */
+  | { type: 'direction-dismiss'; id: string }
+  /** Stop (or allow again) all private direction, at once, including any being prepared. */
+  | { type: 'direction-mute'; on: boolean }
+  /** Ask the producer for a suggestion now. */
+  | { type: 'direction-request' }
+  /** Emergency mute: the cohost goes silent at once, queued speech included, until unmuted. */
+  | { type: 'cohost-mute'; on: boolean }
+  /** How the cohost takes part from now on. */
+  | { type: 'participation'; mode: Participation }
+  /** Pause the game at its next safe boundary (nothing new is read or dealt), or carry on. */
+  | { type: 'hold'; on: boolean }
+  /** Mark a moment, flag a bad take, or start/end an interval the edit must leave out. `atEpochMs` is when the creator pressed it. */
+  | { type: 'mark'; kind: MarkerKind; atEpochMs: number; note?: string }
+  /** The studio began playing reader line `line` at this instant (epoch ms, output latency included). */
+  | { type: 'reader-played'; line: number; atEpochMs: number }
+  /** A talk-over decision the studio made, with the evidence it made it on, for the log. */
+  | { type: 'talk-over'; reply: number; decision: 'hold' | 'resume' | 'cut'; atEpochMs: number; band: number; room: number; level: number };
 
 export const LIVE_SAMPLE_RATE = 24000;
 
@@ -595,6 +625,12 @@ export interface AuctionState {
   players: Record<Player, AuctionPlayer>;
   /** What happened to the last item: who got it and for how much. Null if nobody bid on it. */
   lastResult: { item: GameItem; winner: Player; price: number } | null;
+  /**
+   * The lot is about to sell to `by` unless someone bids: it sells at `until` (epoch ms). `held` says
+   * what it is waiting on before the count can finish (speech still being written down, a bid being
+   * checked). Missing or null when nothing is closing.
+   */
+  closing?: { by: Player; until: number; held?: 'speech' | 'ears' | 'referee' | null } | null;
 }
 
 /**
@@ -720,16 +756,16 @@ export type GameAction =
   | { kind: 'got-it'; by: Player }
   /** Who Am I, a turn at a time: the one guessing gives up on their card. */
   | { kind: 'give-up' }
-  /** Blind ranking: lock the current item into this rank (1-based). */
-  | { kind: 'place'; rank: number }
+  /** Blind ranking: lock the current item into this rank (1-based). `by` is the seat placing it; the creator when left out. */
+  | { kind: 'place'; rank: number; by?: Player }
   /** A draft where the cohost is out of money: keep the item, or dump it on the cohost. */
   | { kind: 'keep' }
   | { kind: 'give' }
   | { kind: 'bid'; amount: number }
   /** Stop bidding and let the cohost have the item at its bid. */
   | { kind: 'let-go' }
-  /** Withdraw the last bid on the current item (for a misheard bid). */
-  | { kind: 'undo' }
+  /** Withdraw the last bid on the current item (for a misheard bid), or a seat's last placing. */
+  | { kind: 'undo'; by?: Player }
   /** Close the bidding now: the high bidder gets the item. */
   | { kind: 'sold' }
   /** Move on now. Mid-item this closes the bidding; nothing is ever skipped. */
