@@ -410,8 +410,10 @@ export function createProgram(clock: ProgramClock = realClock) {
       // An ordinary session goes by its game. A show's segment keeps the scene the program is showing until
       // its own show state says which one is its: following the session here put up 'conversation' for a
       // moment at every segment change (and at the show's start), before the segment's scene arrived.
+      // When no scene was chosen (an ordinary session was on, or nothing), the scene on screen was worked
+      // out from that other session's game: it is not the show's, so the segment waits on the break.
       if (!segment) scene = null;
-      else scene ??= last?.scene ?? 'break';
+      else scene ??= 'break';
       publish();
     },
 

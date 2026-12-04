@@ -110,3 +110,24 @@ test("a show's ending, with no game of its own, shows the board the show's last 
   other.send(show('end', 'ending', 'show-2'));
   assert.equal(program.snapshot().board, null);
 });
+
+test("a show that follows an ordinary game does not open on that game's scene", () => {
+  const program = createProgram(clock);
+  const ordinary = session(program, 'a', null);
+  ordinary.send({ type: 'game', state: auction() } as LiveEvent);
+  assert.equal(program.snapshot().scene, 'challenge');
+
+  const seen: ProgramSnapshot[] = [];
+  program.subscribe((snapshot) => seen.push(snapshot));
+  // The show's session opens while the ordinary one is still open (closing it alone would already
+  // have put the break up).
+  const talk = session(program, 'b', 'talk');
+  // Before the segment says its scene, the program holds the break: 'challenge' here was worked out
+  // from the ordinary session's game, and showing it would put up a challenge with no board.
+  assert.equal(program.snapshot().scene, 'break');
+  ordinary.close();
+  assert.equal(program.snapshot().scene, 'break');
+  talk.send(show('talk', 'conversation'));
+  assert.equal(program.snapshot().scene, 'conversation');
+  assert.ok(!seen.some((x) => x.scene === 'challenge' && x.board === null), 'never a challenge with no board');
+});
