@@ -12,6 +12,44 @@ are, and what is still left for real devices and providers. The evidence labels 
 The output files are under `evidence/` in the worktree. That folder is excluded from git
 (`.git/info/exclude`), so the files are on this computer only. Each command below writes them again.
 
+## Refresh after the product fixes (4 December 2026, evening, at `fcc1725`)
+
+Some product fixes landed after the sections below were first written. The parts whose results they
+change were run again, the same way as before, on `personal-studio` at `fcc1725`, with one change to an
+evidence script (below). Scratch work was under `%TEMP%/claude/.../scratchpad/followups/evidence/`. The
+earlier outputs were moved aside, not deleted. A five-hour endurance run was using the machine at the
+same time.
+
+The fixes:
+
+- the program's scene at a segment change, and the ending's final board (`7a8176c`, `45ae588`);
+- event refs in the edit's evidence (`4a2d784`);
+- a reply cut short by a crash (`2863000`, `ef40cce`, `03cad78`, `fcc1725`);
+- mutes kept on the session clock (`17a4dce`) and read by the edit (`3ad0725`, `54b1ead`);
+- a new read-only discovery script, `engine/scripts/publish-discover.ts` (`87b1f36`).
+
+What was run again:
+
+| Milestone | What | Result |
+|---|---|---|
+| M4 | `evidence-program.ts`, and the OBS and program tests | **24 of 24 checks**, both scene-order checks included; tests 49 of 49 |
+| M1 §4 | `evidence-recording.ts` (both parts; the crash part is the one that changed) | 5 kills, each in reply 2 before its done line. Each recovery marks reply 2 as cut by the crash (in one, all its sound had arrived; only its done line had not). The note now gives how far the voice reaches |
+| M1 §3, §4 | the heard, lanes, recovery and crash-cut tests | 49 of 49 |
+| M2 | `evidence-m2.ts`, `evidence-m2-check.ts` and `produce-session.ts`, into a new folder | the remade `whole-game.edit.json` names its events' refs and the muted stretch; the game, cut and public check are the same |
+| M3 | `publish-discover.ts`, against the stand-in Upload-Post only | look-only, `--json`, `--record`, no key and a wrong argument all behave as described; 0 real requests |
+
+The evidence script change: `evidence-recording.ts` used to label the last placed reply "cut by the kill"
+from its length alone. That was the script's own guess, not what the product recorded. It now prints
+which replies the writer marked done before the kill, and, for each placed reply, the product's own
+`cut` and `cutByCrash` and what the event log keeps as heard. Its length is still printed, now labelled
+"short of what was sent".
+
+Not run again, because these fixes do not change them: the M3 rehearsal and supplement, M1 §1 (the
+baseline cut, so its `after-whole-game-plain.edit.json` was not remade with refs) and §2 (the failure
+replays), and M1's recovery of `2026-11-25-03-00-54-02fc58`. No
+device or provider test was done in this refresh either. Every label below that says "not tested with
+real devices" still stands.
+
 ## M3: Five-profile publishing
 
 Run on `personal-studio` after the wave 1 merges (`cec5566`), on 4 December 2026. Nothing left the
@@ -154,13 +192,73 @@ Label: **tested with fixtures/replays**.
 
 **Discovery of Joel's real profiles was not run.** It needs a network call with Joel's key.
 
-`engine/scripts/publish-discover.ts` does not exist. `docs/STUDIO-STATUS.md` names it in the M3
-checklist, but the publish track did not add it. Discovery is reached through the engine instead, in
-one of two ways.
+When this section was first written, `engine/scripts/publish-discover.ts` did not exist. It was added
+afterwards (`87b1f36`), and is the simplest way to take a first look:
+
+```
+cd engine
+npx tsx scripts/publish-discover.ts            # look only: writes nothing, here or at Upload-Post
+npx tsx scripts/publish-discover.ts --json     # the whole report, to keep beside the evidence
+npx tsx scripts/publish-discover.ts --record   # look, then store what was seen, as the Publish tab does
+```
+
+How it behaves:
+
+- It runs the same discovery as the engine's route: one `GET /api/uploadposts/users`.
+- Without `--record` it looks through a throwaway copy of the publishing records in the temp folder,
+  so the real records are not written either.
+- Without a key it refuses before sending anything. The key is never printed.
+
+**Run against the stand-in only** (refresh of 4 December 2026, at `fcc1725`). Joel's key and the real
+service were not used, so this is not a provider test. A scratch driver called the script's own
+`main()` with:
+
+- the stand-in's `fetch` (`engine/test/fake-upload-post.ts`) and a made-up key;
+- scratch projects and channels folders;
+- every key variable removed from the environment;
+- the global `fetch` replaced with a trap.
+
+The stand-in had five Upload-Post profiles:
+
+- alpha: TikTok and YouTube connected;
+- bravo: TikTok, needing sign-in again;
+- charlie: Instagram, and no YouTube;
+- delta: Facebook disconnected, TikTok connected;
+- a spare profile no show uses.
+
+The channels named six shows: those four, echo (whose profile Upload-Post does not have), and one with
+no Upload-Post profile. Results (`evidence/m3/discover/*.txt`, `summary.json`,
+`evidence/m3/discover-console.txt`):
+
+- **No key**: exit 2, "Refusing to look", 0 requests, nothing written.
+- **An unknown argument** (`--post`): exit 2, 0 requests.
+- **Look only**, and `--json`: exit 0. Each made exactly one request, `GET /api/uploadposts/users`, with
+  the made-up key. The projects folder had no files before or after.
+  - The report lists each Upload-Post profile with its accounts, and each of the 13 destinations with
+    what it "would be". "Not set up" names:
+    - the shows with no profile (the four `main` destinations and the orphan);
+    - charlie's missing YouTube;
+    - echo's missing profile;
+    - bravo's sign-in;
+    - delta's disconnected Facebook;
+    - the unclaimed spare profile.
+- **`--record`**: exit 0, still only the one GET, no job at the stand-in. Afterwards the stored
+  destinations read, from discovery:
+  - alpha's two and delta's TikTok connected, each with its own account id;
+  - bravo `reauth-required`;
+  - charlie's YouTube, echo and delta's Facebook disconnected;
+  - the orphan still `unconfigured`.
+- The key was never printed, and the trap counted **0** escapes.
+- Its tests pass 9 of 9 (`evidence/m3/discover-tests.txt`: `publish-discover-script.test.ts` and
+  `publish-discovery.test.ts`).
+
+Label: **tested with fixtures/replays** (a stand-in Upload-Post).
+
+Discovery can also be reached through the engine, in one of two ways:
 
 - **From the studio.** Publish tab, "Check accounts with Upload-Post". This *records* what it finds:
   it sends `POST /api/publishing/discover` with `{"record": true}`.
-- **A dry run first**, which reads and records nothing. With the engine running (`pnpm dev`) and the
+- **A dry run**, which reads and records nothing. With the engine running (`pnpm dev`) and the
   key in `.env`, from Git Bash in the repository:
 
   ```
@@ -179,8 +277,9 @@ What discovery reads:
 - **It reports, per destination:** connected, not found, renamed, replaced, needs sign-in again, or
   disconnected. It also lists any Upload-Post profiles no show claims.
 - **The reply's shape was not checked against the real service.** The code reads it loosely: an
-  account is an object under `social_accounts`, keyed by platform. The dry run is the place to see
-  whether the real reply matches before recording it.
+  account is an object under `social_accounts`, keyed by platform. A look-only
+  `publish-discover.ts` (or the dry run) is the place to see whether the real reply matches before
+  recording it. The stand-in run above only shows the script reads the shape the code expects.
 
 Also not done, by the rules of this build: any real upload, any private test post, any schedule or
 cancel at the real Upload-Post, and anything to do with billing. Autopilot stays disabled.
@@ -199,7 +298,8 @@ cancel at the real Upload-Post, and anything to do with billing. Autopilot stays
 
 ## M4: The outgoing live program
 
-Run on the same code on 4 December 2026. **OBS was never connected to.** The script's OBS control was
+First run on the same code as M3 on 4 December 2026, and **run again that evening at `fcc1725`**,
+after the program scene fix (`7a8176c`, `45ae588`). **OBS was never connected to.** The script's OBS control was
 pinned (`pinObsForTests`) to the stand-in obs-websocket from the tests (`engine/test/fake-obs.ts`),
 on a free port. The real OBS, port 4455 and Joel's scene collections were not touched.
 
@@ -226,10 +326,15 @@ A few notes on the inputs:
   downloaded. It ran with its own profile and with background networking, sync, extensions and
   component updates switched off.
 
-**Result: 22 of 24 checks passed. The two that failed show a product defect: at every segment change
-the program flashes the wrong scene** (see "Scene changes" below, and the first observation).
+**Result, at `fcc1725`: 24 of 24 checks passed, the two scene-order checks included.** The program
+goes from scene to scene in the show's order with nothing in between, and no scene is drawn with the
+previous segment's caption or board.
 
-This is the re-run of 4 December 2026, after review. The first run reported 22 of 22. Review found
+Before the fix, the same script passed 22 of 24. The two that failed showed a product defect: at every
+segment change the program flashed the wrong scene. Those files are kept as `run-before-scene-fix/`
+(with `run-console-before-scene-fix.txt`), and what they showed is under "Scene changes" below.
+
+That earlier run was itself the re-run made after review. The first run reported 22 of 22. Review found
 that it could not see the defect, and that three of its checks could pass for the wrong reason. The
 script now also checks, from the frames the page actually received:
 
@@ -240,13 +345,13 @@ It also reloads the page mid-line, checks the new watcher's own first frame afte
 searches for the projects folder both as plain text and as JSON writes it. The first run's files are
 kept beside it as `run-before-review/`.
 
-Files, in `evidence/m4/run/`:
+Files, in `evidence/m4/run/` (the run at `fcc1725`):
 
-- `program-over-camera.mp4`: 33.4 s at 1280x720. The program page is laid over the fixture camera
+- `program-over-camera.mp4`: 33.0 s at 1280x720. The program page is laid over the fixture camera
   the way OBS would lay the Browser Source over the camera. It is silent.
 - `program.mp4`: the same without the camera; the camera's hole is grey.
 - `moments/01…12-*.png`: a screenshot at each step.
-- `frames/`: all 128 frames.
+- `frames/`: all 126 frames.
 - `program-socket.jsonl`: every snapshot a socket watcher received.
 - `browser-received.jsonl`: every websocket frame the page received.
 - `report.md`, `report.json` (the timeline, the OBS requests, the browser's requests and the list of
@@ -265,12 +370,20 @@ What ran:
   a key, serving the built `program.html` to the headless browser. The browser was screenshotted about
   four times a second.
 
-What it showed:
+What it showed (at `fcc1725`, unless it says otherwise):
 
-- **Scene changes: not clean (2 checks failed).** Each segment's scene did reach the program, and the
-  OBS stand-in was told the matching scene each time: Yapped Challenge, Conversation, Chat, Break,
-  Ending. But the page did not go straight from one to the next. In the order it received them
-  (`browser-received.jsonl`, milliseconds from the start), it went:
+- **Scene changes: clean (both checks pass).** Each segment's scene reached the program, and the OBS
+  stand-in was told the matching scene each time: Yapped Challenge, Conversation, Chat, Break, Ending.
+  In the order the page received them (`browser-received.jsonl`, milliseconds from the start), it
+  went straight from one to the next:
+
+  break (311–1893) → challenge (1893–9846) → conversation (9846–17852) → chat (17852–28456) →
+  break (28456–29121) → ending (29121–33479).
+
+  The first break is the program waiting before the first segment's own scene arrives, as `45ae588`
+  intends. No scene was drawn with the previous segment's caption or board.
+- **Scene changes before the fix** (`run-before-scene-fix/`, 22 of 24). In the order the page received
+  them, it went:
 
   break → **conversation** (1723–1847) → challenge → conversation → **chat** (17857) →
   **conversation** (17857–18017) → chat → **break** (28477) → **conversation** (28477–28538) → break →
@@ -284,9 +397,12 @@ What it showed:
     dollars…";
   - at 28477 ms, the break scene with the chat segment's caption "Anyway, back to the bunker".
 
-  The OBS Browser Source would show these glitches at every change. A real session opens more slowly
-  than the stand-in, so in a real show the flash would likely last longer. The cause is the first
-  observation below. **This is a product defect, not fixed here** (this track changes no product code).
+  The OBS Browser Source would have shown these glitches at every change. The cause is the first
+  observation below. It was fixed in `7a8176c` and `45ae588`, and the run at `fcc1725` above no longer
+  shows it.
+- **The ending's final board** (new at `fcc1725`). The ending scene now shows the board the challenge
+  left: Joel $14 left with A doctor $6, Gremlin $11 left with A generator $9
+  (`moments/11-ending.png`). Before the fix it showed "Thanks for watching" with no board.
 - **The board.** In the challenge, only revealed items were shown (A generator, then A doctor, with
   their pictures served under unguessable links), plus the prices and money left.
 - **The cohost's state.** The cohost was speaking with its mouth moving. Its pose went from smug, to
@@ -309,8 +425,9 @@ What it showed:
   two forms: as plain text (for the page) and as JSON writes it, with doubled backslashes (for the
   payloads).
 
-  Fourteen strings were searched for across four sources: 89 in-process snapshots, 89 socket-watcher
-  frames, 90 frames the browser received, and the page's text at 12 moments. **None appeared, and no
+  Fourteen strings were searched for across four sources: 86 in-process snapshots, 86 socket-watcher
+  frames, 87 frames the browser received, and the page's text at 12 moments (89, 89 and 90 before
+  the fix). **None appeared, and no
   payload carried a field outside the public snapshot's nine.** The browser talked to the program
   server and nothing else.
 - **Program reload.** The page was reloaded during the chat segment. By then the cohost's earlier
@@ -333,21 +450,26 @@ What it showed:
     then set the scene wished for meanwhile (Yapped Ending).
   - OBS's recording was never started, stopped or toggled. No stream request was ever sent.
 
-The OBS and program tests were also run on their own, and passed 45 of 45:
+The OBS and program tests were also run on their own. At `fcc1725`, with the fix's new
+`program-segments.test.ts` added to the command, they passed 49 of 49 (before the fix, without it,
+45 of 45):
 
 ```
 npx tsx --test engine/test/obs.test.ts engine/test/program-server.test.ts engine/test/program-view.test.ts \
-  engine/test/program.test.ts engine/test/program-tap.test.ts engine/test/show-session.test.ts
+  engine/test/program.test.ts engine/test/program-tap.test.ts engine/test/show-session.test.ts \
+  engine/test/program-segments.test.ts
 ```
 
-The output is in `evidence/m4/obs-program-tests.txt`.
+The output is in `evidence/m4/obs-program-tests.txt` (the earlier one is
+`obs-program-tests-before-scene-fix.txt`).
 
 Labels:
 
 - The program projection, page, reload and reconnect, and OBS control against a stand-in: **tested
   with fixtures/replays**.
-- The show's scene flow on the program: **tested with fixtures/replays, and it fails**. The scenes
-  arrive, but with a wrong scene flashed at each change (above).
+- The show's scene flow on the program, and the ending's final board: **tested with
+  fixtures/replays**. They passed at `fcc1725`; before the fix the flow failed, with a wrong scene
+  flashed at each change (above).
 - The look of the scenes in the recording: **awaiting Joel's performance review**.
 - **OBS output, the real OBS control connection, camera and audio ownership, the program audio mix,
   Restream and every outgoing destination were not tested with real devices.** The recording above
@@ -355,10 +477,14 @@ Labels:
   `program-over-camera.mp4` is laid full-frame under the page. In OBS it is placed in each scene's
   hole by the scene collection.
 
-### Observations (no product code was changed)
+### Observations
 
-- **Defect: at every segment change the program flashes the conversation scene, and draws the new
-  scene over the old segment's content.** Two causes, both in `engine/src/show/program.ts`:
+These were written after the first runs, when no product code had been changed. The first two are
+fixed now; the last two still stand at `fcc1725`.
+
+- **Fixed in `7a8176c` and `45ae588`. Was a defect: at every segment change the program flashed the
+  conversation scene, and drew the new scene over the old segment's content.** It had two causes, both
+  in `engine/src/show/program.ts` (the line numbers are from before the fix):
   - `open()`, line 395, sets `scene = null` whenever a session opens. Until that session's own
     `show` event arrives (line 424), `build()` falls back to its default at line 345: `'conversation'`
     for a session with no board. So every segment that is not a conversation starts with a flash of
@@ -374,8 +500,10 @@ Labels:
       resetting it;
     - take a scene from a `show` event only when its `segmentId` is the session's own segment.
 
-    The two new checks in `evidence-program.ts` would then pass.
-- **The ending scene of a show never shows the final board.**
+    The fix took both: a session takes a scene only from its own segment's show state, and a show's
+    session keeps the scene on the program until then. The two checks now pass.
+- **Fixed in `7a8176c`. Was: the ending scene of a show never showed the final board.** The last board
+  a show's session leaves is now kept with the show's id, and the ending shows it. What was found:
   - The layout gives the ending a "final board" (the comment in `studio/src/program/program.css`,
     line 7; `Program.tsx`, line 107, draws it when the snapshot has a board).
   - In a show, though, the ending is a later segment with a session of its own and no game.
@@ -387,7 +515,8 @@ Labels:
     "finished", advance, and open the next segment's session.
 - **An approved chat line stays up across segment changes until its 20 s are over**
   (`CHAT_SHOWN_MS`). In this run, the line approved in the chat segment was still on the ending
-  scene, and on the program after the last session closed. That may be what Joel wants. It is noted
+  scene, and on the program after the last session closed. The run at `fcc1725` shows the same
+  (`moments/11-ending.png` and `12-after-the-show.png`). That may be what Joel wants. It is noted
   so he can decide.
 - **In a conversation, the segment's title is not on the program.** The program's title comes from the
   board only, so a conversation segment's own title ("Hot takes") is not shown. The page has a place
@@ -427,7 +556,9 @@ deliberate action.
 
 Run on `personal-studio` at `152e9ed` (after the wave 2 editing work), on 4 December 2026, by the
 evidence-recording track; the crash part (section 4) was run again later the same day, after review.
-No product code was changed. No provider was called:
+No product code was changed for those runs. The recording script and the recording tests were run again
+that evening at `fcc1725`, after the crash-cut fixes (see "Refresh after the product fixes" at the
+top). No provider was called:
 
 - no voice, model, OBS, Restream or Upload-Post service was called;
 - the baseline cut (section 1) used the copy's own `events/words.json`, so no transcription ran. No
@@ -537,7 +668,9 @@ npx tsx --test engine/test/heard.test.ts engine/test/heard-captions.test.ts engi
 cd engine && npx tsx scripts/evidence-recording.ts --out ../evidence/m1/recording
 ```
 
-- **The tests: 33 of 33 pass** (`evidence/m1/heard-lanes-recover-tests.txt`).
+- **The tests: 33 of 33 pass** (`evidence/m1/heard-lanes-recover-tests.txt`). At `fcc1725`, with the
+  new `recording-crash-cut.test.ts` added, **49 of 49 pass**
+  (`evidence/m1/heard-lanes-recover-tests-after-crash-cut.txt`).
 - **The script** (new, `engine/scripts/evidence-recording.ts`) replays the bunker draft
   (`test/fixtures/lane-replay-bunker.json`):
   - The fixture holds the events, reply lengths and the studio's played/held/cut acknowledgements of
@@ -546,7 +679,8 @@ cd engine && npx tsx scripts/evidence-recording.ts --out ../evidence/m1/recordin
     sound, as the chain voice does.
   - The lane is then composed.
   - Results: 60 placed, 13 cut cohost replies (`evidence/m1/recording/report.txt`,
-    `heard-placed-cut-replies.jsonl`, `heard-placed.jsonl`).
+    `heard-placed-cut-replies.jsonl`, `heard-placed.jsonl`). The run at `fcc1725` gave the same two
+    files byte for byte; the crash fixes do not touch a lane that was sealed.
 
 One composed cut-off reply, as `lanes/placed.jsonl` holds it:
 
@@ -604,60 +738,97 @@ it ran (`evidence/m1/recover-02fc58.txt`):
     memory then;
   - anything after 134.8 s.
 
-**A crash in the middle of recording** (`evidence-recording.ts`, part 2, output in
-`evidence/m1/recording-console.txt` and `evidence/m1/recording/report.txt`):
+**A crash in the middle of recording** (`evidence-recording.ts`, part 2). Run again at `fcc1725`,
+after the crash-cut fixes. Output in `evidence/m1/recording-console.txt` and
+`evidence/m1/recording/report.txt`; the run before the fixes is kept as `recording-before-crash-cut/`
+with `recording-console-before-crash-cut.txt`.
 
 - `test/fixtures/lane-writer-child.ts` is a separate process recording into a lane with the real
   writer: two-second replies in half-second chunks, so four chunks to a reply, written about 25 ms
-  apart. It was killed with SIGKILL (on Windows, ended at once) **5 times**, each a random 0 to 120 ms
-  after its 6th chunk was seen sealed, so each kill landed inside reply 2 and, in four of the five, with
-  part of a chunk in flight. The lane as each kill left it is in `recording/killed-<n>-lanes-as-left/`.
+  apart. Since `03cad78` it also marks each reply done once all of its sound is in, as the live socket
+  does at the cohost's done. It was killed with SIGKILL (on Windows, ended at once) **5 times**, each a
+  random 0 to 120 ms after its 6th chunk was seen sealed. Every kill landed in reply 2, after reply 1 was
+  marked done and before reply 2 was. The lane as each kill left it is in
+  `recording/killed-<n>-lanes-as-left/`; its manifest says `marksDone: true`.
 - What the kills left, and what compose made of it:
 
-| Kill | Delay | Past the last checkpoint | Kept after the checkpoint | Reply 2 kept |
+| Kill | Delay | Past the last checkpoint | Reply 2 placed | How reply 2 is recorded |
 |---|---|---|---|---|
-| 1 | 9 ms | chunk 6, 4800 bytes, listed open in the manifest | 0 bytes | 1.10 of 2.00 s |
-| 2 | 58 ms | chunk 6, 14400 bytes, not in the manifest | 14400 bytes (0.30 s) | 1.30 of 2.00 s |
-| 3 | 30 ms | nothing | 0 bytes | 1.00 of 2.00 s |
-| 4 | 105 ms | chunk 7, 19200 bytes, not in the manifest | 19200 bytes (0.40 s) | 1.90 of 2.00 s |
-| 5 | 85 ms | chunk 7, 14400 bytes, not in the manifest | 14400 bytes (0.30 s) | 1.80 of 2.00 s |
+| 1 | 61 ms | chunk 6, 24000 bytes, not in the manifest; all kept, but 0.20 s of it had no journal line yet and is not placed | 1.30 of 2.00 s | cut by the crash |
+| 2 | 82 ms | chunk 7, 9600 bytes, listed open in the manifest | 1.70 of 2.00 s | cut by the crash |
+| 3 | 71 ms | chunk 7, just opened (0 bytes) | 1.50 of 2.00 s | cut by the crash |
+| 4 | 11 ms | chunk 6, just opened (0 bytes) | 1.00 of 2.00 s | cut by the crash |
+| 5 | 72 ms | chunk 8, just opened (0 bytes) | **2.00 of 2.00 s** | cut by the crash (see below) |
 
+- **How the replies are marked now.** In every kill:
+  - reply 1, marked done, is placed whole (`cut: false`) and logged as heard "Line 1.";
+  - reply 2, never marked done, is placed with `cut: true, cutByCrash: true`. Its event line is
+    `"cut": true, "text": "", "cutPartWay": "Line 2.", "cutByCrash": true`, with `durationSec` equal to
+    what was recorded (1.3, 1.7, 1.5, 1.0 and 2.0 s). Its one sentence is kept as cut part way, not as
+    heard, so captions and the edit no longer take unrecorded words as said;
+  - the recovery names it: `cutShort: {"reply": 2, "recordedSec": …}`.
+- **The note now gives both times.** Kill 1's note, for example, reads "It was last written to at 0.7 s
+  on the session clock, and the cohost voice it recorded plays on to 3.3 s", and names reply 2 as
+  marked cut after its first 1.30 s. `audioUntilSec` was 3.3, 3.7, 3.5, 3.0 and 4.0 s, matching the
+  placed voice each time. Before the fix the note gave only the write time (0.6 s) as the end of what
+  was recorded.
+- **Kill 5**: all 2.00 s of reply 2 was on disk, but the kill came in the few milliseconds between its
+  last sound and its done line. With no done line, and the writer alive within 2 s of that last
+  sound, `fcc1725`'s rule takes it as cut by the crash. All of its sound is placed, but its words are
+  kept as cut part way rather than heard. That is the rule's chosen side (keeping only words known to
+  be heard), not a lost sound. The fixture marks done 5 ms after the last sound. In a live session the
+  wait can be seconds, which is what the 2 s limit is for.
+- **Kill 1**: 0.20 s of sound reached the disk after the last journal line, so nothing says which
+  reply it belongs to. It is kept on disk but not placed, and the note says so ("0.20 s of audio on
+  disk arrived after its last journal line and cannot be placed"; `unreferencedAudioSec` 0.2).
 - In every kill: the lane is `endedBy: "recovered"`; no chunk damaged; 0 s of written-down audio
   missing; both placed replies equal, sample for sample, to the start of what was sent; composing again
-  gives the same recovery and the same track. The half-written chunk's whole samples were kept.
+  gives the same recovery and the same track.
+- **A reply marked done stays whole.** A first run at `fcc1725`, made before the script printed the
+  product's own marks, had one kill land in reply 3, after reply 2's done line. Reply 2 was placed
+  whole and reply 3 was cut by the crash after 0.10 s. It is kept as `recording-rerun-old-labels/`; its
+  "(cut by the kill)" labels are the script's old guess from length. That case is also covered by
+  `recording-crash-cut.test.ts`.
 - **Not shown**: a half-written journal line. No kill tore an `events.jsonl` or `segments.jsonl` line
   (`tornBytes` 0 every time); those lines are short and written at once. The torn-line handling is
   covered only by `recover-session.test.ts` and `recording-lanes.test.ts`.
-- **What the report says about the lost tail, and what it gets wrong** (two product defects, listed
-  under the M1 observations below):
-  - the note says the lane "holds what happened up to 0.6 s on the session clock; anything after that
-    ... was not recorded", but the placed voice runs to 3.0 to 3.9 s. The time is when the writer last
-    wrote, not how far the recorded audio reaches;
-  - the reply the kill cut short is placed and logged as `cut: false`, its text recorded as heard whole
-    ("Line 2."), with `durationSec` 1.3 of 2. Nothing in the recovery or the event log says that reply
-    was cut short by the crash.
+
+**Before the fixes** (`recording-before-crash-cut/`, run at `152e9ed` after review), the five kills kept
+1.10, 1.30, 1.00, 1.90 and 1.80 s of reply 2. Up to 0.40 s of a chunk past the checkpoint was kept and
+placed. Two things were wrong in what it reported:
+
+- the note said the lane "holds what happened up to 0.6 s on the session clock; anything after that
+  ... was not recorded", though the placed voice ran to 3.0 to 3.9 s;
+- the reply the kill cut short was placed and logged as `cut: false`, its text recorded as heard whole
+  ("Line 2.").
+
+Both are fixed (see the observations below).
 
 The first run of this part (in `evidence/m1/superseded-run1/`) killed after 40 sealed chunks, exactly
 10 whole replies, with nothing in flight; it proved only a kill at a clean boundary. Its `report.txt`
-also came from an earlier version of the script (it prints an empty lane id). Both are superseded by
-the run above, made with the committed script.
+also came from an earlier version of the script (it prints an empty lane id).
 
 (**tested with fixtures/replays**: a real process kill and the real lane writer and compose, on a
-stand-in voice. No engine crash with a real camera and OBS running.)
+stand-in voice. No engine crash with a real camera and OBS running, and no crash of the live socket
+itself: the done line's wiring at the cohost's done is covered by `recording-socket.test.ts` only.)
 
-### M1 observations (no product code was changed)
+### M1 observations
 
-- **The recovery note's horizon is write time, not play position** (`engine/src/live/lane.ts`, the
-  note built around line 767 from `lastDataSec`). `lastAt` is the latest `at` of the segment and event
-  journals, which is wall time since the lane began. Audio arrives faster than it plays (the chain voice
-  about four times, the child twenty), so after a crash the note says everything after X s is lost
-  while the cohost track holds audio well past X. Either base it on the later of that and the end of the
-  last placed audio, or word it as "last written at X s".
-- **A reply cut short by a crash is recorded as complete** (`engine/src/live/compose.ts` placement and
-  the `cohost-reply` line it writes). In each kill above, reply 2 is placed with `cut: false` and its
-  whole text as heard, though only 1.0 to 1.9 s of its 2 s reached the disk. The recovery should mark
-  the last reply of an unsealed lane as cut by the crash, so captions and the edit do not treat words
-  that were never recorded as said.
+These were written after the first runs, when no product code had been changed. Both are fixed at
+`fcc1725`.
+
+- **Fixed in `2863000`. Was: the recovery note's horizon was write time, not play position**
+  (`engine/src/live/lane.ts`, the note built from `lastDataSec`). Audio arrives faster than it plays
+  (the chain voice about four times, the child twenty), so after a crash the note said everything after
+  X s was lost while the cohost track held audio well past X. The recovery now also keeps
+  `audioUntilSec`, and the note says "last written to at X s" and "plays on to Y s".
+- **Fixed in `2863000`, `ef40cce`, `03cad78` and `fcc1725`. Was: a reply cut short by a crash was
+  recorded as complete** (`engine/src/live/compose.ts` placement and the `cohost-reply` line). Now each
+  reply is marked done in its lane once all its sound is in. In a lane that marks replies done, the last
+  played reply with no done line is cut by the crash if its sound was still arriving within 2 s of the
+  writer's last sign of life, or if its words need clearly more sound than reached the disk. Compose then
+  places it with `cutByCrash` and keeps only the words whose sound was recorded. Older lanes, which mark
+  nothing done, fall back to the words test alone.
 
 ### What M1 still needs from Joel
 
@@ -808,12 +979,54 @@ on Gremlin; frame 40 shows Joel.
 - **The ledger**: the edit's `evidence` block lists the ledger entries inside the cut with their
   session times: L2 vending machine to Joel $6 (92.6 s), L3 Gremlin's claim (93.7 s), L5 water purifier
   to Gremlin $8 (143.3 s), L9 doctor to Joel $2 (257.9 s), L11 generator to Joel $1 (347.6 s). Its
-  `source` is `editorial.json`, and it names the preset and knowledge levels. **The edit does not carry
-  the event refs**: the `<connection>#<seq>` each entry came from (L5 is `#114`) is only in
-  `editorial.json`'s ledger, so tracing the cut to its events means matching the ids there. This is a
-  product gap, listed below.
+  `source` is `editorial.json`, and it names the preset and knowledge levels. In this run **the edit did
+  not carry the event refs**: the `<connection>#<seq>` each entry came from (L5 is `#114`) was only in
+  `editorial.json`'s ledger. That was fixed in `4a2d784`; see "Run again after the fixes" below.
 - **The title**: the deck's own title plus "the whole game". It claims nothing the ledger does not show.
 - **Dropped words**: 3 caption words with no source audio under them were taken out.
+
+### Run again after the fixes (at `fcc1725`)
+
+The same three commands were run again that evening, after the refs and mutes fixes, into a new
+folder. The first run's files were left as they are.
+
+```
+npx tsx scripts/evidence-m2.ts --out ../evidence/m2/rerun-after-fixes --work <scratch>/m2
+npx tsx scripts/evidence-m2-check.ts --out ../evidence/m2/rerun-after-fixes
+HF_HUB_OFFLINE=1 YAPPED_STT=local YAPPED_PROJECTS=<scratch>/m2/projects npx tsx scripts/produce-session.ts 2026-12-04-22-52-06-be806c
+```
+
+Files: `evidence/m2/rerun-after-fixes/`: `whole-game.edit.json`, `whole-game.mp4`, `editorial.json`,
+`project-session.jsonl`, `produce-console.txt`, `public-check.json`, and the run's own files.
+
+**The same game.** It played to "finished" with 6 sales, Joel on $11 and Gremlin on $1. There were the
+same 3 cues (p2 now cites `#115`), 352 program snapshots, no leaks and no item early, 0 fetch calls, and
+`committedBeforeRecording: true`.
+
+**What the fixes added:**
+
+- **Mutes are kept.** `events/session.jsonl` now has 283 lines (281 before). The two new ones are
+  `mute` lines: direction muted at 118.2 s and let back at 205.2 s, each with its own `seq`.
+  `editorial.json` has a matching `mutes` list.
+- **The edit carries refs.** In the remade `whole-game.edit.json`, every observed entry names the
+  event behind it:
+  - L2 `#77`, L3 `#79`, L5 `#115`, L9 `#195` and L11 `#252`;
+  - each prefixed with the connection `2026-12-04T22-52-06-359Z`;
+  - each the same as that entry's refs in `editorial.json`.
+
+  The first run's `whole-game.edit.json` has no `refs` on any entry.
+- **The edit names the muted stretch it reaches.** `evidence.muted` is
+  `{"direction":[{"startSec":118.2,"endSec":205.2}],"cohost":[]}`. Muting is not a leave-out, so the
+  cut is unchanged.
+- **The cut itself did not change.** It has 48 cuts, 167.53 s in all, and none touches the 262.2–294.19 s
+  leave-out. Its loudness is the same (mean -18.8 dB, peak -1.3 dB). The title is the same, the full
+  episode was refused for the same reason, and no moments were picked without a model key.
+
+The first `produce-session.ts` of this rerun was started with the temp folder pointed into the scratch
+folder. That made a path too long for the cutout's cache, and the studio render fell back to the
+speaker layout. Its edit already carried the same refs and mutes. It was moved aside (its console is
+`produce-console-studio-render-failed-long-temp-path.txt`), and the run above used the ordinary temp
+folder.
 
 ### 4. The public view (**tested with fixtures/replays**)
 
@@ -860,20 +1073,25 @@ cuts and loudness.
 - **The suite** at the time of this run: 51 of 51 core tests and 1239 of 1239 engine tests passed;
   typecheck clean.
 
-### Observations (no product code was changed)
+### Observations
+
+These were written after the first run, when no product code had been changed. The mutes and refs
+items are fixed now. The other two still stand at `fcc1725`.
 
 - **Three draft-bunker items have no picture**, so a produced order cannot deal them: the ten-year food
   supply, the hot tub and the karate guy. `games/decks/pictures/draft-bunker/a-hot-tub.jpg` exists, but
   the deck's `picture` for the hot tub is empty. Deck content is Joel's call.
-- **Muting direction is in the live log only.** The `direction-mute` commands are in
-  `_live-logs/<connection>.jsonl`, but not in the project's `events/session.jsonl` or
-  `editorial.json`, so the edit cannot tell when direction was muted. The on-screen "Direction is muted"
+- **Fixed in `17a4dce`, `3ad0725` and `54b1ead`. Was: muting direction was in the live log only.** The
+  `direction-mute` commands were in `_live-logs/<connection>.jsonl`, but not in the project's
+  `events/session.jsonl` or `editorial.json`, so the edit could not tell when direction was muted. Now
+  both carry them, the edit reads them, and the edit record lists the muted stretches its cut reaches
+  (see "Run again after the fixes"). The on-screen "Direction is muted"
   notice is kept there as a `producer` event. It is not captioned, because captions come from the
   transcript, not from producer events.
-- **The edit's ledger evidence has no event refs** (`engine/src/editing/evidence.ts`: `ObservedEntry`
-  around line 38 has no `refs`, and `observedOf` around line 122 copies id, kind, by, atSec, observed,
-  interpretation, item, amount, stance and resolves, but not `refs`). So `whole-game.edit.json` cannot
-  be traced to the events it shows without `editorial.json`. Carrying `refs` through would close it.
+- **Fixed in `4a2d784`. Was: the edit's ledger evidence had no event refs**
+  (`engine/src/editing/evidence.ts`: `observedOf` did not copy `refs`). So the first run's
+  `whole-game.edit.json` cannot be traced to the events it shows without `editorial.json`. The remade
+  edit names them.
 - **A creator's mark makes no Short without a model key.** The mark at 42.2 s fell in a gap between the
   whole-game cuts (39.2–46.4 s), and the moment picker needs a model, so nothing built on it.
 

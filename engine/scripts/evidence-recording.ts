@@ -177,12 +177,26 @@ async function crash(trial: number): Promise<void> {
   const seg = await tail('segments.jsonl');
   say(`as left: ${files.length} chunk files, ${manifest.chunks.filter((c) => c.sealed).length} sealed in the last checkpoint (#${manifest.checkpoint.count}); events.jsonl ${ev.lines} lines${ev.endsWhole ? '' : ', last one half written'}; segments.jsonl ${seg.lines} lines${seg.endsWhole ? '' : ', last one half written'}`);
   say(`   past the checkpoint: ${unlisted.length ? unlisted.join('; ') : 'nothing'}`);
+  // The writer journals a 'done' line once all of a reply's sound is in. Recovery goes by those lines to
+  // tell a reply the crash cut from a whole one, so which replies had one is shown beside the rest.
+  const doneReplies = (await fsp.readFile(path.join(laneDir, 'segments.jsonl'), 'utf8').catch(() => ''))
+    .split('\n')
+    .filter((line) => line.includes('"kind":"done"'))
+    // A kill can tear the last line; a torn one is not a done mark.
+    .flatMap((line) => {
+      try {
+        return [(JSON.parse(line) as { reply: number }).reply];
+      } catch {
+        return [];
+      }
+    });
+  say(`   replies marked done before the kill: ${doneReplies.length ? doneReplies.join(', ') : 'none'}`);
 
   const result = await compose(killedDir, { staleAfterMs: 0, preview: false });
   const lane = result.lanes[0]!;
   say(`composed: lane ${lane.id} ended by "${lane.endedBy}", cohost voice ${result.cohostVoiceSec.toFixed(2)} s, ${result.eventCount} events, missing audio ${lane.missingAudioSec} s`);
   say(`recovery: ${JSON.stringify(lane.recovered, null, 2)}`);
-  const killedPlaced = (await fsp.readFile(path.join(killedDir, 'lanes', 'placed.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as { reply: number; startSample: number; samples: number });
+  const killedPlaced = (await fsp.readFile(path.join(killedDir, 'lanes', 'placed.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as { reply: number; startSample: number; samples: number; cut?: boolean; cutByCrash?: boolean });
   const wav = await fsp.readFile(path.join(killedDir, 'tracks', 'cohost-voice.wav'));
   let exact = 0;
   for (const p of killedPlaced) {
@@ -190,8 +204,15 @@ async function crash(trial: number): Promise<void> {
     if (heard.equals(voice(p.reply, 2 * RATE).subarray(0, p.samples * 2))) exact++;
   }
   const last = killedPlaced.at(-1)!;
-  const started = (await fsp.readFile(path.join(killedDir, 'events', 'session.jsonl'), 'utf8')).split('\n').filter((l) => l.includes('"cohost-start"')).length;
-  say(`placed replies: ${killedPlaced.length} (${started} started in the event log); equal sample for sample to the start of what was sent: ${exact}; last placed reply ${last.reply} kept ${(last.samples / RATE).toFixed(2)} of 2.00 s${last.samples < 2 * RATE ? ' (cut by the kill)' : ''}`);
+  const logged = (await fsp.readFile(path.join(killedDir, 'events', 'session.jsonl'), 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+  const started = logged.filter((e) => e.type === 'cohost-start').length;
+  say(`placed replies: ${killedPlaced.length} (${started} started in the event log); equal sample for sample to the start of what was sent: ${exact}; last placed reply ${last.reply} kept ${(last.samples / RATE).toFixed(2)} of 2.00 s${last.samples < 2 * RATE ? ' (short of what was sent)' : ''}`);
+  // How the product itself marks each reply, rather than this script's guess from its length: the placed
+  // line's cut and cutByCrash, and what the event log keeps as heard.
+  for (const p of killedPlaced) {
+    const line = logged.find((e) => e.type === 'cohost-reply' && e.reply === p.reply);
+    say(`   reply ${p.reply}: placed ${p.cut ? 'cut' : 'whole'}${p.cutByCrash ? ' (cut by the crash)' : ''}; logged as heard "${String(line?.text ?? '')}"${line?.cutPartWay ? `, cut part way "${String(line.cutPartWay)}"` : ''}`);
+  }
   const again = await compose(killedDir, { staleAfterMs: 0, preview: false });
   say(`composed again: same recovery ${JSON.stringify(again.lanes[0]!.recovered) === JSON.stringify(lane.recovered)}, same track ${(await fsp.readFile(path.join(killedDir, 'tracks', 'cohost-voice.wav'))).equals(wav)}`);
   await fsp.cp(path.join(killedDir, 'tracks', 'cohost-voice.wav'), path.join(out, `killed-${trial}-cohost-voice.wav`));
