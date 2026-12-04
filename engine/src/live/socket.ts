@@ -49,6 +49,7 @@ const SEE_EVERY_MS = 12_000;
 import { openEars, whoAmIHotwords, type Ears, type EarsTiming } from './ears.js';
 import { micVoice } from './mic-voice.js';
 import { talkOverEntry } from './talk-over-log.js';
+import { judgeShortWord, readFrom, readSpan, STOCK_SURE, voiceTrail } from './short-words.js';
 import { getChannel, writeSessionInfo } from '../channels.js';
 import { produceLater } from '../produce.js';
 import { createReader } from './reader.js';
@@ -202,8 +203,8 @@ const STOCK_PHRASE = /^(thank you( so much| very much)?( for watching)?|thanks( 
  */
 const STOCK_SCRAP = /^(this|if|it|we|end|your|to me)[.!?,]*$/i;
 export const onlyStockPhrase = (said: string) => STOCK_PHRASE.test(said.trim()) || STOCK_SCRAP.test(said.trim());
-/** How sure the ears must say they were of a stock phrase (its average log-probability) for it to be theirs. */
-export const STOCK_SURE = -0.5;
+// How sure the ears must be of a stock phrase, and the stretch a reading covers: see short-words.ts.
+export { readFrom, STOCK_SURE };
 /**
  * A reading of the ears that is the room and not the creator: only a stock phrase, from a stretch the
  * model was unsure of (or heard no words in). A fan's rumble on his microphone came out as 30 of them in
@@ -214,17 +215,10 @@ export const STOCK_SURE = -0.5;
  * mic-voice.ts), carried a voice in the stretch the reading covers (see readFrom). Then an unsure one is
  * his too: small.en read his "Okay" at -0.53 between the studio's you-start and you-stop, and it was
  * lost with the room (2026-11-27T21-11-16 t=63). A reading so far, with no word on that, goes by how sure.
+ * (A final reading is judged by judgeShortWord in short-words.ts, on the voice in its own stretch.)
  */
 export const roomScrap = (said: string, timing?: Pick<EarsTiming, 'logprob' | 'nothing'>, voiced = false) =>
   onlyStockPhrase(said) && (timing?.nothing === true || (!voiced && typeof timing?.logprob === 'number' && timing.logprob < STOCK_SURE));
-/**
- * Roughly when the stretch of sound the ears read for a line began: the reading arrives `quiet` +
- * `behind` after the line's last sound, and read `audio` of sound, the half second of quiet that ended
- * the line among it (as scripts/mic-voice-check.ts reckons it), with 0.3 s to spare.
- */
-export const readFrom = (now: number, timing?: Pick<EarsTiming, 'audio' | 'quiet' | 'behind'>) =>
-  now - (timing?.quiet ?? 500) - (timing?.behind ?? 400) - Math.max(300, (timing?.audio ?? 1500) - 600) - 300;
-
 /**
  * The names on a board that the memory desk may go by: only what both players can see. The desk whispers
  * what the cohost remembers about a name on the table, and in a game with a hidden card that name was
@@ -1629,6 +1623,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   let micLoudAt = 0; // when the creator's mic last carried a voice
   const mic = micVoice(); // whether it does: speech above the room, not the room (see mic-voice.ts)
   let micLoudMs = 0;
+  const trail = voiceTrail(); // where it did, for the last while: a short word's own stretch is looked up in it (see heardLocally)
   let voicedSinceItsLine = 0; // how long their voice has been on the mic since the cohost last began a line (see Set.creatorVoicedSinceItsLine)
   let theirVoiceAt = 0; // when the mic last carried a voice that was theirs: not the cohost's own line coming back in through a phone's speaker
   let creatorMovedAt = 0; // when the game last took a move from something they said
@@ -1680,6 +1675,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       return level;
     }
     micLoudMs += ms;
+    trail.voiced(Date.now() - ms, Date.now());
     if (micLoudMs >= 100) {
       // A new stretch of speech starts after a real pause, not after a breath.
       if (Date.now() - micLoudAt > 700) {
@@ -2105,10 +2101,14 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   const heardLocally = (text: string, timing?: EarsTiming) => {
     const said = text.trim();
     if (!said) return;
-    // Nor a stock phrase the ears were unsure of, with no voice on the microphone while it was "said": no
-    // subtitle, no move, no line to answer (see roomScrap).
-    if (roomScrap(said, timing, micLoudAt >= readFrom(Date.now(), timing))) {
-      log({ type: 'trace', what: `ears: took "${said.slice(0, 60)}" for the room, not the creator (${timing?.nothing ? 'no words' : `logprob ${timing?.logprob}`})` });
+    // Nor a stock phrase the ears were unsure of, unless the microphone carried a voice in the reading's
+    // own stretch and the ears were not far off sure: no subtitle, no move, no line to answer. This is
+    // decided before anything is shown (see short-words.ts).
+    const span = readSpan(Date.now(), timing);
+    const verdict = judgeShortWord(onlyStockPhrase(said), timing, trail.voicedMs(span.from, span.to));
+    if (!verdict.keep) {
+      const voice = verdict.reason === 'unsure-voiced' ? `, ${verdict.voicedMs} ms of voice in its stretch` : '';
+      log({ type: 'trace', what: `ears: took "${said.slice(0, 60)}" for the room, not the creator (${timing?.nothing ? 'no words' : `logprob ${timing?.logprob}${voice}`})` });
       return;
     }
     const now = Date.now();

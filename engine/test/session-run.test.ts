@@ -866,6 +866,42 @@ test('a stock phrase the ears were unsure of, with no voice on the microphone wh
   }
 });
 
+test(`a short word is judged before it is anyone's subtitle: the stray "you" of 2026-11-27T22-05-56 is not shown, and his real short replies are (2026-12-04)`, async (t) => {
+  const script: Script = { board: { format: 'blind-auction', phase: 'bidding', players: { cohost: { lineup: [] } } } };
+  const run = await session(t, { deck: 'draft-bunker', model: 'chain-sonnet' }, script, { chain: true });
+  const subtitles = () =>
+    run.studio.received
+      .filter((one): one is string => typeof one === 'string')
+      .map((one) => JSON.parse(one) as { type: string; text?: string })
+      .filter((one) => one.type === 'you-text')
+      .map((one) => one.text);
+  /** A stretch of his voice, then the ears' final reading of it, as the logs have them. */
+  const line = async (text: string, timing: Partial<EarsTiming>, voiceMs = 1100) => {
+    if (voiceMs) run.studio.speak(voiceMs);
+    await run.pass(100);
+    run.ears().final(text, { audio: 800, quiet: 500, behind: 100, ...timing });
+    await run.pass(3000);
+  };
+  try {
+    run.handlers().onEvent({ type: 'ready', voice: 'test' });
+    // Line 41 of that log: a voice on the microphone from 9.1 to 10.2 s, read by medium as "you" at
+    // -0.94. It went out as his subtitle, and only after that was it kept from the writer.
+    await line('you', { logprob: -0.94, by: 'medium' });
+    assert.deepEqual(subtitles(), []);
+    assert.deepEqual(script.said, []);
+    assert.ok(run.traces().some((one) => /^ears: took "you" for the room, not the creator \(logprob -0\.94, \d+ ms of voice in its stretch\)$/.test(one)), run.traces().join('\n'));
+    // His own: a sure "you", an unsure one over his voice, and replies with more in them, however unsure.
+    await line('you', { logprob: -0.3 });
+    await line('You.', { logprob: -0.55 });
+    await line('yeah you', { logprob: -0.9 });
+    await line('you did', { logprob: -0.95 });
+    assert.deepEqual(subtitles(), ['you', 'You.', 'yeah you', 'you did']);
+    assert.deepEqual(script.said, ['you', 'You.', 'yeah you', 'you did']);
+  } finally {
+    run.close();
+  }
+});
+
 test('its slang is counted by the stretch: a game, and with none as long as one of his games, and a voice that keeps what it is told is told once a stretch (review of 2026-11-25)', async (t) => {
   let reply = 0;
   const lines = (run: { handlers: () => LiveCohostHandlers }, ...texts: string[]) => {
