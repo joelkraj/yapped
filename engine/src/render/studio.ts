@@ -68,7 +68,9 @@ const WHO_DESK = 850;
 /** A punch in on the shot, for the moment something lands. */
 const PUNCH = { grow: 1.13, sec: 0.9 };
 /** The game, large and in the middle of the frame, over the shot with nothing behind it. */
-const GAME = { titleY: 930, moneyY: 1012, build: 500, buildY: 1070, creatorX: 25, cohostX: 555, item: 290, priceDrop: 352 };
+// (Set 100 px lower, 2026-12-05: the builds ended at 1570 and the lower 18% of the frame was empty wood in
+// 37c146 and 41a022. They now end at 1670, where a Shorts player's own title and buttons begin.)
+export const GAME = { titleY: 1030, moneyY: 1112, build: 500, buildY: 1170, creatorX: 25, cohostX: 555, item: 290, priceDrop: 352 };
 /** The draft where they do not know the category: title and category at the top, the thing on the block under them, money and lists across the pair. */
 // (The lists were 50 px and stopped a third of the way down the desk, with the lower ~55% of the frame
 // empty wood, and "Final Reveal" sat on the creator's face at 520. Now the lists grow to fill the desk down
@@ -78,7 +80,8 @@ export const MYSTERY = { titleY: 150, item: 250, itemY: 330, moneyY: 1000, money
  * Who Am I's lower frame, the desk under the close shot: the title, the score under it, a tick or a cross
  * as each answer comes, and the card itself, big, when it is revealed (title and score step aside for it).
  */
-export const WHO = { titleY: 1590, scoreY: 1690, besideX: 365, stamp: { x: 870, y: 1410, size: 170 }, reveal: { size: 300, y: 1440, nameY: 1800 } };
+// (The score was 56 px over a strip of desk with ~170 px of empty wood under it, 0130bf: it is 72 now, lower.)
+export const WHO = { titleY: 1590, scoreY: 1700, scoreSize: 72, besideX: 365, stamp: { x: 870, y: 1410, size: 170 }, reveal: { size: 300, y: 1440, nameY: 1800 } };
 /** The music under it all, and how loud each sound is against the voices. */
 // (The channel to beat uses none, and the bed made for this was wrong for it: off unless asked for with YAPPED_MUSIC.)
 const MUSIC_VOLUME = Number(process.env.YAPPED_MUSIC ?? 0) || 0;
@@ -234,7 +237,7 @@ export function whoAmIScoreRows(score: (Cut & { value: { creator: number; cohost
   const cohost = names.cohost.toUpperCase().replace(/[{}\\]/g, '');
   for (const span of score) {
     const { value } = span;
-    for (const part of besides([span], reveals)) out.push({ ...part, text: `{\\pos(${W / 2},${WHO.scoreY})\\fs56}${creator} {\\c${GREEN}}${value.creator}{\\c${WHITE}}   ${cohost} {\\c${GREEN}}${value.cohost}` });
+    for (const part of besides([span], reveals)) out.push({ ...part, text: `{\\pos(${W / 2},${WHO.scoreY})\\fs${WHO.scoreSize}}${creator} {\\c${GREEN}}${value.creator}{\\c${WHITE}}   ${cohost} {\\c${GREEN}}${value.cohost}` });
     for (const reveal of reveals) {
       let startSec = Math.max(span.startSec, reveal.startSec);
       let endSec = Math.min(span.endSec, reveal.endSec);

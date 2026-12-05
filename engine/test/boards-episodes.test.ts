@@ -143,3 +143,9 @@ test('f9340e: the episode ends with the game and its closing exchange, before th
   // No talk about the set after the game: the end stays.
   assert.equal(gameEndSec(units.slice(0, 6), events, 40), 40);
 });
+
+test('studio boards use the lower frame: bunker builds end near the Shorts controls, the Who Am I score is large', async () => {
+  const { GAME, WHO } = await import('../src/render/studio.js');
+  assert.ok(GAME.buildY + GAME.build >= 1650 && GAME.buildY + GAME.build <= 1700, `builds end at ${GAME.buildY + GAME.build}`);
+  assert.ok(WHO.scoreSize >= 64);
+});
