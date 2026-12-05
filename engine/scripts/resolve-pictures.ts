@@ -6,7 +6,8 @@
 //   --json    print the plan as JSON.
 //
 // Step 3 (an image model, or a web search and download) runs only when switched on in the environment:
-// YAPPED_PICTURES_GENERATE=on (paid images) or YAPPED_PICTURES_WEB=on (downloads; needs Joel's approval).
+// YAPPED_PICTURES_GENERATE=on (paid images) or YAPPED_PICTURE_DOWNLOAD=licensed (openly licensed downloads,
+// with each picture's licence and credit kept in <deck>/provenance.json).
 // Both are off by default. See engine/src/assets/providers.ts for what each costs.
 import '../src/env.js';
 import fsp from 'node:fs/promises';
@@ -60,6 +61,6 @@ for (const id of ids) {
 if (json) console.log(JSON.stringify(plans, null, 2));
 else {
   console.log(`\n${apply ? 'Done' : 'Would do'}: ${linkCount} links to pictures already here, ${cardCount} fallback cards.`);
-  console.log(`Step 3: image model ${switches.generate ? 'ON' : 'off'} (YAPPED_PICTURES_GENERATE), web search and download ${switches.web ? 'ON' : 'off'} (YAPPED_PICTURES_WEB).`);
+  console.log(`Step 3: image model ${switches.generate ? 'ON' : 'off'} (YAPPED_PICTURES_GENERATE), licensed downloads ${switches.web ? 'ON' : 'off'} (YAPPED_PICTURE_DOWNLOAD=licensed).`);
   if (!apply) console.log('Nothing was changed. Add --apply to do it.');
 }

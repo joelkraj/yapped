@@ -178,9 +178,9 @@ test('applying changes only the picture fields of matched items, makes the cards
 
 test('the paid and online providers are off unless switched on, and switching on only builds them (nothing is called)', () => {
   assert.deepEqual(providerSwitches({}), { generate: false, web: false });
-  assert.deepEqual(providerSwitches({ YAPPED_PICTURES_GENERATE: 'yes', YAPPED_PICTURES_WEB: '1' }), { generate: false, web: false });
+  assert.deepEqual(providerSwitches({ YAPPED_PICTURES_GENERATE: 'yes', YAPPED_PICTURE_DOWNLOAD: '1' }), { generate: false, web: false });
   assert.deepEqual(switchedOnProviders({}), []);
-  const both = switchedOnProviders({ YAPPED_PICTURES_GENERATE: 'on', YAPPED_PICTURES_WEB: 'ON' });
+  const both = switchedOnProviders({ YAPPED_PICTURES_GENERATE: 'on', YAPPED_PICTURE_DOWNLOAD: 'licensed' });
   assert.deepEqual(both.map((p) => p.id), ['web', 'generate']);
   assert.ok(both.every((p) => p.cost.length > 20));
 });

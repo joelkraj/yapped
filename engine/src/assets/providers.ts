@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Deck, GameItem } from '@yapped/shared';
 import { pictureFile } from './paths.js';
+import { DOWNLOAD_SWITCH, pictureDownloadMode } from './licensed.js';
 
 /**
  * Step three of resolving a picture: services off this computer. Both are behind a switch that is OFF by
@@ -15,10 +16,12 @@ import { pictureFile } from './paths.js';
  *   gemini-3-pro-image with only a Gemini key). One paid image per item. The repo does not record that
  *   model's price: check the provider's price page before switching it on. At most
  *   YAPPED_PICTURES_GENERATE_MAX pictures a run (10 when unset or blank).
- * - `YAPPED_PICTURES_WEB=on`: search Wikipedia, Fandom and Wikimedia Commons and download candidates,
- *   then have a Gemini vision model pick one (game/pictures.ts findPicture): free downloads plus one small
- *   vision call per item. Downloading from the internet needs Joel's explicit approval, which is why
- *   this switch is off.
+ * - `YAPPED_PICTURE_DOWNLOAD=licensed`: download openly licensed pictures (CC0, public domain, CC BY,
+ *   CC BY-SA) from Wikimedia Commons and Openverse through their APIs, with each picture's provenance kept
+ *   beside it, then have a Gemini vision model pick one (assets/licensed.ts, game/pictures.ts findPicture):
+ *   free downloads plus one small vision call per item, counted under the model budget. The same switch
+ *   governs the deck writer's picture search; nothing else downloads pictures. (YAPPED_PICTURES_WEB, which
+ *   allowed Fandom and Wikipedia pictures without a licence check, no longer turns anything on.)
  */
 
 export interface PictureProvider {
@@ -31,15 +34,15 @@ export interface PictureProvider {
   find(item: GameItem, deck: Deck): Promise<string | null>;
 }
 
-export const PROVIDER_SWITCHES = { generate: 'YAPPED_PICTURES_GENERATE', web: 'YAPPED_PICTURES_WEB' } as const;
+export const PROVIDER_SWITCHES = { generate: 'YAPPED_PICTURES_GENERATE', web: DOWNLOAD_SWITCH } as const;
 export const GENERATE_COST = 'one paid image from the cohost art painter (cohost/paint.ts: fal GPT Image 2.5 Sunburst, quality high, 1024x1024; price not recorded in the repo)';
-export const WEB_COST = 'free downloads from Wikipedia/Fandom/Commons plus one Gemini vision call (gemini-3.8-flash) per item; downloading needs Joel\'s approval';
+export const WEB_COST = 'free downloads of openly licensed pictures (Wikimedia Commons, Openverse) plus one Gemini vision call (gemini-3.8-flash, cost unknown) per item; only with YAPPED_PICTURE_DOWNLOAD=licensed';
 
 const on = (env: NodeJS.ProcessEnv, name: string) => env[name]?.trim().toLowerCase() === 'on';
 
-/** Which providers are switched on. Both are off unless the environment says exactly "on". */
+/** Which providers are switched on: generation only with "on", downloads only with YAPPED_PICTURE_DOWNLOAD=licensed. */
 export function providerSwitches(env: NodeJS.ProcessEnv = process.env): { generate: boolean; web: boolean } {
-  return { generate: on(env, PROVIDER_SWITCHES.generate), web: on(env, PROVIDER_SWITCHES.web) };
+  return { generate: on(env, PROVIDER_SWITCHES.generate), web: pictureDownloadMode(env) === 'licensed' };
 }
 
 /** What to say when asking an image model for a card picture. No words in it: the board writes the name. */
@@ -84,7 +87,7 @@ export function switchedOnProviders(env: NodeJS.ProcessEnv = process.env): Pictu
       cost: WEB_COST,
       async find(item, deck) {
         const { findPicture } = await import('../game/pictures.js');
-        return findPicture(item, deck, { wiki: (deck as { pictureWiki?: string | null }).pictureWiki ?? null });
+        return findPicture(item, deck);
       },
     });
   }
