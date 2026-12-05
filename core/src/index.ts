@@ -11,7 +11,7 @@
  * nothing at all, which a test checks.
  */
 export type { Item, DeckIssue } from './deck.js';
-export { blocking } from './deck.js';
+export { blocking, checkDeckShape, DECK_SCHEMA } from './deck.js';
 export { createRng, type Rng } from './rng.js';
 export { dealt, shuffle, withMust } from './deal.js';
 export { checkSeats, acting, refuse, type ParticipantId, type SeatId, type Seat, type PlayerLimits, type Viewer, type Refusal, type Acting } from './seats.js';

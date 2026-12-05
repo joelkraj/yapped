@@ -241,7 +241,8 @@ test('a draft: a full board cannot bid, a seat out of money has no bid, and one 
   let view = session.view({ kind: 'public' });
   assert.deepEqual(view.players.creator!.lineup.map((entry) => [entry.item.name, entry.price]), [['A generator', 5], ['Canned food', 0]]);
   // The creator's board is full: what is left goes to the cohost until its board is full, and the rest stays on the table, unseen.
-  const end = ok(session.command({ type: 'next' }));
+  // One leftover a move, each named on the block as it goes.
+  const end = [session.command({ type: 'next' }), session.command({ type: 'next' }), session.command({ type: 'next' })].flatMap((outcome) => ok(outcome));
   assert.deepEqual(end.map((event) => event.type), ['awarded', 'awarded', 'finished']);
   view = session.view({ kind: 'public' });
   assert.equal(view.phase, 'finished');
@@ -286,7 +287,13 @@ test('the recorded $20 mystery draft (2026-11-27) replays bid for bid and ends w
       lastBidAt = snap.t;
     }
     // The leftovers are handed out: in the studio one at a time by the reader, here in one move of the table's.
-    if (snap.handOut && session.view({ kind: 'public' }).phase === 'sold') ok(session.command({ type: 'next' }));
+    // The leftovers are handed out one a move, as the studio's reader names them; the end is one more.
+    if ((snap.handOut || snap.phase === 'finished') && session.view({ kind: 'public' }).phase === 'sold') {
+      const shown = snap.lineups.creator.length + snap.lineups.cohost.length;
+      const owned = () => Object.values(session.view({ kind: 'public' }).players).reduce((sum, player) => sum + player.lineup.length, 0);
+      while (owned() < shown) ok(session.command({ type: 'next' }));
+      if (snap.phase === 'finished') ok(session.command({ type: 'next' }));
+    }
     if (snap.phase === 'sold' && snap.item && snap.lastResult?.item === snap.item) {
       // Sold: either the bid stood its 5 s, or the other one gave it up. (Where nobody could pay more, it has already gone.)
       if (session.view({ kind: 'public' }).phase === 'bidding') {

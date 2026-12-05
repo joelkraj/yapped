@@ -14,7 +14,7 @@
  *
  * As in the studio: a 'draft' makes the slots a hard limit; a seat out of money in a draft, with room
  * left, gets what the one seat that can still pay decides to dump on it; and once fewer than two seats
- * can bid, or the items run out, what is left is handed out, fewest items first. A secret goal is kept
+ * can bid, or the items run out, what is left is handed out, one thing a move, fewest items first. A secret goal is kept
  * from everyone at the table until the end.
  */
 import { dealt, withMust } from '../deal.js';
@@ -27,6 +27,8 @@ export interface AuctionDeck {
   id: string;
   title: string;
   format: 'blind-auction';
+  /** The deck format it was written for (DECK_SCHEMA); left out, version 1. */
+  schema?: number;
   news?: string;
   /** What a lineup is for: "the strongest Marvel team". */
   goal: string;
@@ -270,37 +272,42 @@ function settledNow(state: AuctionState): boolean {
   return high(state) ? !state.seats.some(({ id }) => stillIn(state, id)) : others.every(({ id }) => state.lot!.passed.includes(id));
 }
 
-/** The next thing that happens after a lot is settled: the next item up, a choice, or the end. */
+/** The next thing that happens after a lot is settled: the next item up, a choice, the next leftover handed out, or the end. */
 function advance(state: AuctionState, context: Context): AuctionEvent[] {
-  const index = state.index + 1;
-  const item = state.items[index];
-  const can = state.seats.filter(({ id }) => canBid(state, id));
-  // In a draft, a seat that is out of money with room left is at the mercy of the one that can still pay.
-  if (state.deck.style === 'draft' && item && can.length === 1 && state.seats.some(({ id }) => id !== can[0]!.id && !full(state, id) && state.players[id]!.budget < 1)) {
-    return [{ type: 'offered', index, item: item.id, chooser: can[0]!.id }];
+  // Once the leftovers are being handed out, nobody can bid again: what is left only goes on being handed out.
+  if (state.lastResult?.how !== 'handed') {
+    const index = state.index + 1;
+    const item = state.items[index];
+    const can = state.seats.filter(({ id }) => canBid(state, id));
+    // In a draft, a seat that is out of money with room left is at the mercy of the one that can still pay.
+    if (state.deck.style === 'draft' && item && can.length === 1 && state.seats.some(({ id }) => id !== can[0]!.id && !full(state, id) && state.players[id]!.budget < 1)) {
+      return [{ type: 'offered', index, item: item.id, chooser: can[0]!.id }];
+    }
+    if (item && can.length >= 2) return [{ type: 'revealed', index, item: item.id, closesAt: context.now + (state.bidding === 'sealed' ? state.close.sealedMs : state.close.noBidsAfterMs) }];
   }
-  if (item && can.length >= 2) return [{ type: 'revealed', index, item: item.id, closesAt: context.now + (state.bidding === 'sealed' ? state.close.sealedMs : state.close.noBidsAfterMs) }];
-  return [...handOut(state, context), { type: 'finished', goal: state.deck.goal }];
+  const handed = handOne(state, context);
+  return handed ? [handed] : [{ type: 'finished', goal: state.deck.goal }];
 }
 
-/** What is left goes to whoever has fewest, then whoever has more money, then by lot. In a draft nobody goes past their slots: what fits nowhere stays on the table, unseen. */
-function handOut(state: AuctionState, context: Context): AuctionEvent[] {
-  const rest = [...state.unsold, ...state.items.slice(state.index + 1).map((item) => item.id)];
-  const counts = new Map(state.seats.map(({ id }) => [id, state.players[id]!.lineup.length]));
-  const rng = context.rng('hand-out');
-  const out: AuctionEvent[] = [];
-  for (const item of rest) {
-    const room = state.seats.filter(({ id }) => state.deck.style !== 'draft' || counts.get(id)! < state.deck.slots);
-    if (!room.length) break;
-    const fewest = Math.min(...room.map(({ id }) => counts.get(id)!));
-    const poorest = room.filter(({ id }) => counts.get(id) === fewest);
-    const most = Math.max(...poorest.map(({ id }) => state.players[id]!.budget));
-    const tied = poorest.filter(({ id }) => state.players[id]!.budget === most);
-    const to = tied.length === 1 ? tied[0]! : tied[rng.int(tied.length)]!;
-    counts.set(to.id, counts.get(to.id)! + 1);
-    out.push({ type: 'awarded', seat: to.id, item, price: 0, how: 'handed' });
-  }
-  return out;
+/**
+ * The next leftover handed out: what was set aside first, then what was never put up, to whoever has
+ * fewest, then whoever has more money, then by lot. One a move, so each has its own moment on the board
+ * (and in the edit) as the studio's reader names them one by one. In a draft nobody goes past their
+ * slots: what fits nowhere stays on the table, unseen.
+ */
+function handOne(state: AuctionState, context: Context): AuctionEvent | null {
+  const owned = new Set(state.seats.flatMap(({ id }) => state.players[id]!.lineup.map((slot) => slot.item)));
+  const item = [...state.unsold, ...state.items.slice(state.index + 1).map((entry) => entry.id)].find((id) => !owned.has(id));
+  if (!item) return null;
+  const room = state.seats.filter(({ id }) => state.deck.style !== 'draft' || state.players[id]!.lineup.length < state.deck.slots);
+  if (!room.length) return null;
+  const count = (id: SeatId) => state.players[id]!.lineup.length;
+  const fewest = Math.min(...room.map(({ id }) => count(id)));
+  const poorest = room.filter(({ id }) => count(id) === fewest);
+  const most = Math.max(...poorest.map(({ id }) => state.players[id]!.budget));
+  const tied = poorest.filter(({ id }) => state.players[id]!.budget === most);
+  const to = tied.length === 1 ? tied[0]! : tied[context.rng('hand-out').int(tied.length)]!;
+  return { type: 'awarded', seat: to.id, item, price: 0, how: 'handed' };
 }
 
 function decide(state: AuctionState, command: AuctionCommand, context: Context): Decision<AuctionEvent> {
@@ -448,8 +455,8 @@ function evolve(state: AuctionState | undefined, event: Stamped<AuctionEvent>): 
       const players = { ...state.players, [event.seat]: { budget: player.budget - event.price, lineup: [...player.lineup, { item: event.item, price: event.price, how: event.how }] } };
       const lastResult = { item: event.item, seat: event.seat, price: event.price, how: event.how, ...(event.bids ? { bids: event.bids.map((bid) => ({ ...bid })) } : {}) };
       const unsold = state.unsold.filter((item) => item !== event.item);
-      // What is handed out at the end is handed out on the way to the end: the phase is left to the event that finishes it.
-      if (event.how === 'handed') return { ...next, players, unsold, lastResult };
+      // A leftover handed out is on the block while it is named, like any other thing that goes to someone.
+      if (event.how === 'handed') return { ...next, players, unsold, lastResult, phase: 'sold', current: event.item, lot: null, chooser: null };
       return { ...next, players, unsold, lastResult, phase: 'sold', lot: null, chooser: null };
     }
     case 'unsold':

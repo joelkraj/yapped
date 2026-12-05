@@ -30,6 +30,14 @@ export interface DeckIssue {
 
 export const blocking = (issues: readonly DeckIssue[]) => issues.filter((issue) => issue.severity === 'block');
 
+/**
+ * The version of the deck format these checks read. A deck may say which it was written for with
+ * `schema`; one that does not was written for version 1 (every deck before the field existed). A deck
+ * of a version these checks do not know is refused, never guessed at: a new version means a new reader
+ * beside this one, and the old decks keep theirs.
+ */
+export const DECK_SCHEMA = 1;
+
 const DECK_ID = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const text = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
 export const whole = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value);
@@ -52,6 +60,7 @@ export function checkCommon(deck: unknown, format: string, least: number, room: 
   }
   const d = deck as Record<string, unknown>;
   if (!text(d.id) || !DECK_ID.test(d.id)) block('id', 'A deck needs an id (lower-case letters, digits and dashes).');
+  if (d.schema !== undefined && d.schema !== DECK_SCHEMA) block('schema', `This deck is written for deck format ${String(d.schema)}; these checks read format ${DECK_SCHEMA}.`);
   if (!text(d.title)) block('title', 'A deck needs a title.');
   if (d.format !== format) block('format', `This is not a ${format} deck.`);
   if (!Array.isArray(d.items)) {
@@ -86,4 +95,14 @@ export function checkCommon(deck: unknown, format: string, least: number, room: 
     }
   }
   return { deck: d, issues };
+}
+
+/**
+ * The checks every deck passes whatever its game, for a format whose rules are not in this package yet:
+ * its schema, id, title and items. What the format itself needs is its rules' own check.
+ */
+export function checkDeckShape(deck: unknown): DeckIssue[] {
+  const format = deck && typeof deck === 'object' && typeof (deck as { format?: unknown }).format === 'string' ? (deck as { format: string }).format : '';
+  const issues = checkCommon(deck, format, 1, Number.POSITIVE_INFINITY).issues;
+  return format ? issues : [{ severity: 'block', code: 'format', message: 'A deck says which game it is for.' }, ...issues.filter((issue) => issue.code !== 'format')];
 }

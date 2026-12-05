@@ -26,6 +26,8 @@ export interface RankingDeck {
   id: string;
   title: string;
   format: 'blind-ranking';
+  /** The deck format it was written for (DECK_SCHEMA); left out, version 1. */
+  schema?: number;
   news?: string;
   /** What is being ranked and which way: "fast food chains, best to worst". */
   topic: string;

@@ -100,15 +100,16 @@ test('a game rebuilt from its log carries on exactly as the original would have,
     const seed = `coin-${i}`;
     const original = tiedEnding(seed);
     const resumed = resumeGame(auction, fromJsonl(toJsonl(original.session.events())), original.clock.now);
-    // The last move hands out what is left, and the first of it goes by lot.
-    const a = ok(original.session.command({ type: 'next' }));
-    const b = ok(resumed.command({ type: 'next' }));
+    // The last moves hand out what is left, one a move, and the first of it goes by lot.
+    const rest = (session: typeof resumed) => [1, 2, 3].flatMap(() => ok(session.command({ type: 'next' })));
+    const a = rest(original.session);
+    const b = rest(resumed);
     assert.deepEqual(b, a, seed);
     assert.deepEqual(a.map((event) => event.type), ['awarded', 'awarded', 'finished']);
     winners.add((a[0] as { seat: string }).seat);
     // And the whole game, played again from its seed with the same moves at the same times, is the same log.
     const again = tiedEnding(seed);
-    ok(again.session.command({ type: 'next' }));
+    rest(again.session);
     assert.equal(toJsonl(again.session.events()), toJsonl(original.session.events()), seed);
   }
   assert.deepEqual([...winners].sort(), ['cohost', 'creator'], 'the coin is a coin: across seeds it falls both ways');
