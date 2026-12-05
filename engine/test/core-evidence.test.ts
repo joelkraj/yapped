@@ -7,7 +7,16 @@
  * that those are enough: a real recorded session is replayed through the core (game/game-record.ts),
  * the board the ledger reads is rebuilt from nothing but the core's events and its public view, merged
  * with the session's spoken lines, and the ledger that comes out has to be the one the studio's own
- * snapshots give, entry for entry and millisecond for millisecond.
+ * snapshots give, entry for entry.
+ *
+ * What this shows about times, and what it does not: an old record has no times but its snapshots', so
+ * the reader makes each move at the time of the snapshot that showed it. The core's events therefore
+ * carry the studio's times by construction, and agreeing with them proves only that the events keep a
+ * time per move the edit can cut on (each leftover handed out on its own, for one). The single time the
+ * core decides itself is a sale at the bid nobody else can pay, and that is where the two differ. How a
+ * live core session would time a close is not shown here: its default window is not the studio's (the
+ * last test pins the difference). Label: the ledger's content is tested with real recordings (offline);
+ * live timing awaits a studio game played on the core.
  *
  * Sessions: the $20 mystery draft of 2026-11-27 (projects/2026-11-27-19-46-20-6b90ef, its events and
  * deck in test/fixtures, read-only) and the blind ranking of 2026-11-19 (projects/2026-11-19-03-35-00-424877).
@@ -17,9 +26,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { auction, blindRanking, EVENT_VERSION, replay, type AuctionEvent, type RankingEvent, type Stamped } from '@yapped/game-core';
+import { auction, blindRanking, CLOSE_TIMES, EVENT_VERSION, replay, type AuctionEvent, type RankingEvent, type Stamped } from '@yapped/game-core';
 import type { AuctionDeck, RankingDeck } from '@yapped/shared';
 import { readAuctionRecord, readRankingRecord } from '../src/game/game-record.js';
+import { CLOSE_DEFAULTS } from '../src/game/close-window.js';
 import { createLedger, type LedgerEntry } from '../src/production/ledger.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -130,8 +140,17 @@ test('a reversal is found the same way from the core\'s events: a line against a
   assert.equal(reversal.refs.length, 2, 'it rests on the line and the sale');
 });
 
-test('the core\'s events carry the reveal and sale times the edit cuts on, to the millisecond of the studio\'s board', () => {
+test('the core\'s events keep a time for every reveal, sale and hand-out (read from the studio\'s board, so equal by construction except a sale the core makes at the bid)', () => {
   const record = readAuctionRecord(session, deck);
+  // Every time in the log is the time of a snapshot (or the epoch, for the deal), except the sales the
+  // core makes at the bid: the reader stamps moves, it does not time them.
+  const snapshotTimes = new Set([0, ...session.filter((entry) => entry.type === 'game').map((entry) => Math.round(entry.t * 1000))]);
+  const own = record.events.filter((event) => !snapshotTimes.has(event.at));
+  assert.deepEqual(
+    own.map((event) => event.type),
+    [],
+    'the reader makes every move at a snapshot\'s time; only a sale at the bid could differ, and it happens at the bid\'s snapshot',
+  );
   const name = (id: string) => record.state.items.find((item) => item.id === id)!.name;
   const games = session.filter((entry) => entry.type === 'game') as (Record<string, unknown> & { t: number; item?: string; phase: string; lastResult: { item: string; winner: string; price: number } | null; handOut?: boolean })[];
   // Put up: the first board that shows the thing on the block.
@@ -172,4 +191,21 @@ test('a ranking\'s choices from the core\'s events are the studio\'s: who put wh
   // And each placement is an event of its own, with its seat, rank and time.
   const placed = (record.events.filter((event) => event.type === 'placed') as Stamped<Extract<RankingEvent, { type: 'placed' }>>[]).map((event) => [event.seat, event.rank, event.at]);
   assert.deepEqual(placed, studio.filter((entry) => entry.kind === 'choice').map((entry) => [entry.by, entry.amount, entry.at]));
+});
+
+test("what the replays do not show about time: the core's own close window is not the studio's", () => {
+  // A replay copies the studio's times, so nothing above shows when a live core session would sell. The
+  // core sells a standing bid after CLOSE_TIMES.afterMs; the studio waits CLOSE_DEFAULTS.afterItsBidMs
+  // for a bid of the cohost's the creator may be weighing (and holds for the ears and the referee). A
+  // studio game played on the core has to hand it the studio's windows, or it will sell sooner than
+  // Joel is used to. Pinned so that when either changes, this note and friends-extraction.md are read again.
+  assert.equal(CLOSE_TIMES.afterMs, 5000);
+  assert.equal(CLOSE_DEFAULTS.afterItsBidMs, 8000);
+  assert.ok(CLOSE_TIMES.afterMs < CLOSE_DEFAULTS.afterItsBidMs);
+  // In the mystery draft every sale but the one at the bid came before the core's own window ran out
+  // (the reader had to put the loser down as giving up), so none of those times is the core's.
+  const record = readAuctionRecord(session, deck);
+  const madeUp = Object.values(record.inferred).filter((mark) => mark.kind === 'gave-up').length;
+  assert.equal(madeUp, record.settled!.gaveUp);
+  assert.equal(record.settled!.clock, 0, "no lot here was sold by the core's clock");
 });

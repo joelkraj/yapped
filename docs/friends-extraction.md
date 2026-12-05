@@ -25,9 +25,9 @@ recordings, run offline; nothing here has been played by people on phones.
 | **The deck format is versioned.** `DECK_SCHEMA = 1`, and a deck may say `schema`. A deck that leaves it out is version 1. A deck for a version the core does not know is refused (`schema`), and no game is dealt from it. | `core/test/decks.test.ts` | tested with fixtures |
 | **Seats.** Both formats play to the end with every seat count from 2 to 8, and refuse 1 and 9. A seat can hold a person or a bot, with a host, an unseated host, or no host. Seat and participant ids say nothing about who sits there. Over 140 random games, no command breaks the rules' invariants: money adds up, no item sits on two boards, a draft never goes past its slots, and no board holds an item not yet named. Every refused command changes nothing. The rules' code names no creator, cohost, Gremlin, Joel or bot. | `core/test/properties.test.ts`, `core/test/boundary.test.ts` | tested with fixtures (70 random games a format, 4,700 to 5,600 commands, about 3,000 of them refused) |
 | **Deterministic rules.** The same setup and the same commands at the same times give the same log, byte for byte. A log rebuilds the same state. A game rebuilt from its written-out log at a random point carries on exactly as the original, luck included (the hand-out coin). The same seed deals the same order, and different seeds deal different orders. The generator's numbers are pinned. | `core/test/properties.test.ts`, `core/test/replay.test.ts` | tested with fixtures |
-| **Real sessions replay through the core.** 13 of Joel's recorded auctions and drafts and 5 blind rankings replay move for move. Every board and budget the studio published is checked on the way, not only the last. Each record, written back as game events, reads back as version 1 to the same state. Two recordings do not replay, and the reason for each is pinned (see below). | `engine/test/core-replays.test.ts` (fixtures made by `engine/scripts/core-replays.ts` from a copy of `projects/`), `engine/test/ranking-core.test.ts`, `core/test/auction.test.ts` | tested with real recordings (offline) |
+| **Real sessions replay through the core.** 13 of Joel's recorded auctions and drafts and 5 blind rankings replay move for move, and one partial auction (37c146) as far as it goes. Every board and budget the studio published is checked on the way, not only the last. Each record, written back as game events, reads back as version 1 to the same state, with the moves the reader made up still marked as such (see "What these replays needed"). Two recordings do not replay, and the reason for each is pinned (see below). | `engine/test/core-replays.test.ts` (fixtures made by `engine/scripts/core-replays.ts` from a copy of `projects/`), `engine/test/ranking-core.test.ts`, `core/test/auction.test.ts` | tested with real recordings (offline) |
 | **Private and public views are separate.** At every step of the 140 random games, no public view and no other seat's view can tell any of these apart from a different one: <br>• items not yet put up<br>• a secret goal before the end<br>• another seat's sealed bid, or whether it was a bid or a pass<br>• another seat's sealed rank<br>The test changes the hidden thing in the authority's state and finds those views unchanged. It also scans them for the hidden item's words. A planted leak of each kind is caught. | `core/test/properties.test.ts`, `core/test/projections.test.ts` | tested with fixtures (about 15,000 hidden things checked) |
-| **The core's events carry what the edit needs.** A real session's editorial ledger is built from the core's versioned events and the public view alone, plus the spoken lines. It matches the ledger from the studio's snapshots entry for entry, and its times are the studio's to the millisecond: <br>• the $20 mystery draft of 2026-11-27: 8 choices, 2 claims, and a planted claim the purchase then contradicts, found as the same reversal<br>• the 2026-11-19 ranking: 10 placements<br>• every reveal, sale and hand-out<br>There is one bounded exception: a bid nobody can beat sells at the bid in the rules, and the studio shows the sale up to 4 s later. | `engine/test/core-evidence.test.ts` | tested with real recordings (offline) |
+| **The core's events carry what the edit needs.** A real session's editorial ledger is built from the core's versioned events and the public view alone, plus the spoken lines. It matches the ledger from the studio's snapshots entry for entry: <br>• the $20 mystery draft of 2026-11-27: 8 choices, 2 claims, and a planted claim the purchase then contradicts, found as the same reversal<br>• the 2026-11-19 ranking: 10 placements<br>• a time of its own for every reveal, sale and hand-out<br>**What this does not show: timing.** An old record has no times but its snapshots', so the reader makes each move at the snapshot that showed it, and the events' times equal the studio's by construction (the test checks that every event sits at a snapshot's time). The one time the core decides is a sale at a bid nobody else can pay, which the studio shows up to 4 s later. When a live core session would sell is not shown: the core's default window (`CLOSE_TIMES.afterMs`, 5 s) is not the studio's (`CLOSE_DEFAULTS.afterItsBidMs`, 8 s, with holds for the ears and the referee), and a test pins the difference. | `engine/test/core-evidence.test.ts` | the ledger's content: tested with real recordings (offline). Live timing: not tested; awaits a studio auction played on the core |
 | **The import check stays clean.** The game API and its harness load nothing outside `core/src`, not even a Node built-in, in a process with an empty environment. | `core/test/import-check.test.ts`, `core/test/boundary.test.ts` | tested with fixtures |
 
 ### The recordings that replay, and the two that do not
@@ -61,24 +61,26 @@ They include bunker drafts, mystery drafts with a secret goal and a $0 opening, 
 - `2026-11-19-03-30-29-b10a77`
 - `2026-11-19-03-35-00-424877`
 
-Short or partial sessions also replay as far as they go.
+Short or partial auction sessions also replay as far as they go (the script prints them; one, `2026-11-17-15-44-25-37c146`, is a fixture because it needed the table, below). Partial ranking sessions do not: see "Do not replay".
 
 **What these replays needed.**
 
 - **A missed bid, in three of them** (703ecf, 9b32f8, 8d258f). The high bidder (the cohost) said a number over its own bid, after Joel had spoken. The studio's board takes that number as the answer to a bid of Joel's that the ears missed (`blind-auction.ts`, "A number above its own"). The reader puts that missed bid in a dollar under and counts it. The rules never let a seat outbid itself.
+- **A give-up, in most of them.** Where the studio sold a lot before the rules' window ran out, the reader puts the losing seat down as letting it go (`pass`), so the rules sell when the studio did. Nothing in the record says the seat did: in the 2026-11-27 mystery draft all 6 sales are of this kind, one of them 15 ms short of the window, with Joel's only line in that span a thank-you.
+- **Both kinds are marked.** Each made-up bid or pass is listed in the record's `inferred` (by `seq`, with its kind and why), and `gameEventEntries` writes the mark onto the game-event entry, so a log written back still says which moves were never seen. An edit or caption must not present a marked move as something Joel or Gremlin said or did. The sale a made-up pass brings about was seen and is not marked. Tested in `engine/test/core-replays.test.ts` (every fixture: one mark per counted missed bid and give-up, marks survive the write-back; and the 23.004 s pass in the mystery draft by name). Written back bare (`gameEventEntry` without the mark), the log cannot tell, so the reader's own writer should be used.
 - **How each sale closed** is counted for every record:
   - the clock
   - the other seat giving up
   - nobody could pay more
   - the table closing early
 
-  No recording needed the table.
+  None of the 13 complete auctions needed the table. One partial session did: `2026-11-17-15-44-25-37c146` (16 snapshots, first afternoon of spoken bids) settled one lot that way (`settled.table = 1`). It is a fixture and pinned in `engine/test/core-replays.test.ts`.
 - **The leftovers.** The order of leftovers handed out unseen, and the studio's coin between two level seats, were never recorded. The reader would try up to 24 orders and 16 seeds. Every recording replayed on the first.
 
 **Do not replay.**
 
 - **`2026-11-17-16-56-36-b5596f`** (bunker draft). At 21.9 s Joel said "I bid $1" over the cohost's $1. That is not a bid under any rules, and the cohost answered "I'll go two", over its own $1. The studio of that afternoon let it, and there is no room for a missed bid between $1 and $2. The rules refuse it. So has the studio since "Fix what the first two real games on spoken bids got wrong" (932a26a, the same day).
-- **`2026-11-17-15-41-53-cae512`** (ranking). The session stopped on its fourth item of five. The fifth item was never named, so its place in the order is unknown and is not made up. The other short ranking sessions are refused for the same reason.
+- **`2026-11-17-15-41-53-cae512`** (ranking). The session stopped on its fourth item of five. The fifth item was never named, so its place in the order is unknown and is not made up. The other short ranking sessions are refused for the same reason (`3772c9` named 1 of its 5 items).
 
 **Not tried.** The auction recordings of 2026-11-14 and 2026-11-15 logged snapshots without a `format`, in an older shape. The reader does not take them, and they were not tried.
 
@@ -241,7 +243,12 @@ snapshots stay version 0 readable.
   harnesses, and old auction recordings are read through it (`readAuctionRecord`), but a live auction
   does not record game events yet.
 - The editing ledger still reads the studio's snapshots. `engine/test/core-evidence.test.ts` shows the
-  core's events would give the same ledger, but nothing in the edit reads them yet.
+  core's events would give the same ledger, but nothing in the edit reads them yet. When it does, it
+  must skip or label the moves marked `inferred`, and it must not take a replayed record's times as the
+  core's own timing (they are copied from the studio's board).
+- A studio auction played on the core must hand the core the studio's close windows (8 s after a bid of
+  the cohost's, holds for the ears and the referee); the core's default is 5 s, which would sell sooner
+  than Joel is used to. Pinned in `engine/test/core-evidence.test.ts`.
 - Who Am I, top ten, guess the number, scale battle and secret duel are not in the core: their decks
   pass the shared shape check only.
 - The studio deals with Math.random, not a seed, so its games replay from their recorded order and
