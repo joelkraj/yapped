@@ -161,3 +161,11 @@ test('b7c11c: a number heard in pieces is captioned whole', () => {
   ];
   assert.deepEqual(captionLines(words).map((line) => line.text), ['over 200,000?', '2,500,000?']);
 });
+
+test('ecd0db: a game the whole-game rules do not cut still ends before the talk about the set', () => {
+  const ev = (t: number) => ({ t, type: 'game', format: 'scale-battle', phase: 'guessing' }) as unknown as SessionEvent;
+  const unit = (speaker: Unit['speaker'], startSec: number, endSec: number, text: string): Unit => ({ speaker, startSec, endSec, text });
+  const units = [unit('creator', 100, 101, 'Corn chips.'), unit('creator', 120, 121, 'Bacon jerky.'), unit('cohost', 122, 124, 'Stop stalling and give me a number.'), unit('creator', 128, 129, 'We need to fix this.')];
+  const end = gameEndSec(units, [ev(10), ev(121.1)], 130);
+  assert.ok(end >= 124 && end < 128, `ends at ${end}`);
+});

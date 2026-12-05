@@ -116,8 +116,18 @@ async function lookAtCamera(file: string, fromSec: number, forSec: number, keyfr
  */
 export function gameEndSec(units: Unit[], events: SessionEvent[], endSec: number, holdSec = 1.5): number {
   const span = shortSpan(units, events);
-  if (!span) return endSec;
-  const kept = span.coda ?? span.last;
+  let kept: number;
+  if (span) kept = span.coda ?? span.last;
+  else {
+    // A format the whole-game rules do not cut (ecd0db's scale battle, stopped mid-round): the game's last
+    // record is its end, and the line being said then.
+    const lastGame = Math.max(-Infinity, ...events.filter((event) => event.type === 'game').map((event) => event.t));
+    kept = -1;
+    units.forEach((unit, i) => {
+      if (unit.startSec <= lastGame) kept = i;
+    });
+    if (kept < 0) return endSec;
+  }
   const gameOver = units[kept]!.endSec;
   const offGame = units.findIndex((unit, i) => i > kept && unit.startSec >= gameOver && unit.speaker !== 'producer' && OFF_GAME.test(unit.text));
   if (offGame < 0) return endSec;
