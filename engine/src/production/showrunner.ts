@@ -203,6 +203,13 @@ export function runningOrder(challenges: PreparedChallenge[]): PreparedChallenge
   return [...out, ...held];
 }
 
+/** The running bits these challenges were given, and how often. */
+function bitsGiven(challenges: PreparedChallenge[]): Map<string, number> {
+  const used = new Map<string, number>();
+  for (const c of challenges) for (const line of c.plan?.callbacks ?? []) if (line.startsWith('Running bit: ')) used.set(line.slice(13), (used.get(line.slice(13)) ?? 0) + 1);
+  return used;
+}
+
 /** Make and keep a new batch. */
 export async function makeBatch(opts: BatchOptions = {}): Promise<PreparedBatch> {
   const now = opts.now ?? Date.now();
@@ -213,10 +220,11 @@ export async function makeBatch(opts: BatchOptions = {}): Promise<PreparedBatch>
   const challenges: PreparedChallenge[] = [];
   const sources = [...research.sources];
   let modelFailed = 0;
-  // One running bit per challenge of the batch: a bit not about a particular deck is not handed to several.
+  // The running bits are shared out over the batch: a bit not about a particular deck is not handed to
+  // several challenges while another is left, and each challenge gets its share of those left (at least one).
   const bitsUsed = new Map<string, number>();
-  for (const { deck, style } of plan) {
-    const made = await prepareWithModel(deck, style, research, { cohost: opts.cohost ?? 'gremlin', now, pictureExists: research.pictureExists, writtenAt: research.deckWrittenAt[deck.id], bitsUsed }, opts.writer ?? null);
+  for (const [at, { deck, style }] of plan.entries()) {
+    const made = await prepareWithModel(deck, style, research, { cohost: opts.cohost ?? 'gremlin', now, pictureExists: research.pictureExists, writtenAt: research.deckWrittenAt[deck.id], bitsUsed, challengesLeft: plan.length - at }, opts.writer ?? null);
     if (opts.writer && made.brief.madeBy !== opts.writer.name) modelFailed += 1;
     await saveBrief(made.brief);
     challenges.push(made.challenge);
@@ -287,7 +295,9 @@ export async function addToBatch(deck: Deck, opts: { batchId?: string; now?: num
   const target = named ?? (await todayBatch({ now, ...(opts.cohost ? { cohost: opts.cohost } : {}), ...(opts.timeZone ? { timeZone: opts.timeZone } : {}), research: { ...research, pictureExists } }));
   const there = target.challenges.find((c) => c.deckId === deck.id);
   if (there) return { batchId: target.id, challengeId: there.id };
-  const made = prepareChallenge(deck, style, { ...research, pictureExists }, { cohost: opts.cohost ?? 'gremlin', now, pictureExists, writtenAt: now });
+  // The batch's running bits stay spread: the ones its challenges already have count as given.
+  const bitsUsed = bitsGiven(target.challenges);
+  const made = prepareChallenge(deck, style, { ...research, pictureExists }, { cohost: opts.cohost ?? 'gremlin', now, pictureExists, writtenAt: now, bitsUsed });
   await saveBrief(made.brief);
   // The new deck is fresh: it goes in after any challenge already recorded or in hand, never ahead of the opener.
   const batch: PreparedBatch = { ...target, challenges: [...target.challenges, made.challenge] };

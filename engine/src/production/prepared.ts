@@ -261,7 +261,7 @@ function talkingPointsOf(deck: Deck, dealt: ItemRead[], research: Research): str
   return out.slice(0, 5);
 }
 
-function callbacksOf(deck: Deck, dealt: ItemRead[], research: Research, bitsUsed?: Map<string, number>): string[] {
+function callbacksOf(deck: Deck, dealt: ItemRead[], research: Research, bitsUsed?: Map<string, number>, challengesLeft = 1): string[] {
   const out: string[] = [];
   const last = research.past.find((p) => p.deckId === deck.id);
   if (last) {
@@ -289,13 +289,16 @@ function callbacksOf(deck: Deck, dealt: ItemRead[], research: Research, bitsUsed
   const bits = research.bits.filter((b) => b.kind === 'running-bit');
   const related = bits.filter((b) => words.some((w) => mentions(b.text, w)));
   let general = bits.filter((b) => !related.includes(b) && (deck.format === 'blind-auction' ? /\b(bid|paid|pay|broke|draft|auction|\$\d)/i.test(b.text) : deck.format === 'blind-ranking' ? /\brank/i.test(b.text) : /\b(guess|question)/i.test(b.text)));
-  // In a batch, the bits not about this deck are spread: one to a challenge, one not given to an earlier
-  // challenge of the batch, and only when every one has been given, the least-used one again (so there are
-  // repeats only when there are more challenges than bits). Bits about this deck's own things stay its own.
+  // In a batch, the bits not about this deck are spread: this challenge's share of the ones that fit it and
+  // were not given to an earlier challenge of the batch (those left over the challenges still to prepare,
+  // this one included: at least one, at most three), and only when every one has been given, the
+  // least-used one again (so there are repeats only when there are more challenges than bits). Bits about
+  // this deck's own things stay its own.
   if (bitsUsed) {
     const fresh = general.filter((b) => !bitsUsed.get(b.text));
+    const share = Math.min(3, Math.max(1, Math.floor(fresh.length / Math.max(1, challengesLeft))));
     const leastUsed = [...general].sort((a, b) => (bitsUsed.get(a.text) ?? 0) - (bitsUsed.get(b.text) ?? 0));
-    general = fresh.length ? fresh.slice(0, 1) : related.length ? [] : leastUsed.slice(0, 1);
+    general = fresh.length ? fresh.slice(0, share) : related.length ? [] : leastUsed.slice(0, 1);
   }
   for (const b of [...related, ...general].slice(0, 3)) out.push(`Running bit: ${b.text}`);
   const kept = out.slice(0, 5);
@@ -467,6 +470,8 @@ export interface PrepareOptions {
    * while another is left. Unset: a challenge prepared on its own.
    */
   bitsUsed?: Map<string, number>;
+  /** With bitsUsed: how many challenges of the batch are still to be prepared, this one included (1 when unset): its share of the bits left is theirs over this. */
+  challengesLeft?: number;
 }
 
 /** The parts the plain rules decide, around a brief written by whoever wrote it. */
@@ -544,7 +549,7 @@ function layer(deck: Deck, style: PreparedStyle, research: Research, brief: Prod
     assets: assetsOf(deck, brief, research),
     blocked: brief.checks.filter((c) => c.severity === 'block'),
     minutes: minutesOf(deck, research),
-    plan: { conflicts: [...conflictsOf(dealt, deck, research), ...ifsOf(deck, dealt, order, research)].slice(0, 9), talkingPoints: talkingPointsOf(deck, dealt, research), callbacks: callbacksOf(deck, dealt, research, opts.bitsUsed), clipBets: clipBetsOf(deck, dealt, order, research) },
+    plan: { conflicts: [...conflictsOf(dealt, deck, research), ...ifsOf(deck, dealt, order, research)].slice(0, 9), talkingPoints: talkingPointsOf(deck, dealt, research), callbacks: callbacksOf(deck, dealt, research, opts.bitsUsed, opts.challengesLeft), clipBets: clipBetsOf(deck, dealt, order, research) },
     briefing: brief.briefing,
     madeBy: brief.madeBy === 'plain' ? 'plain rules on this computer' : brief.madeBy,
   };

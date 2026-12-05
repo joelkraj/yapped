@@ -275,7 +275,9 @@ export async function gatherResearch(opts: ResearchOptions = {}): Promise<Resear
 /** Whether a text is about this thing: its whole name, or a distinctive word of it. */
 export function mentions(text: string, name: string): boolean {
   const plain = plainName(name);
-  if (plain.length >= 3 && text.toLowerCase().includes(plain)) return true;
+  // As a whole word (a plural allowed), never inside another: 'age' is not in 'garbage' or 'message'.
+  // (plainName leaves only letters, digits, spaces, hyphens and apostrophes, so the name is safe in a pattern.)
+  if (plain.length >= 3 && new RegExp(`(?<![a-z0-9])${plain}(?:s|es)?(?![a-z0-9])`).test(text.toLowerCase())) return true;
   const marks = thingMarks(name);
   return marks.length > 0 && bearsMark(text, marks);
 }

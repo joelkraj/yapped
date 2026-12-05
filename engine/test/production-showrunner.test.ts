@@ -509,3 +509,53 @@ test('a batch spreads the running bits not about a particular deck: each goes to
   assert.equal(general(alone.plan.callbacks.filter((l) => l.startsWith('Running bit: ')).map((l) => l.slice(13))).length, 3);
   assert.equal(fetched, 0);
 });
+
+test("a deck's short subject is matched as a word: 'Guess the age' is not in 'garbage', 'message' or 'average'", async () => {
+  const { mentions } = await import('../src/production/research.js');
+  assert.equal(mentions('You keep saying the garbage pick was a steal.', 'age'), false);
+  assert.equal(mentions('Joel never reads the message before he bids.', 'age'), false);
+  assert.equal(mentions('Gremlin still brags about its average.', 'age'), false);
+  assert.equal(mentions('He guessed the age of the Eiffel Tower off by a century.', 'age'), true);
+  assert.equal(mentions('Two more ages and he would have had it.', 'age'), true);
+  // So such bits stay general on the Guess the age deck, and are spread over a batch, not kept by it.
+  const deck = deckById('number-age');
+  const bits = [
+    { kind: 'running-bit', text: 'You keep saying his garbage guess was a steal, any question and you bring it up.', at: '2026-11-30T00:00:00Z' },
+    { kind: 'running-bit', text: 'Joel never reads the message before he answers a question; you guess he never will.', at: '2026-11-29T00:00:00Z' },
+  ];
+  const used = new Map<string, number>([[bits[0]!.text, 1]]);
+  const made = prepareChallenge(deck, 'directed', { ...research, bits }, { cohost: 'gremlin', now: NOW, pictureExists: research.pictureExists, bitsUsed: used }).challenge;
+  const given = made.plan.callbacks.filter((l) => l.startsWith('Running bit: ')).map((l) => l.slice(13));
+  assert.ok(!given.includes(bits[0]!.text), `a bit already given elsewhere is not taken as about this deck: ${JSON.stringify(given)}`);
+  assert.equal(fetched, 0);
+});
+
+test('a batch with more bits than challenges gives each its share, still with no bit twice', async () => {
+  const bits = Array.from({ length: 9 }, (_, i) => ({ kind: 'running-bit', text: `Bit ${'abcdefghi'[i]}: Joel bids, asks a question, and you rank and guess it all the same way.`, at: `2026-11-${String(20 + i).padStart(2, '0')}T00:00:00Z` }));
+  const withBits = { ...research, bits };
+  const batch = await makeBatch({ now: NOW + 7000, research: withBits, count: 3 });
+  const per = batch.challenges.map((c) => c.plan.callbacks.filter((l) => l.startsWith('Running bit: ')).map((l) => l.slice(13)));
+  const all = per.flat();
+  assert.equal(new Set(all).size, all.length, JSON.stringify(per));
+  assert.ok(per.every((lines) => lines.length >= 2), `nine bits over three challenges: more than one each (${JSON.stringify(per)})`);
+  assert.equal(fetched, 0);
+});
+
+test('a deck added to a batch later gets running bits the batch has not given yet', async () => {
+  const { addToBatch, loadBatch } = await import('../src/production/showrunner.js');
+  // Bits only a ranking takes (they say "rank" and nothing a bid or a guess game takes), named for no deck.
+  const bits = ['one', 'two', 'three', 'four', 'five', 'six'].map((n, i) => ({ kind: 'running-bit', text: `Running joke ${n}: you rank everything Joel loves dead last, and he swears he will rank you lower.`, at: `2026-11-${String(20 + i).padStart(2, '0')}T00:00:00Z` }));
+  const withBits = { ...research, bits };
+  const batch = await makeBatch({ now: NOW + 8000, research: withBits, count: 3 });
+  const bitLines = (lines: string[]) => lines.filter((l) => l.startsWith('Running bit: ')).map((l) => l.slice(13));
+  const before = batch.challenges.flatMap((c) => bitLines(c.plan.callbacks));
+  assert.ok(batch.challenges.some((c) => c.format === 'blind-ranking') && before.length >= 1, `the batch has a ranking that took some: ${JSON.stringify(before)}`);
+  assert.ok(before.length < bits.length, 'and some are left');
+  const extra = repoDecks.find((d) => !batch.challenges.some((c) => c.deckId === d.id) && d.format === 'blind-ranking')!;
+  const { challengeId } = await addToBatch(extra, { batchId: batch.id, now: NOW + 9000, research: withBits });
+  const after = (await loadBatch(batch.id)).challenges.find((c) => c.id === challengeId)!;
+  const added = bitLines(after.plan.callbacks).filter((t) => bits.some((b) => b.text === t));
+  assert.ok(added.length >= 1, JSON.stringify(after.plan.callbacks));
+  assert.ok(added.every((t) => !before.includes(t)), `the added deck repeats none of ${JSON.stringify(before)}: ${JSON.stringify(added)}`);
+  assert.equal(fetched, 0);
+});
