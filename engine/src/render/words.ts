@@ -8,6 +8,7 @@ import { env } from '../env.js';
 import { ffmpeg, run } from '../ffmpeg.js';
 import { studioFree } from '../live/open.js';
 import { loudness } from './avatar.js';
+import { paid } from '../budget/budget.js';
 
 /** One spoken word, on the session clock. */
 export interface Word {
@@ -31,6 +32,7 @@ interface FalWord {
 
 async function transcribePiece(file: string, key: string, tagSounds = false): Promise<FalWord[]> {
   const audio = await fsp.readFile(file);
+  paid('transcription', audio.length / 6000, 'paid transcription'); // 48 kb/s pieces: bytes / 6000 is seconds. Waits once the budget is spent (budget/budget.ts).
   const res = await fetch(`https://fal.run/${MODEL}`, {
     method: 'POST',
     headers: { authorization: `Key ${key}`, 'content-type': 'application/json' },

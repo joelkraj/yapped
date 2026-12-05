@@ -18,6 +18,7 @@ import { mayKnowItems } from './knowledge.js';
 import { commitOrder } from './order.js';
 import { preflight, type PreflightDeps, type PreflightInput } from './preflight.js';
 import { PRESET_IDS, PRESET_LABELS, PRESETS } from './policy.js';
+import { spendingPreflight } from '../budget/budget.js';
 
 /**
  * Directed production over HTTP: presets, briefs, committing an order, and the preflight.
@@ -179,7 +180,9 @@ export function productionRoutes(deps: ProductionRouteDeps) {
     }
 
     if (req.method === 'POST' && pathname === '/api/production/preflight') {
-      sendJson(res, 200, await preflight(await readJson<PreflightInput>(req), { ...deps.preflight, now }));
+      const input = await readJson<PreflightInput>(req);
+      const report = await preflight(input, { ...deps.preflight, now });
+      sendJson(res, 200, { ...report, items: [...report.items, spendingPreflight(input.model)] }); // budgets (budget/budget.ts)
       return true;
     }
 

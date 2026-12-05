@@ -88,12 +88,22 @@ export class LiveUsage {
   private spokeBytes = 0;
   private tokens = { textIn: 0, audioIn: 0, audioOut: 0, textOut: 0 };
   private reports = 0;
+  /** When the voice service was hung up on mid-session (its budget was spent, budget/retire.ts), in session ms. */
+  private hungUpAt: number | null = null;
 
   heard(bytes: number) {
-    this.heardBytes += bytes;
+    if (this.hungUpAt === null) this.heardBytes += bytes;
   }
   spoke(bytes: number) {
-    this.spokeBytes += bytes;
+    if (this.hungUpAt === null) this.spokeBytes += bytes;
+  }
+  /**
+   * The cohost's voice was closed while the session (the recording, the game) carries on. Nothing after
+   * this is billed, so the microphone audio and the open line after it are not counted either: a service
+   * billed by the open minute would otherwise go on costing, on paper, after it was hung up on.
+   */
+  hangUp(sessionMs: number) {
+    this.hungUpAt ??= sessionMs;
   }
   /**
    * One report from the voice service. Gemini sends one per turn with that turn's counts
@@ -115,6 +125,7 @@ export class LiveUsage {
   }
 
   total(sessionMs: number): SessionUsage {
+    sessionMs = Math.min(sessionMs, this.hungUpAt ?? Infinity);
     const base = {
       model: this.model,
       sessionSec: Math.round(sessionMs / 100) / 10,

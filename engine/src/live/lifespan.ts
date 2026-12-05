@@ -3,6 +3,7 @@ import { projectsDir } from '../config.js';
 import { env } from '../env.js';
 import { watchDisk, type DiskWatch } from './disk.js';
 import { holdStudio } from './open.js';
+import { spendStatus, spentSentence, trackOpenVoice } from '../budget/budget.js';
 
 /**
  * How long a live connection may run, and what it holds while it does.
@@ -18,6 +19,13 @@ import { holdStudio } from './open.js';
  *
  * While the connection is open it also holds the studio (open.ts: renders wait for it) and watches the
  * disk (disk.ts: the creator is told when the room for recording runs low).
+ *
+ * Every connection, ordinary or show, also counts against the day's and month's live-voice budget
+ * (budget/budget.ts): warned at its share (80%), and once it is spent the cohost is retired rather than the
+ * connection ended (`retire`: it says a short line and sits out, budget/retire.ts), so the recording and the
+ * game carry on. A show's own cost ceiling does the same when `retire` is given. Without `retire` (a caller
+ * that cannot keep a session going without its voice) the show ceiling ends the connection as before, and
+ * the day's and month's budgets only warn.
  */
 
 export interface SessionPolicy {
@@ -95,6 +103,11 @@ export interface LifespanParts {
   warn: (health: HealthState) => void;
   /** End the connection, with this said to the creator. */
   end: (message: string) => void;
+  /**
+   * Take the cohost out of the session and stop its voice billing, the session carrying on (budget/retire.ts).
+   * `signOff` is whether it has been talking in this connection and so has a line to say on the way out.
+   */
+  retire?: (message: string, signOff: boolean) => void;
   log?: (entry: Record<string, unknown>) => void;
   now?: () => number;
   /** How often the idle and cost limits are looked at. */
@@ -111,6 +124,8 @@ export interface Lifespan {
   stop: () => void;
   /** Why it ended, if a limit ended it. */
   endedBy: () => 'max' | 'idle' | 'cost' | null;
+  /** Why the cohost was retired, if a cost limit retired it: the show's ceiling, or the day's or month's budget. */
+  retiredBy: () => 'cost' | 'budget' | null;
 }
 
 /** Start a connection's lifespan. socket.ts calls this once, as the connection opens, and `stop` once, as it ends. */
@@ -135,10 +150,13 @@ export function startLifespan(url: URL, connectionId: string, parts: LifespanPar
   parts.log?.({ type: 'lifespan', kind: policy.kind, ...(policy.showId ? { show: policy.showId, showStartedAt: new Date(account!.startedAt).toISOString() } : {}), maxMinutes: Math.round(((deadline - opened) / 60_000) * 10) / 10, idleMinutes: policy.idleMs === null ? null : policy.idleMs / 60_000, maxUsd: policy.maxUsd });
 
   let ended: 'max' | 'idle' | 'cost' | null = null;
+  let retired: 'cost' | 'budget' | null = null;
   let stopped = false;
+  // What this connection is spending counts in the day's voice budget while it is open (budget/budget.ts).
+  const untrack = trackOpenVoice(connectionId, parts.spentUsd);
   let lastPulse = parts.pulse();
   let activeAt = opened;
-  const warned = { max: false, idle: false, cost: false };
+  const warned = { max: false, idle: false, cost: false, budget: false, budgetOver: false };
   const voice = (detail: string): HealthState => ({ component: 'voice', state: 'degraded', detail, at: now() });
   const minutes = (ms: number) => Math.max(1, Math.round(ms / 60_000));
   const finish = (why: 'max' | 'idle' | 'cost', message: string) => {
@@ -178,14 +196,36 @@ export function startLifespan(url: URL, connectionId: string, parts: LifespanPar
         parts.warn(voice(`Nothing has been said for ${minutes(quiet)} minutes. The live connection closes in ${minutes(policy.idleMs - quiet)} if it stays quiet.`));
       }
     }
+    if (retired) return; // its voice is closed: nothing more is spent, so there is nothing more to count
     if (policy.maxUsd !== null) {
       const spent = (account?.spentUsd ?? 0) + parts.spentUsd();
+      if (spent >= policy.maxUsd && parts.retire) return retire('cost', `The live voice has cost about $${spent.toFixed(2)} this show, its $${policy.maxUsd.toFixed(2)} limit, so the cohost is sitting out the rest of it and nothing more is billed. The recording and the game carry on.`);
       if (spent >= policy.maxUsd) return finish('cost', `The live voice has cost about $${spent.toFixed(2)} this show, its $${policy.maxUsd.toFixed(2)} limit, so the connection was ended. The recording is kept.`);
       if (!warned.cost && spent >= policy.maxUsd * policy.warnAtShare) {
         warned.cost = true;
         parts.warn(voice(`The live voice has cost about $${spent.toFixed(2)} this show, of a $${policy.maxUsd.toFixed(2)} limit.`));
       }
     }
+    // The day's and month's live-voice budget, across every connection (budget/budget.ts).
+    const budget = spendStatus('voice', at);
+    if (budget.level === 'over') {
+      if (parts.retire) return retire('budget', spentSentence(budget));
+      if (!warned.budgetOver) {
+        warned.budgetOver = true;
+        parts.warn({ component: 'spending', state: 'down', detail: spentSentence(budget), at });
+      }
+    } else if (budget.level === 'warn' && !warned.budget) {
+      warned.budget = true;
+      parts.warn({ component: 'spending', state: 'degraded', detail: `${budget.detail} Near the ${budget.period === 'month' ? "month's" : "day's"} budget: once it is spent the cohost sits out and the recording carries on.`, at });
+    }
+  };
+
+  const retire = (why: 'cost' | 'budget', message: string) => {
+    if (retired || ended || stopped) return;
+    retired = why;
+    parts.log?.({ type: 'lifespan-retire', why, message });
+    // It has a line to say on the way out only if it has been talking in this connection.
+    parts.retire!(message, parts.spentUsd() > 0);
   };
 
   // The ceiling is a timer of its own, so it ends exactly when it always did; the rest is looked at every
@@ -193,18 +233,21 @@ export function startLifespan(url: URL, connectionId: string, parts: LifespanPar
   // clock that only goes forward, and asking Date.now() again let a time sync that set the clock back a
   // little skip the ceiling for good (an ordinary session has nothing else that looks again).
   const ceiling = setTimeout(reachedCeiling, Math.max(0, deadline - now()));
-  const watch = policy.kind === 'show' ? setInterval(check, parts.everyMs ?? 5000) : null;
-  watch?.unref();
+  // (An ordinary session is looked at too, now that the day's voice budget counts for every connection.)
+  const watch = setInterval(check, parts.everyMs ?? 5000);
+  watch.unref();
 
   return {
     policy,
     check,
     endedBy: () => ended,
+    retiredBy: () => retired,
     stop() {
       if (stopped) return;
       stopped = true;
       clearTimeout(ceiling);
-      if (watch) clearInterval(watch);
+      clearInterval(watch);
+      untrack();
       disk?.stop();
       release?.();
       if (account) {

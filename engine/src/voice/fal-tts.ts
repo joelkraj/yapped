@@ -1,6 +1,7 @@
 import type { Persona } from '@yapped/shared';
 import { env } from '../env.js';
 import { UserError } from '../http-util.js';
+import { paid } from '../budget/budget.js';
 
 export const voiceReady = () => !!env('FAL_KEY');
 
@@ -16,6 +17,7 @@ export async function speak(persona: Persona, text: string): Promise<{ url: stri
   if (!key) throw new UserError('Voice needs a FAL_KEY. Add it to the .env file and restart the engine.', 400);
   if (!/^[a-z0-9-]+(\/[a-z0-9.-]+)+$/.test(persona.voice.model)) throw new UserError('Persona voice model is not a valid fal model id.');
 
+  paid('reader', text.length, `voice line, ${text.length} characters`); // refused once the reader budget is spent (budget/budget.ts)
   const body: Record<string, unknown> = { text, voice: persona.voice.voice };
   if (persona.voice.stability !== undefined) body.stability = persona.voice.stability;
   // Only the turbo model documents a speed setting.

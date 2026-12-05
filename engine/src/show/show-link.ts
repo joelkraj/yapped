@@ -8,6 +8,7 @@ import { chatDesk, SHOW_CHAT_BUDGET, type ChatLine, type ChatVerdict } from './c
 import { chatHealth, destinationHealth, diskHealth, liveWatch, obsOffHealth, readDestinations, recordingHealth, restreamHealth, type Destination, type RecordingSample } from './health.js';
 import { engineObs, OBS_SCENES } from './obs-link.js';
 import { createShows, SHOW_ID, type Shows } from './shows.js';
+import { spendingHealth } from '../budget/budget.js';
 
 /**
  * The engine's side of shows: its one store of shows, the tap a live session hands its events to, the
@@ -178,5 +179,6 @@ export async function gatherHealth(recording: string | null, options: { destinat
     chatHealth(chatDesk.reader(), liveWatch.count(), now),
     restreamHealth(restream, now),
     ...destinationHealth(list, now),
+    spendingHealth(now),
   ];
 }

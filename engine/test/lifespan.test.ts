@@ -18,6 +18,10 @@ delete process.env.YAPPED_SHOW_IDLE_MINUTES;
 delete process.env.YAPPED_SHOW_MAX_USD;
 delete process.env.YAPPED_INITIATIVE;
 delete process.env.YAPPED_PRODUCE_TESTS;
+// The day's and month's live-voice budgets count for every connection now (budget/budget.ts) and are tested
+// in budget.test.ts: here they are off, so each test sees only the limits it is about.
+process.env.YAPPED_BUDGET_VOICE_DAY = 'off';
+process.env.YAPPED_BUDGET_VOICE_MONTH = 'off';
 const { sessionPolicy, startLifespan, resetShows } = await import('../src/live/lifespan.js');
 const lease = await import('../src/live/open.js');
 const disk = await import('../src/live/disk.js');

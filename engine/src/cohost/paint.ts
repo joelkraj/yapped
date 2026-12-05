@@ -1,6 +1,7 @@
 import { env } from '../env.js';
 import { UserError } from '../http-util.js';
 import { geminiKey } from '../live/gemini-live.js';
+import { paid } from '../budget/budget.js';
 
 /**
  * One picture from an image model, from words and reference pictures.
@@ -80,5 +81,6 @@ async function geminiPaint(model: string, prompt: string, refs: Buffer[], shape:
 export async function paint(prompt: string, refs: Buffer[] = [], shape: Shape = 'square'): Promise<Buffer> {
   const using = painter();
   if (!using) throw new UserError('Making art needs FAL_KEY (or GEMINI_API_KEY) in the .env file.');
+  paid('images', 1, `picture by ${using.model}`); // refused once the image budget is spent (budget/budget.ts)
   return using.kind === 'fal' ? falPaint(using.model, prompt, refs, shape) : geminiPaint(using.model, prompt, refs, shape);
 }

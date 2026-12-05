@@ -1,0 +1,392 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { HealthState, PreflightItem } from '@yapped/shared';
+import { projectsDir } from '../config.js';
+import { env } from '../env.js';
+import { UserError } from '../http-util.js';
+import { liveSessions } from '../live/open.js';
+
+/**
+ * What the paid services have cost today and this month, against budgets Joel sets, and what happens
+ * when one runs out.
+ *
+ * Money is spent in six places, each a kind here:
+ * - voice: the cohost's live voice (Gemini, Grok, OpenAI realtime, or the chain's writer and ElevenLabs
+ *   voice). Counted by live/usage.ts into _live-logs/usage.jsonl when a connection closes; a connection
+ *   still open adds what it has spent so far (trackOpenVoice).
+ * - models: every language-model call through llm/llm.ts (the writer, the judges, the producer, editing).
+ * - transcription: the paid transcriber (render/words.ts, only when this computer's Whisper is not used).
+ * - images: the cohost painter and anything else through cohost/paint.ts.
+ * - reader: the reader's ElevenLabs voice through fal (voice/fal-tts.ts).
+ * - posts: uploads sent to Upload-Post. Counted, never priced here: the plan is a flat fee and Upload-Post
+ *   enforces its own limits, so this only warns.
+ *
+ * Every budget is optional and set in .env (see .env.example, "Budgets"). A spent budget never stops the
+ * recording or the game: the cohost says a short line and sits out (budget/retire.ts), the producer writes
+ * with plain rules, editing waits with the reason, and pictures or reader lines that are not made yet wait.
+ * Nothing here changes anything at a provider: it only decides whether Yapped asks.
+ *
+ * The prices for transcription, images and the reader are estimates (research/costs.md), not read from a
+ * bill; YAPPED_PRICE_* corrects them. Models and voice use what the services report, or usage.ts's prices.
+ */
+
+export type SpendKind = 'voice' | 'models' | 'transcription' | 'images' | 'reader' | 'posts';
+export const SPEND_KINDS: readonly SpendKind[] = ['voice', 'models', 'transcription', 'images', 'reader', 'posts'];
+
+interface KindInfo {
+  label: string;
+  /** Dollars, or a count of uploads. */
+  unit: 'usd' | 'uploads';
+  /** The default limits, before .env says otherwise. Null: none. */
+  day: number | null;
+  month: number | null;
+  /** What happens once it is spent, in plain words. */
+  whenSpent: string;
+}
+
+/**
+ * The defaults sit well above what Joel spends now (under $1.50 a day, research/costs.md) and above the
+ * goal of a daily 2-5 hour stream ($4-22 a day), so they only stop a runaway: a loop, a forgotten
+ * connection, a test left calling a paid service.
+ */
+export const KINDS: Record<SpendKind, KindInfo> = {
+  voice: { label: 'Live voice', unit: 'usd', day: 25, month: 300, whenSpent: 'the cohost says a short line and sits out; the recording and the game carry on' },
+  models: { label: 'Language models', unit: 'usd', day: 10, month: 100, whenSpent: 'the producer writes with plain rules and editing waits until the budget allows it' },
+  transcription: { label: 'Paid transcription', unit: 'usd', day: 5, month: 30, whenSpent: 'transcription by the paid service waits; this computer\'s Whisper is free and carries on' },
+  images: { label: 'Image generation', unit: 'usd', day: 5, month: 40, whenSpent: 'new pictures wait' },
+  reader: { label: 'Reader voice', unit: 'usd', day: 3, month: 20, whenSpent: 'reader lines not made before are shown instead of spoken' },
+  posts: { label: 'Upload-Post uploads', unit: 'uploads', day: null, month: null, whenSpent: 'nothing is stopped here: Upload-Post enforces your plan itself' },
+};
+
+/** Estimated prices, dollars: see research/costs.md. Each can be corrected in .env. */
+export const PRICES = {
+  /** ElevenLabs through fal, per 1,000 characters read. */
+  readerPer1kChars: () => price('YAPPED_PRICE_READER_PER_1K_CHARS', 0.1),
+  /** fal's ElevenLabs speech-to-text, per minute of audio. */
+  transcriptionPerMin: () => price('YAPPED_PRICE_TRANSCRIPTION_PER_MIN', 0.03),
+  /** One picture from the image model. */
+  image: () => price('YAPPED_PRICE_IMAGE', 0.08),
+};
+
+function price(key: string, fallback: number): number {
+  const value = Number(env(key));
+  return Number.isFinite(value) && value >= 0 && env(key) !== undefined ? value : fallback;
+}
+
+const KEY: Record<SpendKind, string> = { voice: 'VOICE', models: 'MODELS', transcription: 'TRANSCRIPTION', images: 'IMAGES', reader: 'READER', posts: 'POSTS' };
+
+/** A limit from .env: a number, "off" (none), or blank for the default. */
+function limit(kind: SpendKind, period: 'day' | 'month'): number | null {
+  const raw = env(`YAPPED_BUDGET_${KEY[kind]}_${period.toUpperCase()}`);
+  if (raw === undefined) return KINDS[kind][period];
+  if (/^(off|none|0)$/i.test(raw)) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : KINDS[kind][period];
+}
+
+/** The share of a budget at which the creator is warned (0.8 unless YAPPED_BUDGET_WARN_AT says). */
+export function warnShare(): number {
+  const value = Number(env('YAPPED_BUDGET_WARN_AT'));
+  return Number.isFinite(value) && value > 0 && value < 1 ? value : 0.8;
+}
+
+/**
+ * Room the live judges and the live producer may still use past the model budget while a live session is
+ * open, in dollars (YAPPED_BUDGET_LIVE_RESERVE, $2): a game in progress should not lose its referee to
+ * the budget mid-round. A judgement costs a fraction of a cent.
+ */
+export function liveReserve(): number {
+  const value = Number(env('YAPPED_BUDGET_LIVE_RESERVE'));
+  return Number.isFinite(value) && value >= 0 && env('YAPPED_BUDGET_LIVE_RESERVE') !== undefined ? value : 2;
+}
+
+// ---------- Where it is kept ----------
+
+let rootOverride: string | null = null;
+/** For tests: count in this folder instead of the projects folder. */
+export function setBudgetRoot(root: string | null): void {
+  rootOverride = root;
+  cache.clear();
+}
+const root = () => rootOverride ?? process.env.YAPPED_PROJECTS ?? projectsDir;
+export const ledgerFile = () => path.join(root(), '_budget', 'spend.jsonl');
+const usageFile = () => path.join(root(), '_live-logs', 'usage.jsonl');
+const outboxDir = () => path.join(root(), '_publishing', 'outbox');
+
+export interface SpendEntry {
+  at: string;
+  kind: SpendKind;
+  usd: number;
+  /** Characters, seconds, pictures or uploads, when that is what was counted. */
+  units?: number;
+  what: string;
+}
+
+/** A file read once and again only when it has changed. */
+const cache = new Map<string, { size: number; mtimeMs: number; rows: { at: number; kind: SpendKind; usd: number; units: number }[] }>();
+
+function rowsOf(file: string, parse: (line: string) => { at: number; kind: SpendKind; usd: number; units: number } | null) {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(file);
+  } catch {
+    return [];
+  }
+  const was = cache.get(file);
+  if (was && was.size === stat.size && was.mtimeMs === stat.mtimeMs) return was.rows;
+  const rows: { at: number; kind: SpendKind; usd: number; units: number }[] = [];
+  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const row = parse(line);
+      if (row && Number.isFinite(row.at)) rows.push(row);
+    } catch {
+      // A torn last line (the engine stopped mid-write) is skipped, never fatal.
+    }
+  }
+  cache.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, rows });
+  return rows;
+}
+
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+function ledgerRows() {
+  return rowsOf(ledgerFile(), (line) => {
+    const e = JSON.parse(line) as Partial<SpendEntry>;
+    if (!e.kind || !SPEND_KINDS.includes(e.kind)) return null;
+    return { at: Date.parse(String(e.at)), kind: e.kind, usd: num(e.usd), units: num(e.units) };
+  });
+}
+
+/** Closed live connections, from live/usage.ts's running log. */
+function voiceRows() {
+  return rowsOf(usageFile(), (line) => {
+    const u = JSON.parse(line) as { at?: string; cost?: { usd?: number } };
+    return { at: Date.parse(String(u.at)), kind: 'voice', usd: num(u.cost?.usd), units: 0 };
+  });
+}
+
+/** Uploads sent to Upload-Post, from the publishing outbox (read only: the outbox is never written here). */
+function uploadTimes(): number[] {
+  let names: string[];
+  try {
+    names = fs.readdirSync(outboxDir()).filter((n) => n.endsWith('.json'));
+  } catch {
+    return [];
+  }
+  const times: number[] = [];
+  for (const name of names.slice(0, 5000)) {
+    try {
+      const item = JSON.parse(fs.readFileSync(path.join(outboxDir(), name), 'utf8')) as { attempts?: { kind?: string; startedAt?: string }[] };
+      for (const a of item.attempts ?? []) if (a.kind === 'upload' && a.startedAt) times.push(Date.parse(a.startedAt));
+    } catch {
+      // A record being written is read next time.
+    }
+  }
+  return times;
+}
+
+/** What open live connections have spent so far, by connection. Added to the day's voice. */
+const openVoice = new Map<string, () => number>();
+export function trackOpenVoice(connectionId: string, spent: () => number): () => void {
+  openVoice.set(connectionId, spent);
+  return () => {
+    openVoice.delete(connectionId);
+  };
+}
+
+/** Keep one spend. Zero costs are not written (a mock, a cached line). */
+export function noteSpend(kind: SpendKind, usd: number, what: string, units?: number): void {
+  if (!(usd > 0) && !(kind === 'posts' && units)) return;
+  const entry: SpendEntry = { at: new Date().toISOString(), kind, usd: Math.round(usd * 1e6) / 1e6, ...(units ? { units } : {}), what: what.slice(0, 120) };
+  try {
+    fs.mkdirSync(path.dirname(ledgerFile()), { recursive: true });
+    fs.appendFileSync(ledgerFile(), `${JSON.stringify(entry)}\n`);
+  } catch (err) {
+    // The spend still happened; only the count of it is short. Said once in the engine's log.
+    console.warn(`[budget] could not keep a ${kind} spend: ${err instanceof Error ? err.message : err}`);
+  }
+}
+
+// ---------- How much is left ----------
+
+/** The day and month a time falls in, on this computer's clock (Joel's time zone). */
+function periods(now: number) {
+  const d = new Date(now);
+  const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const monthStart = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+  return { dayStart, monthStart };
+}
+
+export interface Spent {
+  day: number;
+  month: number;
+}
+
+/** What a kind has cost today and this month: dollars, or uploads for posts. */
+export function spentOf(kind: SpendKind, now = Date.now()): Spent {
+  const { dayStart, monthStart } = periods(now);
+  const out = { day: 0, month: 0 };
+  const add = (at: number, amount: number) => {
+    if (at >= monthStart && at <= now + 60_000) out.month += amount;
+    if (at >= dayStart && at <= now + 60_000) out.day += amount;
+  };
+  if (kind === 'posts') {
+    for (const at of uploadTimes()) add(at, 1);
+    return out;
+  }
+  for (const row of ledgerRows()) if (row.kind === kind) add(row.at, row.usd);
+  if (kind === 'voice') {
+    for (const row of voiceRows()) add(row.at, row.usd);
+    let open = 0;
+    for (const spent of openVoice.values()) {
+      try {
+        open += Math.max(0, spent());
+      } catch {
+        // A connection that cannot say is counted at what it last filed.
+      }
+    }
+    out.day += open;
+    out.month += open;
+  }
+  return out;
+}
+
+export interface SpendStatus {
+  kind: SpendKind;
+  label: string;
+  unit: 'usd' | 'uploads';
+  spent: Spent;
+  limits: { day: number | null; month: number | null };
+  /** ok: under the warning share; warn: past it; over: a limit is reached. */
+  level: 'ok' | 'warn' | 'over';
+  /** The period whose limit decided the level, if any. */
+  period: 'day' | 'month' | null;
+  detail: string;
+  whenSpent: string;
+}
+
+export const amount = (unit: 'usd' | 'uploads', n: number) => (unit === 'usd' ? `$${n.toFixed(2)}` : `${Math.round(n)} upload${Math.round(n) === 1 ? '' : 's'}`);
+
+/** One kind's standing. `extra` is room allowed past the limits (the live reserve). */
+export function spendStatus(kind: SpendKind, now = Date.now(), extra = 0): SpendStatus {
+  const info = KINDS[kind];
+  const spent = spentOf(kind, now);
+  const limits = { day: limit(kind, 'day'), month: limit(kind, 'month') };
+  const share = warnShare();
+  let level: SpendStatus['level'] = 'ok';
+  let period: SpendStatus['period'] = null;
+  for (const p of ['month', 'day'] as const) {
+    const cap = limits[p];
+    if (cap === null) continue;
+    if (spent[p] >= cap + extra) {
+      level = 'over';
+      period = p;
+    } else if (level !== 'over' && spent[p] >= cap * share) {
+      level = 'warn';
+      period ??= p;
+    }
+  }
+  const part = (p: 'day' | 'month') => `${amount(info.unit, spent[p])} ${p === 'day' ? 'today' : 'this month'}${limits[p] === null ? '' : ` of ${amount(info.unit, limits[p]!)}`}`;
+  const detail = `${info.label}: ${part('day')}, ${part('month')}.`;
+  return { kind, label: info.label, unit: info.unit, spent, limits, level, period, detail, whenSpent: info.whenSpent };
+}
+
+/** The env key that sets a kind's limit for a period, for the fix the creator is shown. */
+export const limitKey = (kind: SpendKind, period: 'day' | 'month') => `YAPPED_BUDGET_${KEY[kind]}_${period.toUpperCase()}`;
+
+/** A sentence for a spent budget: what was spent, what happens now, and how to change it. */
+export function spentSentence(status: SpendStatus): string {
+  const p = status.period ?? 'day';
+  const cap = status.limits[p];
+  return `The ${status.label.toLowerCase()} budget ${p === 'day' ? 'for today' : 'for this month'} is spent (${amount(status.unit, status.spent[p])}${cap === null ? '' : ` of ${amount(status.unit, cap)}`}), so ${status.whenSpent}. It resets ${p === 'day' ? 'at midnight' : 'on the 1st'}, or raise ${limitKey(status.kind, p)} in .env.`;
+}
+
+/** A paid call refused because its budget is spent. Status 429: try again later. */
+export class BudgetSpent extends UserError {
+  constructor(
+    public kind: SpendKind,
+    message: string,
+  ) {
+    super(message, 429);
+  }
+}
+
+/** Why this kind may not spend now, or null when it may. */
+export function budgetBlock(kind: SpendKind, now = Date.now(), extra = 0): string | null {
+  if (kind === 'posts') return null; // Upload-Post enforces its plan itself.
+  const status = spendStatus(kind, now, extra);
+  return status.level === 'over' ? spentSentence(status) : null;
+}
+
+/** Throw if the kind's budget is spent: before a paid call that can wait. */
+export function checkBudget(kind: SpendKind, extra = 0): void {
+  const why = budgetBlock(kind, Date.now(), extra);
+  if (why) throw new BudgetSpent(kind, why);
+}
+
+/**
+ * Before a language-model call: refused once the model budget is spent, except that while a live session
+ * is open the reserve keeps the referee and the judges answering (see liveReserve).
+ */
+export function checkModels(): void {
+  checkBudget('models', liveSessions.open > 0 ? liveReserve() : 0);
+}
+
+/** After a language-model call: keep what it cost (null when the service did not say). */
+export function noteModelSpend(costUsd: number | null, model: string): void {
+  if (costUsd !== null) noteSpend('models', costUsd, model);
+}
+
+/**
+ * The one line a paid call that is priced up front makes: refuse if the budget is spent, else keep what it
+ * is about to cost. Counted before the call, so a call that then fails is still counted (on the safe side).
+ */
+export function paid(kind: Exclude<SpendKind, 'voice' | 'models' | 'posts'>, units: number, what: string): void {
+  checkBudget(kind);
+  const usd = kind === 'reader' ? (units / 1000) * PRICES.readerPer1kChars() : kind === 'transcription' ? (units / 60) * PRICES.transcriptionPerMin() : units * PRICES.image();
+  noteSpend(kind, usd, what, units);
+}
+
+// ---------- What the studio is shown ----------
+
+/**
+ * The health line: one 'spending' line for all kinds. Fine when every kind is under its warning share
+ * (with today's figures for the ones that cost anything); degraded when one is near its budget; down when
+ * one is spent, saying what has stopped.
+ */
+export function spendingHealth(now = Date.now()): HealthState {
+  const all = SPEND_KINDS.map((kind) => spendStatus(kind, now));
+  const over = all.filter((s) => s.level === 'over');
+  const warn = all.filter((s) => s.level === 'warn');
+  if (over.length) return { component: 'spending', state: 'down', detail: over.map(spentSentence).join(' '), at: now };
+  if (warn.length) return { component: 'spending', state: 'degraded', detail: `Near a budget. ${warn.map((s) => s.detail).join(' ')}`, at: now };
+  const today = all.filter((s) => s.unit === 'usd' && s.spent.day >= 0.005).map((s) => `${s.label.toLowerCase()} ${amount('usd', s.spent.day)}`);
+  return { component: 'spending', state: 'ok', detail: today.length ? `Within budgets. Today: ${today.join(', ')}.` : 'Within budgets. Nothing paid for yet today.', at: now };
+}
+
+/** Which kind a cohost voice spends. Every one is the live voice; it is said here for the preflight's sake. */
+const VOICE_LABEL: Record<string, string> = { gemini: 'Gemini Live', grok: 'Grok Voice', openai: 'OpenAI realtime' };
+
+/**
+ * The preflight item: never a failure, because nothing about the recording stops when a budget is spent.
+ * A warning says what will be different, so it is no surprise mid-game.
+ */
+export function spendingPreflight(model?: string, now = Date.now()): PreflightItem {
+  const all = SPEND_KINDS.map((kind) => spendStatus(kind, now));
+  const voice = all.find((s) => s.kind === 'voice')!;
+  const notes = all.filter((s) => s.level !== 'ok');
+  const voiceName = model ? (VOICE_LABEL[model] ?? (model.startsWith('chain-') ? 'the chain (Claude and ElevenLabs)' : model)) : 'the live voice';
+  if (!notes.length) {
+    const left = voice.limits.day === null ? 'no daily limit set' : `${amount('usd', Math.max(0, voice.limits.day - voice.spent.day))} of today's live-voice budget left`;
+    return { id: 'spending', label: 'Spending', state: 'ok', detail: `Within every budget; ${left} for ${voiceName}.` };
+  }
+  const said = notes.map((s) => (s.level === 'over' ? spentSentence(s) : `${s.detail} Past ${Math.round(warnShare() * 100)}% of its budget.`));
+  return {
+    id: 'spending',
+    label: 'Spending',
+    state: 'warn',
+    detail: said.join(' '),
+    fix: voice.level === 'over' ? 'You can still record: the cohost sits this one out. To have it, raise the live-voice budget in .env and restart the engine.' : 'Recording is not affected. Raise the budget in .env if this is expected.',
+  };
+}

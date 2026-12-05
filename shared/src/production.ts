@@ -288,7 +288,7 @@ export type ProgramEvent = { type: 'snapshot'; snapshot: ProgramSnapshot };
 
 // ---------- Health and preflight ----------
 
-export type HealthComponent = 'voice' | 'listening' | 'chat' | 'recording' | 'disk' | 'obs-output' | 'obs-control' | 'restream' | 'destination' | 'program' | 'producer';
+export type HealthComponent = 'voice' | 'listening' | 'chat' | 'recording' | 'disk' | 'obs-output' | 'obs-control' | 'restream' | 'destination' | 'program' | 'producer' | 'spending';
 
 /** One component's health. 'unknown' means no data, 'stale' means old data: neither is shown as fine. */
 export interface HealthState {

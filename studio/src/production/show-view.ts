@@ -130,7 +130,7 @@ export function chipTone(state: HealthState['state']): 'good' | 'warn' | 'bad' |
 
 /** A chip's name: the component, and which one for a destination. */
 export function chipName(line: HealthState, destinations: Destination[] | null = null): string {
-  const names: Record<string, string> = { 'obs-output': 'OBS output', 'obs-control': 'OBS control', recording: 'Recording', disk: 'Disk', voice: 'Voice', listening: 'Listening', chat: 'Chat', restream: 'Restream', destination: 'Destinations', program: 'Program', producer: 'Producer' };
+  const names: Record<string, string> = { 'obs-output': 'OBS output', 'obs-control': 'OBS control', recording: 'Recording', disk: 'Disk', voice: 'Voice', listening: 'Listening', chat: 'Chat', restream: 'Restream', destination: 'Destinations', program: 'Program', producer: 'Producer', spending: 'Spending' };
   if (line.component === 'destination' && line.id) return destinations?.find((d) => d.id === line.id)?.name ?? `Destination ${line.id}`;
   return names[line.component] ?? line.component;
 }

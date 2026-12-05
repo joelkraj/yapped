@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { env } from '../env.js';
 import { UserError } from '../http-util.js';
 import { askClaude, claudeReady, isClaude } from './claude.js';
+import { checkModels, noteModelSpend } from '../budget/budget.js';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -28,6 +29,7 @@ export interface Tally {
 }
 export const spending = new AsyncLocalStorage<Tally>();
 function charge(costUsd: number | null) {
+  noteModelSpend(costUsd, 'model call'); // the day's and month's model budget (budget/budget.ts)
   const tally = spending.getStore();
   if (!tally) return;
   tally.calls += 1;
@@ -182,7 +184,10 @@ function claudeFirst(router: LlmProvider | null): LlmProvider {
 export function getLlm(): LlmProvider | null {
   if (env('YAPPED_MOCK_LLM') === '1') return mockProvider();
   const router = getRouter();
-  return claudeReady() ? claudeFirst(router) : router;
+  const llm = claudeReady() ? claudeFirst(router) : router;
+  // Every call first asks whether the model budget allows it (budget/budget.ts): once it is spent, each
+  // caller's own fallback takes over (plain rules, an unknown judgement, an edit that waits with the reason).
+  return llm && { name: llm.name, complete: async (...args) => (checkModels(), llm.complete(...args)) };
 }
 
 /** A service that resells many companies' models behind one key. */
