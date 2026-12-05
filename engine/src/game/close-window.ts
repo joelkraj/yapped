@@ -61,7 +61,95 @@ export function closeWindowFrom(get: (key: string) => string | undefined): Close
   const afterMs = ms('YAPPED_CLOSE_AFTER_MS');
   if (afterItsBidMs !== undefined) window.afterItsBidMs = afterItsBidMs;
   if (afterMs !== undefined) window.afterMs = afterMs;
+  const adaptive = adaptiveFrom(get);
+  if (adaptive) window.adaptive = adaptive;
   return window;
+}
+
+/**
+ * The adaptive close (YAPPED_CLOSE_ADAPTIVE=on, off unless switched on): a standing bid sells after
+ * `quietMs` of real quiet when nothing is going on, and after `liveMs` while the talk about it is still
+ * live (see liveTalk). Quiet is the same quiet the fixed windows count (nobody's voice, no reply of the
+ * cohost's being made or played, no reader), so a window never runs while anyone talks: it only decides
+ * how long the quiet after the talk has to be.
+ *
+ * The numbers are from the replay of his 17 recorded auctions, 87 lots (scripts/close-replay.ts,
+ * research/gremlin-review.md): 24 silences of 2.5 s or more under a standing bid had more talk after
+ * them, and the ones that ended in his bid were him weighing the cohost's bid ("five?" after 4.7 s,
+ * "$1" after 5.1 s). A flat 4 s close would have sold over both, the fixed 5 s switch over the second.
+ * So a short wait where nothing is live, and 6 s where it is, which sold over none of them.
+ */
+export interface AdaptiveClose {
+  quietMs: number;
+  liveMs: number;
+}
+export const ADAPTIVE_DEFAULTS: AdaptiveClose = { quietMs: 4000, liveMs: 6000 };
+
+/** Why the quiet after a standing bid is not yet the end of the talk about it. */
+export type Live = 'weighing' | 'question' | 'thinking' | 'talk-over' | null;
+
+/** A line and when it was said (epoch ms), the creator's as the ears wrote it down, or the cohost's. */
+export interface Said {
+  text: string;
+  at: number;
+}
+
+/**
+ * Him thinking out loud rather than saying something finished: a hesitation, a "let me think", "I don't
+ * know", weighing a price ("is it worth five"), or a line that trails off on a joining word or "...".
+ * The words are a fixed list, never a model's guess.
+ */
+const THINKS_ALOUD =
+  /\b(?:h+m+|u+h+|u+m+|e+r+m*|let me (?:think|see)|lemme (?:think|see)|i don'?t know|not sure|i'?m thinking|thinking|should i|do i|is it worth|worth it|how much|hold on|wait|hang on|maybe|i guess)\b/i;
+const TRAILS_OFF = /(?:\.\.\.|…|\b(?:and|but|or|so|because|if|like|the|a|for))\s*$/i;
+export function thinksAloud(text: string): boolean {
+  const said = text.replace(/[’‘]/g, "'").trim();
+  return !!said && (THINKS_ALOUD.test(said) || TRAILS_OFF.test(said));
+}
+
+/** A question still waiting on its answer: the last line said in the lot ends in one. */
+const ASKS = /\?\s*["”')\]]*\s*$/;
+
+/**
+ * Whether the talk about a standing bid is still live, and why: they have not said a word since the
+ * cohost bid (they are weighing it), the last line said was a question, their last words were thinking
+ * out loud, or the two talked over each other since the bid. A line counts from a moment before the bid,
+ * since a bid is often the end of the line it came in ("Is it worth five? Five.").
+ */
+export function liveTalk(o: { now: number; bidAt: number; by: Player; creator: Said | null; cohost: Said | null; talkOverAt: number; noLean?: boolean }): Live {
+  const since = o.bidAt - 1500;
+  const theirs = o.creator && o.creator.at >= since ? o.creator : null;
+  const its = o.cohost && o.cohost.at >= since ? o.cohost : null;
+  const last = theirs && (!its || theirs.at >= its.at) ? theirs : its;
+  // (Their turn to answer the cohost's bid: they have said nothing since it, or the cohost has had the
+  // last word since. "He's anchoring my entire lineup." then 4.7 s before his "five?", 2026-11-20T20-07-01.)
+  if (o.by === 'cohost' && !o.noLean && (!(o.creator && o.creator.at > o.bidAt) || (!!its && last === its))) return 'weighing';
+  if (last && ASKS.test(last.text.trim())) return 'question';
+  if (last && last === theirs && thinksAloud(theirs.text)) return 'thinking';
+  if (o.talkOverAt > o.bidAt) return 'talk-over';
+  return null;
+}
+
+/** The quiet a standing bid needs before it sells under the adaptive close. */
+export function quietNeeded(live: Live, adaptive: AdaptiveClose): number {
+  return live ? adaptive.liveMs : adaptive.quietMs;
+}
+
+/**
+ * The adaptive close from the env: YAPPED_CLOSE_ADAPTIVE=on turns it on (4 s of quiet, 6 s while the
+ * talk is live); YAPPED_CLOSE_QUIET_MS (3000 to 5000) and YAPPED_CLOSE_LIVE_MS (the quiet to 8000) tune
+ * it. Off, or anything else, leaves the fixed windows alone.
+ */
+export function adaptiveFrom(get: (key: string) => string | undefined): AdaptiveClose | undefined {
+  if (get('YAPPED_CLOSE_ADAPTIVE')?.trim().toLowerCase() !== 'on') return undefined;
+  const ms = (key: string, low: number, high: number, fallback: number) => {
+    const raw = get(key)?.trim();
+    const value = raw ? Number(raw) : NaN;
+    return Number.isFinite(value) && value >= low && value <= high ? Math.round(value) : fallback;
+  };
+  const quietMs = ms('YAPPED_CLOSE_QUIET_MS', 3000, 5000, ADAPTIVE_DEFAULTS.quietMs);
+  const liveMs = ms('YAPPED_CLOSE_LIVE_MS', quietMs, 8000, Math.max(quietMs, ADAPTIVE_DEFAULTS.liveMs));
+  return { quietMs, liveMs };
 }
 
 /**

@@ -53,6 +53,8 @@ export interface CloseWindow {
   listenGraceMs?: number;
   /** The most a sale is ever held past its time, whatever is pending: the game never stalls. */
   maxGraceMs?: number;
+  /** Opt-in: sell after a short quiet when nothing is going on, longer while the talk is live (see close-window.ts). Off when left out. */
+  adaptive?: { quietMs: number; liveMs: number };
 }
 
 /**
