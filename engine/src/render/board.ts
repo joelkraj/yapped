@@ -12,7 +12,7 @@ type Board = NonNullable<EditDecision['boards']>[number];
  * `424877`, `5718f1`, `b7c11c`, `ecd0db`). Each name now has its half of the frame, or half of that for a
  * board of six to ten (two columns of five), and is at least 34 px (30 in a two-column top ten).
  */
-export const ROWS = { top: 1345, bottom: 1700, bottomWithFooter: 1640, sideX: { creator: 40, cohost: 560 }, sideW: 480, gap: 18, most: 72 };
+export const ROWS = { top: 1365, bottom: 1700, bottomWithFooter: 1640, sideX: { creator: 40, cohost: 560 }, sideW: 480, gap: 18, most: 72 };
 /** Name sizes: one column, then two. Largest first, smallest allowed second. */
 export const ROW_TEXT = { one: { size: 42, min: 34 }, two: { size: 36, min: 30 }, meta: 32 };
 
@@ -73,7 +73,7 @@ export function boardRow(player: Player, index: number, geometry: BoardGeometry)
     rowH,
     metaX,
     labelX,
-    labelW: Math.max(60, x + colW - labelX),
+    labelW: Math.max(60, x + colW - labelX - (columns > 1 ? 14 : 0)),
     picture: size ? { x, y: Math.round(middleY - size / 2), size } : null,
     size: text.size,
     minSize: text.min,
