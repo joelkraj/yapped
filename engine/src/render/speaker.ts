@@ -7,7 +7,7 @@ import { picturePath } from '../game/pictures.js';
 import { POP_SEC } from './autoedit.js';
 import { graphFromFile } from '../editing/graph.js';
 import { writeAvatarFrames } from './avatar.js';
-import { assTime, audioSegment, captionsOnOutputClock, type RenderOptions } from './render.js';
+import { assTime, audioSegment, captionsOnOutputClock, fitText, fittedAss, SHORT_AUDIO, shortMix, textWidth, type RenderOptions } from './render.js';
 
 // The speaker layout, 1080 by 1920. Whoever is talking has the whole frame and the other one sits in
 // the bottom-left corner, clear of the buttons a Shorts player draws down the right-hand side.
@@ -104,7 +104,65 @@ function captionText(cap: Caption, names: { creator: string; cohost: string }): 
   return `{\\fs42\\c${COLOUR[who]}}${name}\\N{\\fs80\\c${WHITE}}${words}`;
 }
 
-export function buildAss(edit: EditDecision, shots: Shot[], den = false): string {
+/**
+ * Two people talking over each other: each caption gets a row of its own instead of both being drawn on
+ * one spot (the evaluation found 11 to 12 such pairs per whole game, unreadable: "Oltwo n."). Row 0 is
+ * the usual place; a caption that starts while row 0 is still up goes to row 1, above it. A caption that
+ * would overlap the one before by less than `minStack` seconds just ends that one a moment early, so a
+ * hand-over between speakers does not flash a second row. A third speaker at once ends the oldest.
+ */
+export function stackCaptions<T extends { startSec: number; endSec: number }>(captions: T[], minStack = 0.3): (T & { row: number })[] {
+  const rows: (T & { row: number })[] = [];
+  const up: ((T & { row: number }) | undefined)[] = [undefined, undefined];
+  for (const cap of [...captions].sort((a, b) => a.startSec - b.startSec)) {
+    for (const held of up) if (held && held.endSec > cap.startSec && held.endSec - cap.startSec < minStack) held.endSec = cap.startSec;
+    let row = up.findIndex((held) => !held || held.endSec <= cap.startSec);
+    if (row < 0) {
+      row = up[0]!.startSec <= up[1]!.startSec ? 0 : 1;
+      up[row]!.endSec = cap.startSec;
+    }
+    const placed = { ...cap, row };
+    up[row] = placed;
+    rows.push(placed);
+  }
+  return rows.filter((cap) => cap.endSec - cap.startSec >= 0.05);
+}
+
+/** Where a caption row is drawn: row 0 hangs down from just above the middle line, row 1 stands on top of it. */
+export function captionPlace(row: number, middleY: number): string {
+  const top = middleY - 62;
+  return row === 0 ? `\\an8\\pos(${W / 2},${top})` : `\\an2\\pos(${W / 2},${top - 14})`;
+}
+
+/** A tick or a cross, drawn as a shape on a 100-unit square so no machine needs a font with one in it. */
+export function stampAss(kind: 'yes' | 'no', x: number, y: number, size: number): string {
+  const shape = kind === 'yes' ? 'm 0 58 l 14 44 36 64 86 6 100 20 38 92' : 'm 14 0 l 50 36 86 0 100 14 64 50 100 86 86 100 50 64 14 100 0 86 36 50 0 14';
+  const scale = (share: number) => Math.round(size * share);
+  return `{\\pos(${x},${y})\\c${COLOUR[kind]}\\fscx${scale(0.4)}\\fscy${scale(0.4)}\\t(0,110,\\fscx${scale(1.18)}\\fscy${scale(1.18)})\\t(110,200,\\fscx${scale(1)}\\fscy${scale(1)})\\p1}${shape}{\\p0}`;
+}
+
+/**
+ * The board's title, whole: centred, it may not reach the progress tag in the top-right corner. One line
+ * as large as fits, else two smaller lines (still clear of the line under it), cut short only past that.
+ */
+export function boardTitleFit(title: string, progress: string) {
+  const reach = progress ? 1035 - textWidth(progress, 27) - 24 - W / 2 : W / 2 - 40;
+  const width = 2 * reach;
+  const one = fitText(title, { width, size: 43, minSize: 28 });
+  if (one.scaleX === 100) return one;
+  return fitText(title, { width, size: 30, minSize: 22, maxLines: 2 });
+}
+
+/** How wide a board slot's name may be: the distance to the next slot's middle, less a gap. */
+export function boardSlotWidth(count: number): number {
+  const total = Math.max(1, Math.min(10, count));
+  const compact = total > 5;
+  const columns = compact ? 5 : total;
+  const size = compact ? 58 : GAME_BOARD.picture;
+  return columns <= 1 ? 440 : Math.max(size, (450 - size) / (columns - 1) - 8);
+}
+
+export function buildAss(edit: EditDecision, shots: Shot[], den = false, opts: { captionY?: number } = {}): string {
   const names = edit.names ?? { creator: 'Me', cohost: 'Cohost' };
   const hasBoard = (edit.boards?.length ?? 0) > 0;
   const pop = '\\fscx82\\fscy82\\t(0,80,\\fscx100\\fscy100)';
@@ -182,7 +240,8 @@ export function buildAss(edit: EditDecision, shots: Shot[], den = false): string
     }
   }
 
-  for (const cap of captionsOnOutputClock(edit.captions, edit.cuts)) add(cap.startSec, cap.endSec, 'Cap', `{\\pos(${W / 2},${hasBoard ? CAPTION_Y_WITH_BOARD : CAPTION_Y})${pop}}${captionText(cap, names)}`);
+  const captionY = opts.captionY ?? (hasBoard ? CAPTION_Y_WITH_BOARD : CAPTION_Y);
+  for (const cap of stackCaptions(captionsOnOutputClock(edit.captions, edit.cuts))) add(cap.startSec, cap.endSec, 'Cap', `{${captionPlace(cap.row, captionY)}${pop}}${captionText(cap, names)}`);
 
   // A fixed, format-aware board: the camera can cut underneath it without making the viewer rebuild state.
   const short = (text: string, limit = 18) => {
@@ -194,7 +253,7 @@ export function buildAss(edit: EditDecision, shots: Shot[], den = false): string
     cohost: Math.max(1, ...(edit.boards ?? []).map((board) => board.sides.cohost.slots.length)),
   };
   for (const board of captionsOnOutputClock(edit.boards ?? [], edit.cuts)) {
-    add(board.startSec, board.endSec, 'BoardTitle', `{\\pos(${W / 2},${GAME_BOARD.top + 34})}${short(board.title.toUpperCase(), 36)}`);
+    add(board.startSec, board.endSec, 'BoardTitle', `{\\pos(${W / 2},${GAME_BOARD.top + 34})}${fittedAss(boardTitleFit(board.title.toUpperCase(), board.progress ? short(board.progress.toUpperCase(), 20) : ''))}`);
     if (board.progress) add(board.startSec, board.endSec, 'BoardSmall', `{\\an9\\pos(1035,${GAME_BOARD.top + 32})}${short(board.progress.toUpperCase(), 20)}`);
     if (board.center) {
       const meta = board.center.meta ? `  ${short(board.center.meta.toUpperCase(), 26)}` : '';
@@ -203,7 +262,7 @@ export function buildAss(edit: EditDecision, shots: Shot[], den = false): string
     for (const player of ['creator', 'cohost'] as Player[]) {
       const side = board.sides[player];
       const x = player === 'creator' ? 270 : 810;
-      add(board.startSec, board.endSec, player === 'creator' ? 'BoardCreator' : 'BoardCohost', `{\\pos(${x},${GAME_BOARD.top + 180})}${short(side.name.toUpperCase(), 16)}${side.stat ? `\\N{\\fs30\\c${WHITE}}${short(side.stat.toUpperCase(), 22)}` : ''}`);
+      add(board.startSec, board.endSec, player === 'creator' ? 'BoardCreator' : 'BoardCohost', `{\\pos(${x},${GAME_BOARD.top + 180})}${fittedAss(fitText(side.name.toUpperCase(), { width: 480, size: 38, minSize: 26 }))}${side.stat ? `\\N{\\fs30\\c${WHITE}}${short(side.stat.toUpperCase(), 22)}` : ''}`);
       if (board.sealed === player) {
         // A padlock beside "RANK SEALED", drawn as a shape on a 100-unit square so no machine needs a
         // font with one in it: the body, and the shackle over it.
@@ -215,9 +274,11 @@ export function buildAss(edit: EditDecision, shots: Shot[], den = false): string
         const layout = boardSlotLayout(player, i, boardCounts[player]);
         const sx = layout.x + layout.size / 2;
         const compact = layout.size < GAME_BOARD.picture;
-        const label = slot.label === 'OPEN' ? 'OPEN' : short(slot.label.toUpperCase(), compact ? 8 : 14);
-        const font = compact ? 17 : 24;
-        add(board.startSec, board.endSec, slot.label === 'OPEN' ? 'BoardOpen' : 'BoardSlot', `{\\pos(${sx},${layout.labelY})}${slot.meta ? `{\\fs${font + 1}\\c${COLOUR[player]}}${short(slot.meta.toUpperCase(), compact ? 6 : 9)}\\N` : ''}{\\fs${font}\\c${WHITE}}${label}`);
+        // Each name fits its own column: two lines, smaller, squeezed, and cut short only as a last resort.
+        const font = compact ? 16 : 24;
+        const fit = fitText(slot.label === 'OPEN' ? 'OPEN' : slot.label.toUpperCase(), { width: boardSlotWidth(boardCounts[player]), size: font, minSize: compact ? 11 : 14, maxLines: 2 });
+        const meta = slot.meta ? `{\\fs${Math.min(font + 1, fit.size + 3)}\\c${COLOUR[player]}}${short(slot.meta.toUpperCase(), compact ? 6 : 9)}\\N` : '';
+        add(board.startSec, board.endSec, slot.label === 'OPEN' ? 'BoardOpen' : 'BoardSlot', `{\\pos(${sx},${layout.labelY})}${meta}{\\c${WHITE}}${fittedAss(fit)}`);
       });
     }
     if (board.footer) add(board.startSec, board.endSec, 'BoardFooter', `{\\pos(${W / 2},${GAME_BOARD.bottom - 38})}${short(board.footer.toUpperCase(), 44)}`);
@@ -226,10 +287,7 @@ export function buildAss(edit: EditDecision, shots: Shot[], den = false): string
   for (const stamp of edit.stamps ?? []) {
     const at = onOutput(stamp.atSec, edit.cuts);
     if (at === null) continue;
-    // Drawn as shapes on a 100-unit square, so no machine needs a font with a tick in it.
-    const shape = stamp.kind === 'yes' ? 'm 0 58 l 14 44 36 64 86 6 100 20 38 92' : 'm 14 0 l 50 36 86 0 100 14 64 50 100 86 86 100 50 64 14 100 0 86 36 50 0 14';
-    const scale = (share: number) => Math.round(STAMP.size * share);
-    add(at, at + 1, 'Stamp', `{\\pos(${STAMP.x},${hasBoard ? 1030 : STAMP.y})\\c${COLOUR[stamp.kind]}\\fscx${scale(0.4)}\\fscy${scale(0.4)}\\t(0,110,\\fscx${scale(1.18)}\\fscy${scale(1.18)})\\t(110,200,\\fscx${scale(1)}\\fscy${scale(1)})\\p1}${shape}{\\p0}`);
+    add(at, at + 1, 'Stamp', stampAss(stamp.kind, STAMP.x, hasBoard ? 1030 : STAMP.y, STAMP.size));
   }
 
   if (edit.hook) {
@@ -517,7 +575,7 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
       mixed.push(`[${name}d${i}]`);
     });
   }
-  graph.push(mixed.length > 1 ? `${mixed.join('')}amix=inputs=${mixed.length}:duration=first:normalize=0[aout]` : '[ca]anull[aout]');
+  graph.push(shortMix(mixed));
 
   const outFile = path.join(outDir, 'speaker.mp4');
   // Written under another name and renamed when whole, as the studio render is: a render killed part way
@@ -529,7 +587,7 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
       ...(await graphFromFile(graph, path.join(outDir, 'speaker.graph.txt'))),
       '-map', '[v]', '-map', '[aout]',
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', String(FPS),
-      '-c:a', 'aac', '-b:a', '192k',
+      ...SHORT_AUDIO,
       // The picture must not outlast the sound: a layer that never ends would otherwise hold the last frame.
       '-t', edit.cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0).toFixed(3),
       '-movflags', '+faststart',

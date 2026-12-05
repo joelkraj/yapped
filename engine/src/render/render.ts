@@ -46,6 +46,110 @@ const COHOST_PANEL = '0x241a3a';
 const BACKGROUND = '0x0f1115';
 const COHOST_CAPTION = '&HE55D9B&'; // ASS colours are blue-green-red
 
+/**
+ * The last step of every Short's sound: a look-ahead limiter, so no Short leaves here over -1 dBTP.
+ * The mix adds the mic, the cohost and the effects at full level (`normalize=0`) and the evaluation
+ * measured true peaks up to +1.4 dBTP (2026-12, `0130bf` who-2). The ceiling is -2 dBFS on samples
+ * because the peaks between samples and the AAC encode add some: at -1.5 dBFS the 424877 whole game still measured -0.8 dBTP after encoding.
+ * `level=0` stops it raising quiet Shorts to the ceiling: it only takes peaks off.
+ */
+export const SHORT_LIMITER = 'alimiter=limit=0.79:level=0:latency=1:attack=5:release=60';
+
+/**
+ * How a Short's sound is encoded. At 192k ffmpeg's AAC put back up to 1.9 dB over the limiter on the clipped
+ * mic in `0130bf` (a -2.0 dBFS mix came out at -0.3 dBTP); at 256k the same mix came out at -1.8 dBTP.
+ */
+export const SHORT_AUDIO = ['-c:a', 'aac', '-b:a', '256k'];
+
+/** Mix the Short's sound sources into `[label]`, the limiter last. */
+export function shortMix(sources: string[], label = 'aout'): string {
+  if (sources.length <= 1) return `${sources[0] ?? '[ca]'}${SHORT_LIMITER}[${label}]`;
+  return `${sources.join('')}amix=inputs=${sources.length}:duration=first:normalize=0,${SHORT_LIMITER}[${label}]`;
+}
+
+/**
+ * Advance widths of Arial Black (the board and caption font), per 1000 em, for the characters 32 to 126.
+ * Read off C:/Windows/Fonts/ariblk.ttf. libass sizes a font so its ascent plus descent is the font size,
+ * which for Arial Black is 1.41 em: one em is the size over 1.41.
+ */
+const ARIAL_BLACK = [
+  333, 333, 500, 660, 667, 1000, 889, 278, 389, 389, 556, 660, 333, 333, 333, 278, 667, 667, 667, 667, 667, 667, 667, 667, 667, 667, 333, 333, 660, 660, 660, 611, 740, 778, 778, 778, 778, 722, 667, 833, 833, 389,
+  667, 833, 667, 944, 833, 833, 722, 833, 778, 722, 722, 833, 778, 1000, 778, 778, 722, 389, 278, 389, 660, 500, 333, 667, 667, 667, 667, 667, 389, 667, 667, 333, 333, 667, 333, 1000, 667, 667, 667, 667, 444, 611,
+  444, 667, 611, 944, 667, 611, 556, 389, 278, 389, 660,
+];
+const ARIAL_BLACK_EMS = 1.41;
+
+/** How wide a line of Arial Black is at this size, in pixels of the frame. */
+export function textWidth(text: string, size: number): number {
+  let ems = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    ems += code >= 32 && code <= 126 ? ARIAL_BLACK[code - 32]! / 1000 : ch === '…' ? 1 : 0.8;
+  }
+  return (ems * size) / ARIAL_BLACK_EMS;
+}
+
+export interface FittedText {
+  lines: string[];
+  size: number;
+  /** Horizontal squeeze, in percent: 100 unless the smallest size on the most lines still did not fit. */
+  scaleX: number;
+}
+
+/** The best way to break words into `count` lines: the split whose widest line is narrowest. */
+function splitLines(words: string[], count: number, size: number): string[] {
+  if (count <= 1 || words.length <= 1) return [words.join(' ')];
+  let best: string[] = [words.join(' ')];
+  let bestWidth = Infinity;
+  for (let i = 1; i < words.length; i++) {
+    const lines = [words.slice(0, i).join(' '), words.slice(i).join(' ')];
+    const width = Math.max(...lines.map((line) => textWidth(line, size)));
+    if (width < bestWidth) {
+      best = lines;
+      bestWidth = width;
+    }
+  }
+  return best;
+}
+
+/**
+ * Fit a name to its column: the largest size from `size` down to `minSize` at which it fits on one line,
+ * then on up to `maxLines`; if not even then, squeezed sideways down to `minScaleX`; and only past that,
+ * each line cut short with an ellipsis. Every line is measured against the column, never the frame,
+ * so two columns' names can no longer run into each other.
+ */
+export function fitText(text: string, opts: { width: number; size: number; minSize: number; maxLines?: number; minScaleX?: number }): FittedText {
+  const words = text.replace(/[{}\\]/g, '').trim().split(/\s+/).filter(Boolean);
+  const maxLines = Math.max(1, opts.maxLines ?? 1);
+  const minScaleX = opts.minScaleX ?? 75;
+  if (!words.length) return { lines: [''], size: opts.size, scaleX: 100 };
+  for (let size = opts.size; size >= opts.minSize; size--) {
+    for (let count = 1; count <= maxLines; count++) {
+      const lines = splitLines(words, count, size);
+      if (Math.max(...lines.map((line) => textWidth(line, size))) <= opts.width) return { lines, size, scaleX: 100 };
+    }
+  }
+  const size = opts.minSize;
+  const lines = splitLines(words, maxLines, size);
+  const widest = Math.max(...lines.map((line) => textWidth(line, size)));
+  const squeeze = Math.floor((opts.width / widest) * 100);
+  if (squeeze >= minScaleX) return { lines, size, scaleX: squeeze };
+  // Cut each line that is still too wide at the narrowest squeeze, keeping as much as fits.
+  const room = (opts.width * 100) / minScaleX;
+  const cut = lines.map((line) => {
+    if (textWidth(line, size) <= room) return line;
+    let kept = line;
+    while (kept.length > 1 && textWidth(`${kept.trimEnd()}…`, size) > room) kept = kept.slice(0, -1);
+    return `${kept.trimEnd()}…`;
+  });
+  return { lines: cut, size, scaleX: minScaleX };
+}
+
+/** A fitted name as ASS text: its size and squeeze, its lines broken with \N. */
+export function fittedAss(fit: FittedText): string {
+  return `{\\fs${fit.size}${fit.scaleX < 100 ? `\\fscx${fit.scaleX}` : ''}}${fit.lines.join('\\N')}`;
+}
+
 export function assTime(sec: number): string {
   const cs = Math.max(0, Math.round(sec * 100));
   const h = Math.floor(cs / 360000);
@@ -212,15 +316,16 @@ export async function renderShort(opts: RenderOptions): Promise<string> {
   // The caption file is referenced by bare name (ffmpeg runs inside outDir),
   // which avoids escaping drive letters and spaces inside the filter string.
   graph.push(`[${last}]subtitles=${assName}[v]`);
+  graph.push(shortMix(['[ca]']));
 
   const outFile = path.join(outDir, `${shape}.mp4`);
   await ffmpeg(
     [
       ...inputs,
       ...(await graphFromFile(graph, path.join(outDir, `${shape}.graph.txt`))),
-      '-map', '[v]', '-map', '[ca]',
+      '-map', '[v]', '-map', '[aout]',
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', String(FPS),
-      '-c:a', 'aac', '-b:a', '192k',
+      ...SHORT_AUDIO,
       '-movflags', '+faststart',
       outFile,
     ],

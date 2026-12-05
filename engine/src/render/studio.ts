@@ -2,16 +2,16 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { Cut, Player, SoundCue } from '@yapped/shared';
+import type { Cut, EditDecision, Player, SoundCue } from '@yapped/shared';
 import { repoRoot } from '../config.js';
 import { ffmpeg } from '../ffmpeg.js';
 import { picturePath } from '../game/pictures.js';
 import { sessionItems, type SessionEvent } from './autoedit.js';
 import { graphFromFile } from '../editing/graph.js';
 import { writeAvatarFrames } from './avatar.js';
-import { assTime, audioSegment, captionsOnOutputClock, type RenderOptions } from './render.js';
+import { assTime, audioSegment, captionsOnOutputClock, fitText, SHORT_AUDIO, shortMix, type RenderOptions } from './render.js';
 import { matteCoverage, matteIsClean, NoCleanCutout } from './layout.js';
-import { buildAss, during, onOutput, soundFiles } from './speaker.js';
+import { buildAss, during, onOutput, soundFiles, stampAss } from './speaker.js';
 
 /**
  * The studio layout: the creator and the cohost at one desk, in one room.
@@ -70,7 +70,12 @@ const PUNCH = { grow: 1.13, sec: 0.9 };
 /** The game, large and in the middle of the frame, over the shot with nothing behind it. */
 const GAME = { titleY: 930, moneyY: 1012, build: 500, buildY: 1070, creatorX: 25, cohostX: 555, item: 290, priceDrop: 352 };
 /** The draft where they do not know the category: title and category at the top, the thing on the block under them, money and lists across the pair. */
-const MYSTERY = { titleY: 150, item: 250, itemY: 330, moneyY: 1010, listY: 1090, listX: { creator: 36, cohost: 556 }, revealY: 520 };
+const MYSTERY = { titleY: 150, item: 250, itemY: 330, moneyY: 1010, listY: 1090, listX: { creator: 36, cohost: 556 }, listWidth: 490, revealY: 520 };
+/**
+ * Who Am I's lower frame, the desk under the close shot: the title, the score under it, a tick or a cross
+ * as each answer comes, and the card itself, big, when it is revealed (title and score step aside for it).
+ */
+const WHO = { titleY: 1590, scoreY: 1690, stamp: { x: 870, y: 1410, size: 170 }, reveal: { size: 300, y: 1440, nameY: 1800 } };
 /** The music under it all, and how loud each sound is against the voices. */
 // (The channel to beat uses none, and the bed made for this was wrong for it: off unless asked for with YAPPED_MUSIC.)
 const MUSIC_VOLUME = Number(process.env.YAPPED_MUSIC ?? 0) || 0;
@@ -132,6 +137,76 @@ function held<T>(game: SessionEvent[], endSec: number, of: (event: SessionEvent)
   return out;
 }
 
+/**
+ * A mystery draft's won list, one numbered row per slot, each name fitted to its half of the frame:
+ * smaller, then over two lines (the second indented under the first), and cut short only past that.
+ * The rows were cut at 17 characters before ("A stand-up comedi", "Your childhood te").
+ */
+export function mysteryList(won: string[], slots: number, width = MYSTERY.listWidth): string {
+  return Array.from({ length: slots }, (_, i) => {
+    const number = `${i + 1}. `;
+    const name = (won[i] ?? '').replace(/[{}\\]/g, '').trim();
+    if (!name) return number;
+    // GameList is Arial Black at 50; the number takes its own room on the first line.
+    const fit = fitText(name, { width: width - 60, size: 50, minSize: 34, maxLines: 2 });
+    const squeeze = fit.scaleX < 100 ? `\\fscx${fit.scaleX}` : '';
+    return `{\\fs${fit.size}${squeeze}}${number}${fit.lines.join(`\\N\\h\\h\\h\\h`)}{\\fs50\\fscx100}`;
+  }).join('\\N');
+}
+
+/** Who Am I: each card over a head for as long as it is that player's card, from the edit's labels (the first held from the start, the last to the end). */
+export function whoAmICards(labels: NonNullable<EditDecision['labels']>, durationSec: number): { player: Player; picture: string; spans: Cut[] }[] {
+  const sorted = [...labels].sort((a, b) => a.startSec - b.startSec);
+  const out = new Map<string, { player: Player; picture: string; spans: Cut[] }>();
+  sorted.forEach((label, i) => {
+    const startSec = i === 0 ? 0 : label.startSec;
+    const endSec = i === sorted.length - 1 ? Math.max(label.endSec, durationSec) : Math.max(label.endSec, sorted[i + 1]!.startSec);
+    for (const player of ['creator', 'cohost'] as Player[]) {
+      const picture = player === 'creator' ? label.creatorPicture : label.cohostPicture;
+      if (!picture) continue;
+      const found = out.get(`${player}|${picture}`) ?? { player, picture, spans: [] };
+      const last = found.spans.at(-1);
+      if (last && Math.abs(last.endSec - startSec) < 0.01) last.endSec = endSec;
+      else found.spans.push({ startSec, endSec });
+      out.set(`${player}|${picture}`, found);
+    }
+  });
+  return [...out.values()];
+}
+
+/** Who Am I: each time a card is given away, solved or given up, the card, and when the next round starts (null if none does). */
+export function whoAmIReveals(game: SessionEvent[]): { atSec: number; card: string; untilSec: number | null }[] {
+  const out: { atSec: number; card: string; untilSec: number | null }[] = [];
+  let before = '';
+  game.forEach((event, i) => {
+    const result = event.lastResult;
+    const key = result ? JSON.stringify(result) : '';
+    if ((event.phase === 'solved' || event.phase === 'finished') && result && key !== before) {
+      const winner = typeof result.winner === 'string' ? result[result.winner] : undefined;
+      const card = [winner, result.creator, result.cohost].find((each): each is string => typeof each === 'string' && !!each);
+      const next = game.slice(i + 1).find((later) => later.phase === 'asking');
+      if (card) out.push({ atSec: event.t, card, untilSec: next ? next.t : null });
+    }
+    before = key || before;
+  });
+  return out;
+}
+
+/** The parts of these stretches outside the others. */
+function besides(spans: Cut[], away: Cut[]): Cut[] {
+  let out = spans.map((span) => ({ ...span }));
+  for (const gap of away) {
+    out = out.flatMap((span) => {
+      if (gap.endSec <= span.startSec || gap.startSec >= span.endSec) return [span];
+      return [
+        ...(gap.startSec > span.startSec ? [{ startSec: span.startSec, endSec: gap.startSec }] : []),
+        ...(gap.endSec < span.endSec ? [{ startSec: gap.endSec, endSec: span.endSec }] : []),
+      ];
+    });
+  }
+  return out.filter((span) => span.endSec - span.startSec >= 0.05);
+}
+
 export async function renderStudioShort(opts: RenderOptions & { soundDir: string; studioDir: string; say?: (line: string) => void }): Promise<string> {
   const { projectDir, timeline, edit } = opts;
   const say = opts.say ?? (() => undefined);
@@ -156,6 +231,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   // research/editing.md): one shot of the pair that never changes, the category told to the viewer in
   // red at the top, and what each has won as a numbered list of words.
   const mystery = game.some((event) => (event as { secret?: boolean }).secret === true);
+  const whoAmI = game.some((event) => event.format === 'who-am-i');
   const category = String(game.find((event) => event.category)?.category ?? '').replace(/[{}\\]/g, '');
   const slots = Math.max(1, Math.min(6, ...game.map((event) => (event as { slots?: number }).slots ?? 0).filter((n) => n > 0), 6));
 
@@ -227,14 +303,36 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     for (const span of captionsOnOutputClock(won, edit.cuts)) {
       for (const player of ['creator', 'cohost'] as Player[]) {
         const x = player === 'creator' ? MYSTERY.listX.creator : MYSTERY.listX.cohost;
-        const rows = Array.from({ length: slots }, (_, i) => `${i + 1}. ${(span.value[player][i] ?? '').replace(/[{}\\]/g, '').slice(0, 17)}`);
-        add(span.startSec, span.endSec, 'GameList', `{\\an7\\pos(${x},${MYSTERY.listY})}${rows.join('\\N')}`);
+        add(span.startSec, span.endSec, 'GameList', `{\\an7\\pos(${x},${MYSTERY.listY})}${mysteryList(span.value[player], slots)}`);
       }
     }
     const over = game.find((event) => event.phase === 'finished');
     const overAt = over ? onOutput(over.t, edit.cuts) ?? nearOutput(over.t, edit.cuts) : null;
     if (overAt !== null && overAt < total) add(overAt, total, 'GameTitle', `{\\pos(${W / 2},${MYSTERY.revealY})\\fs92}Final Reveal`);
-  } else add(0, total, 'GameTitle', `{\\pos(${W / 2},${game.some((event) => event.format === 'who-am-i') ? 1590 : GAME.titleY})\\fs${title.length > 30 ? 50 : title.length > 22 ? 60 : 70}}${title}`);
+  } else if (!whoAmI) add(0, total, 'GameTitle', `{\\pos(${W / 2},${GAME.titleY})\\fs${title.length > 30 ? 50 : title.length > 22 ? 60 : 70}}${title}`);
+  // Who Am I's lower frame: the title and the score, a tick or a cross at each answer, and the card, big, when it is revealed.
+  const whoReveals: (Cut & { name: string; picture?: string })[] = [];
+  if (whoAmI) {
+    for (const reveal of whoAmIReveals(game)) {
+      const at = onOutput(reveal.atSec, edit.cuts) ?? nearOutput(reveal.atSec, edit.cuts);
+      if (at === null || at >= total) continue;
+      const next = reveal.untilSec === null ? null : (onOutput(reveal.untilSec, edit.cuts) ?? nearOutput(reveal.untilSec, edit.cuts));
+      const endSec = next !== null && next > at + 1 ? next : total;
+      const picture = items.find((item) => item.name.toLowerCase() === reveal.card.toLowerCase())?.picture;
+      whoReveals.push({ startSec: at, endSec, name: reveal.card.replace(/[{}\\]/g, '').toUpperCase(), ...(picture ? { picture } : {}) });
+    }
+    const clear = (spans: Cut[]) => besides(spans, whoReveals);
+    for (const span of clear([{ startSec: 0, endSec: total }])) add(span.startSec, span.endSec, 'GameTitle', `{\\pos(${W / 2},${WHO.titleY})\\fs${title.length > 30 ? 50 : title.length > 22 ? 60 : 70}}${title}`);
+    const score = held(game, timeline.durationSec, (event) => (event.score ? { creator: Number(event.score.creator ?? 0), cohost: Number(event.score.cohost ?? 0) } : null));
+    for (const span of captionsOnOutputClock(score, edit.cuts)) {
+      for (const part of clear([span])) add(part.startSec, part.endSec, 'GameMoney', `{\\pos(${W / 2},${WHO.scoreY})\\fs56}${names.creator.toUpperCase()} {\\c${GREEN}}${span.value.creator}{\\c${WHITE}}   ${names.cohost.toUpperCase()} {\\c${GREEN}}${span.value.cohost}`);
+    }
+    for (const reveal of whoReveals) add(reveal.startSec, reveal.endSec, 'GameTitle', `{\\pos(${W / 2},${WHO.reveal.nameY})\\fs64}${reveal.name}`);
+    for (const stamp of edit.stamps ?? []) {
+      const at = onOutput(stamp.atSec, edit.cuts);
+      if (at !== null) add(at, Math.min(total, at + 1), 'Stamp', stampAss(stamp.kind, WHO.stamp.x, WHO.stamp.y, WHO.stamp.size));
+    }
+  }
   for (const span of captionsOnOutputClock(money, edit.cuts)) {
     add(span.startSec, span.endSec, 'GameMoney', `{\\pos(${W / 2},${mystery ? MYSTERY.moneyY : GAME.moneyY})}${names.creator}: {\\c${GREEN}}$${span.value.creator}{\\c${WHITE}}      ${names.cohost}: {\\c${GREEN}}$${span.value.cohost}`);
   }
@@ -245,7 +343,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     if (span.value.price > 0) add(span.startSec, span.endSec, 'GamePrice', `{\\pos(${W / 2},${itemY + (mystery ? itemSize + 110 : GAME.priceDrop)})\\fscx70\\fscy70\\t(0,90,\\fscx100\\fscy100)}$${span.value.price}`);
   }
   // (None of the channels measured puts the words on screen. YAPPED_CAPTIONS=on puts ours back.)
-  const base = buildAss({ ...edit, captions: process.env.YAPPED_CAPTIONS === 'on' ? edit.captions : [], boards: [], labels: [], stamps: [], hook: undefined }, [], false).replaceAll(`\\pos(${W / 2},1050)`, `\\pos(${W / 2},${CAPTION_Y})`);
+  const base = buildAss({ ...edit, captions: process.env.YAPPED_CAPTIONS === 'on' ? edit.captions : [], boards: [], labels: [], stamps: [], hook: undefined }, [], false, { captionY: CAPTION_Y });
   const styled = base
     .replace(
       '[Events]',
@@ -300,21 +398,15 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
       carded.set(`${player}|${picture}`, found);
     }
   }
-  // Who Am I: each of them has a character for the game (their own round's), and each wears it for the
-  // whole of both Shorts, the way two people playing in a room each have a card on their head throughout.
-  const whoAmI = game.some((event) => event.format === 'who-am-i');
+  // Who Am I: the card over each head is that player's card at that moment, round by round (it was the
+  // first card of the session throughout, so rounds 2 and 3 showed the wrong ones).
   if (whoAmI) {
     carded.clear();
-    const all = await sessionItems(projectDir);
-    for (const player of ['creator', 'cohost'] as Player[]) {
-      const name = game.map((event) => (event.cards as Record<string, unknown> | null | undefined)?.[player]).find((card): card is string => typeof card === 'string' && !!card);
-      const picture = all.find((item) => item.name.toLowerCase() === (name ?? '').toLowerCase())?.picture;
-      if (picture) carded.set(player, { player, picture, spans: [{ startSec: 0, endSec: timeline.durationSec }] });
-    }
+    for (const card of whoAmICards(edit.labels ?? [], timeline.durationSec)) carded.set(`${card.player}|${card.picture}`, card);
   }
   for (const { player, picture, spans } of carded.values()) {
     const file = picturePath(picture);
-    const shown = whoAmI ? [{ startSec: 0, endSec: total }] : captionsOnOutputClock(spans, edit.cuts);
+    const shown = captionsOnOutputClock(spans, edit.cuts);
     if (!file || !fs.existsSync(file) || !shown.length) continue;
     inputs.push('-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', file);
     const input = next++;
@@ -404,6 +496,16 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     graph.push(`[${input}:v]format=rgba,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${itemSize}:${itemSize}:8:8:white[item${input}]`);
     overlay(`item${input}`, `x=${(W - itemSize) / 2}:y=${itemY}`, during(shown));
   }
+  // Who Am I: the card, big, in the lower frame when it is given away.
+  for (const reveal of whoReveals) {
+    const file = reveal.picture ? picturePath(reveal.picture) : null;
+    if (!file || !fs.existsSync(file)) continue;
+    inputs.push('-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', file);
+    const input = next++;
+    const inner = WHO.reveal.size - 16;
+    graph.push(`[${input}:v]format=rgba,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${WHO.reveal.size}:${WHO.reveal.size}:8:8:white[reveal${input}]`);
+    overlay(`reveal${input}`, `x=${(W - WHO.reveal.size) / 2}:y=${WHO.reveal.y}`, during([reveal]));
+  }
   graph.push(`[${layer}]subtitles=studio.ass[v]`);
 
   // The sounds: a pop as a thing comes up, a cash register on each bid, a whoosh and a thud as it lands,
@@ -432,13 +534,13 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     graph.push(`[${input}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:${total.toFixed(3)},volume=${MUSIC_VOLUME},afade=t=in:d=0.4,afade=t=out:st=${Math.max(0, total - 1.2).toFixed(3)}:d=1.2[bed]`);
     mixed.push('[bed]');
   }
-  graph.push(mixed.length > 1 ? `${mixed.join('')}amix=inputs=${mixed.length}:duration=first:normalize=0[aout]` : '[ca]anull[aout]');
+  graph.push(shortMix(mixed));
 
   const outFile = path.join(outDir, 'studio.mp4');
   // Rendered under another name and renamed when whole: a render cut off by a restart left an empty
   // studio.mp4 behind (2026-11-24), which is a Short to anything that only looks at the name.
   const partFile = path.join(outDir, 'studio.part.mp4');
-  await ffmpeg([...inputs, ...(await graphFromFile(graph, path.join(outDir, 'studio.graph.txt'))), '-map', '[v]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-c:a', 'aac', '-b:a', '192k', '-t', total.toFixed(3), '-movflags', '+faststart', partFile], { cwd: outDir });
+  await ffmpeg([...inputs, ...(await graphFromFile(graph, path.join(outDir, 'studio.graph.txt'))), '-map', '[v]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', String(FPS), ...SHORT_AUDIO, '-t', total.toFixed(3), '-movflags', '+faststart', partFile], { cwd: outDir });
   await fsp.rename(partFile, outFile);
   return outFile;
 }
