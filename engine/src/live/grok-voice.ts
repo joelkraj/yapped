@@ -227,6 +227,15 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
 
   // The reply being spoken (or last spoken): what it says and how long its audio is.
   let speaking = false;
+  // Words of a response written down before its first sound: handed over with the reply's start, and
+  // dropped if the response ends with no sound (cancelled, or talked over first). Handed over at once,
+  // they waited in the live socket for the next reply that did start and opened its record.
+  let unsounded = '';
+  const dropUnsounded = (why: string) => {
+    if (!unsounded) return;
+    if (unsounded.trim()) handlers.onTrace?.(`words written for a reply that never made a sound (${why}), not said: "${unsounded.trim().slice(0, 80)}"`);
+    unsounded = '';
+  };
   let replyText = '';
   let replyAudioBytes = 0;
   let replyStartedAt = 0;
@@ -293,6 +302,7 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
           if (typeof ev.transcript === 'string' && !responseText.includes(ev.transcript)) responseText += ` ${ev.transcript}`;
           break;
         case 'response.created':
+          dropUnsounded('a new response began');
           responseText = '';
           responding = true;
           newInput = false;
@@ -308,6 +318,11 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
             replyStartedAt = Date.now();
             handlers.onEvent({ type: 'cohost-start', reply: ++replyNumber, latencyMs: waitingSince === null ? null : Date.now() - waitingSince, ...(overTalkNext ? { overTalk: true } : {}) });
             overTalkNext = false;
+            if (unsounded) {
+              const delta = unsounded;
+              unsounded = '';
+              handlers.onEvent({ type: 'cohost-text', delta });
+            }
             waitingSince = null;
           }
           if (typeof ev.delta !== 'string') break;
@@ -322,7 +337,9 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
           if (typeof ev.delta === 'string') {
             responseText += ev.delta;
             replyText += ev.delta;
-            handlers.onEvent({ type: 'cohost-text', delta: ev.delta });
+            // (Once this response has made a sound its words go straight on, as they always did.)
+            if (speaking || replySpoke) handlers.onEvent({ type: 'cohost-text', delta: ev.delta });
+            else unsounded += ev.delta;
           }
           break;
         case 'response.function_call_arguments.done': {
@@ -355,6 +372,7 @@ export function openLiveCohost(persona: Persona, showSetup: string, handlers: Li
           }
           responding = false;
           lastResponseDoneAt = Date.now();
+          dropUnsounded('its response ended');
           if (speaking) {
             speaking = false;
             handlers.onEvent({ type: 'cohost-done' });

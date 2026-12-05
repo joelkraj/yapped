@@ -914,9 +914,11 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
    * (2026-11-25T03-13-11, 41a022), and the record filed it under the reply before: every reply there
    * lacks its own first sentence and ends with the next one's ("…wins?Doctor's good, Joel, I'll give you
    * that." is reply 57's record; "Doctor's good" is heard as reply 58 begins). The chain has handed words
-   * over with their first sound since 8b4e5b1, but a voice that writes down its own sound (Gemini, Grok)
-   * can still send a transcript ahead of the sound that opens the reply. Words are never anyone's but the
-   * reply whose start follows them. Only the record reads this: what was said (cohostSaid) is as it was.
+   * over with their first sound since 8b4e5b1, and Gemini and Grok hold words written before a reply's
+   * first sound until its start, and drop them if no sound comes (see unsounded in gemini-live.ts and
+   * grok-voice.ts): words that waited here for a later reply opened its record with what nobody heard.
+   * This is the net for any voice that still sends words first. Words are never anyone's but the reply
+   * whose start follows them. Only the record reads this: what was said (cohostSaid) is as it was.
    */
   let textBeforeStart = '';
   let deckUsed: Deck | null = null;

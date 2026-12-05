@@ -142,6 +142,23 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
   let closed = false;
   let replyNumber = 0;
   let speaking = false; // the cohost's reply is arriving
+  /**
+   * Words written down for a reply before any of its sound has gone out. They are handed over with the
+   * reply's start, so they are never anyone's but the reply they open, and dropped if the turn ends
+   * (or is talked over) before it makes a sound: nothing of it was said. (Handed over at once, they
+   * waited in the live socket for the next reply that did start, and opened its record with words
+   * nobody heard.)
+   */
+  let unsounded = '';
+  const sayWords = (delta: string) => {
+    if (speaking) handlers.onEvent({ type: 'cohost-text', delta });
+    else unsounded += delta;
+  };
+  const dropUnsounded = (why: string) => {
+    if (!unsounded) return;
+    if (unsounded.trim()) handlers.onTrace?.(`words written for a reply that never made a sound (${why}), not said: "${unsounded.trim().slice(0, 80)}"`);
+    unsounded = '';
+  };
   let responding = false; // a reply has been asked for and has not finished
   let askedAt = 0;
   let lastHeardAt = Date.now();
@@ -544,6 +561,11 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       // something the instant the reader stops, and half a second of that used to chop the bid in two.
       handlers.onEvent({ type: 'cohost-start', reply: ++replyNumber, latencyMs: Date.now() - since, ...(overTalkNext || toolCall?.waited || options.holdsFloor?.() ? { overTalk: true } : {}) });
       overTalkNext = false;
+      if (unsounded) {
+        const delta = unsounded;
+        unsounded = '';
+        handlers.onEvent({ type: 'cohost-text', delta });
+      }
     }
     replyBytes += pcm.length;
     replyLoud += loudMs([pcm]);
@@ -614,6 +636,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       reconnects += 1;
       handlers.onTrace?.(`connection dropped (${why}); reconnecting${resumeHandle ? ' and resuming' : ' with a fresh conversation'}`);
       // Whatever it was in the middle of is over.
+      dropUnsounded('the connection dropped');
       if (speaking) {
         speaking = false;
         handlers.onEvent({ type: 'cohost-done' });
@@ -776,6 +799,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         if (auctionLine) auctionLine = 'discard';
         handlers.onTrace?.('interrupted');
         playbackEndsAt = Date.now();
+        if (!speaking) dropUnsounded('talked over before its first sound');
         // A cue that lands while the service is busy with a reply of its own cuts that reply off, and
         // is then sometimes never answered itself.
         if (lastAsk && !speaking && Date.now() - lastAsk.at < 2500) lastAsk.eaten = true;
@@ -916,7 +940,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
           suspect = null;
           for (const pcm of held.audio) hear(pcm);
           replyText += held.text;
-          handlers.onEvent({ type: 'cohost-text', delta: held.text });
+          sayWords(held.text);
         } else if (content.turnComplete) {
           if (!suspect.text.trim() && loudMs(suspect.audio) >= 300) {
             // Sound with nothing written down for it is not a repeat: it is a line the service did not transcribe.
@@ -930,7 +954,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         }
       } else if (words && !laughingInstead) {
         replyText += words;
-        handlers.onEvent({ type: 'cohost-text', delta: words });
+        sayWords(words);
       }
       // The word alone is not enough ("no one bids on that" has "one" in it): the line has to be a
       // commitment, short or with the words people bid and rank with.
@@ -954,6 +978,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         // A whole turn of voice with no word written for it was never let out.
         const unworded = !speaking && !wordsAt && loudMs(lead) >= WORDLESS_VOICE_MS;
         lead = []; // a turn that ended on its opening breath said nothing
+        dropUnsounded('its turn ended');
         creatorStopped();
         const spoke = speaking;
         if (speaking) {
@@ -1306,6 +1331,7 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
         const wasTalkedOver = talkedOver;
         if (auctionLine) auctionLine = 'discard';
         studioCutAt = 0;
+        dropUnsounded(neverCame ? 'gave up waiting for it' : 'the turn was ended here');
         if (speaking) {
           speaking = false;
           handlers.onEvent({ type: 'cohost-done' });
