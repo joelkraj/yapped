@@ -32,3 +32,9 @@ test('captions break at a change of speaker and at a pause', () => {
   assert.equal(lines[0]!.endSec, 1.3);
   assert.ok(lines[1]!.endSec < 3);
 });
+
+test('a sign-off is not talk about the set: the episode keeps it', async () => {
+  const { SET_TALK } = await import('../src/episode.js');
+  assert.ok(!SET_TALK.test("we'll see you in the next one where you will be retuned"));
+  assert.ok(SET_TALK.test("It's kind of sluggish") && SET_TALK.test('Alright, this this game mode is broken.'));
+});

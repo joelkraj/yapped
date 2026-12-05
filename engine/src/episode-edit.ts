@@ -56,6 +56,9 @@ export interface EditEvent {
   t: number;
   type: string;
   phase?: string;
+  /** The game's format and title, on its records: a restart is the same game opened again. */
+  format?: string;
+  title?: string;
 }
 
 /** A silence at least this long is tightened. */
@@ -80,9 +83,23 @@ export const EDIT_FPS = 30;
  * Lines about the set, the app or the recording rather than the game: mic checks, waiting on the app or
  * the producer, a glitch or a bug, the developer, the pace and the edit, the game called broken. A line
  * like this is housekeeping only when it is a line of its own (see `housekeepingRuns`).
+ *
+ * Every phrase names the set, the app or the recording, never a word a game also uses on its own: "Hold on,
+ * let me think.", "Is it a bug?", "I'm stuck, give me another clue.", "I hear you, but no", "Wait a second, is
+ * it Taylor Swift?", "Just waiting for your answer" and "Pick up the pace" are game talk and stay.
  */
 export const HOUSEKEEPING =
-  /\b(?:mic|microphone|can you hear|hear (?:me|you)|testing|glitch(?:es)?|bug|developer|coder|lag(?:gy|ging)?|sluggish|connection|fix this|screenshot|(?:is|it's|game's|app's|this) (?:so |kind of |totally |just )?broken|not working|doesn't work|game mode|stuck|loading|waiting (?:on|for)|what are we waiting|wait(?:ing)? here|wait a (?:sec|second|minute)|hold on|going on with the (?:producer|app|game)|end the game|the pace|keep the pace|edit (?:it|things|together)|reference)\b/i;
+  /\b(?:(?:my|the|your) mic(?:rophone)?\b|mic check|can you hear|(?:i|we) (?:can )?hear you(?: now| fine| loud and clear)?[.!]?\s*$|testing,? (?:one|1|testing)|glitch(?:es)?|bugg(?:y|ed)|look into a bug|a bug (?:in|with)|developer|coder|(?:it's|is|so|really) lag(?:gy|ging)|laggy|sluggish|(?:internet|wifi|bad|my) connection|connection (?:is|dropped|died)|fix this|screenshot|(?:is|it's|game's|app's|this) (?:so |kind of |totally |just )?broken|(?:mic|app|game|producer|screen|sound|camera|it)(?: is| was|'s)?(?:n't| not) working|(?:app|game|it|this) doesn't work|(?:producer|app|game|screen|reader|it)(?: is|'s) (?:stuck|frozen|loading)|still loading|waiting (?:on|for) (?:the )?(?:producer|app|game|reader|screen|it to load)|what are we waiting|wait(?:ing)? here|(?:let's|let us|we'll|just) (?:just )?wait a (?:sec|second|minute)|hold on for a (?:sec|second|minute)|can you hold on|going on with the (?:producer|app|game)|have to end the game|keep the pace|edit (?:it|things|together)|reference (?:short|video|clip)s?)/i;
+
+/**
+ * What a run of housekeeping is about, as word stems. A later line of someone else's that comes back to one
+ * of them answers the run (ecd0db: Joel's twenty seconds on how the edit will pace it, then, a few lines on,
+ * Gremlin's "Editing doesn't fix a bad score."), and the run stays, so the answer is not left about nothing.
+ */
+export const TOPIC = /\b(mic|hear|glitch|bug|develop|coder|lag|sluggish|connect|broken|working|stuck|frozen|load|wait|producer|pace|edit|reference)/gi;
+/** How long after a run a line can still come back to what it was about. */
+export const CALLBACK_WITHIN_SEC = 20;
+const topicsOf = (text: string) => new Set([...text.matchAll(TOPIC)].map((m) => m[1]!.toLowerCase()));
 
 /**
  * A line that answers the one before it. A housekeeping run whose last line is the creator's, followed by
@@ -210,23 +227,35 @@ export function housekeepingRuns(units: EditUnit[]): { first: number; last: numb
 }
 
 /**
- * The games started over: a game's opening (`intro`) after the game had already moved on, with no finish
- * between. The abandoned attempt runs from its own opening to the new one.
+ * The games started over: the same game (its format and title) opened again (`intro`) after it had moved on,
+ * with no finish and no result between. The abandoned attempt runs from its own opening to the new one. A
+ * different game opened after one left unfinished is not a restart: both are the session's, and both stay.
  */
 export function restarts(events: EditEvent[]): Span[] {
-  const games = events.filter((event) => event.type === 'game').sort((a, b) => a.t - b.t);
+  const sorted = [...events].sort((a, b) => a.t - b.t);
   const out: Span[] = [];
-  let opened: number | null = null;
+  let opened: EditEvent | null = null;
   let moved = false;
-  for (const event of games) {
+  let resulted = false;
+  for (const event of sorted) {
+    if (event.type !== 'game') {
+      if (opened && isResult(event)) resulted = true;
+      continue;
+    }
     if (event.phase === 'intro') {
-      if (opened !== null && moved) out.push({ startSec: opened, endSec: event.t });
-      opened = event.t;
+      const same = opened && (opened.format ?? '') === (event.format ?? '') && (opened.title ?? '') === (event.title ?? '');
+      if (opened && same && moved && !resulted) out.push({ startSec: opened.t, endSec: event.t });
+      opened = event;
       moved = false;
+      resulted = false;
     } else if (event.phase === 'finished') {
       opened = null;
       moved = false;
-    } else if (opened !== null) moved = true;
+      resulted = false;
+    } else if (opened) {
+      moved = true;
+      if (isResult(event)) resulted = true;
+    }
   }
   return out;
 }
@@ -281,6 +310,8 @@ export function planEdit(input: EditPlanInput): EditPlan {
     const after = Math.min(endSec, ...speech.filter((span) => span.startSec >= t - 1e-6).map((span) => span.startSec));
     return { before, after };
   };
+  /** The start of the stretch of speech `t` is in (lines run on without a pause are one stretch), or `t`. */
+  const breathStart = (t: number) => speech.find((span) => span.startSec <= t + 1e-6 && span.endSec > t)?.startSec ?? t;
   const add = (span: Span, reason: RemovalReason, why: string, keepClear: Span[] = protect) => {
     for (const piece of without([span], [...keepClear, ...taken()])) {
       const from = Math.max(startSec, piece.startSec);
@@ -313,9 +344,12 @@ export function planEdit(input: EditPlanInput): EditPlan {
     const firstLine = units.find((unit) => unit.startSec >= span.startSec);
     const newLine = units.find((unit) => unit.startSec >= span.endSec);
     if (!firstLine || !newLine || newLine === firstLine) continue;
-    const a = gapAround(firstLine.startSec);
-    const b = gapAround(newLine.startSec);
-    add({ startSec: seam(a.before, firstLine.startSec, KEEP_AFTER_SEC, 'after'), endSec: seam(b.before, newLine.startSec, KEEP_BEFORE_SEC, 'before') }, 'restart', `the game was started again at ${span.endSec.toFixed(1)} s`, []);
+    // Cut where a breath starts, never inside one: a line run on from the one before it starts with it.
+    const from = breathStart(firstLine.startSec);
+    const to = breathStart(newLine.startSec);
+    const a = gapAround(from);
+    const b = gapAround(to);
+    add({ startSec: seam(a.before, from, KEEP_AFTER_SEC, 'after'), endSec: seam(b.before, to, KEEP_BEFORE_SEC, 'before') }, 'restart', `the game was started again at ${span.endSec.toFixed(1)} s`);
   }
 
   // Housekeeping: each run of lines of its own, with the silence round it tightened to one beat. A run that
@@ -323,14 +357,23 @@ export function planEdit(input: EditPlanInput): EditPlan {
   for (const run of housekeepingRuns(units)) {
     const first = units[run.first]!;
     const last = units[run.last]!;
-    const block = { startSec: first.startSec, endSec: Math.max(...units.slice(run.first, run.last + 1).map((unit) => unit.endSec)) };
+    const lines = { startSec: first.startSec, endSec: Math.max(...units.slice(run.first, run.last + 1).map((unit) => unit.endSec)) };
+    // The run's stretch of speech: its lines and every word heard run on to them without a pause. A cut
+    // falls only outside it. (6b90ef's "What are we waiting on?" runs straight on from "What do we wait?":
+    // its cut fell in the gap the lines' own times leave and played "What d-".)
+    const breath = speech.filter((span) => overlapsSpan(span, lines) || (span.startSec <= lines.startSec && span.endSec >= lines.startSec) || (span.startSec <= lines.endSec && span.endSec >= lines.endSec));
+    const block = { startSec: Math.min(lines.startSec, ...breath.map((span) => span.startSec)), endSec: Math.max(lines.endSec, ...breath.map((span) => span.endSec)) };
+    // A line of someone else's in it, said over it or run on to it, keeps the run.
     const over = units.some((unit, i) => (i < run.first || i > run.last) && overlapsSpan(unit, block));
     const result = input.events.some((event) => isResult(event) && event.t >= block.startSec - 0.2 && event.t <= block.endSec);
     const lead = gapAround(block.startSec);
     const tail = gapAround(block.endSec);
     const answer = units[run.last + 1];
     const hanging = last.speaker === 'creator' && answer && answer.speaker === 'cohost' && answer.startSec - block.endSec <= ANSWER_WITHIN_SEC && ANSWER.test(answer.text);
-    if (over || result || hanging || block.startSec - lead.before < MIN_SEAM_SEC || tail.after - block.endSec < MIN_SEAM_SEC) continue;
+    // A line a little later that comes back to what the run was about answers it too.
+    const topics = topicsOf(units.slice(run.first, run.last + 1).map((unit) => unit.text).join(' '));
+    const calledBack = units.slice(run.last + 1).some((unit) => unit.speaker !== 'producer' && unit.startSec - block.endSec <= CALLBACK_WITHIN_SEC && [...topicsOf(unit.text)].some((topic) => topics.has(topic)));
+    if (over || result || hanging || calledBack || block.startSec - lead.before < MIN_SEAM_SEC || tail.after - block.endSec < MIN_SEAM_SEC) continue;
     if (block.startSec <= startSec + 0.01 || block.endSec >= endSec - 0.01) continue;
     const said = units.slice(run.first, run.last + 1).map((unit) => `"${unit.text.trim()}"`).join(' ');
     // The lines themselves are taken whole; the silence round them keeps its sounds and results.
@@ -355,7 +398,8 @@ export function planEdit(input: EditPlanInput): EditPlan {
 
   // On the frame grid; pieces too short to be worth showing go with what is round them.
   const removed = [...input.outer, ...inner.map((one) => ({ ...one, startSec: onFrame(one.startSec), endSec: onFrame(one.endSec) }))].filter((one) => one.endSec > one.startSec).sort((a, b) => a.startSec - b.startSec);
-  let pieces = without([{ startSec: onFrame(startSec), endSec: onFrame(endSec) }], removed.filter((one) => !input.outer.includes(one))).filter((piece) => piece.endSec - piece.startSec >= 2 / EDIT_FPS - 1e-6);
+  // The edit's ends on the frame grid inside what it may play: its last frame never past the render it is cut from.
+  let pieces = without([{ startSec: Math.ceil(startSec * EDIT_FPS - 1e-6) / EDIT_FPS, endSec: Math.floor(endSec * EDIT_FPS + 1e-6) / EDIT_FPS }], removed.filter((one) => !input.outer.includes(one))).filter((piece) => piece.endSec - piece.startSec >= 2 / EDIT_FPS - 1e-6);
   // A piece at either end with nobody speaking in it is a moment of silence and a jump: 13dad1 opened on half a
   // second of Joel looking down, then cut to after the mic check. The edit starts and ends with what is said.
   const said = (piece: Span) => speech.some((span) => overlapsSpan(span, piece));
@@ -482,7 +526,11 @@ export function cameraOffSpans(looks: Look[], stepSec = 1, run = OFF_RUN): Camer
   return out;
 }
 
-/** The camera-off stretches on the edit's own clock: the parts of them the edit plays. */
+/**
+ * The camera-off stretches on the edit's own clock: the parts of them the edit plays. The parts a span is
+ * cut into (a long stall tightened to a few beats) are joined where they meet on the edit's clock before a
+ * part too short to count (under half a second) is dropped, so a span the edit plays in slivers still counts.
+ */
 export function cameraOffInEdit(spans: CameraOffSpan[], pieces: Span[]): (CameraOffSpan & { atSec: number; untilSec: number })[] {
   const out: (CameraOffSpan & { atSec: number; untilSec: number })[] = [];
   let before = 0;
@@ -490,7 +538,7 @@ export function cameraOffInEdit(spans: CameraOffSpan[], pieces: Span[]): (Camera
     for (const span of spans) {
       const from = Math.max(piece.startSec, span.startSec);
       const to = Math.min(piece.endSec, span.endSec);
-      if (to - from < 0.5) continue;
+      if (to - from <= 0) continue;
       const atSec = before + (from - piece.startSec);
       const untilSec = before + (to - piece.startSec);
       const last = out.at(-1);
@@ -501,5 +549,5 @@ export function cameraOffInEdit(spans: CameraOffSpan[], pieces: Span[]): (Camera
     }
     before += piece.endSec - piece.startSec;
   }
-  return out.map((one) => ({ ...one, atSec: round3(one.atSec), untilSec: round3(one.untilSec), startSec: round3(one.startSec), endSec: round3(one.endSec) }));
+  return out.filter((one) => one.untilSec - one.atSec >= 0.5).map((one) => ({ ...one, atSec: round3(one.atSec), untilSec: round3(one.untilSec), startSec: round3(one.startSec), endSec: round3(one.endSec) }));
 }

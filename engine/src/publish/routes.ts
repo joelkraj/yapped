@@ -12,7 +12,7 @@ import { readSkips } from '../learning/sources.js';
 import { approve, approveEpisode, approveSegment, cancelScheduled, skippedKeys, upload, type Platform, type Post } from '../posting.js';
 import { segmentVideo, segmentVideos } from '../review/segments.js';
 import { listShorts, PART, renderOf, SESSION } from '../shorts.js';
-import { cameraOffNote, cameraOffReason, cutCameraOff, lookLater } from './camera.js';
+import { cameraOffNote, cameraOffReason, cutCameraOff, longCameraOff, lookLater } from './camera.js';
 import { sessionCredits, shortCredits } from './credits.js';
 import { cancelRemote, setDispatch, stopState } from './control.js';
 import { dispatchOne, keyFixed, type DispatchDeps } from './dispatch.js';
@@ -148,6 +148,12 @@ export async function reviewQueue(pub: Publishing, deps: RouteDeps, token = '', 
       const cut = await cutCameraOff(dir, video.id, pub.store, { look: false });
       if (cut.reason) cameraOff = cameraOffNote(cut.reason);
       else if (!cut.looked && !from.noLooks) lookLater(dir, video.id, pub.store);
+    }
+    // An episode's or a segment video's own stretch with no picture, as its edit found it: the card says so,
+    // as autopilot holds it (posting.ts).
+    if (!cameraOff && (video.kind === 'episode' || video.kind === 'segment')) {
+      const reason = await longCameraOff(path.join(root, video.sessionId), video.id);
+      if (reason) cameraOff = cameraOffNote(reason);
     }
     const last = items.filter((i) => i.plan.key === key).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
     // The credit lines owed for CC BY / BY-SA deck pictures a video shows: they go in its description. A

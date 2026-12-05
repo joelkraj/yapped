@@ -704,3 +704,30 @@ Added 5 Dec 2026. Joel: "Retain raw recordings, but make public long-form episod
 - Whether any silent face reaction he wanted was in a removed silence: only sound is protected, not picture.
 - The 41a022 join at 34.1 s.
 - Whether the housekeeping rule should be stricter or looser.
+
+### 12.1 After the review of the episode edits
+
+Two reviewers checked §12 against the code and the files. What they found, and what changed (`engine/src/episode-edit.ts`, `engine/src/episode.ts`, `engine/src/produce.ts`, `engine/src/publish/routes.ts`):
+- **A cut split a word.** In 6b90ef a housekeeping cut fell at 251.77 s, inside "do" of "What do we wait? What are we waiting on?": the episode played "What d-". The run's line ran on from the line before it with no pause, but the cut was placed in the gap between the lines' own times. A housekeeping run is now measured by the stretch of speech it is in; a line of someone else's in that stretch keeps the run. 6b90ef keeps the whole line and the cohost's "Let's just wait a second.", and the 38 s stall after it is tightened as dead air. Checked: every piece boundary of all 19 new plans against every word in `words.json` (10,529 words): none inside a word (the old plans had this one).
+- **Game talk caught as housekeeping.** "hold on", "bug", "stuck", "testing", "connection", "loading", "mic", "I hear you", "wait a second", "waiting for", "the pace", "not working" matched on their own. Each phrase now names the app, the set or the recording ("The producer is stuck", "my mic", "hold on for a second"). "Hold on, let me think.", "Is it a bug?", "I'm stuck, give me another clue." are kept (tests). The dataset's runs are unchanged except the two below.
+- **ecd0db's answer left hanging.** The 21 s about how the edit will pace it was cut, but Gremlin's "Editing doesn't fix a bad score." 6 s later was kept. A run now stays when a line within 20 s comes back to what it was about (edit, pace, mic, producer...). ecd0db's edit is 107.4 s instead of 86.4 s and keeps the lecture. The other choice, cutting Gremlin's line too, would take his bid with it.
+- **Sign-off cut as "talk about the set".** 0130bf ended on "Five seconds?" without Joel's "we'll see you in the next one". The episode no longer ends on a sign-off line (the Shorts' rule still does). 0130bf now ends on "a salad leaf" (269.1 s, was 256.7 s). The after-end reason now quotes the line it ends before (731f3d: "All right, say something again I want to show the coder the glitch...").
+- **Low rumble kept as a sound.** 6b90ef kept 1.3 s of room rumble in the middle of the stall as a protected sound. Track levels for the sound check are now taken above 150 Hz: the rumble falls under the threshold, a voice-band sound does not. 6b90ef is 165.7 s (was 169.5 s).
+- **Restarts.** A second opening now counts as a restart only when it is the same game (format and title) and nothing was decided in the first try. Results inside are protected.
+- **Camera-off slivers.** A span cut into slivers under 0.5 s each by the tightening disappeared from the record. The parts are now joined before the 0.5 s rule.
+- **Picture and sound drift.** The uncut render now starts on the 1/30 s grid, so `select` and `atrim` cut at the same frames whatever the start, and the edit never ends past the uncut. Measured: the re-rendered edits have exactly editedSec × 30 frames (ecd0db 3222, 0130bf 8073, 13dad1 8963, 41a022 11034, d7678f 7694). 6b90ef is one frame short at the very end, as is its uncut: the camera track ends there.
+- **Old episodes.** `STAGE_VERSIONS.episode` is now 4 and `segment` 2, so produced sessions are made again as edits with their camera-off record. The episode stage records `episode.uncut.mp4` and `episode.edit.json` as outputs. An episode a post already names is still held, not remade.
+- **Review card.** The Publish card of an episode or segment with a partial camera-off span now says so (it was only autopilot that held it).
+
+Re-rendered (same scratch copies, keys unset, $0), the old renders moved to `p3-episode.aside-pre-review/`:
+
+| Session | Edited before → now (s) | Loudness edit / uncut (LUFS, dBTP) | Click joins |
+|---|---|---|---|
+| 6b90ef | 169.5 → 165.7 | −14.3 / −1.8, −14.2 / −2.2 | 0 of 42 |
+| ecd0db | 86.4 → 107.4 | −14.1 / −1.6, −14.2 / −1.8 | 0 of 12 |
+| 0130bf | 256.7 → 269.1 | −14.4 / −1.2, −14.1 / −1.2 | 0 of 48 |
+| 13dad1 | 298.8 → 298.8 | −14.0 / −1.4, −14.1 / −1.4 | 0 of 29 |
+| 41a022 | 368.6 → 367.8 | −14.1 / −2.3, −14.1 / −2.0 | 1 of 30 (34.10 s, as before) |
+| d7678f | 257.1 → 256.5 | −13.8 / −1.4, −14.0 / −1.5 | 0 of 30 |
+
+The other 13 were not re-rendered. Their new plans differ from the renders by 0.2 s or less (frame grid and the sound filter), except for the after-end reason text. Not seen or heard by anyone: the 6b90ef spectrogram at the old cut (edit 136–146 s) shows the line ending in its own decay. That is a measurement, not a listen.

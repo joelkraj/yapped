@@ -180,9 +180,10 @@ async function lookAtCamera(file: string, fromSec: number, forSec: number, keyfr
 /**
  * Talk about the set that ends an episode: the whole game's own (`OFF_GAME`), and the game itself called
  * broken or not working (ecd0db ended on Joel's "Alright, this this game mode is broken.", which no word
- * of OFF_GAME caught).
+ * of OFF_GAME caught). A sign-off ("we'll see you in the next one") is not talk about the set: a Short ends
+ * before it, but the episode keeps it (0130bf ended on Gremlin's "Five seconds?" and lost Joel's sign-off).
  */
-export const SET_TALK = new RegExp(`${OFF_GAME.source}|${/\b(?:game mode|(?:is|it's|game's|app's|this) (?:so |kind of |totally |just )?broken|not working|doesn't work)\b/.source}`, 'i');
+export const SET_TALK = new RegExp(`${OFF_GAME.source.replace('|see ya|see you', '')}|${/\b(?:game mode|(?:is|it's|game's|app's|this) (?:so |kind of |totally |just )?broken|not working|doesn't work)\b/.source}`, 'i');
 /** A cut lands in a pause at least this long, so it never falls between two words of one breath. */
 export const MIN_CUT_PAUSE_SEC = 0.35;
 /** How much of a pause is left before the next word, when a cut is placed in it. */
@@ -534,7 +535,7 @@ export const withChapters = (description: string, chapters: Chapter[]) => (chapt
 
 /**
  * Make the session's episode. `planOnly` stops before anything is rendered and hands over the edit it would
- * make (for looking at the edits of many sessions at once: scripts/episode-plans.ts).
+ * make, to look at the edits of many sessions at once without rendering them.
  */
 export async function makeEpisode(sessionId: string, log: (line: string) => void = () => undefined, opts: { planOnly?: (plan: EpisodeEditFile) => void } = {}): Promise<Episode> {
   if (!SESSION.test(sessionId) || sessionId.startsWith('_')) throw new UserError('That is not a session.');
@@ -571,7 +572,9 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
   // The reader's voice shares the cohost's track: told apart here, so its lines are not drawn as the cohost's.
   const allWords = withCohostLines(heard, events as SessionEvent[]);
   // The uncut stretch: from just before the first word to just after the last, nothing taken out.
-  const uncut = { startSec: Math.max(0, allWords[0]!.startSec - 1), endSec: Math.min(timeline.durationSec, allWords.at(-1)!.endSec + 1.5) };
+  // Its start is on the frame grid, so the edit's pieces (on the grid of the session clock) fall on whole
+  // frames of the render it is cut from, and its picture and sound are cut at the same instants.
+  const uncut = { startSec: Math.max(0, Math.floor((allWords[0]!.startSec - 1) * FPS) / FPS), endSec: Math.min(timeline.durationSec, allWords.at(-1)!.endSec + 1.5) };
   // What the creator left out: trimmed off the ends, and taken out of the middle like the rest of the edit.
   const editorial = await readEditorial(projectDir, events as never, timeline.durationSec);
   const out = leftOut(editorial);
@@ -609,7 +612,8 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
     log(`The talk after the game turns to the set at ${clock(gameEnd)}; the episode ends there`);
     endSec = gameEnd;
   }
-  takeOff(endSec, trimmedEnd, 'after-end', 'after the game: the talk turns to the set');
+  const turn = units.find((unit) => unit.startSec >= endSec - 0.01 && unit.speaker !== 'producer');
+  takeOff(endSec, trimmedEnd, 'after-end', turn ? `after the game: the talk turns to the set at "${turn.text.trim().slice(0, 120)}"` : 'after the game: the talk turns to the set');
   takeOff(trimmedEnd, uncut.endSec, 'left-out', 'left out by the creator at the end');
   takeOff(uncut.endSec, timeline.durationSec, 'after-end', 'after the last word');
 
@@ -800,9 +804,15 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
 /** The window the tracks' levels are read in. */
 const LEVEL_WINDOW_SEC = 0.05;
 
-/** A track's level (RMS, 0 to 1) in windows of LEVEL_WINDOW_SEC from its own start: decoded to one channel at 8 kHz. */
+/**
+ * A track's level (RMS, 0 to 1) in windows of LEVEL_WINDOW_SEC from its own start: decoded to one channel at
+ * 8 kHz, above LEVEL_HIGHPASS_HZ. A laugh, a groan or a cheer is in the voice's band; the room's rumble is
+ * below it (6b90ef kept 1.3 s of low rumble, 12 dB over its room unfiltered and under it filtered, as a sound
+ * in the middle of a stall for the producer).
+ */
+export const LEVEL_HIGHPASS_HZ = 150;
 async function levelsOf(file: string): Promise<number[]> {
-  const { stdout } = await ffmpeg(['-v', 'error', '-i', file, '-map', '0:a:0', '-ac', '1', '-ar', '8000', '-f', 's16le', '-']);
+  const { stdout } = await ffmpeg(['-v', 'error', '-i', file, '-map', '0:a:0', '-af', `highpass=f=${LEVEL_HIGHPASS_HZ}`, '-ac', '1', '-ar', '8000', '-f', 's16le', '-']);
   const per = Math.round(8000 * LEVEL_WINDOW_SEC);
   const samples = Math.floor(stdout.length / 2);
   const out: number[] = [];

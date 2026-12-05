@@ -131,7 +131,7 @@ const MIN_SESSION_SEC = 45;
  * The versions of the code each stage runs. Change one when a change to that code should make finished
  * work be done again; leave it when old results are still good.
  */
-export const STAGE_VERSIONS = { select: '1', edit: '3', render: '2', episode: '3', segment: '1' } as const;
+export const STAGE_VERSIONS = { select: '1', edit: '3', render: '2', episode: '4', segment: '2' } as const;
 
 const fileOf = (sessionId: string) => path.join(projectsDir, sessionId, 'produce.json');
 
@@ -712,7 +712,7 @@ async function episodeStage(
   await stages.begin(id, { kind: 'episode', inputs, config, contentKind: 'episode' });
   try {
     const episode = await spending.run(production.spend, () => steps.episode(sessionId, log));
-    const outputs = await Promise.all(['episode.mp4', 'episode.json'].map((name) => path.join(projectDir, 'episode', name)).filter((file) => fs.existsSync(file)).map((file) => outputOf(projectDir, file)));
+    const outputs = await Promise.all(['episode.mp4', 'episode.json', 'episode.uncut.mp4', 'episode.edit.json'].map((name) => path.join(projectDir, 'episode', name)).filter((file) => fs.existsSync(file)).map((file) => outputOf(projectDir, file)));
     await stages.done(id, outputs);
     production.episode = { title: episode.title, durationSec: episode.durationSec, kind: 'episode', ...(episode.warnings?.length ? { warnings: episode.warnings } : {}) };
   } catch (err) {

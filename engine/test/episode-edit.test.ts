@@ -236,3 +236,100 @@ test('13dad1: the edit starts with what is said, not on a moment of silence befo
   const total = plan.editedSec + Object.values(plan.removedSec).reduce((a, b) => a + b, 0);
   assert.ok(Math.abs(total - 14) < 1.5);
 });
+
+test('game talk that shares a word with housekeeping is not housekeeping: "Hold on, let me think.", "Is it a bug?", "I\'m stuck"', () => {
+  const think = [u('cohost', 2, 4, 'Is your celebrity alive, yes or no?'), u('creator', 6, 7.5, 'Hold on, let me think.'), u('cohost', 9, 10.5, 'Take your time, genius.'), u('creator', 12, 13.5, 'Okay, is it Taylor Swift?')];
+  assert.deepEqual(housekeepingRuns(think), []);
+  const plan = planEdit({ ...base, recordingSec: 15, startSec: 1.5, endSec: 14, units: think });
+  assert.equal(plan.removed.filter((r) => r.reason === 'housekeeping').length, 0);
+  const whoAmI = [u('cohost', 2, 4, 'Ask me something.'), u('creator', 5, 6, 'Is it a bug?'), u('cohost', 8, 9.5, 'Wrong, think bigger.'), u('creator', 12, 14, "I'm stuck, give me another clue."), u('cohost', 16, 17, 'Ha. It flies.'), u('creator', 18, 19, 'I hear you, but no.'), u('creator', 21, 22, 'Wait a second, is it a plane?'), u('creator', 24, 25, 'Just waiting for your answer.')];
+  assert.deepEqual(housekeepingRuns(whoAmI), []);
+  // The real ones still are.
+  for (const line of ['Yo, can you hear me?', "All right, my mic wasn't working.", 'The producer is stuck.', 'What are we waiting on?', 'Alright, this this game mode is broken.', 'We need to fix this.', "We don't need to keep the pace live."]) assert.deepEqual(housekeepingRuns([u('creator', 1, 2, line)]), [{ first: 0, last: 0 }], line);
+});
+
+test('6b90ef: a housekeeping line said in one breath with the line before it is not cut out of the breath ("What d-")', () => {
+  // The lines as the transcriber split them, and the words heard (each at least a quarter second, as makeEpisode pads them).
+  const units = [u('cohost', 247.98, 248.92, "You're out of money."), u('creator', 249.77, 250.59, "All right, let's see."), u('creator', 250.65, 251.39, "What's the last item?"), u('creator', 251.53, 252.13, 'What do we wait?'), u('creator', 252.13, 253.09, 'What are we waiting on?'), u('cohost', 255.35, 256.56, "Let's just wait a second."), u('creator', 306.34, 308.0, "All right, so I guess we're never gonna")];
+  const heard = [[250.83, 250.95], [251.15, 251.39], [251.53, 251.71], [251.71, 251.85], [251.85, 252.03], [252.03, 252.13]].map(([a, b]) => {
+    const mid = (a! + b!) / 2;
+    return b! - a! >= 0.25 ? { startSec: a!, endSec: b! } : { startSec: mid - 0.125, endSec: mid + 0.125 };
+  });
+  const plan = planEdit({ ...base, recordingSec: 310, startSec: 247.5, endSec: 309, units, heard });
+  // No piece starts or ends inside a word or a line.
+  for (const piece of plan.pieces) for (const t of [piece.startSec, piece.endSec]) {
+    assert.ok(!units.some((one) => t > one.startSec + 0.01 && t < one.endSec - 0.01), `${t} is inside a line`);
+    assert.ok(!heard.some((one) => t > one.startSec + 0.01 && t < one.endSec - 0.01), `${t} is inside a word`);
+  }
+  assert.deepEqual(cutsThrough(plan, units), []);
+});
+
+test('ecd0db: a run of housekeeping the cohost comes back to a few lines later stays, so its answer is not about nothing', () => {
+  const ecd = [
+    u('cohost', 83.0, 83.6, 'Beef sticks.'),
+    u('creator', 84.3, 85.1, 'you know, can you hold on?'),
+    u('creator', 85.2, 87.1, 'Let me get a point across.'),
+    u('creator', 87.2, 89.1, "We don't need to keep the pace live."),
+    u('creator', 89.1, 92.8, 'We can always edit together to keep the pace and match the'),
+    u('creator', 93.9, 96.0, 'the reference short videos pace afterwards.'),
+    u('creator', 97.0, 99.0, "We don't need to keep the pace live live."),
+    u('creator', 99.3, 104.9, 'We can slow down a little bit, but when we edit things together, we can pace it down shorter.'),
+    u('creator', 106.8, 108.5, 'All right, you said 70 for chip.'),
+    u('cohost', 113.07, 116.83, "Editing doesn't fix a bad score. 60. Corn chips."),
+    u('creator', 118, 119, 'Fine.'),
+  ];
+  const plan = planEdit({ ...base, recordingSec: 120, startSec: 82.5, endSec: 119.5, units: ecd });
+  assert.equal(plan.removed.filter((r) => r.reason === 'housekeeping').length, 0, JSON.stringify(plan.removed));
+  // Without the callback it goes, as before.
+  const plain = planEdit({ ...base, recordingSec: 120, startSec: 82.5, endSec: 119.5, units: ecd.map((one) => (one.startSec === 113.07 ? { ...one, text: '60. Corn chips.' } : one)) });
+  assert.equal(plain.removed.filter((r) => r.reason === 'housekeeping').length, 1);
+});
+
+test('a different game opened after one left unfinished, or one with a result in it, is not a restart', () => {
+  const other = [
+    { t: 5, type: 'game', phase: 'intro', format: 'who-am-i', title: 'Guess your Marvel character' },
+    { t: 10, type: 'game', phase: 'question' },
+    { t: 30, type: 'game', phase: 'intro', format: 'blind-auction', title: 'Build your doomsday bunker' },
+  ];
+  assert.deepEqual(restarts(other), []);
+  const sold = [
+    { t: 5, type: 'game', phase: 'intro', format: 'blind-auction', title: 'Bunker' },
+    { t: 10, type: 'game', phase: 'sold' },
+    { t: 30, type: 'game', phase: 'intro', format: 'blind-auction', title: 'Bunker' },
+  ];
+  assert.deepEqual(restarts(sold), []);
+  const again = [
+    { t: 5, type: 'game', phase: 'intro', format: 'blind-auction', title: 'Bunker' },
+    { t: 10, type: 'game', phase: 'bidding' },
+    { t: 30, type: 'game', phase: 'intro', format: 'blind-auction', title: 'Bunker' },
+  ];
+  assert.deepEqual(restarts(again), [{ startSec: 5, endSec: 30 }]);
+});
+
+test('a camera-off stretch the edit plays in slivers still counts', () => {
+  // A 30 s card, tightened to 0.4 s slivers between lines said over it.
+  const pieces = Array.from({ length: 6 }, (_, i) => ({ startSec: 10 + i * 5, endSec: 10.4 + i * 5 }));
+  const off = cameraOffInEdit([{ startSec: 9, endSec: 39, kind: 'still' }], pieces);
+  assert.equal(off.length, 1);
+  assert.ok(Math.abs(off[0]!.untilSec - off[0]!.atSec - 2.4) < 0.01, JSON.stringify(off));
+  // One sliver alone, under half a second, does not.
+  assert.deepEqual(cameraOffInEdit([{ startSec: 9, endSec: 10.3, kind: 'still' }], pieces), []);
+});
+
+test('the edit never ends past what it may play, and a render started on the frame grid keeps every piece whole', () => {
+  const units = [u('creator', 1, 3, 'One.'), u('cohost', 3.5, 5.99, 'Two.')];
+  const endSec = 6.0251; // between frames: rounding to the nearest frame would end past it
+  const plan = planEdit({ ...base, recordingSec: 7, startSec: 0.5, endSec, units });
+  assert.ok(plan.pieces.at(-1)!.endSec <= endSec, JSON.stringify(plan.pieces));
+  // The frames `select` keeps (the expression evaluated at t = k/30) are exactly the frames of the pieces, for a
+  // render whose start is on the grid; at a start 0.5 to 1 ms after a frame boundary they were one short per piece.
+  const pieces = [{ startSec: 100, endSec: 101 }, { startSec: 102, endSec: 103.5 }];
+  const kept = (origin: number) => {
+    const ranges = [...insideExpr(pieces, origin).matchAll(/between\(t,([-\d.]+),([-\d.]+)\)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    let n = 0;
+    for (let k = 0; k < 30 * 10; k++) if (ranges.some(([a, b]) => k / 30 >= a! && k / 30 <= b!)) n++;
+    return n;
+  };
+  for (const origin of [96, 96 + 1 / 30, 3000 / 30]) assert.equal(kept(origin), 75, `origin ${origin}`);
+  assert.notEqual(kept(96 + 0.9775 / 30), 75, 'off the grid, inside the window where it breaks');
+});

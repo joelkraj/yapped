@@ -169,3 +169,18 @@ test('a camera that cannot be read is not taken as on by a rule', async () => {
   assert.equal(fake.uploads.length, before);
   assert.ok(auto.destinations!.every((d) => d.state === 'blocked' && /could not be looked at/.test(d.detail ?? '')));
 });
+
+test("an episode whose edit found the camera off for a stretch says so on its review card, not only to autopilot", async () => {
+  const dir = session('sess-ep', 'main', {});
+  fs.mkdirSync(path.join(dir, 'episode'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'episode', 'episode.mp4'), 'video sess-ep/episode');
+  fs.writeFileSync(path.join(dir, 'episode', 'episode.json'), JSON.stringify({ kind: 'episode', title: 'Ep', cameraOff: [{ atSec: 62, untilSec: 74, kind: 'still' }] }));
+  const pub = await publishing();
+  const card = (await reviewQueue(pub, routeDeps)).find((c) => c.key === 'sess-ep/episode');
+  assert.ok(card, 'the episode is offered');
+  assert.match(card.cameraOff ?? '', /Camera off: The camera shows no picture .* 12 s .*1:02-1:14/);
+  // One with no such stretch says nothing.
+  fs.writeFileSync(path.join(dir, 'episode', 'episode.json'), JSON.stringify({ kind: 'episode', title: 'Ep2' }));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal((await reviewQueue(pub, routeDeps)).find((c) => c.key === 'sess-ep/episode')?.cameraOff, undefined);
+});
