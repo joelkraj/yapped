@@ -98,11 +98,12 @@ export function gameTitleFit(title: string, opts: { size: number; twoLineSize: n
 }
 /**
  * The draft where they do not know the category: title and category at the top (over the wall, under a
- * player's tabs), the thing on the block between the two of them with its name under it and its price
- * beside it, then money and lists across the desk down to 1492.
- * (It was at 150, in the top 250 px, and the cohost's list ran to 1046 and 1780.)
+ * player's tabs), the thing on the block between the two of them with its price on its lower edge and its
+ * name under it, then money and lists across the desk down to 1492.
+ * (It was at 150, in the top 250 px, and the cohost's list ran to 1046 and 1780. The price was beside the
+ * picture, at x 680, until b6e509's frames showed it on the puppet's eye.)
  */
-export const MYSTERY = { titleY: 300, titleSize: 72, redY: 350, redSize: 36, item: 240, itemY: 470, itemNameY: 718, priceX: 680, priceY: 590, priceSize: 100, moneyY: 1005, moneySize: 72, listY: 1052, listBottom: 1492, listX: { creator: 36, cohost: 470 }, listWidth: 430, listSize: { most: 84, least: 36 } };
+export const MYSTERY = { titleY: 300, titleSize: 72, redY: 350, redSize: 36, item: 210, itemY: 440, itemNameY: 680, priceY: 625, priceSize: 90, moneyY: 1005, moneySize: 72, listY: 1052, listBottom: 1492, listX: { creator: 36, cohost: 470 }, listWidth: 430, listSize: { most: 84, least: 36 } };
 /**
  * Who Am I's lower frame, the desk under the close shot: the title, the score under it, and the card,
  * big, when it is revealed, on the left, with its name and the score beside it on the right. A tick or a
@@ -112,7 +113,7 @@ export const WHO = { desk: Math.round((WHO_DESK - WHO_SHOTS.creator.y) * WHO_SHO
 /**
  * Speech captions in the studio: at most two short lines at 60 px, coloured by who is talking (no name:
  * the shot is on them). Where they go keeps them off the faces and off the game: under the two of them in
- * the wide shot, over the top of the frame in a close one (the face is low in it), on the chest in Who
+ * the wide shot and the creator's close shot, over the top of the frame in the cohost's (its face is low in it), on the chest in Who
  * Am I's close shots, and between the thing on the block and the money in the mystery draft.
  */
 export const STUDIO_CAPTION = { size: 60, width: 720, rowH: 140, twoBottom: 962, soloTop: 262, mysteryBottom: 958, whoBottom: 1212 };
@@ -358,7 +359,10 @@ export function studioCaptions(edit: EditDecision, events: SessionEvent[]): stri
   const { mystery, whoAmI } = studioGame(events);
   const names = edit.names ?? { creator: 'Me', cohost: 'Cohost' };
   const solos = soloShots(edit, events);
-  const close = [...solos.creator, ...solos.cohost].sort((a, b) => a.startSec - b.startSec);
+  // Only the cohost's close shot moves the words to the top: the puppet's face is low in it, with wall
+  // above. The creator's close shot has his head at the top (37c146: a caption at 262 sat on his
+  // forehead) and his chest where the two-shot's captions stand, so they stay there.
+  const close = [...solos.cohost].sort((a, b) => a.startSec - b.startSec);
   const chunks = edit.captions
     .map(cleanCaption)
     .filter((cap): cap is Caption => cap !== null)
@@ -490,7 +494,7 @@ export function studioAss(input: { edit: EditDecision; events: SessionEvent[]; d
     if (mystery) add(span.startSec, span.endSec, 'GameList', `{\\an8\\pos(${W / 2},${MYSTERY.itemNameY})}${fitted(span.value.item.replace(/[{}\\]/g, ''), 50, 640, 2)}`);
     if (span.value.price <= 0) continue;
     const grow = '\\fscx70\\fscy70\\t(0,90,\\fscx100\\fscy100)';
-    if (mystery) add(span.startSec, span.endSec, 'GamePrice', `{\\an4\\pos(${MYSTERY.priceX},${MYSTERY.priceY})\\fs${MYSTERY.priceSize}${grow}}$${span.value.price}`);
+    if (mystery) add(span.startSec, span.endSec, 'GamePrice', `{\\an5\\pos(${W / 2},${MYSTERY.priceY})\\fs${MYSTERY.priceSize}${grow}}$${span.value.price}`);
     else add(span.startSec, span.endSec, 'GamePrice', `{\\pos(${GAME.itemX},${GAME.priceY})\\fs${GAME.priceSize}${grow}}$${span.value.price}`);
   }
   // The words as they are said (none of the channels measured puts them on screen, but a phone is mostly
