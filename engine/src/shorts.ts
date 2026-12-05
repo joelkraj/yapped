@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import type http from 'node:http';
 import path from 'node:path';
 import { projectsDir } from './config.js';
+import { mapLimit, readJsonCached } from './json-cache.js';
 
 /**
  * The finished videos, for watching on the phone.
@@ -115,97 +116,105 @@ export async function renderOf(sessionDir: string, editId: string) {
   return renders.sort((a, b) => b.s.mtimeMs - a.s.mtimeMs)[0] ?? null;
 }
 
-/** Every rendered Short and session preview, newest first, each with a signed link. */
-export async function listShorts(key: string): Promise<ShortVideo[]> {
+type Rank = { rank: number; score: number; belowBar?: boolean; why?: string; whole?: boolean };
+
+/** What the list uses of an edit file; the file also holds the words, and is not kept whole. */
+const editFacts = (value: unknown) => {
+  const e = (value ?? {}) as { title?: unknown; cuts?: unknown };
+  return { title: typeof e.title === 'string' ? e.title : undefined, cuts: Array.isArray(e.cuts) ? (e.cuts as Span[]) : [] };
+};
+
+/** One session folder's rendered Shorts, full episode and preview. */
+async function sessionShorts(key: string, root: string, sessionId: string): Promise<ShortVideo[]> {
   const out: ShortVideo[] = [];
+  const dir = path.join(root, sessionId);
+  const editsDir = path.join(dir, 'edits');
+  let edits: string[] = [];
+  try {
+    edits = (await fsp.readdir(editsDir)).filter((name) => name.endsWith('.json'));
+  } catch {
+    // A session with no edits yet.
+  }
+  // Recorded before channels existed when there is no session.json (or it cannot be read).
+  const info = await readJsonCached<{ channel?: string; test?: boolean }>(path.join(dir, 'session.json'));
+  // What an automated test recorded is not a show: it is never offered for review.
+  if (info.state === 'ok' && info.value?.test) return out;
+  const channel = (info.state === 'ok' ? info.value?.channel : undefined) ?? 'main';
+  // How the picker ranked this session's Shorts, if it was cut automatically.
+  const ranks = new Map<string, Rank>();
+  const made = await readJsonCached<{ shorts?: ({ id: string } & Rank)[] }>(path.join(dir, 'produce.json'));
+  if (made.state === 'ok')
+    for (const short of made.value?.shorts ?? []) ranks.set(short.id, { rank: short.rank, score: short.score, ...(short.belowBar ? { belowBar: true, why: short.why } : {}), ...(short.whole ? { whole: true } : {}) } as Rank);
+  const mine: { id: string; cuts: Span[]; rank?: number; madeAt: string }[] = [];
+  const found = await Promise.all(
+    edits.map(async (name) => {
+      const id = name.slice(0, -5);
+      if (!PART.test(id)) return null;
+      const edit = await readJsonCached(path.join(editsDir, name), 'short-edit', editFacts);
+      if (edit.state !== 'ok') return null;
+      const render = await renderOf(dir, id);
+      return render ? { id, edit: edit.value, render } : null;
+    }),
+  );
+  for (const f of found) {
+    if (!f) continue;
+    const { id, edit, render } = f;
+    // The whole game shows a little of every moment and is no copy of any of them.
+    if (!ranks.get(id)?.whole) mine.push({ id, cuts: edit.cuts, rank: ranks.get(id)?.rank, madeAt: render.s.mtime.toISOString() });
+    out.push({
+      sessionId,
+      id,
+      channel,
+      title: edit.title?.trim() || id.replace(/-/g, ' '),
+      kind: 'short',
+      layout: render.layout,
+      bytes: render.s.size,
+      madeAt: render.s.mtime.toISOString(),
+      url: mediaLink(key, sessionId, `edits/${id}/${render.layout}.mp4`),
+      ...ranks.get(id),
+    });
+  }
+  for (const [id, original] of copiesAmong(mine)) {
+    const short = out.find((v) => v.sessionId === sessionId && v.id === id);
+    if (short) short.copyOf = original;
+  }
+  const episode = await stat(path.join(dir, 'episode', 'episode.mp4'));
+  if (episode) {
+    // Rendered but not described: it still plays.
+    const described = await readJsonCached<{ title?: string }>(path.join(dir, 'episode', 'episode.json'));
+    const title = (described.state === 'ok' && described.value?.title) || 'Full episode';
+    out.push({ sessionId, id: 'episode', channel, title, kind: 'episode', layout: 'wide', bytes: episode.size, madeAt: episode.mtime.toISOString(), url: mediaLink(key, sessionId, 'episode/episode.mp4') });
+  }
+  const preview = await stat(path.join(dir, 'preview.mp4'));
+  if (preview) {
+    out.push({
+      sessionId,
+      id: 'preview',
+      channel,
+      title: `Full session, ${sessionId.slice(0, 10)} ${sessionId.slice(11, 16).replace('-', ':')}`,
+      kind: 'preview',
+      layout: 'preview',
+      bytes: preview.size,
+      madeAt: preview.mtime.toISOString(),
+      url: mediaLink(key, sessionId, 'preview.mp4'),
+    });
+  }
+  return out;
+}
+
+/**
+ * Every rendered Short and session preview, newest first, each with a signed link. The folders are read a
+ * few at a time and their small records come from json-cache.ts, so a busy disk is not asked the same
+ * thing hundreds of times in a row.
+ */
+export async function listShorts(key: string, root: string = projectsDir): Promise<ShortVideo[]> {
   let sessions: string[] = [];
   try {
-    sessions = (await fsp.readdir(projectsDir)).filter((name) => SESSION.test(name) && !name.startsWith('_'));
+    sessions = (await fsp.readdir(root)).filter((name) => SESSION.test(name) && !name.startsWith('_'));
   } catch {
-    return out;
+    return [];
   }
-  for (const sessionId of sessions) {
-    const dir = path.join(projectsDir, sessionId);
-    const editsDir = path.join(dir, 'edits');
-    let edits: string[] = [];
-    try {
-      edits = (await fsp.readdir(editsDir)).filter((name) => name.endsWith('.json'));
-    } catch {
-      // A session with no edits yet.
-    }
-    let channel = 'main';
-    try {
-      const info = JSON.parse(await fsp.readFile(path.join(dir, 'session.json'), 'utf8')) as { channel?: string; test?: boolean };
-      // What an automated test recorded is not a show: it is never offered for review.
-      if (info.test) continue;
-      channel = info.channel ?? 'main';
-    } catch {
-      // Recorded before channels existed.
-    }
-    // How the picker ranked this session's Shorts, if it was cut automatically.
-    const ranks = new Map<string, { rank: number; score: number; belowBar?: boolean; why?: string; whole?: boolean }>();
-    try {
-      const made = JSON.parse(await fsp.readFile(path.join(dir, 'produce.json'), 'utf8')) as { shorts?: { id: string; rank: number; score: number; belowBar?: boolean; why?: string; whole?: boolean }[] };
-      for (const short of made.shorts ?? []) ranks.set(short.id, { rank: short.rank, score: short.score, ...(short.belowBar ? { belowBar: true, why: short.why } : {}), ...(short.whole ? { whole: true } : {}) });
-    } catch {
-      // Cut by hand, or not cut yet.
-    }
-    const mine: { id: string; cuts: Span[]; rank?: number; madeAt: string }[] = [];
-    for (const name of edits) {
-      const id = name.slice(0, -5);
-      if (!PART.test(id)) continue;
-      let edit: { title?: string; layout?: string; cuts?: Span[] } = {};
-      try {
-        edit = JSON.parse(await fsp.readFile(path.join(editsDir, name), 'utf8')) as typeof edit;
-      } catch {
-        continue;
-      }
-      const render = await renderOf(dir, id);
-      if (!render) continue;
-      // The whole game shows a little of every moment and is no copy of any of them.
-      if (!ranks.get(id)?.whole) mine.push({ id, cuts: Array.isArray(edit.cuts) ? edit.cuts : [], rank: ranks.get(id)?.rank, madeAt: render.s.mtime.toISOString() });
-      out.push({
-        sessionId,
-        id,
-        channel,
-        title: edit.title?.trim() || id.replace(/-/g, ' '),
-        kind: 'short',
-        layout: render.layout,
-        bytes: render.s.size,
-        madeAt: render.s.mtime.toISOString(),
-        url: mediaLink(key, sessionId, `edits/${id}/${render.layout}.mp4`),
-        ...ranks.get(id),
-      });
-    }
-    for (const [id, original] of copiesAmong(mine)) {
-      const short = out.find((v) => v.sessionId === sessionId && v.id === id);
-      if (short) short.copyOf = original;
-    }
-    const episode = await stat(path.join(dir, 'episode', 'episode.mp4'));
-    if (episode) {
-      let title = 'Full episode';
-      try {
-        title = (JSON.parse(await fsp.readFile(path.join(dir, 'episode', 'episode.json'), 'utf8')) as { title?: string }).title || title;
-      } catch {
-        // Rendered but not described: it still plays.
-      }
-      out.push({ sessionId, id: 'episode', channel, title, kind: 'episode', layout: 'wide', bytes: episode.size, madeAt: episode.mtime.toISOString(), url: mediaLink(key, sessionId, 'episode/episode.mp4') });
-    }
-    const preview = await stat(path.join(dir, 'preview.mp4'));
-    if (preview) {
-      out.push({
-        sessionId,
-        id: 'preview',
-        channel,
-        title: `Full session, ${sessionId.slice(0, 10)} ${sessionId.slice(11, 16).replace('-', ':')}`,
-        kind: 'preview',
-        layout: 'preview',
-        bytes: preview.size,
-        madeAt: preview.mtime.toISOString(),
-        url: mediaLink(key, sessionId, 'preview.mp4'),
-      });
-    }
-  }
+  const out = (await mapLimit(sessions, 8, (sessionId) => sessionShorts(key, root, sessionId))).flat();
   return out.sort((a, b) => b.madeAt.localeCompare(a.madeAt));
 }
 

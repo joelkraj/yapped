@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { MediaAsset, MetricSnapshot, OutboxItem } from '@yapped/shared';
+import { mapLimit, readJsonCached } from '../json-cache.js';
 import { CorruptRecord, type JsonStore } from '../publish/store.js';
 import type { BriefFact, LearningInputs, SessionFacts, SkipDecision, TasteVerdict } from './model.js';
 
@@ -16,6 +17,8 @@ import type { BriefFact, LearningInputs, SessionFacts, SkipDecision, TasteVerdic
 
 export interface SourceDirs {
   store: JsonStore;
+  /** Read each session's edit files (the learning view uses them; Today does not). Default yes. */
+  edits?: boolean;
   projectsDir: string;
   /** Where the taste files are (taste.jsonl, taste-<channel>.jsonl). */
   editingDir: string;
@@ -24,28 +27,31 @@ export interface SourceDirs {
 
 const SESSION_ID = /^\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}-[0-9a-f]{6}$/;
 
-async function readJsonFile<T>(file: string, unreadable: string[], label: string): Promise<T | undefined> {
-  let text: string;
-  try {
-    text = await fsp.readFile(file, 'utf8');
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    unreadable.push(label);
-    return undefined;
-  }
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    unreadable.push(label);
-    return undefined;
-  }
+async function readJsonFile<T>(file: string, unreadable: string[], label: string, as?: string, pick?: (value: unknown) => T): Promise<T | undefined> {
+  // Kept between calls and read again only when the file changes (json-cache.ts): Today asks for these on every refresh.
+  const r = await readJsonCached<T>(file, as, pick);
+  if (r.state === 'ok') return r.value;
+  if (r.state !== 'missing') unreadable.push(label);
+  return undefined;
 }
 
 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 
-/** What one session folder says about how it was made. */
-export async function sessionFacts(projectsDir: string, sessionId: string, unreadable: string[]): Promise<SessionFacts | undefined> {
+function editFacts(value: unknown): SessionFacts['edits'][string] {
+  const e = (value ?? {}) as Record<string, unknown>;
+  const cuts = (Array.isArray(e.cuts) ? (e.cuts as { startSec?: unknown; endSec?: unknown }[]) : []).flatMap((c) =>
+    num(c?.startSec) !== undefined && num(c?.endSec) !== undefined ? [{ startSec: num(c.startSec)!, endSec: num(c.endSec)! }] : [],
+  );
+  const hook = e.hook as { text?: unknown } | undefined;
+  return { ...(str(e.title) ? { title: str(e.title)! } : {}), ...(str(e.layout) ? { layout: str(e.layout)! } : {}), cuts, ...(str(hook?.text) ? { hook: str(hook?.text)! } : {}) };
+}
+
+/**
+ * What one session folder says about how it was made. `edits: false` leaves the edit files unread, for a
+ * caller (Today) that does not use them.
+ */
+export async function sessionFacts(projectsDir: string, sessionId: string, unreadable: string[], opts: { edits?: boolean } = {}): Promise<SessionFacts | undefined> {
   const dir = path.join(projectsDir, sessionId);
   if (!(await fsp.stat(dir).then((s) => s.isDirectory(), () => false))) return undefined;
   const at = (rel: string) => readJsonFile<Record<string, unknown>>(path.join(dir, rel), unreadable, `${sessionId}/${rel}`);
@@ -83,17 +89,13 @@ export async function sessionFacts(projectsDir: string, sessionId: string, unrea
       : [],
   );
 
+  // Only what is used of an edit is kept: its file also holds the words, and can be large.
   const edits: SessionFacts['edits'] = {};
-  const editFiles = (await fsp.readdir(path.join(dir, 'edits')).catch(() => [] as string[])).filter((f) => f.endsWith('.json'));
-  for (const f of editFiles) {
-    const e = await at(`edits/${f}`);
-    if (!e) continue;
-    const cuts = (Array.isArray(e.cuts) ? (e.cuts as { startSec?: unknown; endSec?: unknown }[]) : []).flatMap((c) =>
-      num(c.startSec) !== undefined && num(c.endSec) !== undefined ? [{ startSec: num(c.startSec)!, endSec: num(c.endSec)! }] : [],
-    );
-    const hook = e.hook as { text?: unknown } | undefined;
-    edits[f.slice(0, -5)] = { ...(str(e.title) ? { title: str(e.title)! } : {}), ...(str(e.layout) ? { layout: str(e.layout)! } : {}), cuts, ...(str(hook?.text) ? { hook: str(hook?.text)! } : {}) };
-  }
+  const editFiles = opts.edits === false ? [] : (await fsp.readdir(path.join(dir, 'edits')).catch(() => [] as string[])).filter((f) => f.endsWith('.json'));
+  const read = await Promise.all(editFiles.map((f) => readJsonFile(path.join(dir, 'edits', f), unreadable, `${sessionId}/edits/${f}`, 'learning-edit', editFacts)));
+  editFiles.forEach((f, i) => {
+    if (read[i]) edits[f.slice(0, -5)] = read[i]!;
+  });
 
   return {
     sessionId,
@@ -180,10 +182,12 @@ export async function readLearningInputs(dirs: SourceDirs): Promise<LearningInpu
   const fromOutbox = outbox.records.map((i) => i.plan.key.split('/')[0]!).filter(Boolean);
   const onDisk = (await fsp.readdir(dirs.projectsDir).catch(() => [] as string[])).filter((n) => SESSION_ID.test(n));
   const sessions: Record<string, SessionFacts> = {};
-  for (const id of [...new Set([...fromOutbox, ...onDisk])].sort()) {
-    const facts = await sessionFacts(dirs.projectsDir, id, unreadable);
-    if (facts) sessions[id] = facts;
-  }
+  const ids = [...new Set([...fromOutbox, ...onDisk])].sort();
+  // A few folders at a time: one by one, each small read waits its turn behind a busy disk.
+  const facts = await mapLimit(ids, 8, (id) => sessionFacts(dirs.projectsDir, id, unreadable, { edits: dirs.edits !== false }));
+  ids.forEach((id, i) => {
+    if (facts[i]) sessions[id] = facts[i]!;
+  });
 
   const [verdicts, skips, briefs] = await Promise.all([readVerdicts(dirs.editingDir, unreadable), readSkips(dirs.projectsDir, unreadable), readBriefs(dirs.projectsDir, unreadable)]);
   return {

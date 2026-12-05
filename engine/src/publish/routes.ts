@@ -6,6 +6,8 @@ import { projectsDir } from '../config.js';
 import { env } from '../env.js';
 import type { Guard } from '../guard.js';
 import { readJson, sendJson, UserError } from '../http-util.js';
+import { readJsonCached } from '../json-cache.js';
+import { readSkips } from '../learning/sources.js';
 import { approve, skippedKeys, upload, type Platform } from '../posting.js';
 import { listShorts } from '../shorts.js';
 import { cancelRemote, setDispatch, stopState } from './control.js';
@@ -54,28 +56,45 @@ export async function outboxView(pub: Publishing): Promise<OutboxView> {
 }
 
 /** Which show a session was recorded for, read strictly, the way posting reads it. */
-async function showOf(sessionId: string): Promise<{ channel?: string; legacy: boolean }> {
-  try {
-    const info = JSON.parse(await fsp.readFile(path.join(projectsDir, sessionId, 'session.json'), 'utf8')) as { channel?: unknown };
-    return typeof info.channel === 'string' && info.channel ? { channel: info.channel, legacy: false } : { legacy: false };
-  } catch (err) {
-    return { legacy: (err as NodeJS.ErrnoException).code === 'ENOENT' };
-  }
+async function showOf(sessionId: string, root: string = projectsDir): Promise<{ channel?: string; legacy: boolean }> {
+  const info = await readJsonCached<{ channel?: unknown } | null>(path.join(root, sessionId, 'session.json'));
+  if (info.state === 'ok') return typeof info.value?.channel === 'string' && info.value.channel ? { channel: info.value.channel, legacy: false } : { legacy: false };
+  return { legacy: info.state === 'missing' };
 }
 
-/** Every rendered Short with something left to decide: not skipped, and not already out or on its way everywhere it could go. */
-export async function reviewQueue(pub: Publishing, deps: RouteDeps, token = ''): Promise<ReviewCard[]> {
-  const [shorts, skipped, { items }, destinations] = await Promise.all([listShorts(token), skippedKeys(), pub.outbox.list(), pub.profiles.destinations()]);
+/** Where the review queue reads from: the engine's projects folder unless a caller (Today, a test) names another. */
+export interface ReviewFrom {
+  projectsDir?: string;
+  /** The Skips in the old posts file, when the caller has read them already. */
+  skipped?: Set<string>;
+}
+
+/**
+ * Every rendered Short with something left to decide: not skipped, and not already out or on its way
+ * everywhere it could go. This is the one rule for "waiting for review": Today counts this same list.
+ */
+export async function reviewQueue(pub: Publishing, deps: RouteDeps, token = '', from: ReviewFrom = {}): Promise<ReviewCard[]> {
+  const root = from.projectsDir ?? projectsDir;
+  const [shorts, skipped, { items }, destinations] = await Promise.all([listShorts(token, root), from.skipped ?? (root === projectsDir ? skippedKeys() : readSkips(root, []).then((list) => new Set(list.map((p) => p.key)))), pub.outbox.list(), pub.profiles.destinations()]);
   const now = deps.now();
   const cards: ReviewCard[] = [];
+  // One session's Shorts share its show and profile: work each out once, not once per Short.
+  const shows = new Map<string, Promise<{ show: { channel?: string; legacy: boolean }; resolved: Awaited<ReturnType<typeof resolveProfile>> }>>();
+  const routeOf = (sessionId: string) => {
+    let known = shows.get(sessionId);
+    if (!known) {
+      known = showOf(sessionId, root).then(async (show) => ({ show, resolved: await resolveProfile(pub.profiles, { ...(show.channel ? { channel: show.channel } : {}), legacySession: show.legacy }) }));
+      shows.set(sessionId, known);
+    }
+    return known;
+  };
   for (const short of shorts) {
     // The session's raw preview (camera plus both voices, uncut) plays in the phone's feed but is not an
     // edit: offered here it put every recorded session on the approval list as a public post.
     if (short.kind === 'preview') continue;
     const key = `${short.sessionId}/${short.id}`;
     if (skipped.has(key)) continue;
-    const show = await showOf(short.sessionId);
-    const resolved = await resolveProfile(pub.profiles, { ...(show.channel ? { channel: show.channel } : {}), legacySession: show.legacy });
+    const { show, resolved } = await routeOf(short.sessionId);
     const last = items.filter((i) => i.plan.key === key).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
     const card = reviewCard({
       short: { ...short, ...(show.channel ? { channel: show.channel } : show.legacy ? { channel: 'main' } : { channel: undefined }) },

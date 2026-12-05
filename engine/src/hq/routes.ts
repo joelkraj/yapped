@@ -40,12 +40,27 @@ export async function headquarters(deps: HqDeps = defaults): Promise<Headquarter
   return buildHeadquarters(inputs);
 }
 
+/**
+ * One build at a time per set of folders: when a busy disk makes a build slow, Today's refresh and a second
+ * open tab wait for the build already running instead of each starting another behind it.
+ */
+const running = new Map<string, Promise<Headquarters>>();
+function shared(deps: HqDeps): Promise<Headquarters> {
+  const key = `${deps.projectsDir()}|${deps.publishingDir()}|${deps.editingDir()}`;
+  let build = running.get(key);
+  if (!build) {
+    build = headquarters(deps).finally(() => running.delete(key));
+    running.set(key, build);
+  }
+  return build;
+}
+
 export async function handleHq(req: http.IncomingMessage, res: http.ServerResponse, url: URL, _guard: Guard, deps: HqDeps = defaults): Promise<boolean> {
   if (url.pathname !== '/api/hq') return false;
   if (req.method !== 'GET') {
     sendJson(res, 405, { error: 'Today only reads.' });
     return true;
   }
-  sendJson(res, 200, await headquarters(deps));
+  sendJson(res, 200, await shared(deps));
   return true;
 }

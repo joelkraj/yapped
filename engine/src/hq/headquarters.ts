@@ -1,4 +1,4 @@
-import type { CreatorProfile, DeckCheck, Destination, OutboxItem, OutboxSummary, ProfileStanding, PublishPlatform, SegmentKind } from '@yapped/shared';
+import type { ContentKind, CreatorProfile, DeckCheck, Destination, OutboxItem, OutboxSummary, ProfileStanding, PublishPlatform, SegmentKind } from '@yapped/shared';
 import type { SessionFacts, SkipDecision } from '../learning/model.js';
 import { profileView } from '../publish/views.js';
 import { recordIdeas, type RecordIdea } from '../today.js';
@@ -8,7 +8,7 @@ import type { Idea } from '../plan.js';
  * The Today screen's headquarters: everything that is not the producer's prepared batch, worked out from
  * the records in one read. The batch itself comes from the producer (GET /api/production/batches/today);
  * this says what the studio has to work with (decks, pictures, voices), what is waiting on Joel (recordings
- * not cut, edits running or failed, Shorts with nothing decided, the long-show review queue), what is going
+ * not cut, edits running or failed, the Publishing review queue, the long-show review queue), what is going
  * out (the outbox's schedule and anything stuck in it), how each publishing profile stands, and the show
  * rundowns not yet run.
  *
@@ -50,7 +50,7 @@ export interface HqSession {
   /** What the edit is doing, or did last. */
   step?: string;
   error?: string;
-  /** Shorts rendered from it, and of those, the ones nothing has been decided on. */
+  /** Shorts the editor rendered from it, and how many of its videos are in the Publishing review queue. */
   shorts: number;
   awaiting: number;
   /** Whether a whole-game cut or full episode was made. */
@@ -66,9 +66,9 @@ export interface Inventory {
   interrupted: HqSession[];
   editing: HqSession[];
   failed: HqSession[];
-  /** Cut, with Shorts nothing has been decided on, newest first. */
+  /** Cut, with videos in the review queue (or long-show moments proposed), newest first. */
   ready: HqSession[];
-  /** Shorts with nothing decided, across every session. */
+  /** The Publishing review queue's length: the same number its "Waiting for review" heading shows. */
   awaitingReview: number;
   longReview: { sessions: number; proposed: number; alternatives: number };
   /** Edits refused as too short to cut: tests, set aside quietly. */
@@ -87,9 +87,26 @@ export interface HqScheduled {
   auto: boolean;
 }
 
+/**
+ * What the Publishing review queue holds, by kind, so Today can say what its one number is made of.
+ * picked: Shorts the editor picked and rendered; wholeGame: the whole game cut down to one Short;
+ * episodes: full-length episodes; other: edits the editor's list does not name (cut by hand, or left
+ * from an earlier edit of the session).
+ */
+export interface HqReview {
+  total: number;
+  picked: number;
+  wholeGame: number;
+  episodes: number;
+  other: number;
+  /** How many recordings they come from. */
+  sessions: number;
+}
+
 export interface HqPublishing {
-  /** Shorts waiting for a yes or a Skip (the same rule as the review queue: nothing decided on them yet). */
+  /** Videos in the Publishing review queue, waiting for a yes or a Skip: exactly the list Publishing shows. */
   awaitingApproval: number;
+  review: HqReview;
   scheduled: HqScheduled[];
   /** Outbox items a person should look at. */
   attention: { blocked: number; failed: number; unknown: number };
@@ -173,8 +190,17 @@ export interface ShowInput {
   segments: HqShow['segments'];
 }
 
+/** One entry of the Publishing review queue, as much of it as Today needs. */
+export interface ReviewEntry {
+  sessionId: string;
+  editId: string;
+  kind: ContentKind;
+}
+
 export interface HqInputs {
   now: number;
+  /** The Publishing review queue (publish/routes.ts reviewQueue), read the same way Publishing reads it. */
+  review: ReviewEntry[];
   timezone: string;
   decks: HqDeckInput[];
   models: { id: string; label: string; ready: boolean }[];
@@ -211,13 +237,15 @@ export const sessionTime = (id: string) => `${id.slice(0, 10)}T${id.slice(11, 19
 const SCHEDULED_HERE = new Set(['draft', 'ready', 'submitting']);
 const SCHEDULED_THERE = new Set(['remotely-scheduled', 'processing']);
 
-function sessionsOf(inputs: HqInputs, decided: Set<string>): HqSession[] {
+function sessionsOf(inputs: HqInputs): HqSession[] {
   const out: HqSession[] = [];
+  const queued = new Map<string, number>();
+  for (const r of inputs.review) queued.set(r.sessionId, (queued.get(r.sessionId) ?? 0) + 1);
   for (const [id, facts] of Object.entries(inputs.sessions)) {
     const more = inputs.more[id];
     if (!more?.live) continue;
     const rendered = facts.shorts.filter((s) => s.rendered && !s.whole);
-    const awaiting = rendered.filter((s) => !decided.has(`${id}/${s.id}`)).length;
+    const awaiting = queued.get(id) ?? 0;
     const p = more.produce;
     const tooShort = typeof facts.recordedSec === 'number' && facts.recordedSec < MIN_SESSION_SEC;
     const stage: SessionStage = !p
@@ -292,11 +320,23 @@ export function profilesOf(inputs: Pick<HqInputs, 'profiles' | 'destinations' | 
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** The review queue by kind; an edit counts as picked when its session's produce.json lists it as a moment. */
+export function reviewBreakdown(inputs: Pick<HqInputs, 'review' | 'sessions'>): HqReview {
+  const out: HqReview = { total: inputs.review.length, picked: 0, wholeGame: 0, episodes: 0, other: 0, sessions: new Set(inputs.review.map((r) => r.sessionId)).size };
+  for (const r of inputs.review) {
+    if (r.editId === 'episode') out.episodes++;
+    else if (r.kind === 'whole-game') out.wholeGame++;
+    else if (inputs.sessions[r.sessionId]?.shorts.some((s) => s.id === r.editId && !s.whole)) out.picked++;
+    else out.other++;
+  }
+  return out;
+}
+
 export function buildHeadquarters(inputs: HqInputs): Headquarters {
   const now = inputs.now;
-  // Decided: anything in the outbox under that key (whatever became of it), a Skip, or a post in the old file.
-  const decided = new Set<string>([...inputs.items.map((i) => i.plan.key), ...inputs.skips.map((s) => s.key), ...inputs.legacy.map((p) => p.key)]);
-  const sessions = sessionsOf(inputs, decided);
+  // What waits for review is what the Publishing review queue lists, counted by its own rule: Today used to
+  // count the editor's picks with no outbox entry, and said 63 where Publishing listed 127.
+  const sessions = sessionsOf(inputs);
 
   const lastPlayed = new Map<string, string>();
   for (const s of Object.values(inputs.sessions)) {
@@ -327,7 +367,7 @@ export function buildHeadquarters(inputs: HqInputs): Headquarters {
     editing: sessions.filter((s) => s.stage === 'editing' || s.stage === 'waiting'),
     failed: sessions.filter((s) => s.stage === 'failed'),
     ready: sessions.filter((s) => s.stage === 'ready'),
-    awaitingReview: sessions.reduce((n, s) => n + s.awaiting, 0),
+    awaitingReview: inputs.review.length,
     longReview: { sessions: long.length, proposed: long.reduce((n, s) => n + s.long!.proposed, 0), alternatives: long.reduce((n, s) => n + s.long!.alternatives, 0) },
     tooShort: sessions.filter((s) => s.stage === 'too-short').length,
   };
@@ -348,7 +388,8 @@ export function buildHeadquarters(inputs: HqInputs): Headquarters {
   const count = (state: string) => inputs.items.filter((i) => i.state === state).length;
   const weekAgo = now - 7 * 86_400_000;
   const publishing: HqPublishing = {
-    awaitingApproval: inventory.awaitingReview,
+    awaitingApproval: inputs.review.length,
+    review: reviewBreakdown(inputs),
     scheduled,
     attention: { blocked: count('blocked'), failed: count('failed'), unknown: count('outcome-unknown') },
     published7d: inputs.items.filter((i) => i.state === 'published' && !i.plan.test && Date.parse(i.published?.publishedAt ?? i.updatedAt) >= weekAgo).length,

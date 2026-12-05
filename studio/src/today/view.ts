@@ -53,7 +53,9 @@ export interface Headquarters {
     tooShort: number;
   };
   publishing: {
+    /** Exactly the Publishing review queue's length ("Waiting for review (n)" there). */
     awaitingApproval: number;
+    review?: { total: number; picked: number; wholeGame: number; episodes: number; other: number; sessions: number };
     scheduled: { id: string; key: string; title: string; platform: string; profileId: string; at: string; where: 'computer' | 'provider'; auto: boolean }[];
     attention: { blocked: number; failed: number; unknown: number };
     published7d: number;
@@ -243,6 +245,17 @@ export function sessionLabel(s: Pick<HqSession, 'title' | 'at' | 'recordedSec'>)
   return `${s.title ?? 'A session'} (${day}${length})`;
 }
 
+/** What the review queue is made of, in Joel's words: "65 Shorts the editor picked, 10 whole-game cuts, ...". */
+export function reviewParts(r: NonNullable<Headquarters['publishing']['review']>): string {
+  const parts = [
+    r.picked && plural(r.picked, 'Short the editor picked', 'Shorts the editor picked'),
+    r.wholeGame && plural(r.wholeGame, 'whole-game cut'),
+    r.episodes && plural(r.episodes, 'full episode'),
+    r.other && `${plural(r.other, 'other edit')} (cut by hand, or left from an earlier edit)`,
+  ].filter(Boolean) as string[];
+  return parts.length ? parts.join(', ') : plural(r.total, 'video');
+}
+
 const shortWhen = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
 /** The few lines of "waiting on you", most useful first. Nothing here is shown as fine when it was not seen to be. */
@@ -256,10 +269,12 @@ export function waitingLines(hq: Headquarters): Waiting[] {
   if (pub.authBlocked) out.push({ key: 'auth', text: 'Upload-Post refused the API key', detail: 'Nothing is sent until it is fixed and you say so in Publishing.', tone: 'bad', link: 'publish' });
   if (pub.awaitingApproval) {
     const newest = inv.ready[0];
+    const r = pub.review;
     out.push({
       key: 'review',
-      text: `${plural(pub.awaitingApproval, 'Short')} waiting for a yes or a Skip`,
-      detail: `From ${plural(inv.ready.length, 'session')}${newest ? `; the newest is ${sessionLabel(newest)}` : ''}.`,
+      // The same number, in the same words, as Publishing's "Waiting for review" heading.
+      text: `${pub.awaitingApproval} waiting for review in Publishing`,
+      detail: `${r ? `${reviewParts(r)}, from ${plural(r.sessions, 'recording')}` : `From ${plural(inv.ready.length, 'session')}`}${newest ? `; the newest is ${sessionLabel(newest)}` : ''}.`,
       tone: 'go',
       link: 'publish',
     });

@@ -9,6 +9,8 @@ import type { DeckCheck, PreparedBatch } from '@yapped/shared';
 import { forbidNetwork } from './fake-upload-post.js';
 import { dayIn, type Headquarters } from '../src/hq/headquarters.js';
 import { handleHq, headquarters, type HqDeps } from '../src/hq/routes.js';
+import { reviewQueue } from '../src/publish/routes.js';
+import { openPublishing } from '../src/publish/service.js';
 import { deckSummary, hooksOpen, nextRow, planRows, planSummary, readBatch, startTab, voiceSummary, waitingLines, type Headquarters as StudioHq } from '../../studio/src/today/view.js';
 
 /**
@@ -85,6 +87,15 @@ write(`${READY}/produce.json`, {
   spend: { usd: 0, calls: 0, unpriced: 0 },
 });
 
+// Rendered files on disk: the review queue lists what was rendered, not what produce.json says it rendered.
+const rendered = (session: string, edit: string, title: string) => {
+  write(`${session}/edits/${edit}.json`, { title, layout: 'vertical', cuts: [{ startSec: 1, endSec: 20 }] });
+  write(`${session}/edits/${edit}/vertical.mp4`, 'not really a video');
+};
+rendered(READY, 's1', 'The doctor');
+rendered(READY, 's2', 'The chef');
+rendered(READY, 'whole-game', 'Whole game');
+
 const UNEDITED = '2026-12-02-15-00-00-cccccc';
 write(`${UNEDITED}/session.json`, { channel: 'main' });
 write(`${UNEDITED}/capture-report.json`, { wallDurationSec: 130 });
@@ -103,6 +114,7 @@ const FAILED = '2026-12-01-13-00-00-ffffff';
 write(`${FAILED}/session.json`, { channel: 'main' });
 write(`${FAILED}/capture-report.json`, { wallDurationSec: 240 });
 write(`${FAILED}/produce.json`, { status: 'failed', step: 'Making Short 3 of 3', error: 'spawn ENAMETOOLONG', shorts: [{ id: 'f1', title: 'Made before it failed', rendered: true }] });
+rendered(FAILED, 'f1', 'Made before it failed');
 
 const INTERRUPTED = '2026-11-30-13-00-00-111111';
 write(`${INTERRUPTED}/session.json`, { channel: 'main' });
@@ -211,13 +223,23 @@ test('the inventory sorts every live session by where its edit stands, and leave
   assert.equal(hq.inventory.failed[0]!.error, 'spawn ENAMETOOLONG');
   assert.equal(hq.inventory.tooShort, 2, 'one refused by the editor, one never sent to it');
   assert.ok(![...Object.values(hq.inventory)].flat().some((s) => typeof s === 'object' && (s as { sessionId?: string }).sessionId === CAPTURE_TEST), 'a capture test is not a session');
-  // s1 is in the outbox and s2 was skipped in the old file: nothing is left to decide on that session.
-  assert.equal(hq.inventory.ready.find((s) => s.sessionId === READY), undefined);
-  // The failed edit's one rendered Short still waits for a yes or a Skip.
-  assert.equal(hq.inventory.awaitingReview, 1);
+  // Counted by Publishing's own rule: s2 was skipped in the old file; s1 is scheduled on YouTube but main
+  // also has TikTok, so it is still offered there; the whole-game cut is offered like any other video; and
+  // the failed edit's one rendered Short still waits for a yes or a Skip.
+  assert.equal(hq.inventory.awaitingReview, 3);
+  assert.equal(hq.publishing.awaitingApproval, 3);
+  assert.deepEqual(hq.publishing.review, { total: 3, picked: 2, wholeGame: 1, episodes: 0, other: 0, sessions: 2 });
+  assert.equal(hq.inventory.ready.find((s) => s.sessionId === READY)!.awaiting, 2);
   assert.deepEqual(hq.inventory.longReview, { sessions: 1, proposed: 2, alternatives: 1 });
-  assert.deepEqual(hq.inventory.ready.map((s) => s.sessionId), [LONG], 'a long show with proposals waiting is ready for review');
+  assert.deepEqual(hq.inventory.ready.map((s) => s.sessionId), [READY, LONG], 'a long show with proposals waiting is ready for review');
   assert.deepEqual(hq.recordedBriefs, { 'brief-bunker': [READY] });
+});
+
+test('Today and Publishing count the same review queue', async () => {
+  const hq = await headquarters(deps);
+  const cards = await reviewQueue(openPublishing(publishing), { doFetch: () => Promise.reject(new Error('no network')), apiKey: () => undefined, now: () => NOW }, '', { projectsDir: projects });
+  assert.equal(hq.publishing.awaitingApproval, cards.length);
+  assert.deepEqual(cards.map((c) => c.key).sort(), [`${FAILED}/f1`, `${READY}/s1`, `${READY}/whole-game`]);
 });
 
 test('what there is to work with: decks with picture counts, voices, and ideas only from decks no check blocks', async () => {
@@ -414,7 +436,9 @@ test('waiting on you: what needs a look first, then the review, the long-show qu
     ['outbox', 'review', 'long', `edit-${EDITING}`, 'unedited', 'failed', 'interrupted', 'scheduled', 'legacy'],
   );
   assert.equal(lines[0]!.tone, 'bad');
-  assert.equal(lines.find((l) => l.key === 'review')!.text, '1 Short waiting for a yes or a Skip');
+  const review = lines.find((l) => l.key === 'review')!;
+  assert.equal(review.text, '3 waiting for review in Publishing', 'the same number and words as the Publishing heading');
+  assert.match(review.detail ?? '', /^2 Shorts the editor picked, 1 whole-game cut, from 2 recordings; the newest is /);
   assert.match(lines.find((l) => l.key === 'scheduled')!.detail ?? '', /^Next: Post o3 on youtube/);
   assert.equal(deckSummary(hq.decks).text, '3 of 4 decks can be recorded; 1 of those miss some pictures.');
   assert.deepEqual(voiceSummary(hq.voices), { ok: true, text: 'Cohost voice: Gemini 3.8 Live. Reader voice not set up (reveals shown, not spoken).' });
