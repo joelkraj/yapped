@@ -16,7 +16,7 @@ process.env.YAPPED_CLAUDE = '0';
 for (const key of ['YAPPED_MOCK_LLM', 'OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY']) delete process.env[key];
 globalThis.fetch = (() => Promise.reject(new Error('a test reached for the network'))) as typeof fetch;
 
-const { picturesShown, creditsFor, shortCredits, withCredits, missingCredits, CREDITS_NOTE } = await import('../src/publish/credits.js');
+const { picturesShown, creditsFor, shortCredits, sessionCredits, withCredits, missingCredits, CREDITS_NOTE } = await import('../src/publish/credits.js');
 const { reviewCard } = await import('../src/publish/views.js');
 const { draftCaptions } = await import('../src/posting.js');
 
@@ -95,4 +95,23 @@ test("the Publish tab's card suggests a description with the credits, and says s
   // The words draftCaptions writes (here its plain fallback: no model is set up) end with the credits too.
   const drafted = await draftCaptions('2026-12-01T10-00-00-000Z', 'short-1', pictures);
   assert.ok(drafted.youtubeDescription.endsWith(`Pictures:\n${BY}\n${BYSA}`), drafted.youtubeDescription);
+});
+
+test("a full episode or segment owes the credits of its session's decks, suggested and pointed out as a Short's are", async () => {
+  const session = path.join(projects, '2026-12-01T12-00-00-000Z');
+  fs.mkdirSync(path.join(session, 'deck'), { recursive: true });
+  // The deck as the session kept it: items by id (the picture is <deck>/<item>.jpg), or with their own picture.
+  fs.writeFileSync(path.join(session, 'deck', 'bunker.json'), JSON.stringify({ id: 'bunker', title: 'Bunker', format: 'blind-auction', items: [{ id: 'door', name: 'Door' }, { id: 'radio', name: 'Radio' }, { id: 'tin', name: 'Beans', picture: 'bunker/beans.jpg' }] }));
+  const credits = await sessionCredits(session, pictures);
+  assert.deepEqual(credits, [BY, BYSA]);
+  // A session with no decks kept owes nothing it can name.
+  assert.deepEqual(await sessionCredits(path.join(projects, 'no-such-session'), pictures), []);
+  const episode = reviewCard({
+    short: { sessionId: '2026-12-01T12-00-00-000Z', id: 'episode', title: 'The bunker', layout: 'episode', bytes: 1, madeAt: '2026-12-01T13:00:00.000Z', kind: 'episode' },
+    route: { held: 'No profile.' }, items: [], apiKey: false, now: Date.parse('2026-12-02T00:00:00Z'), credits,
+    captions: { caption: 'The bunker', youtubeTitle: 'The bunker', youtubeDescription: '0:00 The setup' },
+  });
+  assert.equal(episode.kind, 'episode');
+  assert.deepEqual(episode.credits, [BY, BYSA]);
+  assert.ok(episode.issues.some((i) => i.text.startsWith(CREDITS_NOTE) && !i.blocking), JSON.stringify(episode.issues));
 });

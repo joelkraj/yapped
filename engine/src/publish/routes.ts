@@ -13,7 +13,7 @@ import { approve, approveEpisode, approveSegment, cancelScheduled, skippedKeys, 
 import { segmentVideo, segmentVideos } from '../review/segments.js';
 import { listShorts, PART, renderOf, SESSION } from '../shorts.js';
 import { cameraOffNote, cameraOffReason, cutCameraOff, lookLater } from './camera.js';
-import { shortCredits } from './credits.js';
+import { sessionCredits, shortCredits } from './credits.js';
 import { cancelRemote, setDispatch, stopState } from './control.js';
 import { dispatchOne, keyFixed, type DispatchDeps } from './dispatch.js';
 import { discover } from './discovery.js';
@@ -150,8 +150,9 @@ export async function reviewQueue(pub: Publishing, deps: RouteDeps, token = '', 
       else if (!cut.looked && !from.noLooks) lookLater(dir, video.id, pub.store);
     }
     const last = items.filter((i) => i.plan.key === key).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-    // The credit lines owed for CC BY / BY-SA deck pictures a Short shows: they go in its description.
-    const credits = video.kind === 'short' ? await shortCredits(path.join(root, video.sessionId), video.id, from.picturesRoot) : [];
+    // The credit lines owed for CC BY / BY-SA deck pictures a video shows: they go in its description. A
+    // Short's from the pictures inside its kept cuts; a full episode's or a segment's from its session's decks.
+    const credits = video.kind === 'short' ? await shortCredits(path.join(root, video.sessionId), video.id, from.picturesRoot) : await sessionCredits(path.join(root, video.sessionId), from.picturesRoot);
     const own = 'held' in resolved ? undefined : resolved.profile;
     const card = reviewCard({
       short: { ...video, ...(show.channel ? { channel: show.channel } : show.legacy ? { channel: 'main' } : { channel: undefined }) },

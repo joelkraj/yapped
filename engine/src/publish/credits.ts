@@ -60,6 +60,31 @@ export async function shortCredits(sessionDir: string, editId: string, root: str
   }
 }
 
+/**
+ * The credit lines a long video (a full episode or a segment) of a session owes. A long video shows the
+ * game's board, cards and pops over its whole run, and has no edit of its own that says which pictures
+ * are on screen: so every CC BY / BY-SA picture of the decks the session played (its deck/ folder) is
+ * credited. That can credit a picture of an item that was never dealt, which costs nothing; it never
+ * leaves one shown out. None when the session's decks cannot be read.
+ */
+export async function sessionCredits(sessionDir: string, root: string = picturesRoot): Promise<string[]> {
+  const files = await fsp.readdir(path.join(sessionDir, 'deck')).catch(() => [] as string[]);
+  const pictures: string[] = [];
+  for (const file of files.filter((f) => f.endsWith('.json')).sort()) {
+    try {
+      const deck = JSON.parse(await fsp.readFile(path.join(sessionDir, 'deck', file), 'utf8')) as { id?: unknown; items?: { id?: unknown; picture?: unknown }[] };
+      if (typeof deck.id !== 'string') continue;
+      for (const item of deck.items ?? []) {
+        if (typeof item.picture === 'string' && validPicture(item.picture)) pictures.push(item.picture);
+        else if (typeof item.id === 'string') pictures.push(`${deck.id}/${item.id}.jpg`);
+      }
+    } catch {
+      // A deck file that cannot be read owes nothing it can name.
+    }
+  }
+  return creditsFor([...new Set(pictures.filter(validPicture))], root);
+}
+
 /** The heading the credits go under in a description. */
 export const CREDITS_HEADING = 'Pictures:';
 
@@ -77,4 +102,4 @@ export function withCredits(description: string, credits: string[]): string {
 export const missingCredits = (description: string, credits: string[]) => credits.filter((line) => !description.includes(line));
 
 /** How the Publish tab says a description is missing credit lines (followed by the lines). */
-export const CREDITS_NOTE = 'The description does not credit a CC BY / BY-SA picture this Short shows. Add:';
+export const CREDITS_NOTE = 'The description does not credit a CC BY / BY-SA picture this video shows. Add:';

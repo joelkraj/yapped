@@ -364,7 +364,7 @@ function ReviewEntry(props: { card: ReviewCard; busy: boolean; words: Captions; 
       </label>
       {(long || credits.length > 0) && (
         <label className="field">
-          <span>Description (YouTube{long ? '' : ', with the picture credits'})</span>
+          <span>Description (YouTube{credits.length > 0 ? ', with the picture credits' : ''})</span>
           <textarea value={w.youtubeDescription} rows={3} onChange={(e) => setW({ youtubeDescription: e.target.value })} />
         </label>
       )}
