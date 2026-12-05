@@ -264,6 +264,28 @@ At merge (`cec5566`), the show's state and direction's state became one combined
 - Replay of the 27 Nov mystery draft: the ledger finds all eight sales; the memory naming the samurai sword 1.7 s before its reveal is now removed for a blind cohost.
 - `ps/show` program step: 26 tests, including a replay of the 27 Nov $20 draft. `ps/core` step 2: 50 core and 832 engine tests.
 - Merged branch: typecheck clean, 1159 engine and 51 core tests, studio Vite build succeeds.
+- **The 5-hour run** on the fully merged wave 1 (`cec5566`), in real time: 18,052 s real for 18,000 s of show, with 20-minute segments. The report is in `evidence/m5-endurance-5h/endurance.md`, which git ignores.
+  - **Memory:**
+    - heap 27.2 MB after the first minute and 32.8 MB at the end, both after a full GC: 5.6 MB of growth over 5 hours;
+    - heap high-water 58.3 MB, rss high-water 304.5 MB, array buffers high-water 379.3 MB.
+  - **Queues:**
+    - lane writes waiting peaked at 380,640 bytes and 16 lines;
+    - track and live sockets never buffered.
+  - **Capture:** every check passes.
+    - camera 18,000.41 s and mic 18,000.00 s, against an 18,000.03 s session;
+    - camera-to-mic drift 0.0 ms, steady at -53 ms from start to end;
+    - no mic gaps.
+    - The 1 s camera overshoot seen in the 10-minute run did not come back.
+  - **Live:**
+    - 16 connections (15 segment changes plus 1 forced reconnect at 8,102 s), 16 lanes composed, 0 skipped;
+    - 0 gaps, 0 clock jumps, 0 damaged chunks, 0 s missing;
+    - 2,210 cohost replies placed, 435 of them talked over and recorded as cut;
+    - a reply crossing a chunk file matches sample for sample.
+  - **Render under the lease:** queued at 5,400 s; the lease was released at 18,004 s; the render ran at 18,050 s with no holders, so it never ran under the lease.
+  - **Disk:** 3,156 MB of project, 10.5 MB a minute. The stand-in camera is 60 kb/s, far below a real one.
+  - **Sound:** samples at the start, middle, end, chunk boundary and reconnect were read on a spectrogram and checked sample by sample.
+    - The cohost track has no clicks or gaps: its largest sample steps are the tone's own.
+    - The mic samples have three single-sample clicks. Each falls exactly where the stand-in voice switches between talking and quiet: for example, 131 rms in the 20 ms before and 4,199 rms in the 20 ms after. The generator starts and stops each burst with no fade, so the clicks are not the recorder's.
 
 **Where to look.** `engine/src/production/*`, `engine/src/cohost/{story,context,memory}.ts`, `engine/src/show/{program,program-server}.ts`, `engine/src/game/{decks,deal,ranking-table,game-record}.ts`, `studio/src/production/{PrepPanel,DirectorStrip,LiveControls,PhoneDirector}.tsx` with `prep.ts`, `devices.ts` and `bus.ts`, `studio/program.html`, `studio/src/program/*`.
 
@@ -378,9 +400,9 @@ At merge (`cec5566`), the show's state and direction's state became one combined
 
 **Still open.**
 - **tested with actual providers/devices**: not done. No real multi-hour show, real engine crash with OBS still recording, or full disk. The endurance cohost is scripted, with no reader, game, ears or memory.
-- The 5-hour run has not been done, and the endurance run was not repeated on the merged branch. (**implemented**)
+- The 5-hour run used `cec5566`. It does not include the later done lines, crash-cut or program fixes, which were tested by their own tests and evidence runs. Its cohost is scripted. (**tested with fixtures/replays**)
 - No OBS probe is registered with `watchStudioState`, so crash recovery checks capture files and live logs only, not whether OBS is still encoding. (**implemented**)
-- The 1.03 s camera overshoot is believed to be the stand-in ffmpeg stream; not confirmed. The 10-minute samples have not been listened to or checked on a spectrogram. (**implemented**)
+- The 1.03 s camera overshoot of the 10-minute run was 0.41 s over 5 hours, so it does not grow with length. (**tested with fixtures/replays**)
 - `log()` and `ws.send` still ignore backpressure. (**implemented**)
 - Joel's call: the $40 show cost ceiling and the 20-minute idle limit are the builder's defaults (Gemini measured about $6.20 an hour); idle does not count chat. (**awaiting Joel's performance review**)
 
