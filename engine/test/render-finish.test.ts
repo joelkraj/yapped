@@ -33,6 +33,22 @@ test('Who Am I shows the score the solve made, beside the revealed card', () => 
   const beside = rows.find((row) => row.startSec >= 5.44)!;
   assert.match(beside.text, new RegExp(`\\\\an6\\\\pos\\(${WHO.besideX},`));
   assert.ok(WHO.besideX < (1080 - WHO.reveal.size) / 2);
+  // A solve a sliver (0.04 s) before the reveal: the 1-0 is on screen through it, not blank.
+  const sliver = whoAmIScoreRows([{ ...score[0], endSec: 5.4 }, { ...score[1], startSec: 5.4 }], [{ startSec: 5.44, endSec: 10.1 }], { creator: 'Joel', cohost: 'Gremlin' });
+  const atSliver = (sec: number) => sliver.filter((row) => row.startSec <= sec && sec < row.endSec).map((row) => row.text.replace(/\{[^}]*\}/g, ''));
+  for (let sec = 0; sec < 10.1; sec += 0.005) assert.equal(atSliver(sec).length, 1, `one score row at ${sec.toFixed(3)} s`);
+  assert.deepEqual(atSliver(5.42), ['JOEL 1\\NGREMLIN 0']);
+});
+
+test('Who Am I keeps the score on screen when a reveal ends a sliver before the score changes', () => {
+  const score = [
+    { startSec: 0, endSec: 4.03, value: { creator: 1, cohost: 0 } },
+    { startSec: 4.03, endSec: 8, value: { creator: 1, cohost: 1 } },
+  ];
+  const rows = whoAmIScoreRows(score, [{ startSec: 2, endSec: 4 }], { creator: 'Joel', cohost: 'Gremlin' });
+  const at = (sec: number) => rows.filter((row) => row.startSec <= sec && sec < row.endSec).map((row) => row.text.replace(/\{[^}]*\}/g, ''));
+  for (let sec = 0; sec < 8; sec += 0.005) assert.equal(at(sec).length, 1, `one score row at ${sec.toFixed(3)} s`);
+  assert.deepEqual(at(4.01), ['JOEL 1\\NGREMLIN 0']);
 });
 
 test('Who Am I plays a yes or no sound at each tick or cross, the winning yes left to the win sound', () => {

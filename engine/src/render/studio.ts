@@ -236,9 +236,14 @@ export function whoAmIScoreRows(score: (Cut & { value: { creator: number; cohost
     const { value } = span;
     for (const part of besides([span], reveals)) out.push({ ...part, text: `{\\pos(${W / 2},${WHO.scoreY})\\fs56}${creator} {\\c${GREEN}}${value.creator}{\\c${WHITE}}   ${cohost} {\\c${GREEN}}${value.cohost}` });
     for (const reveal of reveals) {
-      const startSec = Math.max(span.startSec, reveal.startSec);
-      const endSec = Math.min(span.endSec, reveal.endSec);
+      let startSec = Math.max(span.startSec, reveal.startSec);
+      let endSec = Math.min(span.endSec, reveal.endSec);
       if (endSec - startSec < 0.05) continue;
+      // A sliver of the span outside the reveal too short for its own row under the title (besides drops
+      // under 0.05 s) goes to this row, so the score does not blink off between a solve and its reveal.
+      if (startSec > span.startSec && startSec - span.startSec < 0.05) startSec = span.startSec;
+      const tail = span.endSec - endSec;
+      if (tail > 0 && tail < 0.05 && !reveals.some((next) => next.startSec >= endSec && next.startSec < span.endSec)) endSec = span.endSec;
       out.push({ startSec, endSec, text: `{\\an6\\pos(${WHO.besideX},${WHO.reveal.y + WHO.reveal.size / 2})\\fs56}${creator} {\\c${GREEN}}${value.creator}{\\c${WHITE}}\\N${cohost} {\\c${GREEN}}${value.cohost}` });
     }
   }
