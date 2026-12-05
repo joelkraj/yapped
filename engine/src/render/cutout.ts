@@ -92,10 +92,18 @@ export function matteShape(frames: Uint8Array[], side: number): MatteShape {
   return { cutAtTop: frames.length ? cut / frames.length : 0, top: median(tops), bottom: median(bottoms), middle: median(middles) };
 }
 
-/** Frames of a matte at `side` by `side`, key frames only, on one thread: a glance, not a render. */
+/** How many frames of the matte a second the studio looks at to judge where the person is. */
+export const MATTE_SAMPLES_A_SECOND = 2;
+
+/**
+ * Frames of a matte at `side` by `side`, `MATTE_SAMPLES_A_SECOND` of them a second, evenly through it.
+ * (Key frames only, as it was, gave 2 to 60 frames a matte, as few as 2 for a 20 s Short, so whether a
+ * Short fell back to the speaker layout hung on one or two moments: a median of 2 takes the higher one.
+ * Reading every frame costs about 9 s for a 171 s whole game, against a render of hours.)
+ */
 export function matteFrames(matte: string, side = 64): Promise<Uint8Array[]> {
   return new Promise((resolve, reject) => {
-    const child = spawn('ffmpeg', ['-v', 'error', '-threads', '1', '-skip_frame', 'nokey', '-i', matte, '-vf', `scale=${side}:${side},format=gray`, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const child = spawn('ffmpeg', ['-v', 'error', '-threads', '2', '-i', matte, '-vf', `fps=${MATTE_SAMPLES_A_SECOND},scale=${side}:${side},format=gray`, '-f', 'rawvideo', '-'], { stdio: ['ignore', 'pipe', 'ignore'] });
     const chunks: Buffer[] = [];
     child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
     child.on('error', reject);
@@ -119,8 +127,13 @@ export function cutoutReport(matte: string): { frames: number; covered: number; 
 
 /** The share of frames the model may lose the person in (each covered by the last good one) before the cut-out is called bad. */
 const COVERED_ALLOWED = 0.25;
-/** How far above the desk the bottom of the cut-out may stop, in the room's rows, before the creator is a head floating over it. */
-const FLOAT_ALLOWED = 60;
+/**
+ * How far above the desk the bottom of the cut-out may stop, in the room's rows, before the creator is a
+ * head floating over it. (Measured at 2 frames a second, 2026-12-05: b6e509, a close camera whose chin
+ * sits on the desk in its renders, stops 41 to 65 px above it; e1f767, a head over an empty desk, stops
+ * 148 to 195 px above. 100 sits between, with room either side; it was 60, which b6e509 passed by 3 px.)
+ */
+export const FLOAT_ALLOWED = 100;
 
 /** Where the creator sits in the wide shot: the cut-out's left edge, its top, and its size, in the room's pixels. */
 export interface Seat {
@@ -151,8 +164,12 @@ export function whyNotSeated(shape: MatteShape, seat: Seat, deskRow: number, rep
  * Where a close shot of the creator starts, from the top: the shot as designed, moved down to the top
  * of the camera when the creator's head runs off it. Their face then sits where the shot means it to,
  * above the game's title, and the flat line the camera's edge cuts across their hair is out of the shot.
+ *
+ * `headCard` is set when something is drawn over the creator's head in the room (Who Am I's card): the
+ * shot then stays as designed. Moved down to a wide camera's top (355 against 206) it would show about
+ * 66 px of the 170 px card, which is the whole game, and lift the desk from row 1417 to about 1089.
  */
-export function creatorShotTop(designed: number, seat: Seat, shape: MatteShape): number {
-  if (shape.cutAtTop < 0.5) return designed;
+export function creatorShotTop(designed: number, seat: Seat, shape: MatteShape, headCard?: { y: number }): number {
+  if (headCard || shape.cutAtTop < 0.5) return designed;
   return Math.max(designed, Math.round(seat.y));
 }

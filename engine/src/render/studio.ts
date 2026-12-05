@@ -504,8 +504,9 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   for (const name of names3) {
     const designed = whoAmI && name !== 'two' ? WHO_SHOTS[name] : SHOTS[name];
     // (The creator's close shot starts at the top of their camera when their head runs off it: b5596f's
-    // showed the top of his head, his face behind the game's title.)
-    const shot = name === 'creator' ? { ...designed, y: creatorShotTop(designed.y, seat, where) } : designed;
+    // showed the top of his head, his face behind the game's title. Not in Who Am I, whose card over the
+    // head would be pushed out of the shot.)
+    const shot = name === 'creator' ? { ...designed, y: creatorShotTop(designed.y, seat, where, whoAmI ? HEAD_CARD.creator : undefined) } : designed;
     const deskAt = whoAmI ? WHO_DESK : WALL_H;
     const g = shot.grow;
     const at = (x: number, y: number) => `x=${Math.round((x - shot.x) * g)}:y=${Math.round((y - shot.y) * g)}`;

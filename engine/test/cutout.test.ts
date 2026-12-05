@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { creatorShotTop, matteShape, shownShape, whyNotSeated, type MatteShape } from '../src/render/cutout.js';
+import { creatorShotTop, FLOAT_ALLOWED, matteFrames, matteShape, MATTE_SAMPLES_A_SECOND, shownShape, whyNotSeated, type MatteShape } from '../src/render/cutout.js';
 
 const SIDE = 64;
 /** A matte frame with the person filling rows `from` to `to` (exclusive), columns `left` to `right`. */
@@ -52,6 +54,19 @@ test('a cut-out that keeps the face and loses a dark shirt is not seated at the 
   assert.equal(whyNotSeated(shape({ cutAtTop: 1, top: 0, bottom: 0.78 }), wide, 799, null), null);
 });
 
+test('the floating-head line sits between the sessions that float and the ones that are seated, with room either side', () => {
+  // (Review, 2026-12-05: at 60 px, b6e509's samurai Short passed by 3 px, and read at 2 frames a second
+  // its lasagna Short, chin on the desk in its render, stopped 64 px above and would have fallen back.)
+  assert.equal(whyNotSeated(shape({ cutAtTop: 1, top: 0, bottom: 0.75 }), wide, 799, null), null);
+  assert.equal(whyNotSeated(shape({ cutAtTop: 1, top: 0, bottom: 0.766 }), wide, 799, null), null);
+  // e1f767's closest, 160 px above Who Am I's desk, still floats.
+  assert.match(whyNotSeated(shape({ top: 0.19, bottom: 0.844 }), portrait, 850, null) ?? '', /stops 160 px above/);
+  // The line itself: a third of the way into the gap from the seated side, and well short of e1f767.
+  const seated = 799 - (wide.y + 0.75 * wide.h);
+  const floating = 850 - (portrait.y + 0.844 * portrait.h);
+  assert.ok(FLOAT_ALLOWED - seated >= 30 && floating - FLOAT_ALLOWED >= 30, `${seated} / ${FLOAT_ALLOWED} / ${floating}`);
+});
+
 test('a cut-out the model lost the person in too often is not seated either', () => {
   assert.match(whyNotSeated(shape({}), wide, 799, { frames: 1000, covered: 300 }) ?? '', /lost the creator in 30%/);
   assert.equal(whyNotSeated(shape({}), wide, 799, { frames: 1000, covered: 40 }), null);
@@ -64,6 +79,32 @@ test("the creator's close shot starts at the top of the camera when their head r
   assert.equal(creatorShotTop(205, wide, shape({ cutAtTop: 0.2 })), 205);
   // Never higher than the shot was designed: a camera whose top is above the shot leaves it alone.
   assert.equal(creatorShotTop(206, portrait, shape({ cutAtTop: 1 })), 206);
+});
+
+test("Who Am I's creator close shot stays as designed, so the card over the head stays in it", () => {
+  // (Review, 2026-12-05: moved to a wide camera's top, 355, the shot showed about 66 px of the 170 px
+  // card drawn at room row 215, and the desk rose from row 1417 to about 1089. No Who Am I session so
+  // far has a camera that cuts the head off, so no render showed it.)
+  const cutOff = shape({ cutAtTop: 1, top: 0 });
+  assert.equal(creatorShotTop(206, wide, cutOff, { y: 215 }), 206);
+  // The board games, with no card, still move it.
+  assert.equal(creatorShotTop(205, wide, cutOff), 355);
+});
+
+test('where the person is is judged on frames all through the matte, not only its key frames', async (t) => {
+  if (spawnSync('ffmpeg', ['-version']).status !== 0) {
+    t.skip('ffmpeg is not on this machine');
+    return;
+  }
+  // (Review, 2026-12-05: key frames only gave 2 frames for 37c146's i-dare Short, so one moment decided
+  // whether it fell back to the speaker layout.) A 10 s matte with one key frame, as x264 writes a short one:
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'matte-'));
+  const matte = path.join(dir, 'matte.mp4');
+  const made = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=white:s=128x128:r=30:d=10', '-c:v', 'libx264', '-g', '1000', '-pix_fmt', 'yuv420p', matte]);
+  assert.equal(made.status, 0, String(made.stderr));
+  const frames = await matteFrames(matte, 64);
+  assert.ok(frames.length >= 10 * MATTE_SAMPLES_A_SECOND - 1, `${frames.length} frames`);
+  assert.equal(matteShape(frames, 64).bottom, 1);
 });
 
 test("the matte's own rules hold over lost frames, firm up the model's grey and fade a cut-off head (cutout.py)", (t) => {
