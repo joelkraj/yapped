@@ -58,20 +58,22 @@ test('b7c11c: a guess in a game played for money is written as money', () => {
   assert.match(ass, /\$2 MILLION/);
 });
 
-test('board names on a phone: at least 34 px for five a side and for a top ten, inside their half', () => {
+test('board names on a phone: at least 34 px for five a side and for a top ten, inside their half of the safe frame', () => {
   const five = boardGeometry([{ sides: { creator: { slots: ranked(['a', 'b', 'c', 'd', 'e']) }, cohost: { slots: ranked(['a', 'b', 'c', 'd', 'e']) } } }] as unknown as Boards);
   const ten = boardGeometry([{ sides: { creator: { slots: ranked(Array(10).fill('x')) }, cohost: { slots: ranked(Array(10).fill('x')) } } }] as unknown as Boards);
   for (let i = 0; i < 5; i++) {
     const row = boardRow('cohost', i, five.cohost);
     assert.ok(row.minSize >= 34);
     assert.ok(row.rowH >= row.minSize, `row ${row.rowH} px for ${row.minSize} px names`);
-    assert.ok(row.labelX + row.labelW <= 1040 && row.labelX >= 540);
+    // The cohost's half: 470 to 880, inside the 910 px a phone leaves clear of its own buttons.
+    assert.ok(row.labelX + row.labelW <= 880 && row.labelX >= 470);
   }
   for (let i = 0; i < 10; i++) {
     const row = boardRow('creator', i, ten.creator);
     assert.ok(row.minSize >= 34, `a top ten's names at ${row.minSize} px`);
-    assert.ok(row.rowH >= 50);
-    assert.ok(row.labelX + row.labelW <= 520);
+    assert.ok(row.rowH >= 36, `a top ten's rows ${row.rowH} px`);
+    assert.ok(row.size >= 34 && row.size <= row.rowH);
+    assert.ok(row.labelX + row.labelW <= 450);
   }
 });
 
@@ -151,12 +153,15 @@ test('f9340e: the episode ends with the game and its closing exchange, before th
   assert.equal(gameEndSec(units.slice(0, 6), events, 40), 40);
 });
 
-test('studio boards use the lower frame: bunker builds end near the Shorts controls, the Who Am I score is large', async () => {
+test('studio boards use the lower frame: bunker builds end just past the safe frame, the Who Am I score is large and inside it', async () => {
   const { GAME, WHO } = await import('../src/render/studio.js');
-  assert.ok(GAME.buildY + GAME.build >= 1650 && GAME.buildY + GAME.build <= 1700, `builds end at ${GAME.buildY + GAME.build}`);
+  // (They ended at 1650 to 1700 until 2026-12-05; the bottom 420 px are a phone's own title and buttons.
+  // The builds are pictures, so their lowest 80 px may run under them; the price on the block may not.)
+  assert.ok(GAME.buildY + GAME.build >= 1500 && GAME.buildY + GAME.build <= 1600, `builds end at ${GAME.buildY + GAME.build}`);
+  assert.ok(GAME.priceY + GAME.priceSize / 2 <= 1500, `price ends at ${GAME.priceY + GAME.priceSize / 2}`);
   assert.ok(WHO.scoreSize >= 64);
-  // The Who Am I score ends where the builds do, above the Shorts player's own controls, and under the title.
-  assert.ok(WHO.scoreY + WHO.scoreSize / 2 <= 1670, `score ends at ${WHO.scoreY + WHO.scoreSize / 2}`);
+  // The Who Am I score ends above the phone's own controls, under the title.
+  assert.ok(WHO.scoreY + WHO.scoreSize / 2 <= 1500, `score ends at ${WHO.scoreY + WHO.scoreSize / 2}`);
   assert.ok(WHO.titleY + WHO.titleSize / 2 < WHO.scoreY - WHO.scoreSize / 2, 'title and score overlap');
 });
 

@@ -1,39 +1,54 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { Caption, Cut, EditDecision, Player, Shot, SoundCue } from '@yapped/shared';
+import type { Caption, Cut, EditDecision, GameBoardFrame, Player, Shot, SoundCue } from '@yapped/shared';
 import { ffmpeg } from '../ffmpeg.js';
 import { picturePath } from '../game/pictures.js';
 import { POP_SEC } from './autoedit.js';
-import { boardGeometry, boardRow, ROW_TEXT, settleBoards } from './board.js';
+import { boardGeometry, boardRow, ROW_TEXT, settleBoards, slotMeta } from './board.js';
+import { MIN_TEXT_PX } from './safe-zone.js';
 import { graphFromFile } from '../editing/graph.js';
 import { writeAvatarFrames } from './avatar.js';
 import { assTime, audioSegment, captionsOnOutputClock, finishLoudness, fitText, fittedAss, MIX_AUDIO, shortMix, textWidth, type RenderOptions } from './render.js';
 
-// The speaker layout, 1080 by 1920. Whoever is talking has the whole frame and the other one sits in
-// the bottom-left corner, clear of the buttons a Shorts player draws down the right-hand side.
+// The speaker layout, 1080 by 1920. Whoever is talking has the frame and the other one sits in a corner
+// on the left, clear of the buttons a Shorts player draws down the right-hand side.
+//
+// (Laid out again 2026-12-05 for a phone's safe part of the frame, safe-zone.ts: no words a viewer must read
+// in the top 250 px, the bottom 420 px or the right 170 px. The board ran to 1715 and its right-hand side to
+// 1040, the corner card's name was 17 to 22 px and the big card started at 40, under a player's own tabs.)
 const W = 1080;
 const H = 1920;
 const FPS = 30;
 const ZOOM = 1.15;
-const CAPTION_Y = 1050;
-const CAPTION_Y_WITH_BOARD = 930;
-const STAMP = { x: 700, y: 1420, size: 260 };
-const AVATAR_BIG = 1180;
-const AVATAR_SMALL = 440;
+/**
+ * Speech captions: short lines, never more than two, at 60 px under a 38 px name. Their bottom edge is
+ * fixed: on the board's top edge when there is a board (the camera's picture is above it, so the face is
+ * too), in the lower third when there is none (the face is in the middle of a full-frame camera). A second
+ * speaker talking over the first stands on top of them.
+ */
+export const CAPTION = { size: 60, nameSize: 38, width: 720, maxLines: 2, x: 540, rowH: 180, bottom: { board: 885, plain: 1480 } };
+const STAMP = { x: 760, size: 200, y: { board: 600, plain: 900 } };
+const AVATAR_BIG = { plain: 1180, board: 1000 };
+/** The other one, small, in the corner of the shot: the cohost's sticker in the creator's, the creator's inset in the cohost's. */
+const STICKER = { x: 6, size: { plain: 380, board: 300 }, y: { plain: 700, board: 255 } };
+const INSET = { plain: { x: 24, y: 700, w: 330, h: 586 }, board: { x: 18, y: 255, w: 240, h: 426 } };
 /**
  * The card on a player's head, as the game is played in a room: one white card, the picture on it and
  * the name under the picture, sitting over the head of whoever has the frame. The other player's card is
  * there too, small, over their corner, so a viewer always knows who is who, and that neither can see
  * their own.
  */
-const CARD = { w: 340, y: 40, edge: 10, band: 80 };
-const SMALL_CARD = { w: 156, edge: 6, band: 40 };
+export const CARD = { w: 340, y: 260, edge: 10, band: 80 };
+const SMALL_CARD = { w: 200, edge: 6, band: 72 };
 /** Where the corner player's small card sits: over the cohost's sticker in the creator's shot, over the creator's inset in the cohost's. */
-const cornerCard = (shotOf: Player, hasBoard: boolean) =>
-  shotOf === 'creator'
-    ? { x: 6 + (AVATAR_SMALL - SMALL_CARD.w) / 2, y: (hasBoard ? 610 : H - AVATAR_SMALL - 190) - SMALL_CARD.w - SMALL_CARD.band + 46 }
-    : { x: 24 + (342 - SMALL_CARD.w) / 2, y: (hasBoard ? 500 : H - 598 - 150) - SMALL_CARD.w - SMALL_CARD.band - 14 };
+const cornerCard = (shotOf: Player, hasBoard: boolean) => {
+  const mode = hasBoard ? 'board' : 'plain';
+  const inset = INSET[mode];
+  return shotOf === 'creator'
+    ? { x: STICKER.x + (STICKER.size[mode] - SMALL_CARD.w) / 2, y: Math.max(250, STICKER.y[mode] - SMALL_CARD.w - SMALL_CARD.band + 46) }
+    : { x: inset.x + (inset.w + 12 - SMALL_CARD.w) / 2, y: Math.max(250, inset.y - SMALL_CARD.w - SMALL_CARD.band - 14) };
+};
 /** The cohost's den: where the chalkboard is, so the score can be written on it either side of the card. */
 const BOARD = { left: 317, right: 787, y: 345 };
 /** Body motion: how high a hop goes and how long it takes, how far a mood change punches in, how hard a shake is. */
@@ -41,12 +56,18 @@ const HOP = { px: 22, sec: 0.18, minGap: 0.45 };
 const PUNCH = { grow: 0.08, sec: 0.16 };
 const SHAKE = { px: 14, sec: 0.4, poses: ['outraged', 'shocked'] };
 
-/** A picture that pops up when a thing is named: its width once grown, and where its middle sits. */
-const POP_PICTURE = { size: 580, middleY: 680, growSec: 0.12 };
-/** A player's build, in place of the row of small pictures: where it sits on each side of the board, and how big it comes up when something is added. */
-const BUILD = { size: 330, y: 1376, creatorX: 102, cohostX: 648, pop: 640, popSec: 1.3 };
-/** Persistent game state lives below the faces and above the Shorts controls. */
-const GAME_BOARD = { top: 1110, bottom: 1715, pictureY: 1390, picture: 82 };
+/** A picture that pops up when a thing is named: its width once grown, and where its middle sits (where a card on the head would be). */
+export const POP_PICTURE = { size: 420, middleY: 470, growSec: 0.12 };
+/** A player's build, in place of the rows: where it sits on each side of the board, and how big it comes up when something is added. */
+const BUILD = { size: 330, creatorX: 80, cohostX: 510, pop: 420, popSec: 1.3 };
+/**
+ * The board: a dark panel across the safe part of the frame, under the camera's picture. With a board the
+ * camera fills the frame down to the panel only, so the face is above it (it filled the frame and the
+ * board covered the creator's lower face, 424877).
+ */
+export const PANEL = { top: 900, bottom: 1495, x: 20, w: 880, mid: 460, camH: 900, side: { creator: 245, cohost: 675 }, sideW: 400 };
+/** The opening title: as large as fits the safe width on two lines, its middle at `y`. */
+const HOOK = { y: 520, width: 720, size: 112, minSize: 64, subSize: 64 };
 
 // ASS colours are blue-green-red.
 const WHITE = '&HFFFFFF&';
@@ -87,25 +108,89 @@ export function cleanCaption<T extends Caption>(cap: T): T | null {
   return { ...cap, text, ...(cap.words ? { words } : {}) };
 }
 
-function captionText(cap: Caption, names: { creator: string; cohost: string }): string {
+/** A piece of a caption short enough to read at a glance: its words, already broken into lines. */
+export interface CaptionChunk extends Caption {
+  lines: string[];
+  /** Set only for a piece that had to be made smaller to fit (one very long word): its size and squeeze. */
+  fit?: { size: number; scaleX: number };
+}
+
+/**
+ * A caption cut into pieces of at most two lines at the caption size inside `width`: a long sentence is
+ * shown a piece at a time, each piece while its own words are said (from the words' times when the caption
+ * has them, else in proportion to its letters). A single word too wide for a line is squeezed by the line's
+ * own fit, never cut.
+ */
+export function captionChunks(cap: Caption, opts: { size?: number; width?: number; maxLines?: number } = {}): CaptionChunk[] {
+  const size = opts.size ?? CAPTION.size;
+  const width = opts.width ?? CAPTION.width;
+  const maxLines = opts.maxLines ?? CAPTION.maxLines;
+  const timed = cap.words?.length ? cap.words.map((word) => ({ ...word, text: word.text.replace(/[{}\\]/g, '').trim() })).filter((word) => word.text) : null;
+  const texts = timed ? timed.map((word) => word.text) : cap.text.replace(/[{}\\]/g, '').split(/\s+/).filter(Boolean);
+  if (!texts.length) return [];
+  const fits = (words: string[]) => {
+    const fit = fitText(words.join(' '), { width, size, minSize: size, maxLines });
+    return fit.scaleX === 100 && fit.lines.length <= maxLines ? fit.lines : null;
+  };
+  const groups: number[][] = [];
+  let current: number[] = [];
+  texts.forEach((_, i) => {
+    if (current.length && !fits([...current, i].map((n) => texts[n]!))) {
+      groups.push(current);
+      current = [];
+    }
+    current.push(i);
+  });
+  if (current.length) groups.push(current);
+  // Without the words' own times, each piece's share of the caption's time is its share of the letters.
+  const letters = texts.map((text) => text.length + 1);
+  const total = letters.reduce((sum, n) => sum + n, 0);
+  const span = cap.endSec - cap.startSec;
+  const startOf = (group: number[], g: number): number => {
+    if (g === 0) return cap.startSec;
+    if (timed) return timed[group[0]!]!.startSec;
+    return cap.startSec + (span * letters.slice(0, group[0]!).reduce((sum, n) => sum + n, 0)) / total;
+  };
+  return groups.map((group, g) => {
+    const words = group.map((n) => texts[n]!);
+    const startSec = Math.max(cap.startSec, startOf(group, g));
+    const endSec = g + 1 < groups.length ? Math.max(startSec + 0.05, startOf(groups[g + 1]!, g + 1)) : cap.endSec;
+    const plain = fits(words);
+    const squeezed = plain ? null : fitText(words.join(' '), { width, size, minSize: Math.round(size * 0.8), maxLines, minScaleX: 30 });
+    const lines = plain ?? squeezed!.lines;
+    const fit = squeezed ? { fit: { size: squeezed.size, scaleX: squeezed.scaleX } } : {};
+    return { ...cap, startSec, endSec: Math.max(startSec + 0.05, endSec), text: words.join(' '), lines, ...fit, ...(timed ? { words: group.map((n) => timed[n]!) } : {}) };
+  });
+}
+
+/** A caption piece as ASS text: the speaker's name small over its lines, each word lit as it is said. No wrapping but its own. */
+export function captionText(cap: CaptionChunk, names: { creator: string; cohost: string }, opts: { name?: boolean; size?: number; colour?: string } = {}): string {
+  const size = opts.size ?? CAPTION.size;
+  const colour = opts.colour ?? WHITE;
   const clean = (word: string) => word.replace(/[{}\\]/g, '');
+  // Where each line ends, counted in words.
+  const breaks = new Set<number>();
+  let count = 0;
+  for (const line of cap.lines.slice(0, -1)) {
+    count += line.split(/\s+/).filter(Boolean).length;
+    breaks.add(count);
+  }
+  const join = (parts: string[]) => parts.map((part, i) => (i > 0 ? (breaks.has(i) ? '\\N' : ' ') : '') + part).join('');
   const words = cap.words?.length
-    ? cap.words
-        .map((word, i, all) => {
+    ? join(
+        cap.words.map((word, i, all) => {
           const next = all[i + 1];
           const until = next?.startSec ?? word.endSec + 0.08;
           const centiseconds = Math.max(1, Math.round((until - word.startSec) * 100));
           return `{\\k${centiseconds}}${clean(word.text)}`;
-        })
-        .join(' ')
-    : cap.text
-        .replace(/[{}\\]/g, '')
-        .split(/\s+/)
-        .map((word) => (SAYS_YES.test(word) ? `{\\c${COLOUR.yes}}${word}{\\c${WHITE}}` : SAYS_NO.test(word) ? `{\\c${COLOUR.no}}${word}{\\c${WHITE}}` : word))
-        .join(' ');
+        }),
+      )
+    : join(cap.text.split(/\s+/).filter(Boolean).map((word) => (SAYS_YES.test(word) ? `{\\c${COLOUR.yes}}${clean(word)}{\\c${colour}}` : SAYS_NO.test(word) ? `{\\c${COLOUR.no}}${clean(word)}{\\c${colour}}` : clean(word))));
   const who = cap.speaker ?? 'creator';
   const name = who === 'producer' ? 'PRODUCER' : names[who].toUpperCase();
-  return `{\\fs42\\c${COLOUR[who]}}${name}\\N{\\fs80\\c${WHITE}}${words}`;
+  const head = opts.name === false ? '' : `{\\fs${CAPTION.nameSize}\\c${COLOUR[who]}}${clean(name)}\\N`;
+  const fit = cap.fit ? `\\fs${Math.min(size, cap.fit.size)}${cap.fit.scaleX < 100 ? `\\fscx${cap.fit.scaleX}` : ''}` : `\\fs${size}`;
+  return `{\\q2}${head}{${fit}\\c${colour}}${words}`;
 }
 
 /**
@@ -132,10 +217,9 @@ export function stackCaptions<T extends { startSec: number; endSec: number }>(ca
   return rows.filter((cap) => cap.endSec - cap.startSec >= 0.05);
 }
 
-/** Where a caption row is drawn: row 0 hangs down from just above the middle line, row 1 stands on top of it. */
-export function captionPlace(row: number, middleY: number): string {
-  const top = middleY - 62;
-  return row === 0 ? `\\an8\\pos(${W / 2},${top})` : `\\an2\\pos(${W / 2},${top - 14})`;
+/** Where a caption row is drawn: row 0 stands on `bottomY`, row 1 stands on top of it. */
+export function captionPlace(row: number, bottomY: number): string {
+  return `\\an2\\pos(${CAPTION.x},${bottomY - row * CAPTION.rowH})`;
 }
 
 /** A tick or a cross, drawn as a shape on a 100-unit square so no machine needs a font with one in it. */
@@ -146,18 +230,48 @@ export function stampAss(kind: 'yes' | 'no', x: number, y: number, size: number)
 }
 
 /**
- * The board's title, whole: centred, it may not reach the progress tag in the top-right corner. One line
- * as large as fits, else two smaller lines (still clear of the line under it), cut short only past that.
+ * The board's title, whole, across the panel: one line as large as fits, else two lines at 34, squeezed
+ * before it is ever cut short. (The progress tag used to sit in the top-right corner beside it, at 27 px
+ * and past the right edge of the safe frame; it is now on the line under the title.)
  */
-export function boardTitleFit(title: string, progress: string) {
-  const reach = progress ? 1035 - textWidth(progress, 27) - 24 - W / 2 : W / 2 - 40;
-  const width = 2 * reach;
-  const one = fitText(title, { width, size: 43, minSize: 28 });
+export function boardTitleFit(title: string) {
+  const width = PANEL.w - 40;
+  const one = fitText(title, { width, size: 43, minSize: MIN_TEXT_PX });
   if (one.scaleX === 100) return one;
-  return fitText(title, { width, size: 30, minSize: 22, maxLines: 2 });
+  return fitText(title, { width, size: MIN_TEXT_PX, minSize: MIN_TEXT_PX, maxLines: 2 });
 }
 
-export function buildAss(edit: EditDecision, shots: Shot[], den = false, opts: { captionY?: number } = {}): string {
+/** The line under the board's title: what is being played for, its note, and how far the game has got. */
+export function boardCenterFit(board: Pick<GameBoardFrame, 'center' | 'progress'>) {
+  const text = [board.center?.label, board.center?.meta, board.progress].map((part) => (part ?? '').replace(/[{}\\]/g, '').trim().toUpperCase()).filter(Boolean).join('  •  ');
+  return text ? fitText(text, { width: PANEL.w - 40, size: MIN_TEXT_PX, minSize: MIN_TEXT_PX, maxLines: 2, minScaleX: 70 }) : null;
+}
+
+/**
+ * Where everything on the board goes, the same for every board of a Short so nothing moves as the game
+ * goes on: the title (one line or two), the line under it, the two names with their stats, the rows, and
+ * the footer at the bottom.
+ */
+export function panelLayout(boards: Pick<GameBoardFrame, 'title' | 'center' | 'progress' | 'footer'>[]) {
+  const titleH = Math.max(43, ...boards.map((board) => {
+    const fit = boardTitleFit(board.title.toUpperCase());
+    return fit.lines.length * fit.size;
+  }));
+  const centerH = Math.max(0, ...boards.map((board) => {
+    const fit = boardCenterFit(board);
+    return fit ? fit.lines.length * fit.size : 0;
+  }));
+  const titleY = PANEL.top + 10;
+  const centerY = titleY + titleH + 8;
+  const namesY = centerY + centerH + (centerH ? 10 : 0);
+  const footer = boards.some((board) => !!board.footer);
+  const rowsTop = namesY + 38 + MIN_TEXT_PX + 12;
+  const footerY = PANEL.bottom - 8;
+  const rowsBottom = footer ? footerY - MIN_TEXT_PX - 10 : PANEL.bottom - 8;
+  return { titleY, centerY, namesY, rowsTop, rowsBottom, footerY };
+}
+
+export function buildAss(edit: EditDecision, shots: Shot[], den = false, opts: { captionBottom?: number } = {}): string {
   const names = edit.names ?? { creator: 'Me', cohost: 'Cohost' };
   const hasBoard = (edit.boards?.length ?? 0) > 0;
   const pop = '\\fscx82\\fscy82\\t(0,80,\\fscx100\\fscy100)';
@@ -187,10 +301,11 @@ export function buildAss(edit: EditDecision, shots: Shot[], den = false, opts: {
     .map((at) => ({ startSec: at, endSec: at + POP_SEC }))
     .sort((a, b) => a.startSec - b.startSec);
   /** What the card says: the thing on it, not whose it is (the card is on their head). */
-  const nameOn = (text: string) => text.replace(/[{}]/g, '').split(/\r?\n/).filter(Boolean).at(-1) ?? '';
+  const nameOn = (text: string) => text.replace(/[{}\\]/g, '').split(/\r?\n/).filter(Boolean).at(-1) ?? '';
+  const bigName = (name: string) => `{\\pos(${W / 2},${CARD.y + CARD.w + CARD.band / 2 - 2})}${fittedAss(fitText(name, { width: CARD.w - 24, size: 52, minSize: MIN_TEXT_PX, maxLines: 2 }))}`;
   for (const tag of captionsOnOutputClock(tags, edit.cuts)) {
     if (!tag.carded) {
-      add(tag.startSec, tag.endSec, 'Card', `{\\pos(${W / 2},70)}${tag.text.replace(/[{}]/g, '').replace(/\r?\n/g, '\\N')}`);
+      add(tag.startSec, tag.endSec, 'Card', `{\\an8\\pos(${W / 2},${CARD.y})}${tag.text.replace(/[{}\\]/g, '').replace(/\r?\n/g, '\\N')}`);
       continue;
     }
     const start = Math.max(tag.startSec, hookEnds);
@@ -198,21 +313,17 @@ export function buildAss(edit: EditDecision, shots: Shot[], den = false, opts: {
     const name = nameOn(tag.text).toUpperCase();
     if (!tag.corner) {
       // The big card steps aside while a big picture is up, and its name goes with it.
-      const size = name.length > 16 ? 34 : name.length > 11 ? 42 : 52;
       let from = start;
       for (const pop of popped.filter((each) => each.endSec > start && each.startSec < tag.endSec)) {
-        if (pop.startSec > from) add(from, pop.startSec, 'CardName', `{\\pos(${W / 2},${CARD.y + CARD.w + CARD.band / 2 - 4})\\fs${size}}${name}`);
+        if (pop.startSec > from) add(from, pop.startSec, 'CardName', bigName(name));
         from = Math.max(from, pop.endSec);
       }
-      if (tag.endSec > from) add(from, tag.endSec, 'CardName', `{\\pos(${W / 2},${CARD.y + CARD.w + CARD.band / 2 - 4})\\fs${size}}${name}`);
+      if (tag.endSec > from) add(from, tag.endSec, 'CardName', bigName(name));
       continue;
     }
-    if (tag.corner) {
-      const at = cornerCard(tag.corner, hasBoard);
-      add(start, tag.endSec, 'CardName', `{\\pos(${Math.round(at.x + SMALL_CARD.w / 2)},${Math.round(at.y + SMALL_CARD.w + SMALL_CARD.band / 2 - 2)})\\fs${name.length > 12 ? 17 : 22}}${name}`);
-    } else {
-      add(start, tag.endSec, 'CardName', `{\\pos(${W / 2},${CARD.y + CARD.w + CARD.band / 2 - 4})\\fs${name.length > 16 ? 34 : name.length > 11 ? 42 : 52}}${name}`);
-    }
+    // (The small card's name was 17 to 22 px: the card is bigger now, and its name at least 34.)
+    const at = cornerCard(tag.corner, hasBoard);
+    add(start, tag.endSec, 'CardName', `{\\pos(${Math.round(at.x + SMALL_CARD.w / 2)},${Math.round(at.y + SMALL_CARD.w + SMALL_CARD.band / 2)})}${fittedAss(fitText(name, { width: SMALL_CARD.w - 12, size: 40, minSize: MIN_TEXT_PX, maxLines: 2, minScaleX: 70 }))}`);
   }
 
   // The score, chalked on the board in the cohost's den either side of its card, while the cohost has the frame.
@@ -235,9 +346,10 @@ export function buildAss(edit: EditDecision, shots: Shot[], den = false, opts: {
     }
   }
 
-  const captionY = opts.captionY ?? (hasBoard ? CAPTION_Y_WITH_BOARD : CAPTION_Y);
-  const shown = edit.captions.map(cleanCaption).filter((cap): cap is Caption => cap !== null);
-  for (const cap of stackCaptions(captionsOnOutputClock(shown, edit.cuts))) add(cap.startSec, cap.endSec, 'Cap', `{${captionPlace(cap.row, captionY)}${pop}}${captionText(cap, names)}`);
+  // The words as they are said, a short piece at a time.
+  const captionBottom = opts.captionBottom ?? (hasBoard ? CAPTION.bottom.board : CAPTION.bottom.plain);
+  const shown = edit.captions.map(cleanCaption).filter((cap): cap is Caption => cap !== null).flatMap((cap) => captionChunks(cap));
+  for (const cap of stackCaptions(captionsOnOutputClock(shown, edit.cuts))) add(cap.startSec, cap.endSec, 'Cap', `{${captionPlace(cap.row, captionBottom)}${pop}}${captionText(cap, names)}`);
 
   // A fixed, format-aware board: the camera can cut underneath it without making the viewer rebuild state.
   const short = (text: string, limit = 18) => {
@@ -245,46 +357,51 @@ export function buildAss(edit: EditDecision, shots: Shot[], den = false, opts: {
     return clean.length <= limit ? clean : `${clean.slice(0, limit - 1).trimEnd()}…`;
   };
   const settled = settleBoards(edit.boards ?? []);
+  const panel = panelLayout(settled);
   const geometry = boardGeometry(settled);
+  for (const player of ['creator', 'cohost'] as Player[]) geometry[player] = { ...geometry[player], rowsTop: panel.rowsTop, rowsBottom: panel.rowsBottom };
   for (const board of captionsOnOutputClock(settled, edit.cuts)) {
-    add(board.startSec, board.endSec, 'BoardTitle', `{\\pos(${W / 2},${GAME_BOARD.top + 34})}${fittedAss(boardTitleFit(board.title.toUpperCase(), board.progress ? short(board.progress.toUpperCase(), 20) : ''))}`);
-    if (board.progress) add(board.startSec, board.endSec, 'BoardSmall', `{\\an9\\pos(1035,${GAME_BOARD.top + 32})}${short(board.progress.toUpperCase(), 20)}`);
-    if (board.center) {
-      const meta = board.center.meta ? `  ${short(board.center.meta.toUpperCase(), 26)}` : '';
-      add(board.startSec, board.endSec, 'BoardCenter', `{\\pos(${W / 2},${GAME_BOARD.top + 105})}${short(board.center.label.toUpperCase(), 26)}${meta}`);
-    }
+    add(board.startSec, board.endSec, 'BoardTitle', `{\\an8\\pos(${PANEL.mid},${panel.titleY})}${fittedAss(boardTitleFit(board.title.toUpperCase()))}`);
+    const center = boardCenterFit(board);
+    if (center) add(board.startSec, board.endSec, 'BoardCenter', `{\\an8\\pos(${PANEL.mid},${panel.centerY})}${fittedAss(center)}`);
     for (const player of ['creator', 'cohost'] as Player[]) {
       const side = board.sides[player];
-      const x = player === 'creator' ? 270 : 810;
-      add(board.startSec, board.endSec, player === 'creator' ? 'BoardCreator' : 'BoardCohost', `{\\pos(${x},${GAME_BOARD.top + 180})}${fittedAss(fitText(side.name.toUpperCase(), { width: 480, size: 38, minSize: 26 }))}${side.stat ? `\\N{\\fs30\\c${WHITE}}${short(side.stat.toUpperCase(), 22)}` : ''}`);
+      const x = PANEL.side[player === 'cohost' ? 'cohost' : 'creator'];
+      const stat = side.stat ? `\\N${fittedAss(fitText(side.stat.toUpperCase(), { width: PANEL.sideW, size: MIN_TEXT_PX, minSize: MIN_TEXT_PX, minScaleX: 70 })).replace('}', `\\c${WHITE}}`)}` : '';
+      add(board.startSec, board.endSec, player === 'creator' ? 'BoardCreator' : 'BoardCohost', `{\\an8\\pos(${x},${panel.namesY})}${fittedAss(fitText(side.name.toUpperCase(), { width: PANEL.sideW, size: 38, minSize: MIN_TEXT_PX }))}${stat}`);
       if (board.sealed === player) {
         // A padlock beside "RANK SEALED", drawn as a shape on a 100-unit square so no machine needs a
         // font with one in it: the body, and the shackle over it.
-        add(board.startSec, board.endSec, 'Stamp', `{\\an7\\pos(${x - 126},${GAME_BOARD.top + 216})\\c${COLOUR[player]}\\fscx30\\fscy30\\bord2\\shad0\\p1}m 12 44 l 88 44 88 100 12 100 m 26 44 l 26 30 b 26 -8 74 -8 74 30 l 74 44 60 44 60 30 b 60 10 40 10 40 30 l 40 44{\\p0}`);
+        add(board.startSec, board.endSec, 'Stamp', `{\\an7\\pos(${x - 180},${panel.namesY + 40})\\c${COLOUR[player]}\\fscx30\\fscy30\\bord2\\shad0\\p1}m 12 44 l 88 44 88 100 12 100 m 26 44 l 26 30 b 26 -8 74 -8 74 30 l 74 44 60 44 60 30 b 60 10 40 10 40 30 l 40 44{\\p0}`);
       }
       // (With the builds painted, the picture is the lineup: no row of names under it.)
       if (edit.builds?.length) continue;
       side.slots.slice(0, 10).forEach((slot, i) => {
         const row = boardRow(player, i, geometry[player]);
-        // Each name has the rest of its row: smaller, then squeezed, and cut short only as a last resort.
-        const fit = fitText(slot.label === 'OPEN' ? 'OPEN' : slot.label.toUpperCase(), { width: row.labelW, size: row.size, minSize: row.minSize, maxLines: 1, minScaleX: 70 });
-        if (slot.meta) add(board.startSec, board.endSec, 'BoardSlot', `{\\an4\\pos(${row.metaX},${row.middleY})\\fs${Math.min(ROW_TEXT.meta, fit.size)}\\c${COLOUR[player]}}${short(slot.meta.toUpperCase(), 9)}`);
+        // Each name has the rest of its row: smaller, then on two lines when the row is tall enough for them,
+        // then squeezed, and cut short only as a last resort.
+        const label = slot.label === 'OPEN' ? 'OPEN' : slot.label.toUpperCase();
+        const oneLine = fitText(label, { width: row.labelW, size: row.size, minSize: row.minSize, maxLines: 1, minScaleX: 70 });
+        const twoSize = Math.min(row.size, Math.floor((row.rowH - 2) / 2));
+        const fit = oneLine.scaleX < 100 && twoSize >= row.minSize ? fitText(label, { width: row.labelW, size: twoSize, minSize: row.minSize, maxLines: 2, minScaleX: 70 }) : oneLine;
+        if (slot.meta) add(board.startSec, board.endSec, 'BoardSlot', `{\\an4\\pos(${row.metaX},${row.middleY})\\fs${ROW_TEXT.meta}\\c${COLOUR[player]}}${short(slotMeta(slot.meta), 9)}`);
         add(board.startSec, board.endSec, slot.label === 'OPEN' ? 'BoardOpen' : 'BoardSlot', `{\\an4\\pos(${row.labelX},${row.middleY})\\c${WHITE}}${fittedAss(fit)}`);
       });
     }
-    if (board.footer) add(board.startSec, board.endSec, 'BoardFooter', `{\\pos(${W / 2},${GAME_BOARD.bottom - 38})}${short(board.footer.toUpperCase(), 44)}`);
+    if (board.footer) add(board.startSec, board.endSec, 'BoardFooter', `{\\an2\\pos(${PANEL.mid},${panel.footerY})}${fittedAss(fitText(board.footer.toUpperCase(), { width: PANEL.w - 40, size: MIN_TEXT_PX, minSize: MIN_TEXT_PX, minScaleX: 70 }))}`);
   }
 
   for (const stamp of edit.stamps ?? []) {
     const at = onOutput(stamp.atSec, edit.cuts);
     if (at === null) continue;
-    add(at, at + 1, 'Stamp', stampAss(stamp.kind, STAMP.x, hasBoard ? 1030 : STAMP.y, STAMP.size));
+    add(at, at + 1, 'Stamp', stampAss(stamp.kind, STAMP.x, hasBoard ? STAMP.y.board : STAMP.y.plain, STAMP.size));
   }
 
   if (edit.hook) {
     const until = edit.hook.sec ?? 2.5;
-    const sub = edit.hook.sub ? `\\N{\\fs64\\c${WHITE}}${edit.hook.sub.replace(/[{}]/g, '')}` : '';
-    add(0, until, 'Title', `{\\pos(${W / 2},380)${pop}}${edit.hook.text.replace(/[{}]/g, '').toUpperCase()}${sub}`);
+    const title = fitText(edit.hook.text.replace(/[{}\\]/g, '').toUpperCase(), { width: HOOK.width, size: HOOK.size, minSize: HOOK.minSize, maxLines: 2 });
+    const sub = edit.hook.sub ? `\\N{\\c${WHITE}}${fittedAss(fitText(edit.hook.sub.replace(/[{}\\]/g, ''), { width: HOOK.width, size: HOOK.subSize, minSize: 40, maxLines: 1 }))}` : '';
+    add(0, until, 'Title', `{\\q2\\pos(${W / 2},${HOOK.y})${pop}}${fittedAss(title)}${sub}`);
   }
 
   const style = 'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding';
@@ -297,7 +414,7 @@ export function buildAss(edit: EditDecision, shots: Shot[], den = false, opts: {
     '',
     '[V4+ Styles]',
     style,
-    'Style: Cap,Arial Black,80,&H00FFFFFF,&H003FD2FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,8,2,5,70,70,60,1',
+    'Style: Cap,Arial Black,60,&H00FFFFFF,&H003FD2FF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,8,2,5,70,70,60,1',
     // A white box with black words: reads as a card.
     'Style: Card,Arial Black,50,&H00000000,&H000000FF,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,0,0,3,14,0,8,60,60,60,1',
     // The name written on a card: black, no outline, centred on its point.
@@ -365,6 +482,7 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
   const den = path.join(path.dirname(opts.avatarDir), path.basename(opts.avatarDir).replace(/-avatar$/, '-den'), 'den.png');
   const hasDen = fs.existsSync(den);
   const hasBoard = (edit.boards?.length ?? 0) > 0;
+  const panel = panelLayout(settleBoards(edit.boards ?? []));
   await fsp.writeFile(path.join(outDir, 'speaker.ass'), buildAss(edit, shots, hasDen));
   const motion = await writeAvatarFrames({
     dir: opts.avatarDir,
@@ -377,6 +495,9 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
   });
   if (!motion) throw new Error(`no avatar art in ${opts.avatarDir}`);
 
+  const mode = hasBoard ? 'board' : 'plain';
+  // With a board the camera fills the frame down to the board only, so the face is above it.
+  const camH = hasBoard ? PANEL.camH : H;
   const inputs = ['-i', path.join(projectDir, cam.file), '-i', path.join(projectDir, mic.file), '-i', path.join(projectDir, voice.file), '-f', 'concat', '-safe', '0', '-i', 'speaker.avatar.txt'];
   let next = 4;
   const graph: string[] = [];
@@ -384,7 +505,7 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
   edit.cuts.forEach((cut, i) => {
     const from = Math.max(0, cut.startSec - cam.offsetSec).toFixed(4);
     const to = Math.max(0, cut.endSec - cam.offsetSec).toFixed(4);
-    graph.push(`[0:v]trim=start=${from}:end=${to},setpts=PTS-STARTPTS,fps=${FPS},scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1[v${i}]`);
+    graph.push(`[0:v]trim=start=${from}:end=${to},setpts=PTS-STARTPTS,fps=${FPS},scale=${W}:${camH}:force_original_aspect_ratio=increase,crop=${W}:${camH},setsar=1[v${i}]`);
     graph.push(audioSegment(1, mic, cut, `m${i}`, false));
     graph.push(audioSegment(2, voice, cut, `h${i}`, true));
     graph.push(`[m${i}][h${i}]amix=inputs=2:duration=first:normalize=0[a${i}]`);
@@ -394,10 +515,10 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
 
   // The creator's shot, with its punch-ins, and the cohost in the corner.
   const zw = Math.round((W * ZOOM) / 2) * 2;
-  const zh = Math.round((H * ZOOM) / 2) * 2;
+  const zh = Math.round((camH * ZOOM) / 2) * 2;
   graph.push('[cv]split=3[c1][c2][c3]');
-  graph.push(`[c2]scale=${zw}:${zh},crop=${W}:${H}:${(zw - W) / 2}:${Math.round((zh - H) * 0.55)}[cz]`);
-  graph.push(`[c1][cz]overlay=enable='${during(captionsOnOutputClock(edit.zooms ?? [], edit.cuts))}'[cr]`);
+  graph.push(`[c2]scale=${zw}:${zh},crop=${W}:${camH}:${(zw - W) / 2}:${Math.round((zh - camH) * 0.55)}[cz]`);
+  graph.push(`[c1][cz]overlay=enable='${during(captionsOnOutputClock(edit.zooms ?? [], edit.cuts))}'${hasBoard ? `,pad=${W}:${H}:0:0:color=0x101018` : ''}[cr]`);
   graph.push(`[3:v]fps=${FPS},format=rgba,split=2[a1][a2]`);
   // The body: a hop when a burst of speech starts, a punch in when the mood changes, a shake when it turns angry.
   const hops = motion.hops.filter((at, i, all) => i === 0 || at - all[i - 1]! >= HOP.minGap);
@@ -405,13 +526,15 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
   const punch = motion.changes.map((change) => `${PUNCH.grow}*max(0,1-abs(t-${(change.atSec + PUNCH.sec / 2).toFixed(3)})/${PUNCH.sec / 2})`).join('+') || '0';
   const angry = motion.changes.filter((change) => SHAKE.poses.includes(change.pose));
   const shake = (px: number) => angry.map((change) => `${px}*sin(t*95)*between(t,${change.atSec.toFixed(3)},${(change.atSec + SHAKE.sec).toFixed(3)})`).join('+') || '0';
-  graph.push(`[a1]scale=w='${AVATAR_BIG}*(1+${punch})':h=-1:eval=frame[abig]`);
-  graph.push(`[a2]scale=${AVATAR_SMALL}:${AVATAR_SMALL}[asmall]`);
-  graph.push(`[cr][asmall]overlay=x='6+${shake(8)}':y='${hasBoard ? 610 : H - AVATAR_SMALL - 190}+5*sin(2*PI*t/2.8)-(${hop(12)})':eof_action=repeat[creator]`);
+  const big = AVATAR_BIG[mode];
+  graph.push(`[a1]scale=w='${big}*(1+${punch})':h=-1:eval=frame[abig]`);
+  graph.push(`[a2]scale=${STICKER.size[mode]}:${STICKER.size[mode]}[asmall]`);
+  graph.push(`[cr][asmall]overlay=x='${STICKER.x}+${shake(8)}':y='${STICKER.y[mode]}+5*sin(2*PI*t/2.8)-(${hop(12)})':eof_action=repeat[creator]`);
 
   // With card pictures at the top, the cohost's avatar moves down to make room for them.
   const carded = (edit.labels ?? []).some((label) => label.creatorPicture || label.cohostPicture);
-  const avatarY = carded ? 500 : 230;
+  // (Under the card, which now starts at 260; with a board, high, so its face is above the board.)
+  const avatarY = carded ? 620 : hasBoard ? 80 : 230;
 
   // The cohost's shot: its avatar, big, with the creator in the corner.
   // In its den when there is one: the cohost sits in its chair, in front of its desk.
@@ -422,9 +545,10 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
     graph.push(`gradients=s=${W}x${H}:r=${FPS}:c0=0x3b2a6b:c1=0x120c20:x0=${W / 2}:y0=760:x1=${W / 2}:y1=${H}:type=radial:speed=0[bg]`);
   }
   // Grown by a punch, it grows from its middle; a hop lifts it.
-  graph.push(`[bg][abig]overlay=x='(W-w)/2+${shake(SHAKE.px)}':y='${avatarY}-(h-${AVATAR_BIG})/2+8*sin(2*PI*t/2.8)-(${hop(HOP.px)})':eof_action=repeat:shortest=0[co]`);
-  graph.push('[c3]scale=330:586,pad=342:598:6:6:white[inset]');
-  graph.push(`[co][inset]overlay=x=24:y=${hasBoard ? 500 : H - 598 - 150}:eof_action=repeat[cohost]`);
+  graph.push(`[bg][abig]overlay=x='(W-w)/2+${shake(SHAKE.px)}':y='${avatarY}-(h-${big})/2+8*sin(2*PI*t/2.8)-(${hop(HOP.px)})':eof_action=repeat:shortest=0[co]`);
+  const inset = INSET[mode];
+  graph.push(`[c3]scale=${inset.w}:${inset.h}:force_original_aspect_ratio=increase,crop=${inset.w}:${inset.h},pad=${inset.w + 12}:${inset.h + 12}:6:6:white[inset]`);
+  graph.push(`[co][inset]overlay=x=${inset.x}:y=${inset.y}:eof_action=repeat[cohost]`);
 
   const cohostShots = captionsOnOutputClock(shots.filter((shot) => shot.on === 'cohost'), edit.cuts);
   graph.push(`[creator][cohost]overlay=enable='${during(cohostShots)}':shortest=1[shots]`);
@@ -443,8 +567,8 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
   };
   if (hasBoard) {
     const spans = captionsOnOutputClock((edit.boards ?? []).map(({ startSec, endSec }) => ({ startSec, endSec })), edit.cuts);
-    graph.push(`color=c=0x101018@0.86:s=${W - 40}x${GAME_BOARD.bottom - GAME_BOARD.top}:r=${FPS}:d=${total.toFixed(3)},format=rgba[gamebg]`);
-    overlay('gamebg', `x=20:y=${GAME_BOARD.top}`, during(spans));
+    graph.push(`color=c=0x101018@0.86:s=${PANEL.w}x${PANEL.bottom - PANEL.top}:r=${FPS}:d=${total.toFixed(3)},format=rgba[gamebg]`);
+    overlay('gamebg', `x=${PANEL.x}:y=${PANEL.top}`, during(spans));
   }
   const cardSpans = new Map<string, { startSec: number; endSec: number }[]>();
   for (const shot of shots) {
@@ -514,7 +638,7 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
     if (!file || !fs.existsSync(file) || edit.builds?.length) continue;
     inputs.push('-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', file);
     const input = next++;
-    const layout = boardRow(player, index, boardGeometry(edit.boards ?? [])[player]).picture;
+    const layout = boardRow(player, index, { ...boardGeometry(settleBoards(edit.boards ?? []))[player], rowsTop: panel.rowsTop, rowsBottom: panel.rowsBottom }).picture;
     if (!layout) continue;
     const inner = layout.size - 6;
     graph.push(`[${input}:v]format=rgba,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${layout.size}:${layout.size}:3:3:white[bp${input}]`);
@@ -530,7 +654,7 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
     const input = next++;
     const inner = BUILD.size - 12;
     graph.push(`[${input}:v]format=rgba,crop=iw*0.86:ih*0.86,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${BUILD.size}:${BUILD.size}:6:6:${build.player === 'creator' ? '0x3FD0FF' : '0xFF8A1F'}[build${input}]`);
-    overlay(`build${input}`, `x=${build.player === 'creator' ? BUILD.creatorX : BUILD.cohostX}:y=${BUILD.y}`, during(spans));
+    overlay(`build${input}`, `x=${build.player === 'creator' ? BUILD.creatorX : BUILD.cohostX}:y=${panel.rowsTop}`, during(spans));
     const at = build.item ? onOutput(build.startSec + 0.25, edit.cuts) : null;
     if (at === null) continue;
     inputs.push('-loop', '1', '-framerate', String(FPS), '-t', String(BUILD.popSec), '-i', file);

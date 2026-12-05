@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { ffmpeg } from '../src/ffmpeg.js';
 import { finishLoudness, LOUDNESS_TARGET, loudnessGain, measureLoudness, parseEbur128, TRUE_PEAK_CEILING } from '../src/render/render.js';
+import { SAFE } from '../src/render/safe-zone.js';
 import { MYSTERY, mysteryList, mysteryListSize, WHO, whoAmIScoreRows, whoAmIStampSounds } from '../src/render/studio.js';
 
 // e1f767's "Joel's win" Short: six cuts, the solve at 54.09 (output 5.39), the reveal from 5.44 to the end.
@@ -18,7 +19,7 @@ const CUTS = [
   { startSec: 59.3255, endSec: 60.2355 },
 ];
 
-test('Who Am I shows the score the solve made, beside the revealed card', () => {
+test('Who Am I shows the score the solve made, beside the revealed card and inside the safe frame', () => {
   const score = [
     { startSec: 0, endSec: 5.39, value: { creator: 0, cohost: 0 } },
     { startSec: 5.39, endSec: 10.1, value: { creator: 1, cohost: 0 } },
@@ -29,10 +30,11 @@ test('Who Am I shows the score the solve made, beside the revealed card', () => 
   // During the reveal (and the tick at 5.53) the 1-0 is on screen; it used to be hidden for the whole reveal.
   assert.deepEqual(at(6), ['JOEL 1\\NGREMLIN 0']);
   assert.deepEqual(at(10), ['JOEL 1\\NGREMLIN 0']);
-  // Beside the card on its left, clear of the card (and of the stamp on the right).
+  // Under the card's name, right of the card (the card is on the left), above the phone's own controls.
   const beside = rows.find((row) => row.startSec >= 5.44)!;
-  assert.match(beside.text, new RegExp(`\\\\an6\\\\pos\\(${WHO.besideX},`));
-  assert.ok(WHO.besideX < (1080 - WHO.reveal.size) / 2);
+  assert.ok(beside.text.includes(`\\an8\\pos(${WHO.reveal.nameX},${WHO.reveal.scoreY})`), beside.text);
+  assert.ok(WHO.reveal.nameX - 260 > WHO.reveal.x + WHO.reveal.size, 'the score is clear of the card');
+  assert.ok(WHO.reveal.scoreY + 2 * WHO.reveal.scoreSize <= SAFE.bottom, 'two rows of score end above 1500');
   // A solve a sliver (0.04 s) before the reveal: the 1-0 is on screen through it, not blank.
   const sliver = whoAmIScoreRows([{ ...score[0], endSec: 5.4 }, { ...score[1], startSec: 5.4 }], [{ startSec: 5.44, endSec: 10.1 }], { creator: 'Joel', cohost: 'Gremlin' });
   const atSliver = (sec: number) => sliver.filter((row) => row.startSec <= sec && sec < row.endSec).map((row) => row.text.replace(/\{[^}]*\}/g, ''));
@@ -69,12 +71,13 @@ test('Who Am I plays a yes or no sound at each tick or cross, the winning yes le
   assert.deepEqual(whoAmIStampSounds([{ atSec: 30, kind: 'no' }], CUTS, []), []);
 });
 
-test('the mystery board fills the desk and "Final Reveal" is off the faces', () => {
+test('the mystery board fills the desk inside the safe frame and "Final Reveal" is off the faces', () => {
   // f9340e's final lists.
   const joel = ['A stand-up comedian', 'A pizza delivery guy', 'The Rock', 'A newborn baby'];
   const gremlin = ['Shrek', 'Snoop Dogg', 'A bagpipe player', 'Your ex'];
   const size = mysteryListSize([joel, gremlin], 4);
-  assert.ok(size >= 70, `list size ${size}`);
+  // (70 and up when the lists could run to 1046 and 1780; inside 430 px a side and down to 1492 it is 60.)
+  assert.ok(size >= 60, `list size ${size}`);
   const list = mysteryList(joel, 4, MYSTERY.listWidth, size);
   const rows = list.split('\\N').length;
   assert.ok(MYSTERY.listY + rows * size * 1.02 <= MYSTERY.listBottom);
@@ -84,16 +87,18 @@ test('the mystery board fills the desk and "Final Reveal" is off the faces', () 
     ['Your childhood teddy bear', 'A samurai sword', 'A firm handshake', 'A Lamborghini'],
   ];
   const even = mysteryListSize(parents, 4);
-  assert.ok(even >= 60, `list size ${even}`);
+  assert.ok(even >= 56, `list size ${even}`);
   for (const won of parents) assert.deepEqual([...new Set([...mysteryList(won, 4, MYSTERY.listWidth, even).matchAll(/\\fs(\d+)/g)].map((m) => Number(m[1])))], [even]);
   assert.match(mysteryList(parents[1]!, 4, MYSTERY.listWidth, even), /4\. A Lamborghini/);
   // Six slots of long names still fit above the bottom of the frame.
   const long = Array.from({ length: 6 }, () => 'Your childhood teddy bear from the attic');
   const small = mysteryListSize([long], 6);
-  assert.ok(MYSTERY.listY + mysteryList(long, 6, MYSTERY.listWidth, small).split('\\N').length * small * 1.02 <= 1900);
-  // The wide shot's desk edge is at (758*1080/1024 - 110) * 1.18 = 813: "Final Reveal" sits on the desk, not the creator's face.
-  assert.ok(MYSTERY.revealY - 46 > 813, `reveal at ${MYSTERY.revealY}`);
-  assert.ok(MYSTERY.revealY + 46 < MYSTERY.moneyY - 40);
+  assert.ok(small >= 34);
+  assert.ok(MYSTERY.listY + mysteryList(long, 6, MYSTERY.listWidth, small).split('\\N').length * small * 1.02 <= SAFE.bottom);
+  for (const x of Object.values(MYSTERY.listX)) assert.ok(x + MYSTERY.listWidth <= SAFE.right);
+  // "Final Reveal" takes the title's place at the top of the frame, under the phone's own top bar and over
+  // the wall above the two heads (it was on the desk, in front of the creator's chest).
+  assert.ok(MYSTERY.titleY - MYSTERY.titleSize / 2 >= SAFE.top && MYSTERY.titleY + MYSTERY.titleSize / 2 <= 400, `title at ${MYSTERY.titleY}`);
 });
 
 test('ebur128 summary is read, and the gain is one number to the target', () => {

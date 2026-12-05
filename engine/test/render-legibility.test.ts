@@ -4,7 +4,7 @@ import type { EditDecision } from '@yapped/shared';
 import type { SessionEvent } from '../src/render/autoedit.js';
 import { finishChain, fitText, SHORT_AUDIO, SHORT_LIMITER, shortMix, textWidth } from '../src/render/render.js';
 import { boardGeometry, boardRow } from '../src/render/board.js';
-import { boardTitleFit, buildAss } from '../src/render/speaker.js';
+import { boardTitleFit, buildAss, PANEL } from '../src/render/speaker.js';
 import { mysteryList, whoAmICards, whoAmIReveals } from '../src/render/studio.js';
 
 const names = { creator: 'Joel', cohost: 'Gremlin' };
@@ -83,7 +83,7 @@ test('ranking slot names fit their own row, at least 34 px, and keep their words
   assert.equal(slots.length, 10);
   for (const slot of slots) {
     const x = Number(/\\pos\((\d+)/.exec(slot.text)![1]);
-    const player = x >= 540 ? 'cohost' : 'creator';
+    const player = x >= 470 ? 'cohost' : 'creator';
     const width = boardRow(player, 0, geometry[player]).labelW;
     // The name is the last override block's text: its size and squeeze, then its lines.
     const name = slot.text.slice(slot.text.lastIndexOf('{'));
@@ -91,7 +91,7 @@ test('ranking slot names fit their own row, at least 34 px, and keep their words
     assert.ok(size >= 34, `${name} at ${size} px`);
     const squeeze = Number(/\\fscx(\d+)/.exec(name)?.[1] ?? 100) / 100;
     const lines = name.replace(/^\{[^}]*\}/, '').split('\\N');
-    for (const line of lines) assert.ok(x + textWidth(line, size) * squeeze <= (player === 'cohost' ? 1040 : 520) + 0.5, `"${line}" runs past its half`);
+    for (const line of lines) assert.ok(x + textWidth(line, size) * squeeze <= (player === 'cohost' ? 880 : 450) + 0.5, `"${line}" runs past its half`);
     assert.ok(textWidth(lines[0]!, size) * squeeze <= width + 0.5);
     assert.ok(!name.includes('…'), `cut short: ${name}`);
   }
@@ -101,11 +101,12 @@ test('ranking slot names fit their own row, at least 34 px, and keep their words
   assert.match(dialogues(ass, 'BoardTitle')[0]!.text, /THE BUNKER YOU WOULD ACTUALLY SURVIVE IN/);
 });
 
-test('a long board title keeps its words and stays clear of the progress tag', () => {
-  const fit = boardTitleFit('THE BUNKER YOU WOULD ACTUALLY SURVIVE THE END OF THE WORLD IN', 'ITEM 2 / 8');
+test('a long board title keeps its words, at least 34 px, inside the board panel (the progress tag has a row of its own)', () => {
+  const fit = boardTitleFit('THE BUNKER YOU WOULD ACTUALLY SURVIVE THE END OF THE WORLD IN');
   assert.equal(fit.lines.join(' '), 'THE BUNKER YOU WOULD ACTUALLY SURVIVE THE END OF THE WORLD IN');
-  const right = 540 + Math.max(...fit.lines.map((line) => textWidth(line, fit.size))) / 2;
-  assert.ok(right <= 1035 - textWidth('ITEM 2 / 8', 27) - 10, `title reaches ${right}`);
+  assert.ok(fit.size >= 34 && fit.lines.length <= 2);
+  const half = Math.max(...fit.lines.map((line) => (textWidth(line, fit.size) * fit.scaleX) / 100)) / 2;
+  assert.ok(PANEL.mid - half >= PANEL.x && PANEL.mid + half <= PANEL.x + PANEL.w, `title from ${PANEL.mid - half} to ${PANEL.mid + half}`);
 });
 
 test('a name too long for any size is cut per line, inside its column', () => {

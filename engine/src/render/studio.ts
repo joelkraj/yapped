@@ -2,17 +2,18 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { Cut, EditDecision, Player, SoundCue } from '@yapped/shared';
+import type { Caption, Cut, EditDecision, Player, SoundCue } from '@yapped/shared';
 import { repoRoot } from '../config.js';
 import { ffmpeg } from '../ffmpeg.js';
 import { picturePath } from '../game/pictures.js';
 import { sessionItems, type SessionEvent } from './autoedit.js';
 import { graphFromFile } from '../editing/graph.js';
 import { writeAvatarFrames } from './avatar.js';
-import { assTime, audioSegment, captionsOnOutputClock, finishLoudness, fitText, MIX_AUDIO, shortMix, type RenderOptions } from './render.js';
+import { assTime, audioSegment, captionsOnOutputClock, finishLoudness, fitText, fittedAss, MIX_AUDIO, shortMix, type RenderOptions } from './render.js';
 import { matteCoverage, matteIsClean, NoCleanCutout } from './layout.js';
 import { cameraShape, creatorShotTop, CUTOUT_VERSION, cutoutReport, matteFrames, matteShape, whyNotSeated } from './cutout.js';
-import { buildAss, during, onOutput, soundFiles, stampAss } from './speaker.js';
+import { buildAss, captionChunks, captionText, cleanCaption, during, onOutput, soundFiles, stackCaptions, stampAss } from './speaker.js';
+import { MIN_TEXT_PX, SAFE } from './safe-zone.js';
 
 /**
  * The studio layout: the creator and the cohost at one desk, in one room.
@@ -62,30 +63,59 @@ const SHOTS = {
 type ShotName = keyof typeof SHOTS;
 const SOLO_MIN_SEC = 0.9;
 /** Who Am I: the card over each head, in the wide shot's own measure (it is grown with the shot). */
-const HEAD_CARD = { size: 170, creator: { x: 150, y: 215 }, cohost: { x: 725, y: 178 } };
-/** Who Am I's two close shots, and where the desk's edge sits in them (lower than the wide shot's, so more of each of them shows). */
-const WHO_SHOTS = { creator: { grow: 2.2, x: 0, y: 206 }, cohost: { grow: 2.2, x: 565, y: 170 } } as const;
+// (35 to 72 rows lower than it was, closer to the head, so the close shot can start lower and the card is
+// mostly under the phone's top 250 px instead of mostly in it; it still clears 0130bf's head at row 433.)
+const HEAD_CARD = { size: 170, creator: { x: 150, y: 250 }, cohost: { x: 725, y: 250 } };
+/**
+ * Who Am I's two close shots, and where the desk's edge sits in them.
+ * (Laid out again 2026-12-05: at 2.2 from row 206 the desk's edge was at 1496, so the title, the score and
+ * the revealed card were all in the bottom 420 px a phone covers with its own title and buttons, and the
+ * score sat on ~170 px of empty wood (4e9e811). At 1.75 from row 150 the edge is at 1225: the frame under it
+ * holds the title, the score and the card, all above 1500, and the card on the head starts at 175.)
+ */
+const WHO_SHOTS = { creator: { grow: 1.75, x: 0, y: 150 }, cohost: { grow: 1.75, x: 463, y: 150 } } as const;
 const WHO_DESK = 850;
 /** A punch in on the shot, for the moment something lands. */
 const PUNCH = { grow: 1.13, sec: 0.9 };
-/** The game, large and in the middle of the frame, over the shot with nothing behind it. */
-// (Set 100 px lower, 2026-12-05: the builds ended at 1570 and the lower 18% of the frame was empty wood in
-// 37c146 and 41a022. They now end at 1670, where a Shorts player's own title and buttons begin.)
-export const GAME = { titleY: 1030, moneyY: 1112, build: 500, buildY: 1170, creatorX: 25, cohostX: 555, item: 290, priceDrop: 352 };
-/** The draft where they do not know the category: title and category at the top, the thing on the block under them, money and lists across the pair. */
-// (The lists were 50 px and stopped a third of the way down the desk, with the lower ~55% of the frame
-// empty wood, and "Final Reveal" sat on the creator's face at 520. Now the lists grow to fill the desk down
-// to `listBottom`, and "Final Reveal" sits on the desk's back edge, under the two of them.)
-export const MYSTERY = { titleY: 150, item: 250, itemY: 330, moneyY: 1000, moneySize: 80, listY: 1080, listBottom: 1780, listX: { creator: 36, cohost: 556 }, listWidth: 490, listSize: { most: 84, least: 44 }, revealY: 885 };
 /**
- * Who Am I's lower frame, the desk under the close shot: the title, the score under it, a tick or a cross
- * as each answer comes, and the card itself, big, when it is revealed (title and score step aside for it).
+ * The game, large, over the desk with nothing behind it: the title, the money under it, the two builds
+ * side by side, and the thing on the block over the middle of them with its price on its lower edge.
+ * (Moved into the phone's safe frame, 2026-12-05, safe-zone.ts: the builds were 500 px to 1670 and the
+ * cohost's ran to 1055, and the price was at 1627. Words now end by 1500 and 910; the builds are 440 px,
+ * from 1140, and only their lower 80 px run under a player's own title.)
  */
-// (The score was 56 px over a strip of desk with ~170 px of empty wood under it, 0130bf. It was made 72 and
-// set at 1700, which put it at 1664-1736, inside the band from 1670 the builds stop at for a Shorts player's
-// own title and buttons. Title and score now sit just under the desk's edge, the score at 68 ending by 1670,
-// and the title at most 60.)
-export const WHO = { titleY: 1556, titleSize: 60, scoreY: 1630, scoreSize: 68, besideX: 365, stamp: { x: 870, y: 1410, size: 170 }, reveal: { size: 300, y: 1440, nameY: 1800 } };
+export const GAME = { titleY: 1015, titleSize: 60, twoLineSize: 38, moneyY: 1090, build: 440, buildY: 1140, creatorX: 20, cohostX: 470, item: 260, itemX: 465, itemY: 1150, priceY: 1440, priceSize: 100 };
+/**
+ * A game's title over the desk: one line, from its own size down to 44 px, else two lines of at most 38 px
+ * for the auction (two lines of 76 px end where the money starts and the captions stand) and 34 for Who Am
+ * I (between the desk's edge and the score), squeezed and shortened only past that.
+ */
+export function gameTitleFit(title: string, opts: { size: number; twoLineSize: number; width?: number } = { size: GAME.titleSize, twoLineSize: GAME.twoLineSize }) {
+  const width = opts.width ?? STUDIO_CAPTION.width;
+  const one = fitText(title, { width, size: opts.size, minSize: 44, maxLines: 1 });
+  if (one.scaleX === 100) return one;
+  return fitText(title, { width, size: opts.twoLineSize, minSize: MIN_TEXT_PX, maxLines: 2, minScaleX: 70 });
+}
+/**
+ * The draft where they do not know the category: title and category at the top (over the wall, under a
+ * player's tabs), the thing on the block between the two of them with its name under it and its price
+ * beside it, then money and lists across the desk down to 1492.
+ * (It was at 150, in the top 250 px, and the cohost's list ran to 1046 and 1780.)
+ */
+export const MYSTERY = { titleY: 300, titleSize: 72, redY: 350, redSize: 36, item: 240, itemY: 470, itemNameY: 718, priceX: 680, priceY: 590, priceSize: 100, moneyY: 1005, moneySize: 72, listY: 1052, listBottom: 1492, listX: { creator: 36, cohost: 470 }, listWidth: 430, listSize: { most: 84, least: 36 } };
+/**
+ * Who Am I's lower frame, the desk under the close shot: the title, the score under it, and the card,
+ * big, when it is revealed, on the left, with its name and the score beside it on the right. A tick or a
+ * cross as each answer comes, up beside the card on the head.
+ */
+export const WHO = { desk: Math.round((WHO_DESK - WHO_SHOTS.creator.y) * WHO_SHOTS.creator.grow), titleY: 1262, titleSize: 52, scoreY: 1340, scoreSize: 68, stamp: { x: 825, y: 330, size: 140 }, reveal: { size: 250, x: 120, y: 1238, nameX: 640, nameY: 1335, nameSize: 64, scoreY: 1360, scoreSize: 52 } };
+/**
+ * Speech captions in the studio: at most two short lines at 60 px, coloured by who is talking (no name:
+ * the shot is on them). Where they go keeps them off the faces and off the game: under the two of them in
+ * the wide shot, over the top of the frame in a close one (the face is low in it), on the chest in Who
+ * Am I's close shots, and between the thing on the block and the money in the mystery draft.
+ */
+export const STUDIO_CAPTION = { size: 60, width: 720, rowH: 140, twoBottom: 962, soloTop: 262, mysteryBottom: 958, whoBottom: 1212 };
 /** The music under it all, and how loud each sound is against the voices. */
 // (The channel to beat uses none, and the bed made for this was wrong for it: off unless asked for with YAPPED_MUSIC.)
 const MUSIC_VOLUME = Number(process.env.YAPPED_MUSIC ?? 0) || 0;
@@ -98,7 +128,6 @@ const MUSIC_VOLUME = Number(process.env.YAPPED_MUSIC ?? 0) || 0;
  */
 const SOUND_FILES: Partial<Record<SoundCue['name'], string>> = { sale: 'ding.wav' };
 const SOUNDS_USED: SoundCue['name'][] = ['sale', 'win'];
-const CAPTION_Y = 800;
 const GREEN = '&H4BE03B&';
 const WHITE = '&HFFFFFF&';
 // (Who Am I's yes and no sit under the voices, a mark on the answer and not a second voice: measured on e1f767
@@ -251,7 +280,7 @@ export function whoAmIScoreRows(score: (Cut & { value: { creator: number; cohost
       if (startSec > span.startSec && startSec - span.startSec < 0.05) startSec = span.startSec;
       const tail = span.endSec - endSec;
       if (tail > 0 && tail < 0.05 && !reveals.some((next) => next.startSec >= endSec && next.startSec < span.endSec)) endSec = span.endSec;
-      out.push({ startSec, endSec, text: `{\\an6\\pos(${WHO.besideX},${WHO.reveal.y + WHO.reveal.size / 2})\\fs56}${creator} {\\c${GREEN}}${value.creator}{\\c${WHITE}}\\N${cohost} {\\c${GREEN}}${value.cohost}` });
+      out.push({ startSec, endSec, text: `{\\an8\\pos(${WHO.reveal.nameX},${WHO.reveal.scoreY})\\fs${WHO.reveal.scoreSize}}${creator} {\\c${GREEN}}${value.creator}{\\c${WHITE}}\\N${cohost} {\\c${GREEN}}${value.cohost}` });
     }
   }
   return out.sort((a, b) => a.startSec - b.startSec);
@@ -287,6 +316,206 @@ function besides(spans: Cut[], away: Cut[]): Cut[] {
   return out.filter((span) => span.endSec - span.startSec >= 0.05);
 }
 
+/** What kind of game the record is: the mystery draft, Who Am I, or the open auction (the build-off). */
+export function studioGame(events: SessionEvent[]) {
+  const game = events.filter((event) => event.type === 'game');
+  return {
+    game,
+    // A draft where the two of them do not know the category is cut the way its makers cut it (see
+    // research/editing.md): one shot of the pair that never changes, the category told to the viewer in
+    // red at the top, and what each has won as a numbered list of words.
+    mystery: game.some((event) => (event as { secret?: boolean }).secret === true),
+    whoAmI: game.some((event) => event.format === 'who-am-i'),
+  };
+}
+
+/** When the reader reads, on the session clock: the puppet's mouth stays shut, and the shot stays on the pair. */
+export function readerSpans(events: SessionEvent[]): Cut[] {
+  return events.filter((event) => event.type === 'reader').map((event) => ({ startSec: event.t - 0.1, endSec: event.t + ((event as { ms?: number }).ms ?? 1500) / 1000 + 0.25 }));
+}
+
+/** Who has a close shot, and when, on the output clock: whoever is talking, for as long as they hold the floor (never in the mystery draft, the opening or a reading). */
+export function soloShots(edit: EditDecision, events: SessionEvent[]): Record<'creator' | 'cohost', Cut[]> {
+  const { mystery } = studioGame(events);
+  const readerOut = captionsOnOutputClock(readerSpans(events), edit.cuts);
+  const solo = (player: Player) =>
+    captionsOnOutputClock((edit.shots ?? []).filter((shot) => shot.on === player), edit.cuts)
+      .filter((span) => !mystery && span.endSec - span.startSec >= SOLO_MIN_SEC && span.startSec > 1.5 && !readerOut.some((read) => read.startSec < span.endSec && read.endSec > span.startSec))
+      .map((span) => ({ startSec: span.startSec, endSec: span.endSec }));
+  return { creator: solo('creator'), cohost: solo('cohost') };
+}
+
+/** The colour of each speaker's captions in the studio (ASS colours are blue-green-red): the creator white, the cohost orange, the reader gold. */
+const SPEAKER_COLOUR = { creator: '&HFFFFFF&', cohost: '&H1F8AFF&', producer: '&H3FD2FF&' } as const;
+
+/**
+ * The studio's speech captions: each caption in short pieces (`captionChunks`), English only
+ * (`cleanCaption`), placed by the shot it is in: under the pair in the wide shot, at the top of a close
+ * shot, on the chest in Who Am I, between the block and the money in the mystery draft. A piece that runs
+ * across a cut between shots is split there, so it never sits on a face for a moment.
+ */
+export function studioCaptions(edit: EditDecision, events: SessionEvent[]): string[] {
+  const { mystery, whoAmI } = studioGame(events);
+  const names = edit.names ?? { creator: 'Me', cohost: 'Cohost' };
+  const solos = soloShots(edit, events);
+  const close = [...solos.creator, ...solos.cohost].sort((a, b) => a.startSec - b.startSec);
+  const chunks = edit.captions
+    .map(cleanCaption)
+    .filter((cap): cap is Caption => cap !== null)
+    .flatMap((cap) => captionChunks(cap, { size: STUDIO_CAPTION.size, width: STUDIO_CAPTION.width }));
+  const out: string[] = [];
+  // (The mystery draft has room for one row only, between the thing on the block's name and the money:
+  // there, a second speaker's words take the first one's place instead of standing on them.)
+  for (const cap of stackCaptions(captionsOnOutputClock(chunks, edit.cuts), mystery ? Infinity : undefined)) {
+    const pieces: (Cut & { solo: boolean })[] = [];
+    if (mystery || whoAmI) pieces.push({ startSec: cap.startSec, endSec: cap.endSec, solo: false });
+    else {
+      let from = cap.startSec;
+      for (const span of close.filter((each) => each.endSec > cap.startSec && each.startSec < cap.endSec)) {
+        if (span.startSec > from) pieces.push({ startSec: from, endSec: span.startSec, solo: false });
+        pieces.push({ startSec: Math.max(from, span.startSec), endSec: Math.min(cap.endSec, span.endSec), solo: true });
+        from = Math.min(cap.endSec, span.endSec);
+      }
+      if (cap.endSec > from) pieces.push({ startSec: from, endSec: cap.endSec, solo: false });
+    }
+    const colour = SPEAKER_COLOUR[cap.speaker ?? 'creator'];
+    // (Each piece whole in its speaker's colour: the speaker layout lights each word as it is said, which
+    // here would turn the cohost's words from white to orange half way through a line.)
+    const { words: _words, ...whole } = cap;
+    for (const piece of pieces.filter((each) => each.endSec - each.startSec >= 0.05)) {
+      const place = piece.solo
+        ? `\\an8\\pos(${W / 2},${STUDIO_CAPTION.soloTop + cap.row * STUDIO_CAPTION.rowH})`
+        : `\\an2\\pos(${W / 2},${(mystery ? STUDIO_CAPTION.mysteryBottom : whoAmI ? STUDIO_CAPTION.whoBottom : STUDIO_CAPTION.twoBottom) - cap.row * STUDIO_CAPTION.rowH})`;
+      out.push(`Dialogue: 2,${assTime(piece.startSec)},${assTime(piece.endSec)},StudioCap,,0,0,0,,{${place}}${captionText(whole, names, { name: false, size: STUDIO_CAPTION.size, colour })}`);
+    }
+  }
+  return out;
+}
+
+export interface StudioText {
+  ass: string;
+  /** The thing on the block, while it is, on the session clock. */
+  onBlock: (Cut & { value: { item: string; price: number } })[];
+  /** Who Am I's revealed cards, on the output clock. */
+  whoReveals: (Cut & { name: string; picture?: string })[];
+}
+
+/**
+ * Everything the studio writes on the screen, as an ASS script: the words as they are said, the title,
+ * the money, the lists, the price on the thing being bid on, Who Am I's score, ticks and crosses and the
+ * revealed card's name. No video is read: the record, the edit and the deck's items are all it needs.
+ */
+export function studioAss(input: { edit: EditDecision; events: SessionEvent[]; durationSec: number; items: { name: string; picture?: string }[] }): StudioText {
+  const { edit, events, durationSec, items } = input;
+  const total = edit.cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0);
+  const names = edit.names ?? { creator: 'Me', cohost: 'Cohost' };
+  const { game, mystery, whoAmI } = studioGame(events);
+  const category = String(game.find((event) => event.category)?.category ?? '').replace(/[{}\\]/g, '');
+  const slots = Math.max(1, Math.min(6, ...game.map((event) => (event as { slots?: number }).slots ?? 0).filter((n) => n > 0), 6));
+  const title = String(game.find((event) => event.title)?.title ?? edit.title).replace(/[{}\\]/g, '').toUpperCase();
+  const money = held(game, durationSec, (event) => (event.budgets ? { creator: event.budgets.creator ?? 0, cohost: event.budgets.cohost ?? 0 } : null));
+  // A bid reaches the game's record about a second after it is said, and the cut drops the silence in
+  // between: the price on screen changed a line late, or not at all, and its sound went with it. So each
+  // bid is moved back to the words that made it: the bidder's own line with that number in it.
+  const said = (by: Player, amount: number, at: number): number => {
+    const forms = [String(amount), `$${amount}`, NUMBER_WORDS[amount] ?? ''].filter(Boolean);
+    const line = edit.captions
+      .filter((cap) => (cap.speaker ?? 'creator') === by && cap.startSec >= at - 4 && cap.startSec <= at + 0.4)
+      .filter((cap) => cap.text.toLowerCase().replace(/[^a-z0-9$ ]/g, ' ').split(/\s+/).some((word) => forms.includes(word)))
+      .at(-1);
+    return line ? line.startSec + 0.12 : at - 0.9;
+  };
+  let lastBid = '';
+  let clock = 0;
+  const timed = game.map((event) => {
+    const bid = event.highBid;
+    const key = bid ? `${event.item}|${bid.by}|${bid.amount}` : '';
+    let t = event.t;
+    if (bid && key !== lastBid) t = Math.min(event.t, said(bid.by, bid.amount, event.t));
+    lastBid = key || lastBid;
+    clock = Math.max(clock + 0.01, t);
+    return { ...event, t: clock };
+  });
+  const onBlock = held(timed, durationSec, (event) => (event.phase === 'bidding' && event.item ? { item: event.item, price: event.highBid?.amount ?? 0 } : null));
+  const lines: string[] = [];
+  const add = (start: number, end: number, style: string, text: string) => lines.push(`Dialogue: 1,${assTime(start)},${assTime(end)},${style},,0,0,0,,${text}`);
+  const fitted = (text: string, size: number, width = STUDIO_CAPTION.width, maxLines = 1) => fittedAss(fitText(text, { width, size, minSize: MIN_TEXT_PX, maxLines, minScaleX: 70 }));
+  if (mystery) {
+    const over = game.find((event) => event.phase === 'finished');
+    const overAt = over ? (onOutput(over.t, edit.cuts) ?? nearOutput(over.t, edit.cuts)) : null;
+    const heading = title.length > 24 ? 'MYSTERY DRAFT' : title;
+    // At the end the title says what the end is: "Final Reveal" (it sat on the desk, and before that on a face).
+    const until = overAt !== null && overAt < total ? overAt : total;
+    add(0, until, 'GameTitle', `{\\pos(${W / 2},${MYSTERY.titleY})}${fitted(heading, MYSTERY.titleSize)}`);
+    if (until < total) add(until, total, 'GameTitle', `{\\pos(${W / 2},${MYSTERY.titleY})}${fitted('FINAL REVEAL', MYSTERY.titleSize)}`);
+    const red = [fitText("They don't know the category:", { width: STUDIO_CAPTION.width, size: MYSTERY.redSize, minSize: MIN_TEXT_PX, minScaleX: 70 }), fitText(`(${category || 'a secret'})`, { width: STUDIO_CAPTION.width, size: MYSTERY.redSize, minSize: MIN_TEXT_PX, maxLines: 2, minScaleX: 70 })];
+    add(0, total, 'GameRed', `{\\an8\\pos(${W / 2},${MYSTERY.redY})}${red.map(fittedAss).join('\\N')}`);
+    const won = held(game, durationSec, (event) => (event.lineups ? { creator: (event.lineups.creator ?? []).map((slot) => slot.item), cohost: (event.lineups.cohost ?? []).map((slot) => slot.item) } : null));
+    const listSize = mysteryListSize(won.flatMap((span) => [span.value.creator, span.value.cohost]), slots);
+    for (const span of captionsOnOutputClock(won, edit.cuts)) {
+      for (const player of ['creator', 'cohost'] as Player[]) {
+        const x = player === 'creator' ? MYSTERY.listX.creator : MYSTERY.listX.cohost;
+        add(span.startSec, span.endSec, 'GameList', `{\\an7\\pos(${x},${MYSTERY.listY})}${mysteryList(span.value[player], slots, MYSTERY.listWidth, listSize)}`);
+      }
+    }
+  } else if (!whoAmI) add(0, total, 'GameTitle', `{\\pos(${W / 2},${GAME.titleY})}${fittedAss(gameTitleFit(title))}`);
+  // Who Am I's lower frame: the title and the score, a tick or a cross at each answer, and the card, big, when it is revealed.
+  const whoReveals: (Cut & { name: string; picture?: string })[] = [];
+  if (whoAmI) {
+    for (const reveal of whoAmIReveals(game)) {
+      const at = onOutput(reveal.atSec, edit.cuts) ?? nearOutput(reveal.atSec, edit.cuts);
+      if (at === null || at >= total) continue;
+      const next = reveal.untilSec === null ? null : (onOutput(reveal.untilSec, edit.cuts) ?? nearOutput(reveal.untilSec, edit.cuts));
+      const endSec = next !== null && next > at + 1 ? next : total;
+      const picture = items.find((item) => item.name.toLowerCase() === reveal.card.toLowerCase())?.picture;
+      whoReveals.push({ startSec: at, endSec, name: reveal.card.replace(/[{}\\]/g, '').toUpperCase(), ...(picture ? { picture } : {}) });
+    }
+    const clear = (spans: Cut[]) => besides(spans, whoReveals);
+    for (const span of clear([{ startSec: 0, endSec: total }])) add(span.startSec, span.endSec, 'GameTitle', `{\\pos(${W / 2},${WHO.titleY})}${fittedAss(gameTitleFit(title, { size: WHO.titleSize, twoLineSize: MIN_TEXT_PX, width: 700 }))}`);
+    const score = held(game, durationSec, (event) => (event.score ? { creator: Number(event.score.creator ?? 0), cohost: Number(event.score.cohost ?? 0) } : null));
+    for (const row of whoAmIScoreRows(captionsOnOutputClock(score, edit.cuts), whoReveals, names)) add(row.startSec, row.endSec, 'GameMoney', row.text);
+    // The card's name beside it, over the score.
+    const nameWidth = 2 * Math.min(WHO.reveal.nameX - (WHO.reveal.x + WHO.reveal.size + 10), SAFE.right - 10 - WHO.reveal.nameX);
+    for (const reveal of whoReveals) add(reveal.startSec, reveal.endSec, 'GameTitle', `{\\an2\\pos(${WHO.reveal.nameX},${WHO.reveal.nameY})}${fitted(reveal.name, WHO.reveal.nameSize, nameWidth)}`);
+    for (const stamp of edit.stamps ?? []) {
+      const at = onOutput(stamp.atSec, edit.cuts);
+      if (at !== null) add(at, Math.min(total, at + 1), 'Stamp', stampAss(stamp.kind, WHO.stamp.x, WHO.stamp.y, WHO.stamp.size));
+    }
+  }
+  for (const span of captionsOnOutputClock(money, edit.cuts)) {
+    const text = `${names.creator}: {\\c${GREEN}}$${span.value.creator}{\\c${WHITE}}      ${names.cohost}: {\\c${GREEN}}$${span.value.cohost}`;
+    add(span.startSec, span.endSec, 'GameMoney', `{\\pos(${W / 2},${mystery ? MYSTERY.moneyY : GAME.moneyY})${mystery ? `\\fs${MYSTERY.moneySize}` : ''}}${text}`);
+  }
+  for (const span of captionsOnOutputClock(onBlock, edit.cuts)) {
+    if (mystery) add(span.startSec, span.endSec, 'GameList', `{\\an8\\pos(${W / 2},${MYSTERY.itemNameY})}${fitted(span.value.item.replace(/[{}\\]/g, ''), 50, 640, 2)}`);
+    if (span.value.price <= 0) continue;
+    const grow = '\\fscx70\\fscy70\\t(0,90,\\fscx100\\fscy100)';
+    if (mystery) add(span.startSec, span.endSec, 'GamePrice', `{\\an4\\pos(${MYSTERY.priceX},${MYSTERY.priceY})\\fs${MYSTERY.priceSize}${grow}}$${span.value.price}`);
+    else add(span.startSec, span.endSec, 'GamePrice', `{\\pos(${GAME.itemX},${GAME.priceY})\\fs${GAME.priceSize}${grow}}$${span.value.price}`);
+  }
+  // The words as they are said (none of the channels measured puts them on screen, but a phone is mostly
+  // watched with the sound off: YAPPED_CAPTIONS=off takes them away again).
+  const captions = process.env.YAPPED_CAPTIONS === 'off' ? [] : studioCaptions(edit, events);
+  const base = buildAss({ ...edit, captions: [], boards: [], labels: [], stamps: [], hook: undefined }, [], false);
+  const styled = base
+    .replace(
+      '[Events]',
+      [
+        'Style: GameTitle,Impact,70,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,1,0,1,5,2,5,20,20,0,1',
+        'Style: GameRed,Arial Black,40,&H003030F0,&H000000FF,&H00FFFFFF,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,5,20,20,0,1',
+        'Style: GameList,Arial Black,50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,1,7,20,20,0,1',
+        'Style: GameMoney,Impact,62,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,1,0,1,5,2,5,20,20,0,1',
+        `Style: GamePrice,Impact,150,&H00${GREEN.slice(2, 8)},&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,8,3,5,0,0,0,1`,
+        // Speech: white words with a thick dark edge and a soft shadow box behind, readable on wood or a face.
+        'Style: StudioCap,Arial Black,60,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,6,2,2,20,20,0,1',
+        '',
+        '[Events]',
+      ].join('\n'),
+    )
+    .trimEnd();
+  return { ass: `${styled}\n${[...lines, ...captions].join('\n')}\n`, onBlock, whoReveals };
+}
+
 export async function renderStudioShort(opts: RenderOptions & { soundDir: string; studioDir: string; say?: (line: string) => void }): Promise<string> {
   const { projectDir, timeline, edit } = opts;
   const say = opts.say ?? (() => undefined);
@@ -306,14 +535,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line) as SessionEvent);
-  const game = events.filter((event) => event.type === 'game');
-  // A draft where the two of them do not know the category is cut the way its makers cut it (see
-  // research/editing.md): one shot of the pair that never changes, the category told to the viewer in
-  // red at the top, and what each has won as a numbered list of words.
-  const mystery = game.some((event) => (event as { secret?: boolean }).secret === true);
-  const whoAmI = game.some((event) => event.format === 'who-am-i');
-  const category = String(game.find((event) => event.category)?.category ?? '').replace(/[{}\\]/g, '');
-  const slots = Math.max(1, Math.min(6, ...game.map((event) => (event as { slots?: number }).slots ?? 0).filter((n) => n > 0), 6));
+  const { mystery, whoAmI } = studioGame(events);
 
   // (Which way up the camera is: a phone on its end, or a webcam on its side.)
   // (Turned upright first: a phone stores a portrait picture as a wide one with a quarter turn, and e1f767's
@@ -349,105 +571,17 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   if (unseated && process.env.YAPPED_CUTOUT !== 'any') throw new NoCleanCutout(unseated);
 
   // 2. The cohost's puppet, its mouth moved by its own voice, and shut while the reader reads on the same track.
-  const reading = events.filter((event) => event.type === 'reader').map((event) => ({ startSec: event.t - 0.1, endSec: event.t + ((event as { ms?: number }).ms ?? 1500) / 1000 + 0.25 }));
+  const reading = readerSpans(events);
   const motion = await writeAvatarFrames({ dir: opts.avatarDir, voiceFile: path.join(projectDir, voice.file), voiceOffsetSec: voice.offsetSec, cuts: edit.cuts, poses: edit.poses ?? [], fps: FPS, listFile: path.join(outDir, 'studio.avatar.txt'), silent: reading });
   if (!motion) throw new Error(`no cohost art in ${opts.avatarDir}`);
 
-  // 3. What is written on the screen: the words as they are said, the title, the money, and the price on the thing being bid on.
+  // 3. What is written on the screen: the words as they are said, the title, the money, the lists, the price on the thing being bid on.
   const items = await sessionItems(projectDir);
-  const title = String(game.find((event) => event.title)?.title ?? edit.title).replace(/[{}\\]/g, '').toUpperCase();
-  const money = held(game, timeline.durationSec, (event) => (event.budgets ? { creator: event.budgets.creator ?? 0, cohost: event.budgets.cohost ?? 0 } : null));
-  // A bid reaches the game's record about a second after it is said, and the cut drops the silence in
-  // between: the price on screen changed a line late, or not at all, and its sound went with it. So each
-  // bid is moved back to the words that made it: the bidder's own line with that number in it.
-  const said = (by: Player, amount: number, at: number): number => {
-    const forms = [String(amount), `$${amount}`, NUMBER_WORDS[amount] ?? ''].filter(Boolean);
-    const line = edit.captions
-      .filter((cap) => (cap.speaker ?? 'creator') === by && cap.startSec >= at - 4 && cap.startSec <= at + 0.4)
-      .filter((cap) => cap.text.toLowerCase().replace(/[^a-z0-9$ ]/g, ' ').split(/\s+/).some((word) => forms.includes(word)))
-      .at(-1);
-    return line ? line.startSec + 0.12 : at - 0.9;
-  };
-  let lastBid = '';
-  let clock = 0;
-  const bidAt: number[] = [];
-  const timed = game.map((event) => {
-    const bid = event.highBid;
-    const key = bid ? `${event.item}|${bid.by}|${bid.amount}` : '';
-    let t = event.t;
-    if (bid && key !== lastBid) {
-      t = Math.min(event.t, said(bid.by, bid.amount, event.t));
-      bidAt.push(Math.max(clock + 0.01, t));
-    }
-    lastBid = key || lastBid;
-    clock = Math.max(clock + 0.01, t);
-    return { ...event, t: clock };
-  });
-  const onBlock = held(timed, timeline.durationSec, (event) => (event.phase === 'bidding' && event.item ? { item: event.item, price: event.highBid?.amount ?? 0 } : null));
-  const lines: string[] = [];
-  const add = (start: number, end: number, style: string, text: string) => lines.push(`Dialogue: 1,${assTime(start)},${assTime(end)},${style},,0,0,0,,${text}`);
-  if (mystery) {
-    add(0, total, 'GameTitle', `{\\pos(${W / 2},${MYSTERY.titleY})\\fs84}${title.length > 24 ? 'MYSTERY DRAFT' : title}`);
-    add(0, total, 'GameRed', `{\\pos(${W / 2},${MYSTERY.titleY + 86})}They don't know the category:\\N(${category || 'a secret'})`);
-    const won = held(game, timeline.durationSec, (event) => (event.lineups ? { creator: (event.lineups.creator ?? []).map((slot) => slot.item), cohost: (event.lineups.cohost ?? []).map((slot) => slot.item) } : null));
-    const listSize = mysteryListSize(won.flatMap((span) => [span.value.creator, span.value.cohost]), slots);
-    for (const span of captionsOnOutputClock(won, edit.cuts)) {
-      for (const player of ['creator', 'cohost'] as Player[]) {
-        const x = player === 'creator' ? MYSTERY.listX.creator : MYSTERY.listX.cohost;
-        add(span.startSec, span.endSec, 'GameList', `{\\an7\\pos(${x},${MYSTERY.listY})}${mysteryList(span.value[player], slots, MYSTERY.listWidth, listSize)}`);
-      }
-    }
-    const over = game.find((event) => event.phase === 'finished');
-    const overAt = over ? onOutput(over.t, edit.cuts) ?? nearOutput(over.t, edit.cuts) : null;
-    if (overAt !== null && overAt < total) add(overAt, total, 'GameTitle', `{\\pos(${W / 2},${MYSTERY.revealY})\\fs92}Final Reveal`);
-  } else if (!whoAmI) add(0, total, 'GameTitle', `{\\pos(${W / 2},${GAME.titleY})\\fs${title.length > 30 ? 50 : title.length > 22 ? 60 : 70}}${title}`);
-  // Who Am I's lower frame: the title and the score, a tick or a cross at each answer, and the card, big, when it is revealed.
-  const whoReveals: (Cut & { name: string; picture?: string })[] = [];
-  if (whoAmI) {
-    for (const reveal of whoAmIReveals(game)) {
-      const at = onOutput(reveal.atSec, edit.cuts) ?? nearOutput(reveal.atSec, edit.cuts);
-      if (at === null || at >= total) continue;
-      const next = reveal.untilSec === null ? null : (onOutput(reveal.untilSec, edit.cuts) ?? nearOutput(reveal.untilSec, edit.cuts));
-      const endSec = next !== null && next > at + 1 ? next : total;
-      const picture = items.find((item) => item.name.toLowerCase() === reveal.card.toLowerCase())?.picture;
-      whoReveals.push({ startSec: at, endSec, name: reveal.card.replace(/[{}\\]/g, '').toUpperCase(), ...(picture ? { picture } : {}) });
-    }
-    const clear = (spans: Cut[]) => besides(spans, whoReveals);
-    for (const span of clear([{ startSec: 0, endSec: total }])) add(span.startSec, span.endSec, 'GameTitle', `{\\pos(${W / 2},${WHO.titleY})\\fs${Math.min(WHO.titleSize, title.length > 30 ? 50 : title.length > 22 ? 60 : 70)}}${title}`);
-    const score = held(game, timeline.durationSec, (event) => (event.score ? { creator: Number(event.score.creator ?? 0), cohost: Number(event.score.cohost ?? 0) } : null));
-    for (const row of whoAmIScoreRows(captionsOnOutputClock(score, edit.cuts), whoReveals, names)) add(row.startSec, row.endSec, 'GameMoney', row.text);
-    for (const reveal of whoReveals) add(reveal.startSec, reveal.endSec, 'GameTitle', `{\\pos(${W / 2},${WHO.reveal.nameY})\\fs64}${reveal.name}`);
-    for (const stamp of edit.stamps ?? []) {
-      const at = onOutput(stamp.atSec, edit.cuts);
-      if (at !== null) add(at, Math.min(total, at + 1), 'Stamp', stampAss(stamp.kind, WHO.stamp.x, WHO.stamp.y, WHO.stamp.size));
-    }
-  }
-  for (const span of captionsOnOutputClock(money, edit.cuts)) {
-    add(span.startSec, span.endSec, 'GameMoney', `{\\pos(${W / 2},${mystery ? MYSTERY.moneyY : GAME.moneyY})${mystery ? `\\fs${MYSTERY.moneySize}` : ''}}${names.creator}: {\\c${GREEN}}$${span.value.creator}{\\c${WHITE}}      ${names.cohost}: {\\c${GREEN}}$${span.value.cohost}`);
-  }
+  const { ass, onBlock, whoReveals } = studioAss({ edit, events, durationSec: timeline.durationSec, items });
+  await fsp.writeFile(path.join(outDir, 'studio.ass'), ass);
   const itemSize = mystery ? MYSTERY.item : GAME.item;
-  const itemY = mystery ? MYSTERY.itemY : GAME.buildY + (GAME.build - GAME.item) / 2;
-  for (const span of captionsOnOutputClock(onBlock, edit.cuts)) {
-    if (mystery) add(span.startSec, span.endSec, 'GameList', `{\\an8\\pos(${W / 2},${itemY + itemSize + 8})}${span.value.item.replace(/[{}\\]/g, '')}`);
-    if (span.value.price > 0) add(span.startSec, span.endSec, 'GamePrice', `{\\pos(${W / 2},${itemY + (mystery ? itemSize + 110 : GAME.priceDrop)})\\fscx70\\fscy70\\t(0,90,\\fscx100\\fscy100)}$${span.value.price}`);
-  }
-  // (None of the channels measured puts the words on screen. YAPPED_CAPTIONS=on puts ours back.)
-  const base = buildAss({ ...edit, captions: process.env.YAPPED_CAPTIONS === 'on' ? edit.captions : [], boards: [], labels: [], stamps: [], hook: undefined }, [], false, { captionY: CAPTION_Y });
-  const styled = base
-    .replace(
-      '[Events]',
-      [
-        'Style: GameTitle,Impact,70,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,1,0,1,5,2,5,20,20,0,1',
-        'Style: GameRed,Arial Black,40,&H003030F0,&H000000FF,&H00FFFFFF,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,5,20,20,0,1',
-        'Style: GameList,Arial Black,50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,4,1,7,20,20,0,1',
-        'Style: GameMoney,Impact,62,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,1,0,1,5,2,5,20,20,0,1',
-        `Style: GamePrice,Impact,150,&H00${GREEN.slice(2, 8)},&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,8,3,5,0,0,0,1`,
-        '',
-        '[Events]',
-      ].join('\n'),
-    )
-    .trimEnd();
-  await fsp.writeFile(path.join(outDir, 'studio.ass'), `${styled}\n${lines.join('\n')}\n`);
+  const itemX = mystery ? (W - MYSTERY.item) / 2 : GAME.itemX - GAME.item / 2;
+  const itemY = mystery ? MYSTERY.itemY : GAME.itemY;
 
   const inputs = ['-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', plate, '-i', camCut, '-i', matte, '-f', 'concat', '-safe', '0', '-i', 'studio.avatar.txt', '-i', path.join(projectDir, mic.file), '-i', path.join(projectDir, voice.file)];
   let next = 6;
@@ -533,19 +667,15 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   }
   // Who has the frame: the two of them to begin with and while the reader reads; otherwise whoever is
   // talking, for as long as they hold the floor.
-  const readerOut = captionsOnOutputClock(reading, edit.cuts);
-  const solo = (player: Player) =>
-    captionsOnOutputClock((edit.shots ?? []).filter((shot) => shot.on === player), edit.cuts)
-      .filter((span) => !mystery && span.endSec - span.startSec >= SOLO_MIN_SEC && span.startSec > 1.5 && !readerOut.some((read) => read.startSec < span.endSec && read.endSec > span.startSec))
-      .map((span) => ({ startSec: span.startSec, endSec: span.endSec }));
+  const solos = soloShots(edit, events);
   if (whoAmI) {
     // One of them always has the frame: the cohost whenever it is talking, the creator the rest of the time.
     const cohostHas = captionsOnOutputClock((edit.shots ?? []).filter((shot) => shot.on === 'cohost'), edit.cuts).filter((span) => span.endSec - span.startSec >= 0.5);
     graph.push('[shot_two]nullsink');
     graph.push(`[shot_creator][shot_cohost]overlay=enable='${during(cohostHas)}'[t2]`);
   } else {
-    graph.push(`[shot_two][shot_creator]overlay=enable='${during(solo('creator'))}'[t1]`);
-    graph.push(`[t1][shot_cohost]overlay=enable='${during(solo('cohost'))}'[t2]`);
+    graph.push(`[shot_two][shot_creator]overlay=enable='${during(solos.creator)}'[t1]`);
+    graph.push(`[t1][shot_cohost]overlay=enable='${during(solos.cohost)}'[t2]`);
   }
   // A punch in when a thing is sold, and wherever the edit asked for one.
   const sold = (edit.sounds ?? []).filter((cue) => cue.name === 'sale').map((cue) => nearOutput(cue.atSec, edit.cuts)).filter((at): at is number => at !== null).map((at) => ({ startSec: at, endSec: at + PUNCH.sec }));
@@ -587,7 +717,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     const input = next++;
     const inner = itemSize - 16;
     graph.push(`[${input}:v]format=rgba,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${itemSize}:${itemSize}:8:8:white[item${input}]`);
-    overlay(`item${input}`, `x=${(W - itemSize) / 2}:y=${itemY}`, during(shown));
+    overlay(`item${input}`, `x=${itemX}:y=${itemY}`, during(shown));
   }
   // Who Am I: the card, big, in the lower frame when it is given away.
   for (const reveal of whoReveals) {
@@ -597,7 +727,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     const input = next++;
     const inner = WHO.reveal.size - 16;
     graph.push(`[${input}:v]format=rgba,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${WHO.reveal.size}:${WHO.reveal.size}:8:8:white[reveal${input}]`);
-    overlay(`reveal${input}`, `x=${(W - WHO.reveal.size) / 2}:y=${WHO.reveal.y}`, during([reveal]));
+    overlay(`reveal${input}`, `x=${WHO.reveal.x}:y=${WHO.reveal.y}`, during([reveal]));
   }
   graph.push(`[${layer}]subtitles=studio.ass[v]`);
 

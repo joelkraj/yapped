@@ -83,8 +83,13 @@ test('a producer reveal survives as speech even before either player answers', (
   assert.deepEqual(cuts, [{ startSec: 1.42, endSec: 2.54 }]);
 });
 
-test('large boards use two stable columns of five instead of dropping ranks six through ten', () => {
-  const geometry = { count: 10, pictures: true, footer: false, gutter: 50 };
+test('large boards keep ranks six through ten: one column when ten rows have room for 34 px names, else two stable columns of five', () => {
+  const tall = { count: 10, pictures: true, footer: false, gutter: 50 };
+  const rows = Array.from({ length: 10 }, (_, i) => boardRow('creator', i, tall));
+  rows.forEach((row, i) => i > 0 && assert.ok(row.middleY > rows[i - 1]!.middleY));
+  assert.ok(rows.every((row) => row.metaX === rows[0]!.metaX && row.rowH >= 36));
+  // Rows squeezed under 36 px each: the sixth starts a second column.
+  const geometry = { ...tall, rowsTop: 1200, rowsBottom: 1487 };
   const first = boardRow('creator', 0, geometry);
   const fifth = boardRow('creator', 4, geometry);
   const sixth = boardRow('creator', 5, geometry);
