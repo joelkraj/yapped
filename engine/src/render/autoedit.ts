@@ -315,6 +315,7 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
   // No cut starts or ends in the middle of a word, or keeps part of a sentence and drops the rest.
   if (words.length) cuts = inOrder(wholeWords(cuts, words, durationSec));
   if (words.length) cuts = inOrder(wholeWords(wholeSentences(cuts, sentencesOf(words, readerSpans), pace.out ?? [], durationSec), words, durationSec));
+  if (words.length) cuts = withoutSlivers(cuts, words);
   // The hold must not run into whatever was said next, and stops before the next word, whoever says it.
   // The Jake Paul Short (19 Nov) was cut at the end of its beat in the middle of a breath; the hold looked
   // only for speech starting after that, and ran four seconds on to end inside "Ryan". Speech that
@@ -356,6 +357,25 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
   }
   lastCut.endSec = Math.max(end, Math.min(holdTo, nextWord - 0.04));
   return cuts;
+}
+
+/** A kept piece shorter than this with no word in it, apart from the pieces either side, is a sliver. */
+export const SLIVER_SEC = 0.35;
+
+/**
+ * Cuts without the slivers: pieces of a few frames with no transcribed word in them, cut apart from the
+ * pieces either side (2026-12-05 review: 0.06 to 0.3 s pieces in the d7678f, f9340e, 41a022 and 13dad1
+ * whole games and some picks, several of them the first syllable of a word the transcript times a tenth
+ * or two later and the cut leaves out, d7678f's "fair" at 236.15 s; each played as a clipped syllable or a
+ * flash of a few frames between two jumps). A piece touching the one before or after is part of it.
+ */
+export function withoutSlivers(cuts: Cut[], words: Timed[]): Cut[] {
+  const kept = cuts.filter((cut, i) => {
+    if (cut.endSec - cut.startSec >= SLIVER_SEC) return true;
+    const apart = (!cuts[i - 1] || cut.startSec - cuts[i - 1]!.endSec > 0.05) && (!cuts[i + 1] || cuts[i + 1]!.startSec - cut.endSec > 0.05);
+    return !apart || words.some((word) => (word.startSec + word.endSec) / 2 >= cut.startSec && (word.startSec + word.endSec) / 2 <= cut.endSec);
+  });
+  return kept.length ? kept : cuts;
 }
 
 /** After the last word, this much of the room is kept, unless a reaction or a final board is held longer. */
@@ -656,6 +676,7 @@ const FINISH_UNDER_SEC = 6;
 export function wholeSentences(cutsIn: Cut[], sentences: Timed[][], out: Span[] = [], durationSec = Infinity): Cut[] {
   let cuts = inOrder(cutsIn);
   const all = sentences.flat();
+  const sentenceOf = new Map<Timed, Timed[]>(sentences.flatMap((sentence) => sentence.map((word) => [word, sentence] as [Timed, Timed[]])));
   const removed = new Set<Timed[]>();
   const finished = new Set<Timed[]>();
   for (let pass = 0; pass < 6; pass++) {
@@ -680,7 +701,12 @@ export function wholeSentences(cutsIn: Cut[], sentences: Timed[][], out: Span[] 
       const total = cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0);
       // (Never taking out a word of a sentence that was finished: that would split it again.)
       const clashes = [...finished].some((other) => other !== sentence && other.some((word) => word.startSec < span.endSec + 0.05 && span.startSec - 0.05 < word.endSec));
-      const canDrop = span.endSec - span.startSec <= DROP_FRAGMENT_SEC && total - (span.endSec - span.startSec) > 1 && !clashes;
+      // (Nor a fragment said under another speaker's kept line that runs on past it: taking it out would cut
+      // their line in two. The f9340e tight cut lost the reader's "Then a pizza delivery guy." to Joel's
+      // mumble under it, and kept 0.28 s of the room in its place, 2026-12-05 review. Such a fragment is
+      // left as it is. A line said wholly inside the fragment goes with it, whole.)
+      const cutsInTwo = kept.some((word) => all.some((other) => other.speaker !== word.speaker && keptIn(cuts, other) && other.startSec < word.endSec && word.startSec < other.endSec && (sentenceOf.get(other) ?? [other]).some((each) => keptIn(cuts, each) && (each.endSec > span.endSec + 0.02 || each.startSec < span.startSec - 0.02))));
+      const canDrop = span.endSec - span.startSec <= DROP_FRAGMENT_SEC && total - (span.endSec - span.startSec) > 1 && !clashes && !cutsInTwo;
       // (A sentence taken out once and split again by what another one put back is finished, so this ends.)
       if (canFinish && (keptSec >= allSec / 2 || missing <= 1.2 || !canDrop || removed.has(sentence))) {
         cuts = inOrder([...cuts, fill]);
@@ -833,6 +859,8 @@ const RESULT_LEAD_SEC = 0.6;
  * line (the 6b90ef samurai Short: three sales 85-110 s back, rung on "I might have to end the game.").
  */
 export const RESULT_GAP_SEC = 30;
+/** How near a kept piece of its own round a result logged in a longer left-out stretch may be and still ring there. */
+export const RESULT_ROUND_REACH_SEC = 3;
 
 /**
  * Where a game result's sound goes in the cut. The game logs a sale, a lock or a win half a second to a
@@ -857,6 +885,14 @@ export function resultAt(atSec: number, cuts: Cut[], openedSec?: number): number
   // decides (`openedSec`, when the item was put up): the fog machine (6b90ef) sold 4 s before a kept
   // stretch, with all of its own round cut, and rang there for nothing the viewer saw.
   if (after && before && after.startSec - before.endSec <= RESULT_GAP_SEC && (openedSec === undefined || before.endSec > openedSec)) return after.startSec + 0.02;
+  // A round the cut kept the bidding of, whose sale fell in a longer stretch left out, still rings (2026-12-05
+  // review: the tight cuts of 41a022 and b6e509 kept "I pass" and "Take it for five" and never rang the
+  // sale): on the line that decided it when the sale was logged just after it, or else where the cut comes
+  // back, when that is just after the sale and the board shows it there.
+  if (before && openedSec !== undefined && before.endSec > openedSec) {
+    if (atSec - before.endSec <= RESULT_ROUND_REACH_SEC) return Math.max(before.startSec, before.endSec - TAIL);
+    if (after && after.startSec - atSec <= RESULT_ROUND_REACH_SEC) return after.startSec + 0.02;
+  }
   return null;
 }
 
