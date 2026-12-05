@@ -125,7 +125,7 @@ const MIN_SESSION_SEC = 45;
  * The versions of the code each stage runs. Change one when a change to that code should make finished
  * work be done again; leave it when old results are still good.
  */
-export const STAGE_VERSIONS = { select: '1', edit: '3', render: '2', episode: '2', segment: '1' } as const;
+export const STAGE_VERSIONS = { select: '1', edit: '3', render: '2', episode: '3', segment: '1' } as const;
 
 const fileOf = (sessionId: string) => path.join(projectsDir, sessionId, 'produce.json');
 

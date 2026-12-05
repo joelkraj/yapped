@@ -81,8 +81,11 @@ export const MYSTERY = { titleY: 150, item: 250, itemY: 330, moneyY: 1000, money
  * Who Am I's lower frame, the desk under the close shot: the title, the score under it, a tick or a cross
  * as each answer comes, and the card itself, big, when it is revealed (title and score step aside for it).
  */
-// (The score was 56 px over a strip of desk with ~170 px of empty wood under it, 0130bf: it is 72 now, lower.)
-export const WHO = { titleY: 1590, scoreY: 1700, scoreSize: 72, besideX: 365, stamp: { x: 870, y: 1410, size: 170 }, reveal: { size: 300, y: 1440, nameY: 1800 } };
+// (The score was 56 px over a strip of desk with ~170 px of empty wood under it, 0130bf. It was made 72 and
+// set at 1700, which put it at 1664-1736, inside the band from 1670 the builds stop at for a Shorts player's
+// own title and buttons. Title and score now sit just under the desk's edge, the score at 68 ending by 1670,
+// and the title at most 60.)
+export const WHO = { titleY: 1556, titleSize: 60, scoreY: 1630, scoreSize: 68, besideX: 365, stamp: { x: 870, y: 1410, size: 170 }, reveal: { size: 300, y: 1440, nameY: 1800 } };
 /** The music under it all, and how loud each sound is against the voices. */
 // (The channel to beat uses none, and the bed made for this was wrong for it: off unless asked for with YAPPED_MUSIC.)
 const MUSIC_VOLUME = Number(process.env.YAPPED_MUSIC ?? 0) || 0;
@@ -410,7 +413,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
       whoReveals.push({ startSec: at, endSec, name: reveal.card.replace(/[{}\\]/g, '').toUpperCase(), ...(picture ? { picture } : {}) });
     }
     const clear = (spans: Cut[]) => besides(spans, whoReveals);
-    for (const span of clear([{ startSec: 0, endSec: total }])) add(span.startSec, span.endSec, 'GameTitle', `{\\pos(${W / 2},${WHO.titleY})\\fs${title.length > 30 ? 50 : title.length > 22 ? 60 : 70}}${title}`);
+    for (const span of clear([{ startSec: 0, endSec: total }])) add(span.startSec, span.endSec, 'GameTitle', `{\\pos(${W / 2},${WHO.titleY})\\fs${Math.min(WHO.titleSize, title.length > 30 ? 50 : title.length > 22 ? 60 : 70)}}${title}`);
     const score = held(game, timeline.durationSec, (event) => (event.score ? { creator: Number(event.score.creator ?? 0), cohost: Number(event.score.cohost ?? 0) } : null));
     for (const row of whoAmIScoreRows(captionsOnOutputClock(score, edit.cuts), whoReveals, names)) add(row.startSec, row.endSec, 'GameMoney', row.text);
     for (const reveal of whoReveals) add(reveal.startSec, reveal.endSec, 'GameTitle', `{\\pos(${W / 2},${WHO.reveal.nameY})\\fs64}${reveal.name}`);

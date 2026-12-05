@@ -138,10 +138,40 @@ async function lookAtCamera(file: string, fromSec: number, forSec: number, keyfr
 }
 
 /**
+ * Talk about the set that ends an episode: the whole game's own (`OFF_GAME`), and the game itself called
+ * broken or not working (ecd0db ended on Joel's "Alright, this this game mode is broken.", which no word
+ * of OFF_GAME caught).
+ */
+export const SET_TALK = new RegExp(`${OFF_GAME.source}|${/\b(?:game mode|(?:is|it's|game's|app's|this) (?:so |kind of |totally |just )?broken|not working|doesn't work)\b/.source}`, 'i');
+/** A cut lands in a pause at least this long, so it never falls between two words of one breath. */
+export const MIN_CUT_PAUSE_SEC = 0.35;
+/** How much of a pause is left before the next word, when a cut is placed in it. */
+const BEFORE_NEXT_WORD_SEC = 0.25;
+
+/** The pauses in what was said: stretches of at least MIN_CUT_PAUSE_SEC where nobody is speaking, before `untilSec`. */
+export function pausesBefore(units: { startSec: number; endSec: number }[], untilSec: number): { from: number; to: number }[] {
+  const spans = units
+    .filter((unit) => unit.startSec < untilSec)
+    .map((unit) => ({ startSec: unit.startSec, endSec: Math.min(unit.endSec, untilSec) }))
+    .sort((a, b) => a.startSec - b.startSec);
+  const pauses: { from: number; to: number }[] = [];
+  let end = -Infinity;
+  for (const span of spans) {
+    if (Number.isFinite(end) && span.startSec - end >= MIN_CUT_PAUSE_SEC) pauses.push({ from: end, to: span.startSec });
+    end = Math.max(end, span.endSec);
+  }
+  if (Number.isFinite(end) && untilSec - end >= MIN_CUT_PAUSE_SEC) pauses.push({ from: end, to: untilSec });
+  return pauses;
+}
+
+/**
  * Where the episode ends: the game's end and its closing exchange, as the whole game's Short ends
  * (`shortSpan`), and then the talk after it for as long as it is about the game. It stops at the first
- * line about the set (`OFF_GAME`: f9340e ended on Joel's "It's kind of sluggish", ecd0db on talk about the
- * app). With no game record, or no such line, the end is left where it was.
+ * line about the set (`SET_TALK`: f9340e ended on Joel's "It's kind of sluggish", ecd0db on "this game mode
+ * is broken"), in the last pause before that line: f9340e's "All right." runs straight on into "We need to
+ * fix this" in one breath, and the episode cut between the two words, so it now ends in the pause after
+ * "Okay, the Rock's good." A pause counts only when nobody is speaking: a line of the other player's said
+ * over the cut keeps it out. With no game record, or no such line, the end is left where it was.
  */
 export function gameEndSec(units: Unit[], events: SessionEvent[], endSec: number, holdSec = 1.5): number {
   const span = shortSpan(units, events);
@@ -158,13 +188,40 @@ export function gameEndSec(units: Unit[], events: SessionEvent[], endSec: number
     if (kept < 0) return endSec;
   }
   const gameOver = units[kept]!.endSec;
-  const offGame = units.findIndex((unit, i) => i > kept && unit.startSec >= gameOver && unit.speaker !== 'producer' && OFF_GAME.test(unit.text));
+  const offGame = units.findIndex((unit, i) => i > kept && unit.startSec >= gameOver && unit.speaker !== 'producer' && SET_TALK.test(unit.text));
   if (offGame < 0) return endSec;
-  // The last line said before the talk turned to the set, and a moment after it (not into the next word).
-  const before = units.filter((unit) => unit.endSec <= units[offGame]!.startSec + 0.01 && unit.startSec >= 0);
-  const lastSaid = Math.max(gameOver, ...before.map((unit) => unit.endSec));
-  const end = Math.min(lastSaid + holdSec, units[offGame]!.startSec - 0.1);
-  return Math.min(endSec, Math.max(lastSaid, end));
+  const turn = units[offGame]!.startSec;
+  // The last pause after the game's end, or failing that the last before it: never between two words.
+  const pauses = pausesBefore(units, turn);
+  const pause = [...pauses].reverse().find((one) => one.from >= gameOver - 0.01) ?? pauses.at(-1);
+  if (!pause) return endSec;
+  const end = pause.from + Math.min(holdSec, Math.max(0.15, pause.to - pause.from - BEFORE_NEXT_WORD_SEC));
+  return Math.min(endSec, end);
+}
+
+/**
+ * Where an episode starts once an empty picture is trimmed off its opening (`emptyOpeningSec`): never on a
+ * word. The trim moved b7c11c's and 41a022's start to the very onset of the first word, where there had been
+ * a second of quiet. A start inside a pause is kept, moved back to leave `leadSec` before the next word (but
+ * not before `fromSec`); a start inside speech moves on to the pause after it.
+ */
+export function openingStartSec(fromSec: number, shownSec: number, units: { startSec: number; endSec: number }[], leadSec = 0.25): number {
+  if (shownSec <= fromSec) return fromSec;
+  const spans = [...units].sort((a, b) => a.startSec - b.startSec);
+  let at = shownSec;
+  // Inside speech: on to the end of it (lines that overlap or follow within a short pause are one stretch).
+  for (;;) {
+    const inside = spans.find((span) => span.startSec < at && span.endSec > at);
+    if (!inside) break;
+    at = inside.endSec;
+    const next = spans.find((span) => span.startSec >= at);
+    if (next && next.startSec - at < MIN_CUT_PAUSE_SEC) at = next.startSec + 0.001;
+  }
+  const next = spans.find((span) => span.startSec >= at);
+  if (!next) return at;
+  // Back from the next word by the lead, but not into the word before it.
+  const before = Math.max(fromSec, ...spans.filter((span) => span.endSec <= at).map((span) => span.endSec));
+  return Math.max(before, Math.min(at, next.startSec - leadSec));
 }
 
 /**
@@ -488,8 +545,9 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
   } else {
     const empty = emptyOpeningSec(await lookAtCamera(camFile, startSec, MOST_EMPTY_OPENING_SEC + 1, false));
     if (empty > 0.2) {
-      log(`The camera shows nothing for the first ${empty.toFixed(1)} s, which is trimmed off`);
-      startSec += empty;
+      const from = openingStartSec(startSec, startSec + empty, allWords);
+      log(`The camera shows nothing for the first ${empty.toFixed(1)} s; the episode starts ${(from - startSec).toFixed(1)} s in, in a pause before the first word`);
+      startSec = from;
     }
   }
   // The end: the game's end and its closing exchange, before the talk turns to the set.
@@ -555,7 +613,8 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
     '[2:a]aresample=48000[them]',
     // The mix at full level, unlimited; the second pass sets its loudness with one fixed gain and limits it.
     // (ffmpeg's one-pass loudnorm rode the level up and down and let the 5718f1 episode out at +0.5 dBTP.)
-    '[me][them]amix=inputs=2:duration=longest:normalize=0[a]',
+    // A short fade at each end, so a cut in a pause never starts or stops on a click of room noise.
+    `[me][them]amix=inputs=2:duration=longest:normalize=0,afade=t=in:d=0.05,afade=t=out:st=${Math.max(0, durationSec - 0.12).toFixed(3)}:d=0.12[a]`,
   ];
   await ffmpeg(
     [...inputs, ...(await graphFromFile(graph, path.join(out, 'episode.graph.txt'))), '-map', '[v]', '-map', '[a]', '-t', durationSec.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', ...MIX_AUDIO, '-ar', '48000', 'episode.mix.mkv'],

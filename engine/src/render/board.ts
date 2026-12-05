@@ -10,11 +10,13 @@ type Board = NonNullable<EditDecision['boards']>[number];
  * It was a row of columns, five or ten across each half of the frame, with each name fitted to its own
  * column: 14 to 24 px names (11 to 16 for a top ten) in a 1080 by 1920 frame (2026-12-05: `13dad1`,
  * `424877`, `5718f1`, `b7c11c`, `ecd0db`). Each name now has its half of the frame, or half of that for a
- * board of six to ten (two columns of five), and is at least 34 px (30 in a two-column top ten).
+ * board of six to ten (two columns of five), and is at least 34 px in either (a two-column top ten was
+ * allowed 30 at first; 5718f1's names measured 18 px tall at 36, against 21 for a five-a-side 42). A name too
+ * wide for its column is squeezed sideways to 70%, then shortened.
  */
 export const ROWS = { top: 1365, bottom: 1700, bottomWithFooter: 1640, sideX: { creator: 40, cohost: 560 }, sideW: 480, gap: 18, most: 72 };
 /** Name sizes: one column, then two. Largest first, smallest allowed second. */
-export const ROW_TEXT = { one: { size: 42, min: 34 }, two: { size: 36, min: 30 }, meta: 32 };
+export const ROW_TEXT = { one: { size: 42, min: 34 }, two: { size: 38, min: 34 }, meta: 32 };
 
 export interface BoardGeometry {
   count: number;

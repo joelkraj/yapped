@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { EditDecision } from '@yapped/shared';
 import { boardGeometry, boardRow, formatGuess, settleBoards } from '../src/render/board.js';
 import { buildAss, captionWord } from '../src/render/speaker.js';
-import { cameraWasOff, captionLines, chaptersFor, emptyOpeningSec, gameEndSec } from '../src/episode.js';
+import { cameraWasOff, captionLines, chaptersFor, emptyOpeningSec, gameEndSec, openingStartSec, pausesBefore } from '../src/episode.js';
 import type { SessionEvent } from '../src/render/autoedit.js';
 import type { Unit } from '../src/render/moments.js';
 import type { Word } from '../src/render/words.js';
@@ -58,7 +58,7 @@ test('b7c11c: a guess in a game played for money is written as money', () => {
   assert.match(ass, /\$2 MILLION/);
 });
 
-test('board names on a phone: at least 34 px for five a side, 30 for a top ten, inside their half', () => {
+test('board names on a phone: at least 34 px for five a side and for a top ten, inside their half', () => {
   const five = boardGeometry([{ sides: { creator: { slots: ranked(['a', 'b', 'c', 'd', 'e']) }, cohost: { slots: ranked(['a', 'b', 'c', 'd', 'e']) } } }] as unknown as Boards);
   const ten = boardGeometry([{ sides: { creator: { slots: ranked(Array(10).fill('x')) }, cohost: { slots: ranked(Array(10).fill('x')) } } }] as unknown as Boards);
   for (let i = 0; i < 5; i++) {
@@ -69,7 +69,7 @@ test('board names on a phone: at least 34 px for five a side, 30 for a top ten, 
   }
   for (let i = 0; i < 10; i++) {
     const row = boardRow('creator', i, ten.creator);
-    assert.ok(row.minSize >= 30);
+    assert.ok(row.minSize >= 34, `a top ten's names at ${row.minSize} px`);
     assert.ok(row.rowH >= 50);
     assert.ok(row.labelX + row.labelW <= 520);
   }
@@ -155,6 +155,9 @@ test('studio boards use the lower frame: bunker builds end near the Shorts contr
   const { GAME, WHO } = await import('../src/render/studio.js');
   assert.ok(GAME.buildY + GAME.build >= 1650 && GAME.buildY + GAME.build <= 1700, `builds end at ${GAME.buildY + GAME.build}`);
   assert.ok(WHO.scoreSize >= 64);
+  // The Who Am I score ends where the builds do, above the Shorts player's own controls, and under the title.
+  assert.ok(WHO.scoreY + WHO.scoreSize / 2 <= 1670, `score ends at ${WHO.scoreY + WHO.scoreSize / 2}`);
+  assert.ok(WHO.titleY + WHO.titleSize / 2 < WHO.scoreY - WHO.scoreSize / 2, 'title and score overlap');
 });
 
 test('b7c11c: a number heard in pieces is captioned whole', () => {
@@ -175,4 +178,75 @@ test('ecd0db: a game the whole-game rules do not cut still ends before the talk 
   const units = [unit('creator', 100, 101, 'Corn chips.'), unit('creator', 120, 121, 'Bacon jerky.'), unit('cohost', 122, 124, 'Stop stalling and give me a number.'), unit('creator', 128, 129, 'We need to fix this.')];
   const end = gameEndSec(units, [ev(10), ev(121.1)], 130);
   assert.ok(end >= 124 && end < 128, `ends at ${end}`);
+});
+
+test('f9340e: the episode never ends between two words of one breath', () => {
+  // f9340e's last minute as heard: "All right." runs straight on into "We need to fix this" (334.57 both),
+  // and the episode was cut at 334.57, between the two words.
+  const ev = (t: number, extra: Record<string, unknown>) => ({ t, type: 'game', format: 'blind-auction', ...extra }) as unknown as SessionEvent;
+  const events = [ev(300, { phase: 'bidding', itemNumber: 4, item: 'The Rock' }), ev(329.6, { phase: 'finished', itemNumber: 5 })];
+  const unit = (speaker: Unit['speaker'], startSec: number, endSec: number, text: string): Unit => ({ speaker, startSec, endSec, text });
+  const units = [
+    unit('cohost', 326.12, 326.48, 'Huh?'),
+    unit('cohost', 326.67, 327.58, 'I lost you there.'),
+    unit('cohost', 328.08, 328.72, 'Oh no.'),
+    unit('producer', 329.65, 330.62, 'And finally, the Rock.'),
+    unit('cohost', 330.89, 332.38, "Okay, the Rock's good."),
+    unit('creator', 334.19, 334.57, 'All right.'),
+    unit('creator', 334.57, 338.07, 'We need to fix this interaction between the producer me and gremlin.'),
+    unit('creator', 338.68, 340.29, "It's kind of sluggish"),
+  ];
+  const end = gameEndSec(units, events, 341.4);
+  // In the pause after "Okay, the Rock's good.", clear of the next word.
+  assert.ok(end > 332.38 && end <= 334.19 - 0.2, `ends at ${end}`);
+  for (const one of units) assert.ok(one.endSec <= end || one.startSec >= end, `cut inside "${one.text}" at ${end}`);
+});
+
+test('ecd0db: "this game mode is broken" is talk about the set, and a line said over the cut keeps it out', () => {
+  const ev = (t: number) => ({ t, type: 'game', format: 'scale-battle', phase: 'guessing' }) as unknown as SessionEvent;
+  const unit = (speaker: Unit['speaker'], startSec: number, endSec: number, text: string): Unit => ({ speaker, startSec, endSec, text });
+  // As heard: Gremlin's last guess, then Joel's complaint with Gremlin's taunt said over it.
+  const units = [
+    unit('cohost', 117.83, 119.85, 'That score is an absolute insult.'),
+    unit('cohost', 120.41, 121.13, 'Bacon jerky.'),
+    unit('creator', 125.27, 127.47, 'Alright, this this game mode is broken.'),
+    unit('cohost', 125.62, 127.38, 'Stop stalling and give me a number.'),
+    unit('creator', 127.71, 128.63, 'We need to fix this.'),
+  ];
+  const end = gameEndSec(units, [ev(10), ev(121.1)], 130.3);
+  assert.ok(end > 121.13 && end < 125.27 - 0.2, `ends at ${end}`);
+  // Two players talking over each other leave no pause between them.
+  assert.deepEqual(pausesBefore([unit('creator', 0, 2, 'a'), unit('cohost', 1.9, 3, 'b'), unit('creator', 3.1, 4, 'c')], 4), []);
+  assert.deepEqual(pausesBefore([unit('creator', 0, 2, 'a'), unit('cohost', 2.5, 3, 'b')], 4), [{ from: 2, to: 2.5 }, { from: 3, to: 4 }]);
+});
+
+test('b7c11c, 41a022 and 37c146: a trimmed opening starts in a pause, a moment before the first word', () => {
+  const at = (startSec: number, endSec: number) => ({ startSec, endSec });
+  // b7c11c: from 2.9 s, black until 3.9, and Gremlin's first word at 3.9: the start was on its onset.
+  const b7 = openingStartSec(2.9, 3.9, [at(3.9, 4.22), at(4.22, 4.4)]);
+  assert.ok(b7 < 3.9 - 0.2 && b7 > 2.9, `b7c11c starts at ${b7}`);
+  // 41a022: from 0.52, the picture at 1.52, "Joel," at 1.52.
+  const a4 = openingStartSec(0.52, 1.52, [at(1.52, 1.86), at(2.23, 2.5)]);
+  assert.ok(a4 < 1.52 - 0.2 && a4 >= 0.52, `41a022 starts at ${a4}`);
+  // 37c146: the picture shows at 6.55, in the pause after Gremlin's line (ending 6.25): kept.
+  assert.equal(openingStartSec(2.8, 6.55, [at(3.8, 6.25), at(7.87, 9.35)]), 6.55);
+  // A picture that shows in the middle of a line: on to the pause after it, never into a word.
+  const mid = openingStartSec(0, 5, [at(3.8, 4.5), at(4.5, 6.25), at(7.87, 9.35)]);
+  assert.ok(mid >= 6.25 && mid <= 7.87 - 0.2, `starts at ${mid}`);
+  // A short pause: no further back than the end of the word before.
+  assert.equal(openingStartSec(0, 5.05, [at(4, 5), at(5.15, 6)]), 5);
+});
+
+test("5718f1: a top-ten board's names are at least 34 px and fit their column", () => {
+  const states = ['Alaska', 'California', 'Texas', 'Florida', 'Hawaii', 'Montana', 'Nevada', 'Oregon', 'Washington', 'Colorado'];
+  const board = { startSec: 0, endSec: 10, mode: 'ranking', title: 'States, best to worst', sides: { creator: { name: 'Joel', slots: ranked(states) }, cohost: { name: 'Gremlin', slots: ranked([...states].reverse()) } } } as unknown as Boards[number];
+  const ass = buildAss(edit({ boards: [board] }), []);
+  const names = ass.split('\n').filter((line) => line.includes('BoardSlot') && line.includes('&HFFFFFF&'));
+  assert.equal(names.length, 20);
+  for (const line of names) {
+    const name = line.slice(line.lastIndexOf('{'));
+    const size = Number(/\\fs(\d+)/.exec(name)![1]);
+    assert.ok(size >= 34, `${name} at ${size} px`);
+    assert.ok(!name.includes('…'), `cut short: ${name}`);
+  }
 });
