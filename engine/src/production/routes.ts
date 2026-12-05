@@ -6,7 +6,7 @@ import type { Deck, ProductionBrief, ProductionPolicy } from '@yapped/shared';
 import { channelProblems, listChannels } from '../channels.js';
 import { listPersonas } from '../cohost/persona.js';
 import { projectsDir, repoRoot } from '../config.js';
-import { decksDir, deckChecks, getDeck, redactChecks } from '../game/decks.js';
+import { decksDir, getDeck, redactChecks } from '../game/decks.js';
 import type { Guard } from '../guard.js';
 import { readJson, sendJson, UserError } from '../http-util.js';
 import { liveModels } from '../live/cohost.js';
@@ -195,7 +195,9 @@ export function productionRoutes(deps: ProductionRouteDeps) {
     const checks = pathname.match(/^\/api\/production\/decks\/([a-z0-9][a-z0-9-]{0,40})\/checks$/);
     if (req.method === 'GET' && checks) {
       const deck = await deps.getDeck(checks[1]!);
-      const found = deckChecks(deck, { writtenAt: await deps.deckWrittenAt(deck), pictureExists: deps.preflight.pictureExists, now: now() });
+      // As a brief will check it (no order yet): the premise weighed as the brief says it, so the note
+      // shown before a brief is made is the one the brief keeps.
+      const found = briefChecks(deck, { source: 'seeded', ids: [] }, { writtenAt: await deps.deckWrittenAt(deck), pictureExists: deps.preflight.pictureExists, now: now() });
       sendJson(res, 200, full(url) ? found : redactChecks(found));
       return true;
     }

@@ -6,6 +6,7 @@ import { projectsDir } from '../config.js';
 import { deckChecks } from '../game/decks.js';
 import { UserError } from '../http-util.js';
 import { saveBrief, type BriefWriter } from './brief.js';
+import { FRESH_FOR_MS } from '../trends.js';
 import { hidesCategory } from './knowledge.js';
 import { prepareWithModel, readItems } from './prepared.js';
 import { gatherResearch, trendOf, type Research, type ResearchOptions } from './research.js';
@@ -84,8 +85,11 @@ export function weighDecks(research: Research, now: number): DeckPick[] {
       let score = formatWeight(deck);
       const trend = trendOf(deck, research.trends);
       if (trend) {
-        score += 3;
-        reasons.push(`rides "${trend.topic}"`);
+        // A topic looked up days ago may have passed: still a reason, a weaker one, and said to be old.
+        const age = research.trendsAt ? now - Date.parse(research.trendsAt) : Infinity;
+        const fresh = age < FRESH_FOR_MS;
+        score += fresh ? 3 : 1.5;
+        reasons.push(fresh ? `rides "${trend.topic}"` : `rides "${trend.topic}", from topics ${Number.isFinite(age) ? `${Math.floor(age / 86_400_000)} days old` : 'of unknown age'}`);
       }
       const title = [deck.title, 'goal' in deck ? deck.goal : '', 'topic' in deck ? deck.topic : ''].join(' ');
       if (FOOD.test(title)) {

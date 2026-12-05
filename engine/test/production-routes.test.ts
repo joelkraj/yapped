@@ -190,5 +190,9 @@ test('the preflight and a deck\'s checks are answered; a deck\'s checks name no 
   } finally {
     pictures = () => true;
   }
+  // The deck's checks before a brief are the brief's: the premise weighed as it is said, so a goal
+  // ending "against the other lineup" is no note here either.
+  const gta = await call('GET', '/api/production/decks/draft-gta-protagonist-8eee/checks?view=full');
+  assert.ok(!(gta.body as unknown as { code: string }[]).some((c) => c.code === 'long-premise'));
   assert.equal((await call('GET', '/api/production/nothing-here')).status, 404);
 });

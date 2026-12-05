@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import type { AssetState, Deck, DeckCheck, GameItem, KnowledgeLevel, Opportunity, PreparedChallenge, PreparedStyle, PresetId, ProductionBrief } from '@yapped/shared';
 import { dealCount, deckChecks, redactChecks, showsPictures } from '../game/decks.js';
-import { briefChecks, briefingsFor, cueFits, makeBrief, plainBrief, type BriefWriter } from './brief.js';
+import { pictureState } from '../assets/resolve.js';
+import { FRESH_FOR_MS } from '../trends.js';
+import { briefChecks, briefingsFor, cueFits, goalAsSaid, makeBrief, plainBrief, type BriefWriter } from './brief.js';
 import { hidesCategory, leaksIn, mayKnowItems, shownTitle, withinKnowledge } from './knowledge.js';
 import { commitOrder, dealOrder, diceFrom, orderUnits, wholeOrder } from './order.js';
 import { PRESETS } from './policy.js';
@@ -198,7 +200,7 @@ function talkingPointsOf(deck: Deck, dealt: ItemRead[], research: Research): str
     const fact = deck.items.find((i) => i.id === r.id)?.facts?.[0] ?? deck.items.find((i) => i.id === r.id)?.blurb;
     if (fact) out.push(`${r.name}: ${fact}`);
   }
-  if (deck.format === 'blind-auction' && !hidesCategory(deck)) out.push(`Whether the lineup goes together as ${deck.goal}: the question the ending turns on.`);
+  if (deck.format === 'blind-auction' && !hidesCategory(deck)) out.push(`Whether the lineup goes together as ${goalAsSaid(deck.goal)}: the question the ending turns on.`);
   if (deck.format === 'blind-ranking') out.push(`Which way number one goes (${deck.topic}): agree it before the first reveal.`);
   return out.slice(0, 5);
 }
@@ -247,7 +249,7 @@ function hooksOf(deck: Deck, dealt: ItemRead[], order: { opener?: string; closer
     case 'blind-auction':
       return hidesCategory(deck)
         ? [...(played ? [] : ['Neither of them knows what they are drafting for.']), `${cap(name(order.opener) ?? top?.name ?? 'This')} or ${name(order.closer) ?? 'that'}: which one would you bring?`, `Would you pay $${Math.ceil(deck.budget * 0.4)} for ${name(order.closer) ?? top?.name ?? 'it'}?`]
-        : [`Build ${deck.goal.replace(/^(?:the|a|an)\s+/i, 'the ')} with $${deck.budget}.`, `Is ${name(order.closer) ?? top?.name ?? 'it'} worth half the budget?`, `${cap(top?.name ?? 'This')}: must-have or waste of money?`];
+        : [`Build ${goalAsSaid(deck.goal).replace(/^(?:the|a|an)\s+/i, 'the ')} with $${deck.budget}.`, `Is ${name(order.closer) ?? top?.name ?? 'it'} worth half the budget?`, `${cap(top?.name ?? 'This')}: must-have or waste of money?`];
     case 'blind-ranking':
       return [`Rank ${deck.topic} without knowing what comes next.`, `Where does ${name(order.closer) ?? top?.name ?? 'the last one'} go when only the bottom is left?`];
     case 'who-am-i':
@@ -280,8 +282,20 @@ function assetsOf(deck: Deck, brief: ProductionBrief, research: Research): Prepa
   const out: { state: AssetState; detail: string; itemIds?: string[] }[] = [];
   const dealt = brief.order.ids.length ? brief.order.ids.slice(0, dealCount(deck)) : deck.items.map((i) => i.id);
   if (showsPictures(deck)) {
-    const bare = deck.items.filter((i) => dealt.includes(i.id) && !pictured(research, i)).map((i) => i.id);
-    out.push(bare.length ? { state: 'fixable', detail: `${bare.length} item${bare.length === 1 ? ' has' : 's have'} no picture: find ${bare.length === 1 ? 'one' : 'them'} with scripts/deck-pictures.ts, or commit an order without ${bare.length === 1 ? 'it' : 'them'}.`, itemIds: bare } : { state: 'ready', detail: 'Every item dealt has its picture.' });
+    // Each dealt item without its real picture, by what it would show. A real picture already on this
+    // computer that the deck does not point at is one command away ('fixable'); a name card stands in
+    // and the game plays ('fallback', as the deck checks' fallback-picture); nothing at all needs Joel.
+    const bare = deck.items.filter((i) => dealt.includes(i.id) && !pictured(research, i));
+    // (A file someone looked at and turned down is no picture: resolving never links it.)
+    const unlinked = bare.filter((i) => !research.rejectedPictures?.has(`${deck.id}/${i.id}.jpg`) && research.pictureExists(`${deck.id}/${i.id}.jpg`));
+    const carded = bare.filter((i) => !unlinked.includes(i) && pictureState(deck.id, i, research.pictureExists) === 'fallback');
+    const none = bare.filter((i) => !unlinked.includes(i) && !carded.includes(i));
+    const n = (list: GameItem[], one: string, many: string) => `${list.length} item${list.length === 1 ? ` ${one}` : `s ${many}`}`;
+    const ids = (list: GameItem[]) => list.map((i) => i.id);
+    if (unlinked.length) out.push({ state: 'fixable', detail: `${n(unlinked, 'has its', 'have their')} picture on this computer, but the deck does not point at ${unlinked.length === 1 ? 'it' : 'them'}: run scripts/resolve-pictures.ts --apply.`, itemIds: ids(unlinked) });
+    if (carded.length) out.push({ state: 'fallback', detail: `${n(carded, 'shows a name card', 'show a name card')} instead of a picture: the game plays; find a real one with scripts/deck-pictures.ts if you want it.`, itemIds: ids(carded) });
+    if (none.length) out.push({ state: 'missing', detail: `${n(none, 'has', 'have')} no picture and no name card: find ${none.length === 1 ? 'one' : 'them'} with scripts/deck-pictures.ts, make cards with scripts/resolve-pictures.ts --apply, or commit an order without ${none.length === 1 ? 'it' : 'them'}.`, itemIds: ids(none) });
+    if (!bare.length) out.push({ state: 'ready', detail: 'Every item dealt has its picture.' });
   }
   if (deck.format === 'blind-auction' || deck.format === 'blind-ranking') {
     const noLine = deck.items.filter((i) => dealt.includes(i.id) && !i.blurb?.trim()).map((i) => i.id);
@@ -293,6 +307,50 @@ function assetsOf(deck: Deck, brief: ProductionBrief, research: Research): Prepa
   const stale = brief.checks.find((c) => c.code === 'stale-facts');
   if (stale) out.push({ state: 'fixable', detail: 'The facts this deck was written with are over two weeks old: check them before recording.' });
   return out;
+}
+
+const daysOld = (ms: number) => Math.floor(ms / 86_400_000);
+const ago = (ms: number) => (ms < 86_400_000 ? 'today' : daysOld(ms) === 1 ? 'a day ago' : `${daysOld(ms)} days ago`);
+
+/**
+ * Why this challenge now, as two separate questions. "Format works" is the reference channels' proof that
+ * the game draws views; it says nothing about this deck's topic (The Last Picks' best draft views were
+ * other topics). "Topic is current" is only ever what this week's topics say, and how old they are: a
+ * topic looked up days ago is said to be that old, and a week-old list is said to be stale, never passed
+ * off as this week's.
+ */
+export function whyNow(deck: Deck, research: Research, now: number): PreparedChallenge['why'] {
+  const formatLines: PreparedChallenge['why'] = [];
+  const formatRows = research.themes.filter((row) => (hidesCategory(deck) ? /mystery/.test(row.format) : deck.format === 'who-am-i' ? /who am i/.test(row.format) : deck.format === 'blind-auction' ? /auction|draft|build/.test(row.format) && !/mystery/.test(row.format) : deck.format === 'blind-ranking' ? /rank/.test(row.format) : deck.format === 'guess-number' ? /number/.test(row.format) : deck.format === 'scale-battle' ? /scale/.test(row.format) : false));
+  // Views and channel only: a reference row's own topic beside its views read as proof for this deck's
+  // topic. (A mystery draft's rows would also name other videos' secret categories.)
+  const byChannel = new Map<string, string[]>();
+  for (const r of formatRows.slice(0, 3)) byChannel.set(r.channel, [...(byChannel.get(r.channel) ?? []), r.views]);
+  const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0] ?? '');
+  if (formatRows.length) formatLines.push({ text: `Format works: this game drew ${[...byChannel].map(([channel, views]) => `${list(views)} on ${channel}`).join('; ')}. That is the game, not this topic.`, source: 'research/themes.md' });
+  if (deck.format === 'blind-auction' && !hidesCategory(deck)) formatLines.push({ text: 'Format works: an auction that builds one thing from parts drew a median 2.7M views on Makeshift, against 875K for "a team of" a category.', source: 'research/what-works.md' });
+
+  const trend = trendOf(deck, research.trends);
+  const at = research.trendsAt;
+  const age = at ? now - Date.parse(at) : null;
+  const where = { source: 'projects/_plan/trends.json', ...(at ? { at } : {}) };
+  let topic: PreparedChallenge['why'][number];
+  let topicFirst = false;
+  if (trend && age !== null && age < FRESH_FOR_MS) {
+    topic = { text: `Topic is current: rides "${trend.topic}", looked up ${ago(age)}. ${trend.what}`, ...where };
+    topicFirst = true;
+  } else if (trend) {
+    // Still inside the week the topics are used for, but old enough that it may have passed: said first, plainly.
+    topic = { text: `Topic may have passed: rides "${trend.topic}", but the topics on file were looked up ${age === null ? 'at an unknown time' : ago(age)}. Check people still talk about it.`, ...where };
+    topicFirst = true;
+  } else if (!research.trends.length && at) {
+    topic = { text: `Topic not known to be current: the topics on file are stale (looked up ${at.slice(0, 10)}, ${ago(age!)}), so none is used.`, ...where };
+  } else if (!research.trends.length) {
+    topic = { text: 'Topic not known to be current: no topics on file for this week.', source: 'projects/_plan/trends.json' };
+  } else {
+    topic = { text: `Topic is not one of this week's (looked up ${age === null ? 'recently' : ago(age)}): it stands on the format.`, ...where };
+  }
+  return topicFirst ? [topic, ...formatLines] : [...formatLines, topic];
 }
 
 export interface PrepareOptions {
@@ -356,13 +414,7 @@ function layer(deck: Deck, style: PreparedStyle, research: Research, brief: Prod
   }
   brief.briefing = briefingsFor(brief, deck, positions);
 
-  const trend = trendOf(deck, research.trends);
-  const why: PreparedChallenge['why'] = [];
-  if (trend) why.push({ text: `Rides this week's topic "${trend.topic}": ${trend.what}`, source: 'projects/_plan/trends.json', ...(research.trendsAt ? { at: research.trendsAt } : {}) });
-  const formatRows = research.themes.filter((row) => (hidesCategory(deck) ? /mystery/.test(row.format) : deck.format === 'who-am-i' ? /who am i/.test(row.format) : deck.format === 'blind-auction' ? /auction|draft|build/.test(row.format) && !/mystery/.test(row.format) : deck.format === 'blind-ranking' ? /rank/.test(row.format) : deck.format === 'guess-number' ? /number/.test(row.format) : deck.format === 'scale-battle' ? /scale/.test(row.format) : false));
-  // (A mystery draft's reference rows name other videos' secret categories: only views and channel, so none can echo this deck's.)
-  if (formatRows.length) why.push({ text: `This format on reference channels: ${formatRows.slice(0, 3).map((r) => (hidesCategory(deck) ? `${r.views} on ${r.channel}` : `${r.views} (${r.channel}: ${r.theme})`)).join('; ')}.`, source: 'research/themes.md' });
-  if (deck.format === 'blind-auction' && !hidesCategory(deck)) why.push({ text: 'An auction that builds one thing from parts drew a median 2.7M views on Makeshift, against 875K for "a team of" a category.', source: 'research/what-works.md' });
+  const why = [...whyNow(deck, research, opts.now)];
   const plays = research.past.filter((p) => p.deckId === deck.id);
   if (!plays.length) why.push({ text: 'Never recorded: a fresh deck.', source: 'projects (no session has played it)' });
   else {

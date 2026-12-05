@@ -21,7 +21,7 @@ globalThis.fetch = (async () => {
   throw new Error('no network in a test');
 }) as typeof fetch;
 
-const { gatherResearch, emptyResearch, parseThemes, plainName } = await import('../src/production/research.js');
+const { gatherResearch, emptyResearch, parseThemes, plainName, trendOf } = await import('../src/production/research.js');
 const { prepareChallenge, creatorChallenge, textsOf, STYLE_PRESET, readItems, curatedOrder, orderNames } = await import('../src/production/prepared.js');
 const { makeBatch, todayBatch, dayOf, weighDecks, chooseBatch, listBatches, batchesDir } = await import('../src/production/showrunner.js');
 const { batchRoutes } = await import('../src/production/batch-routes.js');
@@ -87,6 +87,79 @@ test('topics more than a week old are reported stale and not used; none at all i
   assert.equal(stale.sources.find((s) => s.name === "This week's topics")!.state, 'stale');
   assert.equal(fetched, 0);
   assert.ok(parseThemes('## Chan\n| Views | Theme | Format |\n|---|---|---|\n| 1.2M | Food | mystery draft |').length === 1);
+});
+
+test('why now: "format works" is kept apart from "topic is current", and old topics are said to be old', async () => {
+  const riding = repoDecks.find((d) => d.format === 'blind-ranking' && trendOf(d, research.trends))!;
+  assert.ok(riding, 'a repo ranking rides the GTA topic');
+  const prep = (r: typeof research, now = NOW) => prepareChallenge(riding, 'directed', r, { cohost: 'gremlin', now, pictureExists: r.pictureExists }).challenge.why;
+  const topicLines = (why: { text: string }[]) => why.filter((w) => /^Topic\b/.test(w.text));
+
+  // Fresh topics (an hour old): the topic line says so, first, and is sourced to the topics file alone.
+  const fresh = prep(research);
+  assert.equal(topicLines(fresh).length, 1);
+  assert.match(fresh[0]!.text, /^Topic is current: rides "GTA 6 is out", looked up today\./);
+  assert.equal(fresh[0]!.source, 'projects/_plan/trends.json');
+  // The reference channels' views are proof of the game, never of this topic: no reference row's own
+  // topic beside its views, and said plainly to be about the game.
+  const auctionWhy = prepareChallenge(deckById('marvel-team'), 'directed', research, { cohost: 'gremlin', now: NOW }).challenge.why;
+  const format = auctionWhy.filter((w) => w.source === 'research/themes.md');
+  assert.equal(format.length, 1);
+  assert.match(format[0]!.text, /^Format works: this game drew .* That is the game, not this topic\.$/);
+  for (const row of research.themes) if (row.theme.length > 3) assert.ok(!format[0]!.text.includes(`${row.channel}: ${row.theme}`), row.theme);
+  assert.ok(auctionWhy.filter((w) => /^Format works/.test(w.text)).every((w) => w.source.startsWith('research/')));
+  assert.ok(auctionWhy.filter((w) => w.source.startsWith('research/')).every((w) => /^Format works/.test(w.text)));
+  assert.equal(topicLines(auctionWhy).length, 1);
+
+  // Topics four days old are still used, but said to be that old and possibly passed.
+  const older = prep({ ...research, trendsAt: new Date(NOW - 4 * 86_400_000).toISOString() });
+  assert.match(older[0]!.text, /^Topic may have passed: rides "GTA 6 is out", but the topics on file were looked up 4 days ago\./);
+  assert.doesNotMatch(JSON.stringify(older), /Topic is current|this week's topic/);
+  // And weigh less in the batch than a fresh one.
+  const score = (r: typeof research) => weighDecks(r, NOW).find((p) => p.deck.id === riding.id)!;
+  assert.ok(score({ ...research, trendsAt: new Date(NOW - 4 * 86_400_000).toISOString() }).score < score(research).score);
+  assert.match(score({ ...research, trendsAt: new Date(NOW - 4 * 86_400_000).toISOString() }).reasons.join(' '), /from topics 4 days old/);
+
+  // A week and more: none is used, and every challenge says the topics are stale rather than saying nothing.
+  const later = NOW + 10 * 86_400_000;
+  const stale = await gatherResearch({ now: later });
+  assert.equal(stale.trendsAt, research.trendsAt, 'when the stale topics were looked up is kept');
+  const staleWhy = prep(stale, later);
+  assert.deepEqual(topicLines(staleWhy).map((w) => w.text), [`Topic not known to be current: the topics on file are stale (looked up ${research.trendsAt!.slice(0, 10)}, 10 days ago), so none is used.`]);
+  assert.match(prepareChallenge(deckById('marvel-team'), 'directed', stale, { cohost: 'gremlin', now: later }).challenge.why[0]!.text, /^Format works/, 'a stale topic is not the lead reason');
+  // No topics at all, and a deck that rides none of this week's.
+  assert.match(topicLines(prep({ ...research, trends: [], trendsAt: null }))[0]!.text, /no topics on file/);
+  const evergreen = repoDecks.find((d) => d.format === 'blind-ranking' && !trendOf(d, research.trends))!;
+  assert.match(topicLines(prepareChallenge(evergreen, 'directed', research, { cohost: 'gremlin', now: NOW }).challenge.why)[0]!.text, /^Topic is not one of this week's \(looked up today\)/);
+});
+
+test('assets: a dealt item with a name card is a fallback, a real picture not linked is fixable, nothing at all is missing', () => {
+  const deck: Deck = {
+    id: 'pics',
+    title: 'Build a test',
+    format: 'blind-auction',
+    goal: 'the best test',
+    budget: 20,
+    slots: 2,
+    itemsPerGame: 5,
+    items: ['linked', 'unlinked', 'carded', 'bare', 'turned-down'].map((id) => ({ id, name: `Thing ${id}`, blurb: 'A line.', ...(id === 'linked' ? { picture: `pics/${id}.jpg` } : {}) })),
+  };
+  const onDisk = new Set(['pics/linked.jpg', 'pics/unlinked.jpg', 'pics/_fallback/carded.jpg', 'pics/turned-down.jpg']);
+  const r = { ...emptyResearch(NOW), decks: [deck], pictureExists: (rel: string) => onDisk.has(rel), rejectedPictures: new Set(['pics/turned-down.jpg']) };
+  // Authentic: a seeded order, so every item is in view.
+  const { assets } = prepareChallenge(deck, 'authentic', r, { cohost: 'gremlin', now: NOW, pictureExists: r.pictureExists }).challenge;
+  const of = (state: string) => assets.filter((a) => a.state === state && a.itemIds);
+  assert.deepEqual(of('fixable').map((a) => a.itemIds), [['unlinked']]);
+  assert.match(of('fixable')[0]!.detail, /picture on this computer, but the deck does not point at it/);
+  assert.deepEqual(of('fallback').filter((a) => /name card/.test(a.detail)).map((a) => a.itemIds), [['carded']]);
+  // A file someone turned down is no picture: with no card either, nothing is there.
+  assert.deepEqual(of('missing').map((a) => a.itemIds), [['bare', 'turned-down']]);
+  assert.ok(!assets.some((a) => a.state === 'ready' && /Every item dealt has its picture/.test(a.detail)));
+  // Every one pictured: ready.
+  const all = { ...r, pictureExists: () => true, rejectedPictures: new Set<string>() };
+  const ready = prepareChallenge({ ...deck, items: deck.items.map((i) => ({ ...i, picture: `pics/${i.id}.jpg` })) }, 'authentic', all, { cohost: 'gremlin', now: NOW, pictureExists: all.pictureExists }).challenge.assets;
+  assert.ok(ready.some((a) => a.state === 'ready' && /Every item dealt has its picture/.test(a.detail)));
+  assert.ok(!ready.some((a) => a.state === 'missing' || a.state === 'fixable'));
 });
 
 test('every repo deck can be prepared in every style: an order committed before recording, checks run, cues that fit', () => {

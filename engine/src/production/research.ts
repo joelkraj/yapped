@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Deck, PreparedBatch } from '@yapped/shared';
+import { readRejected } from '../assets/resolve.js';
 import { bearsMark, thingMarks } from '../cohost/memory.js';
 import { projectsDir, repoRoot } from '../config.js';
 import { check, hasPicture } from '../game/decks.js';
@@ -55,6 +56,7 @@ export interface PersonaStanding {
 export interface Research {
   at: string;
   trends: Trend[];
+  /** When the topics on file were looked up, whether or not they were fresh enough to use (none is used after a week). */
   trendsAt: string | null;
   themes: ThemeRow[];
   decks: Deck[];
@@ -67,6 +69,8 @@ export interface Research {
   bits: { kind: string; text: string; at: string }[];
   persona: PersonaStanding | null;
   pictureExists: (rel: string) => boolean;
+  /** Picture files a person looked at and turned down (games/decks/pictures/rejected.json): never offered as an item's picture. */
+  rejectedPictures?: ReadonlySet<string>;
   sources: PreparedBatch['sources'];
 }
 
@@ -183,6 +187,7 @@ export async function gatherResearch(opts: ResearchOptions = {}): Promise<Resear
   const out = emptyResearch(now);
   const decksFolder = path.join(repo, 'games', 'decks');
   out.pictureExists = opts.pictureExists ?? ((rel) => fs.existsSync(path.join(decksFolder, 'pictures', ...rel.split('/'))));
+  out.rejectedPictures = new Set((await readRejected(path.join(decksFolder, 'pictures'))).keys());
   const source = (name: string, state: 'used' | 'unavailable' | 'stale', detail: string) => out.sources.push({ name, state, detail });
 
   // This week's topics.
@@ -195,6 +200,7 @@ export async function gatherResearch(opts: ResearchOptions = {}): Promise<Resear
       out.trendsAt = at;
       source('This week\'s topics', 'used', `${found.trends.length} topics looked up ${at ? at.slice(0, 10) : 'recently'} (projects/_plan/trends.json).`);
     } else if (at && now - Date.parse(at) >= STALE_AFTER_MS) {
+      out.trendsAt = at;
       source('This week\'s topics', 'stale', `The topics on file were looked up ${at.slice(0, 10)}, more than a week ago, so none is used. Turn the producer's model on to look again.`);
     } else source('This week\'s topics', 'unavailable', 'No topics on file. Turn the producer\'s model on to look them up.');
   } catch (err) {

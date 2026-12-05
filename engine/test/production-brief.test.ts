@@ -13,7 +13,7 @@ import type { AuctionDeck, Deck, ProductionBrief } from '@yapped/shared';
  */
 process.env.YAPPED_PROJECTS = fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-brief-'));
 const { decksDir } = await import('../src/game/decks.js');
-const { applyEdit, briefsDir, creatorView, cueFits, listBriefs, loadBrief, makeBrief, plainBrief, saveBrief, sayable } = await import('../src/production/brief.js');
+const { applyEdit, briefsDir, creatorView, cueFits, goalAsSaid, listBriefs, loadBrief, makeBrief, plainBrief, saveBrief, sayable } = await import('../src/production/brief.js');
 const { leaksIn, publicPhrases } = await import('../src/production/knowledge.js');
 const { PRESET_IDS } = await import('../src/production/policy.js');
 
@@ -292,4 +292,26 @@ test('the creator\'s view of a coached brief is the whole of it; a blind one has
   assert.ok(view.checks.some((c) => c.severity === 'block'));
   assert.ok(view.checks.every((c) => !c.itemIds));
   assert.deepEqual(view.prep.picturesMissing, []);
+});
+
+test('a produced auction\'s premise is said in one breath, and only a premise that is long as said is flagged', () => {
+  // The deck writer's goals end on "against the other lineup": every auction is two lineups, so it goes unsaid.
+  assert.equal(goalAsSaid('the GTA protagonist lineup that would win a heist against the other lineup'), 'the GTA protagonist lineup that would win a heist');
+  assert.equal(goalAsSaid("the 007 production that would make the best Bond movie, beating the other lineup's"), 'the 007 production that would make the best Bond movie');
+  assert.equal(goalAsSaid('the pizza people would actually want to eat'), 'the pizza people would actually want to eat');
+  for (const deck of decks.filter((d): d is AuctionDeck => d.format === 'blind-auction')) {
+    for (const preset of ['produced-challenge', 'blind-challenge', 'planned-entertainment']) {
+      const brief = plainBrief({ deck, preset, cohost: 'gremlin', now: NOW, pictureExists: allPictured });
+      assert.ok(!brief.checks.some((c) => c.code === 'long-premise'), `${deck.id} ${preset}: ${brief.checks.find((c) => c.code === 'long-premise')?.message}`);
+      // "A $20 draft: ..." the way the reference channels title the game ("Muted $20 Draft"), not the old run-on.
+      assert.match(brief.promise, new RegExp(`^A \\$${deck.budget} (?:draft|auction)\\b`), deck.id);
+      assert.doesNotMatch(brief.promise, /other lineup|one bid at a time/, deck.id);
+    }
+  }
+  // A goal that is long even as said is still worth a look, quoting the words that are said.
+  const long: AuctionDeck = { ...(deckOf('marvel-team') as AuctionDeck), id: 'long-goal', goal: 'the strongest lineup to survive the first winter of a long nuclear war in a bunker under a city, against the other lineup' };
+  const flagged = plainBrief({ deck: long, preset: 'produced-challenge', cohost: 'gremlin', now: NOW, pictureExists: allPictured }).checks.find((c) => c.code === 'long-premise');
+  assert.equal(flagged?.severity, 'warn');
+  assert.match(flagged!.message, /^"the strongest lineup to survive .* under a city" takes too long/);
+  assert.doesNotMatch(flagged!.message, /other lineup/);
 });
