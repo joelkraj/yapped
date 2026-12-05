@@ -237,7 +237,8 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
   const style = PACING[pace.style ?? 'tight'];
   // The session's own words (events/words.json), when there are any: they say where a line starts and
   // ends, and a stretch of sound with no word in it (a breath, a chair, the room) is nobody's line.
-  const words = (pace.words ?? []).filter((word) => word.endSec > word.startSec).sort((a, b) => a.startSec - b.startSec);
+  // (A word with two sentences run together in it is two words: the line ends in the middle of it.)
+  const words = splitGlued((pace.words ?? []).filter((word) => word.endSec > word.startSec)).sort((a, b) => a.startSec - b.startSec);
   // Cuts: everything said inside each beat, with the silences taken out. Producer lines share the
   // cohost WAV, but they remain editorial speech even though they never own an on-camera shot.
   // A beat ends where the written words say a line ends, and for a bid they are wrong: "uh, two dollars"
@@ -327,6 +328,32 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
 }
 
 type Timed = Span & { text?: string; speaker?: string };
+
+/** A sentence's stop run straight into the next one's capital: "door.One", "wins?Doctor's". */
+const GLUED = /([a-z0-9][.!?]+["”')\]]*)(?=["“]?[A-Z])/g;
+/** Text with a space put back wherever one sentence runs into the next. */
+export const unglue = (text: string) => text.replace(GLUED, '$1 ');
+
+/**
+ * Words with two sentences run together in one ("out.So") split in two, the time shared by their
+ * letters: a sentence ends inside such a word, and the cut, the hold and the captions need to see it.
+ * The record of a reply on 25 Nov ran every sentence into the next one, and a transcription can do the
+ * same where they were said in one breath.
+ */
+export function splitGlued<T extends Timed>(words: T[]): T[] {
+  return words.flatMap((word) => {
+    const parts = word.text ? unglue(word.text).split(' ').filter(Boolean) : [];
+    if (parts.length < 2) return [word];
+    const letters = parts.reduce((sum, part) => sum + part.length, 0);
+    let at = word.startSec;
+    return parts.map((part) => {
+      const endSec = at + ((word.endSec - word.startSec) * part.length) / letters;
+      const piece = { ...word, text: part, startSec: at, endSec };
+      at = endSec;
+      return piece;
+    });
+  });
+}
 
 /** Two beats this close, with a line the transcript missed between them, are kept joined. */
 const BRIDGE_SEC = 3.5;
@@ -510,7 +537,7 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   const out = leftOut(editorial);
   // The stretches a pause can earn its time in: just before and after a game result, and inside a mark.
   const results = events.filter((event) => event.type === 'sound' && ['sale', 'lock', 'win', 'reveal'].includes(event.name ?? '')).map((event) => ({ startSec: event.t - ANTICIPATION_SEC, endSec: event.t + REACTION_AFTER_RESULT_SEC }));
-  const sessionSaid = await sessionWords(projectDir, timeline);
+  const sessionSaid = splitGlued(await sessionWords(projectDir, timeline));
   const planned = planCuts(opts.beats, spoke, readerSpans, timeline.durationSec, { style, earned: style === 'moment' ? [...results, ...editorial.marks] : [], words: sessionSaid, logged: unwrittenLines(events as never, sessionSaid, spoke) });
   // A Short whose last word runs straight on into the next one has no room for a closing hold, and its end
   // is only as good as the transcript's timing of where one word gives way to the other: the d7678f whole
@@ -633,11 +660,11 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   if (labels[0] && cuts[0]!.startSec < labels[0].startSec) labels[0].startSec = 0;
 
   // Captions: a few words at a time. Their word timings drive the active-word highlight in the renderer.
-  const said = cohostLines(sessionSaid, events);
+  const said = cohostLines(sessionSaid, events, spoke.cohost);
   const words = said.words.filter((word) => kept(word.startSec) && !word.text.endsWith('-'));
   // The replies in this cut that are captioned from the audio, because their record says something else.
   const corrections = said.corrected.filter((line) => cuts.some((cut) => line.atSec < cut.endSec && line.atSec + line.durationSec > cut.startSec));
-  const shown = oneCaptionAtATime(words);
+  const shown = oneCaptionAtATime(words, game.map((event) => event.item ?? '').filter(Boolean));
   let captions: Caption[] = [];
   for (const speaker of ['creator', 'cohost', 'producer'] as Speaker[]) {
     let card: Word[] = [];
@@ -851,6 +878,73 @@ function spread(said: string[], startSec: number, durationSec: number, speaker: 
   });
 }
 
+/** The longest run of words two lines share, in order: pairs of (record word, heard word) indexes. */
+function matchedWords(record: string[], heard: string[]): [number, number][] {
+  const n = record.length;
+  const m = heard.length;
+  const best: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--) best[i]![j] = record[i] && record[i] === heard[j] ? best[i + 1]![j + 1]! + 1 : Math.max(best[i + 1]![j]!, best[i]![j + 1]!);
+  const pairs: [number, number][] = [];
+  for (let i = 0, j = 0; i < n && j < m; ) {
+    if (record[i] && record[i] === heard[j]) pairs.push([i++, j++]);
+    else if (best[i + 1]![j]! >= best[i]![j + 1]!) i++;
+    else j++;
+  }
+  return pairs;
+}
+
+/** How long the cohost takes over words it was not heard saying: a record runs at about 12 letters a second. */
+const LETTERS_PER_SEC = 12;
+
+/**
+ * A reply's record laid on the words heard while it played. The words both have keep the record's
+ * spelling and the heard timing. Between two of them, and before the first, the record's other words go
+ * where the heard ones are (or, with none heard, in the gap). Heard words the record does not have stay
+ * as they were heard: the record of a reply on 25 Nov was a sentence behind its sound, so its window
+ * opened on the end of the reply before and its record ended on the start of the next. Record words after the last word in
+ * common are said only if there is still sound on the voice track for them (`voice`), and a quiet
+ * opening the transcription dropped goes just before the first word in common.
+ * Null when the two have no word in common.
+ */
+function laidOnVoice(said: string[], mine: Word[], line: { t: number; durationSec: number }, voice: Span[] | undefined, speaker: Word['speaker']): Word[] | null {
+  const pairs = matchedWords(
+    said.map((word) => comparable(word).join(' ')),
+    mine.map((word) => comparable(word.text).join(' ')),
+  );
+  if (!pairs.length) return null;
+  const out: Word[] = [];
+  const lettersIn = (words: string[]) => words.reduce((sum, word) => sum + word.length + 1, 0);
+  const lineEnd = line.t + line.durationSec + SLACK;
+  for (let k = 0; k <= pairs.length; k++) {
+    const before = pairs[k - 1];
+    const after = pairs[k];
+    const records = said.slice(before ? before[0] + 1 : 0, after ? after[0] : said.length);
+    const heardHere = mine.slice(before ? before[1] + 1 : 0, after ? after[1] : mine.length);
+    if (heardHere.length && records.length && records.length === heardHere.length) heardHere.forEach((word, i) => out.push({ ...word, text: records[i]!, speaker }));
+    // (Where both have words the other does not, the transcription misheard them: "It's" for "Thoughts aren't just".)
+    else if (heardHere.length && records.length) out.push(...spread(records, heardHere[0]!.startSec - 0.05, heardHere.at(-1)!.endSec - heardHere[0]!.startSec + 0.1, speaker));
+    else if (heardHere.length) out.push(...heardHere.map((word) => ({ ...word, speaker })));
+    else if (records.length && before && after) {
+      const from = mine[before[1]]!.endSec;
+      out.push(...spread(records, from - 0.05, Math.max(0.1 * records.length, mine[after[1]]!.startSec - from + 0.1), speaker));
+    } else if (records.length && after) {
+      // An opening the transcription did not write: said just before the first word it did.
+      const to = mine[after[1]]!.startSec;
+      const from = Math.max(line.t, to - lettersIn(records) / LETTERS_PER_SEC);
+      if (to - from >= 0.1 * records.length) out.push(...spread(records, from - 0.05, to - from + 0.1, speaker));
+    } else if (records.length && before && voice) {
+      // The end of the record, said only if the voice goes on after the last word heard.
+      const from = mine[before[1]]!.endSec + 0.02;
+      const sound = voice.filter((span) => span.endSec > from + 0.05 && span.startSec < lineEnd);
+      const to = Math.min(lineEnd, sound.at(-1)?.endSec ?? from);
+      if (to - from >= 0.1 * records.length) out.push(...spread(records, Math.max(from, sound[0]!.startSec) - 0.05, to - Math.max(from, sound[0]!.startSec) + 0.1, speaker));
+    }
+    if (after) out.push({ ...mine[after[1]]!, text: said[after[0]]!, speaker });
+  }
+  return out;
+}
+
 /**
  * What was said on the voice track, line by line: the cohost's replies and the reader's lines, which
  * share it.
@@ -869,19 +963,20 @@ function spread(said: string[], startSec: number, durationSec: number, speaker: 
  * The reader's lines are its own words too. A word of the cohost's stays the cohost's while the reader
  * is speaking over it.
  */
-export function cohostLines(words: Word[], events: SessionEvent[]): { words: Word[]; corrected: CorrectedLine[] } {
+export function cohostLines(wordsIn: Word[], events: SessionEvent[], voice?: Span[]): { words: Word[]; corrected: CorrectedLine[] } {
+  const words = splitGlued(wordsIn);
   const out = words.filter((word) => word.speaker !== 'cohost');
   const heard = words.filter((word) => word.speaker === 'cohost');
   const inside = (line: { t: number; durationSec: number }, word: Word) => word.startSec >= line.t - SLACK && word.startSec < line.t + line.durationSec + SLACK;
   const replies = events
     .filter((event) => event.type === 'cohost-reply' && event.durationSec && event.durationSec > 0)
-    .map((event) => ({ reply: event.reply, t: event.t, durationSec: event.durationSec!, text: event.text ?? '', cut: event.cut === true }));
+    .map((event) => ({ reply: event.reply, t: event.t, durationSec: event.durationSec!, text: unglue(event.text ?? ''), cut: event.cut === true }));
   // The reader's lines as they were laid into the track. A log from before that was recorded only says when each was sent.
   const laid = events.filter((event) => event.type === 'reader-line' && event.durationSec && event.durationSec > 0);
   const readerLines = (laid.length ? laid : events.filter((event) => event.type === 'reader' && event.ms && event.ms > 0)).map((event) => ({
     t: event.t,
     durationSec: event.durationSec ?? event.ms! / 1000,
-    text: event.text ?? '',
+    text: unglue(event.text ?? ''),
   }));
 
   // The reader first. What was heard while only the reader was speaking is the reader. Under a reply
@@ -927,23 +1022,43 @@ export function cohostLines(words: Word[], events: SessionEvent[]): { words: Wor
   const recorded = new Set(told.filter((each) => !each.differs).flatMap((each) => each.mine));
   const used = new Set<Word>(readers);
   const corrected: CorrectedLine[] = [];
-  for (const { line, said, mine, differs } of told) {
+  // A heard word in the window of two replies belongs to the first whose record has it.
+  const ownedBy = new Map<Word, number>();
+  told.forEach(({ said, mine, differs }, n) => {
+    if (differs || !said.length) return;
+    for (const [, j] of matchedWords(said.map((word) => comparable(word).join(' ')), mine.map((word) => comparable(word.text).join(' ')))) if (!ownedBy.has(mine[j]!)) ownedBy.set(mine[j]!, n);
+  });
+  told.forEach(({ line, said, mine, differs }, n) => {
     if (differs) {
       const mineAlone = mine.filter((word) => !recorded.has(word) && !used.has(word));
       out.push(...mineAlone);
       corrected.push({ ...(line.reply === undefined ? {} : { reply: line.reply }), atSec: line.t, durationSec: line.durationSec, recorded: line.text, heard: mineAlone.map((word) => word.text).join(' ') });
-    } else if (mine.length === said.length) mine.forEach((word, i) => out.push({ ...word, text: said[i]! }));
-    else out.push(...spread(said, line.t, line.durationSec, 'cohost'));
-    mine.forEach((word) => used.add(word));
-  }
+      mine.forEach((word) => used.add(word));
+      return;
+    }
+    // The record goes where its words were heard (see laidOnVoice), not over the time it was logged
+    // for: the 41a022 reply logged at 373.3 s was heard from 376.7 s, behind the end of the one before.
+    const free = mine.filter((word) => !used.has(word) && (ownedBy.get(word) ?? n) === n);
+    const laid = said.length ? laidOnVoice(said, free, line, voice, 'cohost') : null;
+    if (laid) out.push(...laid);
+    else if (said.length && free.length === said.length) free.forEach((word, i) => out.push({ ...word, text: said[i]! }));
+    else if (said.length) {
+      // Nothing heard to lay it on: over the time it was logged for, inside the voice's sound if that is known.
+      const sound = voice?.filter((span) => span.endSec > line.t && span.startSec < line.t + line.durationSec);
+      const from = sound?.length ? Math.max(line.t, sound[0]!.startSec) : line.t;
+      const to = sound?.length ? Math.min(line.t + line.durationSec, sound.at(-1)!.endSec) : line.t + line.durationSec;
+      out.push(...spread(said, from, to > from + 0.2 ? to - from : line.durationSec, 'cohost'));
+    }
+    free.forEach((word) => used.add(word));
+  });
   // Anything else on the voice track has no record at all, and is kept as it was heard.
   for (const word of heard) if (!used.has(word)) out.push(word);
   return { words: out.sort((a, b) => a.startSec - b.startSec), corrected };
 }
 
 /** Every word of the session with the voice track's lines put right: see `cohostLines`. */
-export function withCohostLines(words: Word[], events: SessionEvent[]): Word[] {
-  return cohostLines(words, events).words;
+export function withCohostLines(words: Word[], events: SessionEvent[], voice?: Span[]): Word[] {
+  return cohostLines(words, events, voice).words;
 }
 
 /**
@@ -966,15 +1081,34 @@ export function repliesAsSaid(words: Word[], events: SessionEvent[]): Map<number
  * track: where the cohost talks over one of the reader's lines, the two cards would be drawn on top of
  * each other. The cohost is the one on camera, so it keeps the caption and that line of the reader's
  * goes without one. What the reader named is on the board either way.
+ *
+ * Except the line that names the thing being played for (one of `items`): that is what the viewer has
+ * to know, and the 731f3d whole game (17 Nov) opened on Gremlin's "Waiting on you to name something."
+ * captioned over the reader's "First up: Time travel.", said at the same moment and shown nowhere. The
+ * reader keeps that caption, and the cohost's line said over it goes without one.
  */
-export function oneCaptionAtATime(words: Word[]): Word[] {
+export function oneCaptionAtATime(words: Word[], items: string[] = []): Word[] {
   const cohost = words.filter((word) => word.speaker === 'cohost');
+  const named = new Set(items.map((item) => comparable(item).join(' ')).filter(Boolean));
   const dropped = new Set<Word>();
+  // The cohost's lines: its words with no pause of more than 0.8 s or full stop between them.
+  const cohostLinesOf: Word[][] = [];
+  for (const word of cohost) {
+    const last = cohostLinesOf.at(-1)?.at(-1);
+    if (last && word.startSec - last.endSec <= 0.8 && !/[.?!]["']?$/.test(last.text)) cohostLinesOf.at(-1)!.push(word);
+    else cohostLinesOf.push([word]);
+  }
+  const overlaps = (word: Word, from: number, to: number) => Math.min(word.endSec, to) - Math.max(word.startSec, from) > TALKED_OVER;
   let line: Word[] = [];
   const close = () => {
     const from = line[0]?.startSec ?? 0;
     const to = line.at(-1)?.endSec ?? 0;
-    if (cohost.some((word) => Math.min(word.endSec, to) - Math.max(word.startSec, from) > TALKED_OVER)) line.forEach((word) => dropped.add(word));
+    if (cohost.some((word) => overlaps(word, from, to))) {
+      const said = ` ${comparable(line.map((word) => word.text).join(' ')).join(' ')} `;
+      const names = [...named].some((item) => said.includes(` ${item} `));
+      if (names) for (const each of cohostLinesOf) if (each.some((word) => overlaps(word, from, to))) each.forEach((word) => dropped.add(word));
+      if (!names) line.forEach((word) => dropped.add(word));
+    }
     line = [];
   };
   for (const word of words.filter((each) => each.speaker === 'producer')) {

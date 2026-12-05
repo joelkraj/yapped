@@ -122,7 +122,13 @@ test('a real session replayed through a lane composes to exactly the track, log 
   const [oldWav, newWav] = await Promise.all([read(run.oldDir, 'tracks/cohost-voice.wav'), read(run.newDir, 'tracks/cohost-voice.wav')]);
   assert.equal(newWav.length, oldWav.length);
   assert.ok(newWav.equals(oldWav), 'the cohost track differs from the old one');
-  assert.equal(String(await read(run.newDir, 'events/session.jsonl')), String(await read(run.oldDir, 'events/session.jsonl')));
+  // (Except that the old save ran a reply's sentences together, "door.One dollar?", and a reply's text now
+  // keeps the space between them: see compose.ts.)
+  const respaced = (line: Record<string, unknown>) =>
+    line.type === 'cohost-reply' && typeof line.text === 'string' ? { ...line, text: line.text.replace(/([a-z0-9][.!?]+["”')\]]*)(?=["“]?[A-Z])/g, '$1 ') } : line;
+  const oldLog = await lines(run.oldDir);
+  assert.notDeepEqual(oldLog.map(respaced), oldLog, 'the replayed session has no run-together sentences to check');
+  assert.deepEqual(await lines(run.newDir), oldLog.map(respaced));
   assert.equal(String(await read(run.newDir, 'timeline.json')), String(await read(run.oldDir, 'timeline.json')));
   assert.deepEqual({ ...run.now, projectDir: '' }, { ...run.old, projectDir: '' });
 

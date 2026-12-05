@@ -242,7 +242,11 @@ async function composeNow(dir: string, options: ComposeOptions): Promise<Compose
         placements.push({ lane, order: placements.length, reply: id, startByte, length: reply.bytes, text: crashed.text, cut: true, byCrash: true, partial: crashed.partial?.text ?? null, heard: reply.timed ? crashed : null, state: reply, cursor: { index: 0, base: 0 } });
         continue;
       }
-      const text = !cut ? reply.text.trim() : heard ? heard.text : reply.text.slice(0, reply.text.lastIndexOf(' ', Math.floor(reply.text.length * share)) + 1).trim();
+      // A voice that hands its words over a sentence at a time sends each without a space before it, so
+      // the reply's words ran its sentences together ("before the door.One dollar?", 34 of 41 replies on
+      // 25 Nov): a sentence's stop run into a capital gets its space back.
+      const said = reply.text.replace(/([a-z0-9][.!?]+["”')\]]*)(?=["“]?[A-Z])/g, '$1 ');
+      const text = !cut ? said.trim() : heard ? heard.text : said.slice(0, said.lastIndexOf(' ', Math.floor(said.length * share)) + 1).trim();
       placements.push({ lane, order: placements.length, reply: id, startByte, length, text, cut, byCrash: false, partial: cut ? (heard?.partial?.text ?? null) : null, heard, state: reply, cursor: { index: 0, base: 0 } });
     }
   }
