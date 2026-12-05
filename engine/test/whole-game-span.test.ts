@@ -138,6 +138,14 @@ test("a Who Am I card given up on ends counted from the line that reveals it, so
   assert.ok(!said.some((text) => /first person I think of/.test(text)), said.join(' | '));
 });
 
+test('a game cut down for length keeps its ending: the reaction to the last result never goes first', () => {
+  // b6e509: fitted to the limit, the longest lines went first, and the reply to the category was one of them.
+  const { events, units } = ranking();
+  const said = planFullGame(units, events, 30)!.kept.map((i) => units[i]!.text);
+  for (const text of ['Two?', 'My list is still right.', 'Nah, I think I have a better list than you.']) assert.ok(said.includes(text), `${text}: ${said.join(' | ')}`);
+  assert.ok(!said.includes('He earned it, honestly.'), 'the talk inside the game is what gives way');
+});
+
 test('a whole game is fitted to the length it plays at, not its seconds of speech', () => {
   const { events, units } = ranking();
   // Every line kept plays with a second of pause either side of it: well over the limit at the first try.

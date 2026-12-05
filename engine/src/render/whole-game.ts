@@ -56,8 +56,9 @@ const BY_ITEM = new Set(['blind-auction', 'blind-ranking']);
  * a change to them should make the whole-game choice be made again for sessions already cut (produce.ts
  * keys its `select:whole` stage on it). 2: a ranking starts on its first item too, the end is the first
  * exchange after the last result, a card ends from its reveal, and the length is counted as it plays.
+ * 3: the ending is never cut to fit the length.
  */
-export const WHOLE_GAME_RULES = '2';
+export const WHOLE_GAME_RULES = '3';
 
 /** Whether a game of this format has a Short made by rule, with no model: a whole game, or Who Am I a card at a time. */
 export const hasRuleBuiltShort = (format: string, turns = false) => BY_ITEM.has(format) || (format === 'who-am-i' && turns);
@@ -356,12 +357,15 @@ export function planFullGame(units: Unit[], events: SessionEvent[], limitSec = F
   const span = shortSpan(units, events);
   let kept = units.map((unit, i) => ({ unit, i })).filter(({ unit, i }) => worth(unit) && inSpan(span, i)).map(({ i }) => i);
   const total = () => kept.reduce((sum, i) => sum + seconds(units[i]!), 0);
+  // The ending (from the last result on) is never cut for length: it is what the whole game was for, and
+  // b6e509's reaction to the category was the first thing to go when it was (2026-12-05).
+  const result = Math.max(game.items.at(-1)!.settledSec, game.finishedSec ?? -Infinity) - 0.5;
   // Over the limit: the longest things said that are not moves or the reader go, longest first, each with the line that answered it.
-  const droppable = () => kept.filter((i) => units[i]!.speaker !== 'producer' && !isMove(units[i]!)).sort((a, b) => seconds(units[b]!) - seconds(units[a]!));
+  const droppable = () => kept.filter((i) => units[i]!.speaker !== 'producer' && !isMove(units[i]!) && units[i]!.startSec < result).sort((a, b) => seconds(units[b]!) - seconds(units[a]!));
   for (let guard = 0; total() > limitSec && guard < 200; guard++) {
     const longest = droppable()[0];
     if (longest === undefined) break;
-    const answer = kept.find((i) => i > longest && units[i]!.speaker !== units[longest]!.speaker && units[i]!.speaker !== 'producer' && !isMove(units[i]!) && units[i]!.startSec - units[longest]!.endSec < 2.5);
+    const answer = kept.find((i) => i > longest && units[i]!.speaker !== units[longest]!.speaker && units[i]!.speaker !== 'producer' && !isMove(units[i]!) && units[i]!.startSec < result && units[i]!.startSec - units[longest]!.endSec < 2.5);
     kept = kept.filter((i) => i !== longest && i !== answer);
   }
   if (kept.length < 6) return null;
@@ -654,7 +658,7 @@ export async function wholeGameMoment(projectDir: string, timeline: Timeline, na
     title: (chosen?.title || `${deckTitle}: the whole game`).slice(0, 80),
     stake: (chosen?.stake ?? '').slice(0, 30),
     // (As it plays, not the seconds of speech: the pauses the edit leaves are in it.)
-    why: `The whole game in ${Math.round(playedSec)} seconds as it plays (${Math.round(plan.sec)} of them talk): ${plan.items.length} items, about ${Math.round((plan.sec - endingSec) / plan.items.length)} seconds of talk each.`,
+    why: `The whole game in ${Math.round(playedSec)} seconds as it plays: ${plan.items.length} items, about ${Math.round((plan.sec - endingSec) / plan.items.length)} seconds of talk each.`,
     whole: true,
     units: plan.kept,
     beats,
