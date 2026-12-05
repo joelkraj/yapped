@@ -157,9 +157,12 @@ export interface PersonaVersionStatus {
   fellBack?: string;
 }
 
-/** The version a session of this persona would run now, worked out the way personaForSession does it. */
-export async function personaVersionStatus(id: string): Promise<PersonaVersionStatus> {
-  const base = await getPersona(id);
+/**
+ * The version a session of this persona would run now, worked out the way personaForSession does it.
+ * `persona` is the file as it would be read (for a test: an edit, without writing the repo's file).
+ */
+export async function personaVersionStatus(id: string, persona?: Persona): Promise<PersonaVersionStatus> {
+  const base = persona ?? (await getPersona(id));
   const chosen = await chosenVersion(base.id);
   const ran = sessionPersonaOf(base, chosen, await readRevision(base.id, chosen), null);
   return { id: base.id, chosen, runs: ran.version, setting: env('YAPPED_PERSONA_VERSION') ?? null, ...(ran.fellBack ? { fellBack: ran.fellBack } : {}) };

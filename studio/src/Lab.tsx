@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { engineFetch } from './engine';
+import { PERSONAS_CHANGED } from './persona-version';
 import type {
   LabConfig,
   LabReveal,
@@ -303,6 +304,8 @@ function PersonaEditor({ personas, onSaved }: { personas: Persona[]; onSaved: ()
       await api<Persona>('/api/lab/personas', { ...postJson(parsed), method: 'PUT' });
       setStatus(`Saved ${parsed.id}. Changing the id saves a copy as a new persona.`);
       onSaved();
+      // The cohost pickers' version line looks again: an edit can make v2 fall back to v1 (persona-version.tsx).
+      window.dispatchEvent(new Event(PERSONAS_CHANGED));
     } catch (err) {
       setStatus(err instanceof SyntaxError ? `Not valid JSON: ${err.message}` : err instanceof Error ? err.message : String(err));
     }
