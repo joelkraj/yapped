@@ -166,8 +166,8 @@ test('the session log says which auction close was in force: adaptive by default
   const was = process.env.YAPPED_CLOSE_ADAPTIVE;
   try {
     for (const [setting, close] of [
-      [undefined, { kind: 'adaptive', quietMs: 4000, liveMs: 6000 }],
-      ['off', { kind: 'fixed', afterItsBidMs: 8000, afterMs: 5000 }],
+      [undefined, { kind: 'adaptive', quietMs: 4000, liveMs: 6000, afterItsBidMs: 8000, afterMs: 5000, listenGraceMs: 2000, maxGraceMs: 9000 }],
+      ['off', { kind: 'fixed', afterItsBidMs: 8000, afterMs: 5000, listenGraceMs: 2000, maxGraceMs: 9000 }],
     ] as const) {
       if (setting === undefined) delete process.env.YAPPED_CLOSE_ADAPTIVE;
       else process.env.YAPPED_CLOSE_ADAPTIVE = setting;
@@ -183,6 +183,14 @@ test('the session log says which auction close was in force: adaptive by default
     if (was === undefined) delete process.env.YAPPED_CLOSE_ADAPTIVE;
     else process.env.YAPPED_CLOSE_ADAPTIVE = was;
   }
+});
+
+test('the logged adaptive close keeps the timings it still runs on: the needle after a bid of the cohost\'s, and the holds', async () => {
+  const { closeForLog } = await import('../src/live/socket.js');
+  const { closeWindowFrom } = await import('../src/game/close-window.js');
+  const set: Record<string, string> = { YAPPED_CLOSE_ADAPTIVE: 'on', YAPPED_CLOSE_AFTER_ITS_BID_MS: '10000', YAPPED_CLOSE_LIVE_MS: '3000', YAPPED_CLOSE_QUIET_MS: '3000' };
+  const logged = closeForLog(closeWindowFrom((key) => set[key]));
+  assert.deepEqual(logged, { kind: 'adaptive', quietMs: 3000, liveMs: 3000, afterItsBidMs: 10000, afterMs: 5000, listenGraceMs: 2000, maxGraceMs: 9000 });
 });
 
 /** Joel talks, then the cohost starts a reply that opens reluctant (a 1 s hint): when the studio hears of it. */

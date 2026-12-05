@@ -164,7 +164,8 @@ const TICK_MS = 100;
 export const EARS_FINAL_WITHIN_MS = 2000;
 /**
  * How bidding closes in a live auction: the adaptive close by default since 2026-12-05 (a standing bid
- * sells after enough quiet, never less than 6 s after a bid of the cohost's), and the game's own fixed
+ * sells after enough quiet: 4 s when nothing is live, 6 s while the talk about it is, both settable with
+ * YAPPED_CLOSE_QUIET_MS and YAPPED_CLOSE_LIVE_MS, the live wait never shorter than the quiet one), and the game's own fixed
  * windows (8 s after a bid of the cohost's he may be weighing, 5 s after any other) when
  * YAPPED_CLOSE_ADAPTIVE=off (see closeWindowFrom). The sale waits for the ears and the referee either way
  * (see close-window.ts).
@@ -172,15 +173,25 @@ export const EARS_FINAL_WITHIN_MS = 2000;
 export const liveClose = (): CloseWindow => closeWindowFrom(env);
 
 /** The close in force, as the session log keeps it, so a replay knows which close each recording used. */
-export type LoggedClose =
-  | { kind: 'adaptive'; quietMs: number; liveMs: number }
-  | { kind: 'fixed'; afterItsBidMs: number; afterMs: number };
+export type LoggedClose = ({ kind: 'adaptive'; quietMs: number; liveMs: number } | { kind: 'fixed' }) & {
+  /** The fixed window after a bid of the cohost's; under the adaptive close it still times the line that keeps the creator company (the needle). */
+  afterItsBidMs: number;
+  afterMs: number;
+  /** The holds for the ears and for everything (see close-window.ts). */
+  listenGraceMs: number;
+  maxGraceMs: number;
+};
 
-/** The close a session runs on (liveClose()), written out in full for its log: defaults filled in, nothing left implied. */
+/**
+ * The close a session runs on (liveClose()), written out in full for its log: defaults filled in, nothing
+ * left implied. The fixed timings and the holds go in under the adaptive close too: the needle is timed
+ * from afterItsBidMs whichever close is on, and the holds shape every sale.
+ */
 export function closeForLog(window: CloseWindow): LoggedClose {
-  if (window.adaptive) return { kind: 'adaptive', quietMs: window.adaptive.quietMs, liveMs: window.adaptive.liveMs };
-  const timings = closeTimings(window);
-  return { kind: 'fixed', afterItsBidMs: timings.afterItsBidMs, afterMs: timings.afterMs };
+  const { afterItsBidMs, afterMs, listenGraceMs, maxGraceMs } = closeTimings(window);
+  const timings = { afterItsBidMs, afterMs, listenGraceMs, maxGraceMs };
+  if (window.adaptive) return { kind: 'adaptive', quietMs: window.adaptive.quietMs, liveMs: window.adaptive.liveMs, ...timings };
+  return { kind: 'fixed', ...timings };
 }
 /** Only exceptionally quick natural replies need a chance for the creator to finish a breath. */
 const NATURAL_REPLY_GAP_MS = 600;
