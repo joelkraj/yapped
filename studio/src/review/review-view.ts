@@ -19,6 +19,7 @@ export interface RevisionView {
   note?: string;
   startSec: number;
   endSec: number;
+  spans: Span[];
   durationSec: number;
   state: 'ready' | 'unrendered' | 'queued' | 'building' | 'rendering' | 'failed';
   error?: string;
@@ -105,6 +106,18 @@ export function clipBounds(clip: ClipView): Span {
 }
 
 const r2 = (sec: number) => Math.round(sec * 100) / 100;
+
+/**
+ * How long a clip would be with new outer boundaries: the stretches between them as they were (the
+ * producer's inner cuts stay cut), the first and last moved. The same rule the engine keeps a revision by.
+ */
+export function lengthWith(spans: Span[], bounds: Span): number {
+  const inside = spans.filter((s) => s.endSec > bounds.startSec && s.startSec < bounds.endSec).map((s) => ({ ...s }));
+  if (!inside.length) return r2(bounds.endSec - bounds.startSec);
+  inside[0]!.startSec = bounds.startSec;
+  inside[inside.length - 1]!.endSec = bounds.endSec;
+  return r2(inside.reduce((sum, s) => sum + Math.max(0, s.endSec - s.startSec), 0));
+}
 
 /** One boundary moved by `by` seconds, kept inside the recording and at least half a second from the other. */
 export function nudge(bounds: Span, which: 'start' | 'end', by: number, durationSec: number): Span {

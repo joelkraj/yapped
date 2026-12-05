@@ -36,7 +36,7 @@ const { handlePublishing } = await import('../src/publish/routes.js');
 const { adjustClip, revertClip, retryRevision, resumeReview, setReviewDeps, settled, resetReviewWork } = await import('../src/review/work.js');
 const { withBounds, boundsProblem, readClip } = await import('../src/review/clips.js');
 const { showView, listShows, reviewMediaLink } = await import('../src/review/view.js');
-const { reviewChoices, clipBounds, nudge } = await import('../../studio/src/review/review-view.js');
+const { reviewChoices, clipBounds, nudge, lengthWith } = await import('../../studio/src/review/review-view.js');
 type WindowInput = import('../src/editing/long-select.js').WindowInput;
 type WindowProposal = import('../src/editing/long-select.js').WindowProposal;
 type Steps = NonNullable<Parameters<typeof produce>[1]>['steps'];
@@ -167,6 +167,8 @@ test('new boundaries: kept as stretches inside them, the inner cuts as they were
     { startSec: 22, endSec: 30 },
     { startSec: 40, endSec: 45 },
   ]);
+  // The studio shows the length the engine will keep, by the same rule.
+  for (const [a, b] of [[8, 52], [22, 45], [12, 27], [0, 5]] as const) assert.equal(lengthWith(spans, { startSec: a, endSec: b }), withBounds(spans, a, b).reduce((n, s) => n + s.endSec - s.startSec, 0));
   assert.match(boundsProblem('moment', 30, 20, 100, [])!, /after the start/);
   assert.match(boundsProblem('moment', 10, 200, 100, withBounds(spans, 10, 200))!, /after the recording ends/);
   assert.match(boundsProblem('moment', 0, 99, 100, [{ startSec: 0, endSec: 99 }]) ?? '', /^$/, 'a 99 s Short is fine');

@@ -113,6 +113,8 @@ export interface RevisionView {
   note?: string;
   startSec: number;
   endSec: number;
+  /** The stretches it is made of, on the session clock. */
+  spans: { startSec: number; endSec: number }[];
   durationSec: number;
   state: RevisionState;
   error?: string;
@@ -202,6 +204,7 @@ export async function showView(sessionId: string, key: string): Promise<ShowView
         ...(r.note ? { note: r.note } : {}),
         startSec: r.startSec,
         endSec: r.endSec,
+        spans: r.spans,
         durationSec: r2(r.spans.reduce((sum, s) => sum + s.endSec - s.startSec, 0)),
         state: r.state === 'ready' && !video ? 'unrendered' : r.state,
         ...(r.error ? { error: r.error } : {}),

@@ -6,16 +6,18 @@ import { usePhone } from './Phone';
 import { Lab } from './Lab';
 import { Live } from './Live';
 import { Publish } from './Publish';
+import { Review } from './review/Review';
 import { Today } from './today/Today';
 import { startTab } from './today/view';
 import { Learning } from './learning/Learning';
 import './styles.css';
 
-type Tab = 'live' | 'today' | 'publish' | 'learning' | 'lab' | 'capture';
+type Tab = 'live' | 'today' | 'publish' | 'review' | 'learning' | 'lab' | 'capture';
 const TABS: { id: Tab; label: string; blurb: string }[] = [
   { id: 'live', label: 'Live session', blurb: 'Talk with the cohost out loud, in real time.' },
   { id: 'today', label: 'Today', blurb: "Today's recording plan, what is waiting on you, and what there is to work with." },
   { id: 'publish', label: 'Publishing', blurb: 'Your profiles, their connected accounts, what is waiting for review and what is going out.' },
+  { id: 'review', label: 'Review', blurb: 'The long shows: their segments and chapters, the Shorts and segment videos suggested from them, your own trims as revisions, and one batch approval.' },
   { id: 'learning', label: 'Learning', blurb: 'What the published Shorts and your own review say. Read only; a number is shown only when it was measured.' },
   { id: 'lab', label: 'Personality lab', blurb: 'Run the cohost through scripted moments and score the results blind.' },
   { id: 'capture', label: 'Capture test', blurb: 'Record your camera and mic as separate tracks and check they stay in sync.' },
@@ -64,7 +66,7 @@ function Shell() {
     void engineAccess().then(setAccess);
   }, []);
   const [phone] = usePhone();
-  const [tab, setTab] = useState<Tab>(() => startTab(location.hash, location.search, phone));
+  const [tab, setTab] = useState<Tab>(() => (location.hash === '#review' ? 'review' : startTab(location.hash, location.search, phone)));
   const go = (next: Tab) => {
     setTab(next);
     history.replaceState(null, '', `#${next}`);
@@ -94,7 +96,7 @@ function Shell() {
         <p>{current.blurb}</p>
       </header>
       {/* Live and capture open the mic or camera, so each only mounts when its tab is showing. */}
-      {tab === 'live' ? <Live /> : tab === 'today' ? <Today go={go} /> : tab === 'publish' ? <Publish /> : tab === 'learning' ? <Learning /> : tab === 'lab' ? <Lab /> : <CaptureTest />}
+      {tab === 'live' ? <Live /> : tab === 'today' ? <Today go={go} /> : tab === 'publish' ? <Publish /> : tab === 'review' ? <Review /> : tab === 'learning' ? <Learning /> : tab === 'lab' ? <Lab /> : <CaptureTest />}
     </main>
   );
 }
