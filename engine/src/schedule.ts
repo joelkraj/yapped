@@ -99,23 +99,35 @@ export interface SlotResult {
  * computer's when none is given), one platform at a time. Only posts a day old or more, so new ones do not
  * drag a time down.
  */
-export function slotResults(posts: Post[], now = Date.now(), timezone?: string): SlotResult[] {
+export function slotResults(posts: Post[], now = Date.now(), timezone?: string, channelId?: string): SlotResult[] {
   const byTime = new Map<string, { time: string; platform: Platform; posts: number; views: number }>();
+  const add = (when: string, platform: Platform, n: number) => {
+    const at = new Date(when);
+    if (now - at.getTime() < 86_400_000) return;
+    const clock = timezone ? wallClock(at.getTime(), timezone) : { h: at.getHours(), mi: at.getMinutes() };
+    const time = `${String(clock.h).padStart(2, '0')}:${String(clock.mi < 30 ? 0 : 30).padStart(2, '0')}`;
+    const slot = byTime.get(`${time}|${platform}`) ?? { time, platform, posts: 0, views: 0 };
+    slot.posts += 1;
+    slot.views += n;
+    byTime.set(`${time}|${platform}`, slot);
+  };
   for (const post of posts) {
-    if (post.status !== 'posted' || post.test || post.episode) continue;
-    const at = new Date(post.at ?? post.postedAt ?? post.updatedAt);
-    if (now - at.getTime() < 86_400_000) continue;
+    if (post.test || post.episode) continue;
+    // Named for one channel: a Short sent through several profiles counts, for each, only that profile's own
+    // published accounts, at their own times and with their own numbers (never another account's).
+    if (channelId && post.destinations?.length) {
+      for (const d of post.destinations) {
+        if (d.profileId !== channelId || d.state !== 'published' || typeof d.metrics?.views !== 'number') continue;
+        add(d.scheduledAt ?? post.postedAt ?? post.at ?? post.updatedAt, d.platform as Platform, d.metrics.views);
+      }
+      continue;
+    }
+    if (channelId && (post.channel ?? 'main') !== channelId) continue;
+    if (post.status !== 'posted') continue;
     // A post whose views were never measured says nothing about its time: it is not averaged in as a zero.
     const views = viewsByPlatform(post);
     if (views === undefined) continue;
-    const clock = timezone ? wallClock(at.getTime(), timezone) : { h: at.getHours(), mi: at.getMinutes() };
-    const time = `${String(clock.h).padStart(2, '0')}:${String(clock.mi < 30 ? 0 : 30).padStart(2, '0')}`;
-    for (const [platform, n] of Object.entries(views) as [Platform, number][]) {
-      const slot = byTime.get(`${time}|${platform}`) ?? { time, platform, posts: 0, views: 0 };
-      slot.posts += 1;
-      slot.views += n;
-      byTime.set(`${time}|${platform}`, slot);
-    }
+    for (const [platform, n] of Object.entries(views) as [Platform, number][]) add(post.at ?? post.postedAt ?? post.updatedAt, platform, n);
   }
   return [...byTime.values()]
     .map((slot) => ({ time: slot.time, platform: slot.platform, posts: slot.posts, averageViews: Math.round(slot.views / slot.posts) }))
@@ -180,7 +192,6 @@ export async function schedule(doFetch: typeof fetch = fetch): Promise<{ channel
   return {
     channels: await Promise.all(
       channels.map(async (channel) => {
-        const mine = posting.posts.filter((post) => (post.channel ?? 'main') === channel.id);
         const timezone = posting.channels.find((c) => c.id === channel.id)?.timezone ?? defaultTimezone(env('YAPPED_TIMEZONE'));
         const best = await bestTimes(channel, doFetch, Date.now(), timezone).catch(() => [] as BestTimes[]);
         const suggested = suggestTimes(best, Math.max(1, channel.posting.times.length || 3));
@@ -193,10 +204,12 @@ export async function schedule(doFetch: typeof fetch = fetch): Promise<{ channel
           basedOn: best.filter((t) => t.byHour.length === 24).map((t) => t.platform),
           timezone,
           scheduled: scheduledFor(channel.id, posting.posts, Date.now(), timezone),
-          missed: mine
-            .filter((post) => post.destinations?.some((d) => d.reason === 'missed-schedule'))
-            .map((post) => ({ key: post.key, title: post.title, at: post.at ?? post.updatedAt, platforms: post.destinations!.filter((d) => d.reason === 'missed-schedule').map((d) => d.platform as Platform) })),
-          results: slotResults(mine, Date.now(), timezone),
+          // A missed time is the profile's whose account it was for, whichever show the session was recorded for.
+          missed: posting.posts
+            .map((post) => ({ post, missed: (post.destinations ?? []).filter((d) => d.reason === 'missed-schedule' && d.profileId === channel.id) }))
+            .filter(({ missed }) => missed.length)
+            .map(({ post, missed }) => ({ key: post.key, title: post.title, at: missed.map((d) => d.scheduledAt).filter((t): t is string => !!t).sort()[0] ?? post.at ?? post.updatedAt, platforms: missed.map((d) => d.platform as Platform) })),
+          results: slotResults(posting.posts, Date.now(), timezone, channel.id),
         };
       }),
     ),

@@ -75,3 +75,30 @@ test('one Short sent to two profiles\' YouTube accounts is listed under each pro
   assert.deepEqual(scheduledFor('main', [old], now, tz).map((s) => [s.at, s.remote]), [['2026-12-05T23:00:00.000Z', ['youtube']]]);
   assert.deepEqual(scheduledFor('clips', [old], now, tz), []);
 });
+
+test('how a time did is counted per profile: each account\'s own views at its own time, never another profile\'s', () => {
+  const now = Date.parse('2026-12-08T12:00:00.000Z');
+  const tz = 'America/New_York';
+  const post = {
+    key: 's1/e1',
+    channel: 'main',
+    status: 'posted',
+    platforms: ['youtube'],
+    // The post-level numbers and time are the newest destination's: Clips', on Clips' 18:00.
+    at: '2026-12-05T23:00:00.000Z',
+    metrics: { youtube: { views: 321 } },
+    updatedAt: '2026-12-06T03:00:00.000Z',
+    destinations: [
+      { id: 'a', platform: 'youtube', profileId: 'main', state: 'published', scheduledAt: '2026-12-06T02:00:00.000Z', metrics: { views: 40 } },
+      { id: 'b', platform: 'youtube', profileId: 'clips', state: 'published', scheduledAt: '2026-12-05T23:00:00.000Z', metrics: { views: 321 } },
+      { id: 'c', platform: 'youtube', profileId: 'clips', state: 'cancelled', scheduledAt: '2026-12-05T23:00:00.000Z' },
+    ],
+  } as unknown as Post;
+  assert.deepEqual(slotResults([post], now, tz, 'main'), [{ time: '21:00', platform: 'youtube', posts: 1, averageViews: 40 }]);
+  assert.deepEqual(slotResults([post], now, tz, 'clips'), [{ time: '18:00', platform: 'youtube', posts: 1, averageViews: 321 }]);
+  assert.deepEqual(slotResults([post], now, tz, 'alias'), []);
+  // An old record with no destinations is its channel's, as before.
+  const old = { ...post, destinations: undefined } as Post;
+  assert.deepEqual(slotResults([old], now, tz, 'main'), [{ time: '18:00', platform: 'youtube', posts: 1, averageViews: 321 }]);
+  assert.deepEqual(slotResults([old], now, tz, 'clips'), []);
+});
