@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import type { PreflightReport } from '@yapped/shared';
 import { engineFetch } from '../engine';
 import { seeDevices } from '../production/devices';
-import { prepareSession } from './prepared';
+import { handToLive } from './prepared';
+import { phoneLayoutNow } from '../Phone';
 import { devicesOk, nextStep, personaFor, reviewVideos, STEP_MARK, STEP_WORD, type FirstUse as Path } from './view';
 
 /**
@@ -129,7 +130,7 @@ export function FirstUse({ go, compact, recordOnPhone }: { go?: (tab: Tab) => vo
   const record = () => {
     if (!deck) return;
     if (recordOnPhone) return recordOnPhone(deck.id, brief?.id);
-    prepareSession({ deckId: deck.id, preset: 'produced-challenge', ...(brief ? { briefId: brief.id } : {}) });
+    handToLive({ deckId: deck.id, preset: 'produced-challenge', ...(brief ? { briefId: brief.id } : {}) }, phoneLayoutNow());
     try {
       // The Live screen opens on the deck it last had: this one.
       localStorage.setItem('deckId', deck.id);
@@ -204,7 +205,7 @@ export function FirstUse({ go, compact, recordOnPhone }: { go?: (tab: Tab) => vo
                     <div className="prep-brief">
                       <h3>Brief: {brief.title}</h3>
                       <p className="muted">
-                        Written by {brief.madeBy}. {brief.order.committedAt ? 'Order committed.' : 'Order not committed yet: the Live screen asks for it before Start.'}
+                        Written by {brief.madeBy === 'plain' ? 'the plain rules on this computer' : brief.madeBy}. {brief.order.committedAt ? 'Order committed.' : 'Order not committed yet: the Live screen asks for it before Start.'}
                       </p>
                       <p className="prep-briefing">{brief.briefing.creator || 'Nothing beyond the rules.'}</p>
                     </div>

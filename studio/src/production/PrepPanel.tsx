@@ -240,7 +240,7 @@ export function PrepPanel(props: { idle: boolean; deckId: string; personaId: str
         <div className="prep-brief">
           <h3>{brief.title}</h3>
           <p className="muted">
-            Written by {brief.madeBy}. {brief.view === 'creator' ? 'Shown as you may see it: no items, no order.' : `${brief.itemCount} items.`}
+            Written by {brief.madeBy === 'plain' ? 'the plain rules on this computer' : brief.madeBy}. {brief.view === 'creator' ? 'Shown as you may see it: no items, no order.' : `${brief.itemCount} items.`}
           </p>
           <h3>Your briefing</h3>
           <p className="prep-briefing">{brief.briefing.creator || 'Nothing beyond the rules.'}</p>

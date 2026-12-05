@@ -287,7 +287,9 @@ function assetsOf(deck: Deck, brief: ProductionBrief, research: Research): Prepa
     const noLine = deck.items.filter((i) => dealt.includes(i.id) && !i.blurb?.trim()).map((i) => i.id);
     out.push(noLine.length ? { state: 'fallback', detail: `${noLine.length} item${noLine.length === 1 ? ' has' : 's have'} no reader's line: the reader says the name alone.`, itemIds: noLine } : { state: 'ready', detail: 'Every item dealt has its reader\'s line.' });
   }
-  out.push({ state: 'fixable', detail: 'The reader records its lines as the session starts (about 20 seconds the first time a deck is played).' });
+  // Nothing for Joel to do: the session makes the lines itself. As 'fixable' it put an amber note on every
+  // card of every batch, so no card could ever read "Assets ready" (and it showed even with no reader voice).
+  out.push({ state: 'ready', detail: 'The reader records its lines as the session starts (about 20 seconds the first time a deck is played).' });
   const stale = brief.checks.find((c) => c.code === 'stale-facts');
   if (stale) out.push({ state: 'fixable', detail: 'The facts this deck was written with are over two weeks old: check them before recording.' });
   return out;

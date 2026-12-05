@@ -103,5 +103,15 @@ export function settleArm(deckId: string, now = Date.now()): void {
   if (arm.deckId !== deckId || now - arm.at > PREPARED_TTL_MS) disarm();
 }
 
+/**
+ * Hand a choice to the Live screen the way that screen will take it. The phone layout has no PrepPanel to
+ * take a prepared hand-over, so on a narrow window (or a phone) the next session is armed instead: without
+ * this, "Record this" on a narrow Today opened the right deck as an ordinary session, no preset, no brief.
+ */
+export function handToLive(choice: { deckId: string; preset: string; briefId?: string }, phone: boolean): void {
+  if (phone) armNextSession(choice);
+  else prepareSession(choice);
+}
+
 /** Whether a phone session is armed now. */
 export const armed = () => disarm !== null;

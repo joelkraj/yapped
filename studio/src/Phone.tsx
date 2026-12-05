@@ -11,8 +11,19 @@ import { cohostTalking, onPhone, type Line } from './lines';
 import { PhoneDirector } from './production/PhoneDirector';
 
 /** Whether the studio is on a phone: a narrow screen worked by touch. The full studio can be asked for instead. */
+const PHONE_QUERY = '(max-width: 760px), (pointer: coarse) and (max-width: 1024px)';
+
+/** Whether the Live screen is showing its phone layout right now (read once, outside React). */
+export function phoneLayoutNow(): boolean {
+  try {
+    return matchMedia(PHONE_QUERY).matches && sessionStorage.getItem('fullStudio') !== '1';
+  } catch {
+    return false;
+  }
+}
+
 export function usePhone(): [boolean, (full: boolean) => void] {
-  const query = '(max-width: 760px), (pointer: coarse) and (max-width: 1024px)';
+  const query = PHONE_QUERY;
   const [narrow, setNarrow] = useState(() => matchMedia(query).matches);
   const [full, setFull] = useState(() => sessionStorage.getItem('fullStudio') === '1');
   useEffect(() => {

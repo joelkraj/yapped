@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { engineFetch } from '../engine';
 import { FirstUse } from '../learning/FirstUse';
-import { prepareSession } from '../learning/prepared';
+import { handToLive } from '../learning/prepared';
+import { phoneLayoutNow } from '../Phone';
 import { nextStep, type FirstUse as Path } from '../learning/view';
 import { ASSET_WORD, deckSummary, findTodayBatch, localDay, nextRow, planRows, planSummary, prepareTodayBatch, PRESET_WORD, PROFILE_MARK, STYLE_WORD, voiceSummary, waitingLines, type BatchAnswer, type Headquarters, type PlanRow } from './view';
 import './today.css';
@@ -39,7 +40,7 @@ const dayTitle = (day: string) => {
 
 /** Hand a challenge to the Live screen: once, for that deck only (learning/prepared.ts). */
 function record(go: Go, deckId: string, preset: string, briefId?: string) {
-  prepareSession({ deckId, preset, ...(briefId ? { briefId } : {}) });
+  handToLive({ deckId, preset, ...(briefId ? { briefId } : {}) }, phoneLayoutNow());
   try {
     // The Live screen opens on the deck it last had: this one.
     localStorage.setItem('deckId', deckId);
