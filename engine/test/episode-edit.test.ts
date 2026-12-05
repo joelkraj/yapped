@@ -228,3 +228,11 @@ test('a segment video writes where its camera showed the off card, on its own cl
   assert.ok(Math.abs(off!.atSec - 15) <= 1.1 && Math.abs(off!.untilSec - 28) <= 0.6, JSON.stringify(off));
   assert.deepEqual(made.cameraOff, record.cameraOff.video);
 });
+
+test('13dad1: the edit starts with what is said, not on a moment of silence before a mic check that was taken out', () => {
+  const units = [u('creator', 2.4, 3.9, "All right, my mic wasn't working."), u('creator', 3.9, 5.2, 'Am I can you hear me now?'), u('cohost', 7.6, 10.6, "You'll completely ruin your dead last pick, Joel."), u('creator', 10.5, 11.8, 'All right, whatever you say')];
+  const plan = planEdit({ ...base, recordingSec: 14, startSec: 1.4, endSec: 13, units });
+  assert.ok(plan.pieces[0]!.startSec > 7 && plan.pieces[0]!.startSec < 7.6, JSON.stringify(plan.pieces));
+  const total = plan.editedSec + Object.values(plan.removedSec).reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(total - 14) < 1.5);
+});

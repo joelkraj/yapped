@@ -356,6 +356,12 @@ export function planEdit(input: EditPlanInput): EditPlan {
   // On the frame grid; pieces too short to be worth showing go with what is round them.
   const removed = [...input.outer, ...inner.map((one) => ({ ...one, startSec: onFrame(one.startSec), endSec: onFrame(one.endSec) }))].filter((one) => one.endSec > one.startSec).sort((a, b) => a.startSec - b.startSec);
   let pieces = without([{ startSec: onFrame(startSec), endSec: onFrame(endSec) }], removed.filter((one) => !input.outer.includes(one))).filter((piece) => piece.endSec - piece.startSec >= 2 / EDIT_FPS - 1e-6);
+  // A piece at either end with nobody speaking in it is a moment of silence and a jump: 13dad1 opened on half a
+  // second of Joel looking down, then cut to after the mic check. The edit starts and ends with what is said.
+  const said = (piece: Span) => speech.some((span) => overlapsSpan(span, piece));
+  while (pieces.length > 1 && !said(pieces[0]!)) removed.push({ ...pieces.shift()!, reason: 'before-start', why: 'a moment of silence before what was taken out at the start' });
+  while (pieces.length > 1 && !said(pieces.at(-1)!)) removed.push({ ...pieces.pop()!, reason: 'after-end', why: 'a moment of silence after what was taken out at the end' });
+  removed.sort((a, b) => a.startSec - b.startSec);
   const removedSec = Object.fromEntries(REMOVAL_REASONS.map((reason) => [reason, 0])) as Record<RemovalReason, number>;
   for (const one of removed) removedSec[one.reason] += one.endSec - one.startSec;
   const editedSec = pieces.reduce((sum, piece) => sum + piece.endSec - piece.startSec, 0);
