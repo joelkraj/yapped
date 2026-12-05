@@ -6,6 +6,7 @@ Joel approved this revision on 2026-12-05. It can be undone: v1 is still there, 
 
 - **Default:** v2.
 - **Back to v1:** set `YAPPED_PERSONA_VERSION=v1` in `.env` and start a new session. v1 is `personas/gremlin.json`, byte for byte. The studio's persona editor still reads and saves that file.
+- **If you edit Gremlin in the studio:** v2 swaps a few of his lines by how they start. If an edit rewords one of those lines, v2 no longer fits, and the session runs v1 instead of failing to start. The log's `session` entry then has a `fellBack` note saying which line, and the engine console prints it. Tell Claude so the revision can be updated.
 - **One session only:** a test or a replay can add `personaVersion=v1` (or `v2`) to the live session's address.
 - **What v2 is:** `personas/revisions/gremlin-v2.json`. It lists only the lines it swaps and adds, plus two session features. The code that applies it is `engine/src/cohost/revision.ts`.
 - **Which one a session used:**
@@ -32,6 +33,8 @@ Nothing makes him more agreeable. The roast, the soreness and the "sore and conc
 
 - A channel file (`channels/<id>.json`) can set `"language": "clean"` or `"soft"`. The main channel uses `YAPPED_LANGUAGE`.
 - `clean` means no swear words at all, not even the stand-ins, and nothing crude. Slang is still allowed. This is for a family profile.
+  - It is checked, not only asked for: a swear he says anyway (a stand-in or a real one) is logged and he is told again at once. On the chain voice, a sentence opening with one loses the word before it is spoken, and a sentence with one still in it is left out (a bid or a give-up is still said).
+- The setting is read however it is written (`Clean`, ` soft `).
 - `soft` keeps a cohost that really swears down to the stand-ins.
 - Blank means the persona's own setting.
 - One recording goes out to every platform of its profile, so the setting is per profile, not per platform.

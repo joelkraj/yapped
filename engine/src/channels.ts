@@ -48,6 +48,12 @@ export const channelsDir = process.env.YAPPED_CHANNELS ?? path.join(repoRoot, 'c
 const ID = /^[a-z0-9-]{1,40}$/;
 const list = (value: string | undefined, fallback: string) => (value ?? fallback).split(',').map((s) => s.trim()).filter(Boolean);
 
+/** A language as written ("Clean", "soft "), or undefined for anything but clean or soft. */
+const languageIn = (value: unknown): 'clean' | 'soft' | undefined => {
+  const v = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return v === 'clean' || v === 'soft' ? v : undefined;
+};
+
 function fromEnv(): Channel {
   return {
     id: 'main',
@@ -55,7 +61,7 @@ function fromEnv(): Channel {
     persona: env('YAPPED_PERSONA') ?? 'gremlin',
     creator: env('YAPPED_CREATOR') ?? 'Me',
     shortsPerSession: Number(env('YAPPED_SHORTS_PER_SESSION')) || 4,
-    ...(env('YAPPED_LANGUAGE') === 'clean' || env('YAPPED_LANGUAGE') === 'soft' ? { language: env('YAPPED_LANGUAGE') as 'clean' | 'soft' } : {}),
+    ...(languageIn(env('YAPPED_LANGUAGE')) ? { language: languageIn(env('YAPPED_LANGUAGE'))! } : {}),
     posting: {
       profile: env('UPLOAD_POST_PROFILE'),
       platforms: list(env('YAPPED_POST_PLATFORMS'), 'tiktok,youtube,instagram,facebook').map((p) => p.toLowerCase()),

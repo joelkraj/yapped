@@ -650,6 +650,8 @@ test('new words before a word of the answer is out have it written again, and a 
     // And they talk over whatever is sounding by then.
     game.cohost.interrupted(40);
     await pause(700);
+    // (Every reply begun is ended: on a busy machine the last may begin late and need longer than that.)
+    await until(() => game.count('cohost-start') === game.count('cohost-done'), 4000).catch(() => undefined);
     assert.equal(game.count('error'), 0);
     assert.equal(game.count('cohost-start'), game.count('cohost-done'), `cue ${afterMs} ms into the answer`);
     game.cohost.close();

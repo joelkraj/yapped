@@ -47,6 +47,11 @@ export interface SessionPersona {
   version: string;
   features: RevisionFeatures;
   language: Language | null;
+  /**
+   * Why the chosen revision was not used and the session runs v1 instead: the persona file was edited
+   * (in the studio's persona editor) so that a line the revision swaps is no longer there.
+   */
+  fellBack?: string;
 }
 
 const VERSION = /^v\d{1,3}$/;
@@ -136,10 +141,22 @@ export async function personaForSession(id: string, options: { version?: string 
   const revision = await readRevision(base.id, version);
   const channel = await getChannel(options.channel).catch(() => null);
   const language = languageOf((channel as { language?: unknown } | null)?.language);
-  return {
-    persona: withLanguage(revision ? applyRevision(base, revision) : base, language),
-    version: revision ? version : 'v1',
-    features: revision?.features ?? {},
-    language,
-  };
+  return sessionPersonaOf(base, version, revision, language);
+}
+
+/**
+ * The persona a session runs, from the file as it is and the revision chosen. A revision that no longer
+ * fits the file (a line it swaps was reworded in the studio) is not used: the session runs v1, and says
+ * why, rather than not starting at all.
+ */
+export function sessionPersonaOf(base: Persona, version: string, revision: Revision | null, language: Language | null): SessionPersona {
+  if (revision) {
+    try {
+      return { persona: withLanguage(applyRevision(base, revision), language), version, features: revision.features ?? {}, language };
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      return { persona: withLanguage(base, language), version: 'v1', features: {}, language, fellBack: `${why} Running v1 for this session.` };
+    }
+  }
+  return { persona: withLanguage(base, language), version: 'v1', features: {}, language };
 }

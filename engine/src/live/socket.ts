@@ -393,7 +393,13 @@ const LINGO_SAID: Record<string, RegExp> = {
  * count is kept here, and after the second it is told that it has had them. (After the first until
  * 2026-11-25: "about once a game and three at most" leaves room for a second, the creator's decision.)
  */
-export function createSlangCount(persona: { lingo?: string[]; swears?: boolean | 'soft' }) {
+/**
+ * The real swear words, caught only on a clean (family) channel, where every swear is out: there the
+ * stand-ins and these are listened for in what it says, and not only asked for in its prompt.
+ */
+const REAL_SWEAR = /\b(?:shit\w*|bullshit|fuck\w*|motherfuck\w*|bitch\w*|asshole\w*|goddamn\w*|bastard\w*|dickhead\w*)\b/i;
+
+export function createSlangCount(persona: { lingo?: string[]; swears?: boolean | 'soft' }, options: { clean?: boolean } = {}) {
   const caught = (persona.lingo ?? []).flatMap((entry) => {
     const head = entry.split(':')[0]!.trim().toLowerCase();
     if (LINGO_SAID[head]) return [LINGO_SAID[head]];
@@ -434,6 +440,14 @@ export function createSlangCount(persona: { lingo?: string[]; swears?: boolean |
      */
     carries: (line: string): boolean => caught.some((word) => word.test(line.replace(/[‘’]/g, "'"))),
     spentNow: (): boolean => lines >= SPENT_AFTER,
+    /**
+     * On a clean (family) channel, whether a line has a swear in it, a stand-in or a real one. Its prompt
+     * asks for none; this is what checks: the line is noted and it is told again (see swore below), and
+     * on a chain the opening swear comes out before the voice (see slangSpent). Never on any other channel.
+     */
+    swore: (line: string): boolean => !!options.clean && [STAND_IN_SWEAR, REAL_SWEAR].some((word) => word.test(line.replace(/[‘’]/g, "'"))),
+    /** What it is told after a swear on a clean channel. */
+    cleanNote: 'That was a swear word, and this show is for a family audience. None at all from here, not even the mild ones.',
   };
 }
 /**
@@ -1203,6 +1217,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         else if (slangStretch.playing || linesSaid - slangStretch.from > SLANG_STRETCH_LINES) {
           slang?.again();
           slangStretch = { from: linesSaid - 1, playing: false, told: false };
+        }
+        // On a clean (family) channel a swear of any kind is out, and it is told so at once.
+        if (slang?.swore(cohostSaid)) {
+          log({ type: 'trace', what: 'a swear word on a clean channel: told none at all' });
+          if (chainVoice) cohost?.note(slang.cleanNote, false, 0, true);
+          else quietly(slang.cleanNote, 'clean');
         }
         const had = slang?.said(cohostSaid) ?? 0;
         if (had && slang) {
@@ -2576,7 +2596,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     personaUsed = persona;
     personaVersion = chosen.version;
     personaFeatures = chosen.features;
-    slang = createSlangCount(persona);
+    slang = createSlangCount(persona, { clean: chosen.language === 'clean' });
+    // A revision that no longer fits the persona file (a line it swaps was reworded in the studio): the
+    // session runs v1 rather than not starting at all, and says so (see sessionPersonaOf).
+    if (chosen.fellBack) console.warn(`[live] ${chosen.fellBack}`);
     const deckId = url.searchParams.get('deck');
     let setup = (url.searchParams.get('setup') ?? '').slice(0, 4000).trim() || DEFAULT_SETUP;
     const voice = /^[a-z]{2,12}$/.test(url.searchParams.get('voice') ?? '') ? url.searchParams.get('voice')! : undefined;
@@ -2985,7 +3008,7 @@ ${storyTold}`;
     // Who is who in this log, for whoever reads it as a dialogue later (scripts/game-log.ts).
     log({ type: 'names', creator: creatorName, cohost: persona.name });
     // Whose session this is and on which deck, for whoever reads the logs of earlier sessions (see cohost/worn.ts).
-    log({ type: 'session', persona: persona.id, personaVersion, ...(chosen.language ? { language: chosen.language } : {}), ...(deckUsed ? { deck: deckUsed.id, title: deckUsed.title } : {}) });
+    log({ type: 'session', persona: persona.id, personaVersion, ...(chosen.fellBack ? { fellBack: chosen.fellBack } : {}), ...(chosen.language ? { language: chosen.language } : {}), ...(deckUsed ? { deck: deckUsed.id, title: deckUsed.title } : {}) });
     // This week's topics, as the planner last left them on file: something it can bring up itself.
     // (Nothing is looked up from a session.)
     void keptTrends().then((found) => (topics = found.slice()), () => undefined);
@@ -3364,7 +3387,8 @@ ${storyTold}`;
         // and the first line after a game is a new stretch already.)
         slangSpent: (sentence: string) => {
           const over = slangStretch.playing && !!game && (game.state() as { phase?: string }).phase === 'finished';
-          return !!slang && !over && slang.spentNow() && slang.carries(sentence);
+          // (On a clean channel a swear is never said: see createSlangCount's swore.)
+          return !!slang && (slang.swore(sentence) || (!over && slang.spentNow() && slang.carries(sentence)));
         },
         // On a chain, the category of a secret deck once it is out, for its habit note in the read-back
         // (see habits in chain-voice.ts; rank 20, mystery-sonnet-scripted).
