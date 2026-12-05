@@ -11,7 +11,7 @@ import type { Unit } from '../src/render/moments.js';
 // The edit's modules read where the projects are when they are loaded, so a temporary folder is set first.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-endings-'));
 process.env.YAPPED_PROJECTS = root;
-const { buildEdit, planCuts, resultAt, shortEdges, POST_ROLL_SEC } = await import('../src/render/autoedit.js');
+const { buildEdit, planCuts, resultAt, shortEdges, POST_ROLL_SEC, RESULT_GAP_SEC } = await import('../src/render/autoedit.js');
 const { holdAfter, shortSpan, FINAL_BOARD_HOLD_SEC } = await import('../src/render/whole-game.js');
 
 // What the final set of the editorial evaluation (5 Dec, docs/studio/editorial-eval.md §11) still got
@@ -94,6 +94,18 @@ test('a last line run straight on into a long one ends on the sentence before, w
 test('a result between two kept stretches rings where the next one starts, and results that land together ring once', () => {
   // d7678f golden retriever: sold 1.5 s after the deciding line and 2.4 s before the next kept line.
   assert.ok(Math.abs(resultAt(274.39, [{ startSec: 269, endSec: 272.86 }, { startSec: 276.78, endSec: 280 }])! - 276.8) < 1e-9);
+  assert.ok(Math.abs(resultAt(274.39, [{ startSec: 269, endSec: 272.86 }, { startSec: 276.78, endSec: 280 }], 264.8)! - 276.8) < 1e-9);
+});
+
+test('a result is not rung across a long left-out stretch, nor when its own round was cut', () => {
+  // 6b90ef samurai Short (review, 5 Dec): three sales from 85-110 s back rang 0.02 s into Joel's "I might
+  // have to end the game.", and the fog machine, sold 4 s before a kept stretch with its round all cut.
+  assert.ok(RESULT_GAP_SEC <= 30);
+  assert.equal(resultAt(209.66, [{ startSec: 193.92, endSec: 203.75 }, { startSec: 319.11, endSec: 320.72 }], 195), null);
+  assert.equal(resultAt(161.94, [{ startSec: 40, endSec: 47.86 }, { startSec: 166.06, endSec: 170 }]), null);
+  assert.equal(resultAt(161.94, [{ startSec: 150, endSec: 155 }, { startSec: 166.06, endSec: 170 }], 156), null, 'its round began after the last kept stretch');
+  // f9340e Snoop Dogg: a whole game left out 24 s after the deciding line, and it still rings.
+  assert.ok(Math.abs(resultAt(150.07, [{ startSec: 140, endSec: 148.06 }, { startSec: 172.2, endSec: 175 }], 120)! - 172.22) < 1e-9);
 });
 
 /** A 16-bit mono WAV that is loud inside the given stretches and silent elsewhere. */
@@ -171,6 +183,25 @@ test('a Short whose first word follows another at once opens on a moment of the 
   const pad = cuts[0]!;
   assert.ok(pad.endSec <= next[0]!.startSec && pad.endSec - pad.startSec >= 0.25, JSON.stringify(pad));
   assert.ok(!speech.some((span) => span.startSec < pad.endSec && pad.startSec < span.endSec), 'nobody is heard in it');
+});
+
+test('the moment of the room a Short opens on shows the board its first line is about', () => {
+  // Review, 5 Dec: the d7678f dog Short opened on the hot tub's card and an old budget, the b5596f whole
+  // game on an empty board before its first card, then each jumped to the board of the first word.
+  const easy = line('cohost', 262, 'beat it or I am soaking in soup easy');
+  const next = line('cohost', endOf(easy) + 0.01, 'Next a golden retriever.');
+  const quiet = line('creator', 250, 'I will pass.');
+  const words = [...quiet, ...easy, ...next];
+  const speech = soundOf(words);
+  const cut = { startSec: next[0]!.startSec, endSec: endOf(next) + 0.8 };
+  // The board changed at 255 s: the room is taken from after it.
+  const after = shortEdges([cut], { speech, words, changes: [255], durationSec: 400 });
+  assert.equal(after.length, 2, JSON.stringify(after));
+  assert.ok(after[0]!.startSec >= 255, JSON.stringify(after[0]));
+  // The board changed inside the run of words before the first one: no room with that board, no pad.
+  const none = shortEdges([cut], { speech, words, changes: [263], durationSec: 400 });
+  assert.equal(none.length, 1, JSON.stringify(none));
+  assert.equal(none[0]!.startSec, cut.startSec);
 });
 
 test('a Short that cannot pause after its last word is held over a moment of the room after it', () => {

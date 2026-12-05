@@ -503,8 +503,11 @@ export function shortEdges(cutsIn: Cut[], ctx: { speech: Span[]; words: Timed[];
       const from = drawn > want && drawn <= firstWord.startSec - PRE_ROLL_MIN_SEC ? drawn : want;
       if (!touchesOut(from, first.startSec)) first.startSec = Math.max(0, Math.min(first.startSec, from));
     } else {
-      // (A result between it and the first word is not rung: see buildEdit.)
-      const pad = quietStretch(Math.max(0, firstWord.startSec - 30), first.startSec, PRE_ROLL_SEC, first.startSec, speech, words, avoid);
+      // (A result between it and the first word is not rung: see buildEdit.) Only from after the board last
+      // changed before the first word: the b5596f whole game opened on an empty board before its first
+      // item's card, and the d7678f dog Short on the hot tub's card and an old budget, then jumped.
+      const boardFrom = Math.max(drawn, ...changes.filter((t) => t <= firstWord.startSec).map((t) => t + 0.05));
+      const pad = quietStretch(Math.max(0, firstWord.startSec - 30, boardFrom), first.startSec, PRE_ROLL_SEC, first.startSec, speech, words, avoid);
       if (pad) cuts.unshift(pad);
     }
   }
@@ -712,6 +715,13 @@ export function closingDip(words: Timed[], at: number): [number, number] | null 
 export const RESULT_REACH_SEC = 1.2;
 /** How soon before a kept stretch starts a result may be logged and ring as it starts. */
 const RESULT_LEAD_SEC = 0.6;
+/**
+ * The longest stretch a cut may leave out between two kept ones and still ring a result from inside it
+ * where the next one starts. A whole game drops a few seconds to half a minute between lines (Snoop Dogg,
+ * f9340e: 24 s); a Short of picked moments skips minutes, and a sale from there rang over an unrelated
+ * line (the 6b90ef samurai Short: three sales 85-110 s back, rung on "I might have to end the game.").
+ */
+export const RESULT_GAP_SEC = 30;
 
 /**
  * Where a game result's sound goes in the cut. The game logs a sale, a lock or a win half a second to a
@@ -721,7 +731,7 @@ const RESULT_LEAD_SEC = 0.6;
  * as it starts, when something before it was kept too; one further between two kept stretches rings as
  * the next one starts, where the board shows it. Null before the first kept stretch or after the last.
  */
-export function resultAt(atSec: number, cuts: Cut[]): number | null {
+export function resultAt(atSec: number, cuts: Cut[], openedSec?: number): number | null {
   if (cuts.some((cut) => atSec >= cut.startSec - 0.05 && atSec <= cut.endSec)) return atSec;
   const before = cuts.filter((cut) => cut.endSec < atSec).at(-1);
   if (before && atSec - before.endSec <= RESULT_REACH_SEC) return Math.max(before.startSec, before.endSec - TAIL);
@@ -732,7 +742,10 @@ export function resultAt(atSec: number, cuts: Cut[]): number | null {
   // Anywhere else between two kept stretches, the result is still part of the Short (the board changes
   // where the next one starts): it rings there. The golden retriever ($1, d7678f) and the Snoop Dogg sale
   // (f9340e) fell in a gap the cut took out, and the Short showed the board change with no sound.
-  if (after && before) return after.startSec + 0.02;
+  // Only when the cut left out a short stretch (RESULT_GAP_SEC), and kept some of the round the result
+  // decides (`openedSec`, when the item was put up): the fog machine (6b90ef) sold 4 s before a kept
+  // stretch, with all of its own round cut, and rang there for nothing the viewer saw.
+  if (after && before && after.startSec - before.endSec <= RESULT_GAP_SEC && (openedSec === undefined || before.endSec > openedSec)) return after.startSec + 0.02;
   return null;
 }
 
@@ -1005,9 +1018,16 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   const cues = sounds.length + pops.length + stamps.length;
   // A game result logged just after the line that decided it rings at the end of that line (see
   // resultAt), unless it happened inside a stretch the creator left out.
+  // When the round a result decides began: the first record of the item on the board at the result.
+  const openedAt = (at: number) => {
+    const state = stateAt(at);
+    const item = state?.itemNumber ?? state?.item;
+    if (item === undefined || item === null) return undefined;
+    return game.find((event) => (event.itemNumber ?? event.item) === item && event.t <= at + 0.15)?.t;
+  };
   for (const cue of resultSounds) {
     if (out.some((span) => cue.atSec >= span.startSec && cue.atSec <= span.endSec)) continue;
-    const at = resultAt(cue.atSec, cuts.slice(leadPad));
+    const at = resultAt(cue.atSec, cuts.slice(leadPad), openedAt(cue.atSec));
     if (at !== null) cue.atSec = at;
     else if (leadPad && cue.atSec < cuts[1]!.startSec) cue.atSec = -1;
   }
