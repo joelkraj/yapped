@@ -358,7 +358,8 @@ function layer(deck: Deck, style: PreparedStyle, research: Research, brief: Prod
   const why: PreparedChallenge['why'] = [];
   if (trend) why.push({ text: `Rides this week's topic "${trend.topic}": ${trend.what}`, source: 'projects/_plan/trends.json', ...(research.trendsAt ? { at: research.trendsAt } : {}) });
   const formatRows = research.themes.filter((row) => (hidesCategory(deck) ? /mystery/.test(row.format) : deck.format === 'who-am-i' ? /who am i/.test(row.format) : deck.format === 'blind-auction' ? /auction|draft|build/.test(row.format) && !/mystery/.test(row.format) : deck.format === 'blind-ranking' ? /rank/.test(row.format) : deck.format === 'guess-number' ? /number/.test(row.format) : deck.format === 'scale-battle' ? /scale/.test(row.format) : false));
-  if (formatRows.length) why.push({ text: `This format on reference channels: ${formatRows.slice(0, 3).map((r) => `${r.views} (${r.channel}: ${r.theme})`).join('; ')}.`, source: 'research/themes.md' });
+  // (A mystery draft's reference rows name other videos' secret categories: only views and channel, so none can echo this deck's.)
+  if (formatRows.length) why.push({ text: `This format on reference channels: ${formatRows.slice(0, 3).map((r) => (hidesCategory(deck) ? `${r.views} on ${r.channel}` : `${r.views} (${r.channel}: ${r.theme})`)).join('; ')}.`, source: 'research/themes.md' });
   if (deck.format === 'blind-auction' && !hidesCategory(deck)) why.push({ text: 'An auction that builds one thing from parts drew a median 2.7M views on Makeshift, against 875K for "a team of" a category.', source: 'research/what-works.md' });
   const plays = research.past.filter((p) => p.deckId === deck.id);
   if (!plays.length) why.push({ text: 'Never recorded: a fresh deck.', source: 'projects (no session has played it)' });
@@ -431,11 +432,13 @@ export function creatorChallenge(challenge: PreparedChallenge, deck: Deck): Chal
     const kept = withinKnowledge(text, deck, level);
     return /[a-z]{3}/i.test(kept) ? kept : '';
   };
-  const list = (items: string[]) => items.map(keep).filter(Boolean);
+  // A note or a reason is one thought: with any part cut it reads as a stray fragment ("Extremely relaxed."), so it goes whole.
+  const whole = (text: string) => (leaksIn(text, deck, level).length ? '' : text.trim());
+  const list = (items: string[]) => items.map(whole).filter(Boolean);
   return {
     ...challenge,
     title: keep(challenge.title) || shownTitle(deck),
-    why: challenge.why.map((w) => ({ ...w, text: keep(w.text) })).filter((w) => w.text),
+    why: challenge.why.map((w) => ({ ...w, text: whole(w.text) })).filter((w) => w.text),
     hooks: list(challenge.hooks),
     assets: challenge.assets.map(({ state, detail }) => ({ state, detail: keep(detail) })).filter((a) => a.detail),
     blocked: redactChecks(challenge.blocked),

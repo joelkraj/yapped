@@ -4,6 +4,7 @@ import { engineFetch } from '../engine';
 import type { DevicesSeen } from './devices';
 import { takePrepared } from '../learning/prepared';
 import { applyProductionChoice, changedFields, setStartBlock, startBlockReason } from './prep';
+import { challengeForDeck, choiceOf, noteSections, whyLine, type ShownBatch, type ShownChallenge } from './prepared-view';
 
 type Preset = { id: string; name: string; about: string };
 type BriefRow = { id: string; createdAt: string; deckId: string; title: string; preset: string; madeBy: string; committed: boolean; blocked: number };
@@ -48,6 +49,9 @@ export function PrepPanel(props: { idle: boolean; deckId: string; personaId: str
   const [report, setReport] = useState<PreflightReport | null>(null);
   const [busy, setBusy] = useState('');
   const [problem, setProblem] = useState('');
+  /** Today's batch from the producer, and the prepared challenge behind the chosen brief, both as Joel may see them. */
+  const [today, setToday] = useState<ShownBatch | null>(null);
+  const [behind, setBehind] = useState<ShownChallenge | null>(null);
   const produced = !!(preset || briefId);
 
   const run = async (what: string, fn: () => Promise<void>) => {
@@ -64,6 +68,8 @@ export function PrepPanel(props: { idle: boolean; deckId: string; personaId: str
 
   useEffect(() => {
     void call<Preset[]>('/api/production/presets').then(setPresets, () => setPresets([]));
+    // (Made by the plain rules if there is none yet: opening this never costs a model call.)
+    void call<ShownBatch>('/api/production/batches/today').then(setToday, () => setToday(null));
   }, []);
   // A different game: its own briefs and checks, and nothing chosen for the last one carried over.
   useEffect(() => {
@@ -80,6 +86,8 @@ export function PrepPanel(props: { idle: boolean; deckId: string; personaId: str
   }, [deckId]);
   // The chosen brief, as the creator may see it.
   useEffect(() => {
+    setBehind(null);
+    if (briefId) void call<ShownChallenge>(`/api/production/prepared/${encodeURIComponent(briefId)}`).then(setBehind, () => setBehind(null));
     if (!briefId) return setBrief(null);
     void run('brief', async () => {
       const got = await call<BriefView>(`/api/production/briefs/${encodeURIComponent(briefId)}`);
@@ -128,12 +136,34 @@ export function PrepPanel(props: { idle: boolean; deckId: string; personaId: str
         }),
       );
     });
+  const offered = challengeForDeck(today, deckId);
+  const useOffered = () => {
+    if (!offered) return;
+    const choice = choiceOf(offered);
+    setPreset(choice.preset);
+    setBriefId(choice.briefId);
+    // (Listed with the deck's briefs, so the Brief menu can show it.)
+    setBriefs((list) => (list.some((b) => b.id === choice.briefId) ? list : [{ id: choice.briefId, createdAt: offered.createdAt, deckId, title: offered.title, preset: choice.preset, madeBy: offered.madeBy, committed: true, blocked: 0 }, ...list]));
+  };
   const edited = brief && EDITABLE.some(([key]) => (draft[key] ?? '') !== brief[key]);
   const needsCommit = brief && brief.policy.reveal === 'curated' && !brief.order.committedAt;
 
   return (
-    <details className="panel prep" open={produced}>
-      <summary>Production {produced ? `· ${presets.find((p) => p.id === preset)?.name ?? preset}${briefId ? ' · brief' : ''}` : '· none (plays as before)'}</summary>
+    <details className="panel prep" open={produced || !!offered}>
+      <summary>Production {produced ? `· ${presets.find((p) => p.id === preset)?.name ?? preset}${briefId ? ' · brief' : ''}` : offered ? '· prepared for today' : '· none (plays as before)'}</summary>
+      {offered && offered.briefId !== briefId && (
+        <div className="prep-offer">
+          <p>
+            <strong>Prepared for today:</strong> {offered.title} · {offered.styleLabel ?? offered.style} · about {offered.minutes} min
+          </p>
+          {whyLine(offered) && <p className="muted">{whyLine(offered)}</p>}
+          <div className="row">
+            <button type="button" onClick={useOffered} disabled={!!busy}>
+              Use it
+            </button>
+          </div>
+        </div>
+      )}
       <div className="setup-grid" style={{ marginTop: 12 }}>
         <label className="field">
           <span>Preset</span>
@@ -209,6 +239,21 @@ export function PrepPanel(props: { idle: boolean; deckId: string; personaId: str
           </p>
           <h3>Your briefing</h3>
           <p className="prep-briefing">{brief.briefing.creator || 'Nothing beyond the rules.'}</p>
+          {behind && noteSections(behind).length > 0 && (
+            <details>
+              <summary>The producer's notes{behind.view === 'creator' ? ' (as you may see them)' : ''}</summary>
+              {noteSections(behind).map((section) => (
+                <div key={section.title}>
+                  <h4>{section.title}</h4>
+                  <ul className="prep-notes">
+                    {section.lines.map((line, i) => (
+                      <li key={i}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </details>
+          )}
           <details>
             <summary>Edit the plan</summary>
             {EDITABLE.map(([key, label]) => (

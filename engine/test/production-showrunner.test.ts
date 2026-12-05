@@ -229,6 +229,12 @@ test('a batch: three to six challenges in different formats, one mystery draft a
   const blockedAt = weighed.findIndex((p) => p.blocked);
   if (blockedAt >= 0) assert.ok(weighed.slice(blockedAt).every((p) => p.blocked));
   assert.equal(chooseBatch(weighed, 3, research).length, 3);
+  // A mystery draft is never coached (semi-scripted would tell Joel its secret category), whatever else is chosen.
+  for (const count of [3, 4, 5, 6]) {
+    for (const { deck, style } of chooseBatch(weighed, count, research)) if (hidesCategory(deck)) assert.notEqual(style, 'semi-scripted', `${deck.id} in a batch of ${count}`);
+  }
+  const noOtherAuction = weighed.filter((p) => !(p.deck.format === 'blind-auction' && !hidesCategory(p.deck)) && p.deck.format !== 'blind-ranking' || hidesCategory(p.deck));
+  for (const { deck, style } of chooseBatch(noOtherAuction, 6, research)) if (hidesCategory(deck)) assert.notEqual(style, 'semi-scripted');
   assert.equal(fetched, 0);
 });
 

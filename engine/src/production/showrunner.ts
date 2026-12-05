@@ -133,7 +133,8 @@ export function chooseBatch(picks: DeckPick[], count: number, research: Research
   const authentic = chosen.find((pick) => kind(pick.deck) === 'mystery' || pick.deck.format === 'who-am-i');
   if (authentic) styles.set(authentic, 'authentic');
   const opinionated = chosen
-    .filter((pick) => styles.get(pick) === 'directed' && (pick.deck.format === 'blind-auction' || pick.deck.format === 'blind-ranking'))
+    // Never a mystery draft: coached, Joel would know the secret category, and not knowing it is the game.
+    .filter((pick) => styles.get(pick) === 'directed' && !hidesCategory(pick.deck) && (pick.deck.format === 'blind-auction' || pick.deck.format === 'blind-ranking'))
     .map((pick) => ({ pick, takes: readItems(pick.deck, research).filter((r) => r.take || r.stake >= 8).length }))
     .sort((a, b) => b.takes - a.takes)[0];
   if (opinionated && opinionated.takes >= 2 && chosen.length >= 3) styles.set(opinionated.pick, 'semi-scripted');
