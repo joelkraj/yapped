@@ -30,6 +30,6 @@ test('the week adds up to hours, dollars and dollars an hour', () => {
   const now = Date.parse('2026-11-16T12:00:00Z');
   const at = (days: number) => new Date(now - days * 86_400_000).toISOString();
   const session = (days: number, sessionSec: number, usd: number) => ({ at: at(days), model: 'gemini', sessionSec, heardSec: sessionSec, spokeSec: 0, cost: { usd, from: 'minutes' } }) as SessionUsage;
-  assert.deepEqual(recentUsage([session(1, 1800, 1), session(2, 1800, 2), session(20, 3600, 50)], 7, now), { sessions: 2, counted: 0, hours: 1, usd: 3, perHour: 3 });
+  assert.deepEqual(recentUsage([session(1, 1800, 1), session(2, 1800, 2), session(20, 3600, 50)], 7, now), { sessions: 2, counted: 0, unknownCalls: 0, hours: 1, usd: 3, perHour: 3 });
   assert.equal(recentUsage([], 7, now).perHour, null);
 });
