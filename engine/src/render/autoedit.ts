@@ -983,7 +983,7 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   };
   const items = await sessionItems(projectDir);
   const pictureOf = (name: string) => items.find((item) => formsOf(item).includes(norm(name)))?.picture || undefined;
-  const boards = gameBoardsFor(game, items, opts.names, timeline.durationSec);
+  const boards = openOnFirstItem(gameBoardsFor(game, items, opts.names, timeline.durationSec), cuts, sessionSaid);
   const labels: Label[] = [];
   for (const event of game) {
     const score = event.score ? { creator: event.score.creator ?? 0, cohost: event.score.cohost ?? 0 } : undefined;
@@ -1595,6 +1595,34 @@ const norm = (text: string) => text.toLowerCase().normalize('NFKD').replace(/[^a
 function formsOf(item: GameItem): string[] {
   const names = [item.name, ...(item.aliases ?? [])];
   return [...new Set(names.flatMap((name) => [norm(name), norm(name.replace(/^the\s+/i, ''))]))].filter((form) => form.length >= 3);
+}
+
+/**
+ * A Short's first frame shows the board of its first line. The game puts a new item on the board as the
+ * reader starts naming it, so a Short that opens on the room just before "Next: a pet tiger." showed the
+ * item before it (or the empty board) for its first 0.06 to 0.9 s (18 of 82 Shorts in the 5 Dec audit).
+ * A new item put up between the Short's first frame and half a second into its first word is shown from
+ * the first frame.
+ */
+export function openOnFirstItem(boards: GameBoardFrame[], cuts: Cut[], words: Timed[]): GameBoardFrame[] {
+  const opening = cuts[0]?.startSec;
+  if (opening === undefined) return boards;
+  const said = words.filter((word) => word.endSec > word.startSec && cuts.some((cut) => word.startSec >= cut.startSec - 0.02 && word.startSec < cut.endSec)).map((word) => word.startSec);
+  if (!said.length) return boards;
+  const firstWord = Math.min(...said);
+  // The board half a second into the first word, and the one at the first frame.
+  const at = (t: number) => boards.findIndex((frame) => t >= frame.startSec && t < frame.endSec);
+  const k = at(firstWord + 0.5);
+  const was = boards[at(opening)];
+  const frame = boards[k];
+  if (!frame?.center?.label || frame.final || frame.startSec <= opening || frame.center.label === was?.center?.label) return boards;
+  return boards.flatMap((each, i) => {
+    if (i > k) return [each];
+    if (i === k) return [{ ...each, startSec: opening }];
+    // (The frames before it now end where the Short starts; one left with no length is gone.)
+    const endSec = Math.min(each.endSec, opening);
+    return endSec - each.startSec > 0.02 ? [{ ...each, endSec }] : [];
+  });
 }
 
 /** Turn the deterministic game log into the persistent board the finished Short carries across cuts. */

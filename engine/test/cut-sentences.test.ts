@@ -89,3 +89,18 @@ test('a result rings only when the Short has begun by then and keeps some of its
   // A round whose every line was left out, between two kept stretches, is not kept.
   assert.equal(roundKept(162, 155, [{ startSec: 100, endSec: 150 }, { startSec: 166, endSec: 180 }]), false);
 });
+
+test("a Short's first frame shows the board of its first line, not the item before it", async () => {
+  const { openOnFirstItem } = await import('../src/render/autoedit.js');
+  const frame = (startSec: number, endSec: number, label?: string, final = false) => ({ startSec, endSec, mode: 'auction' as const, title: 'BUNKER', ...(label ? { center: { label } } : {}), sides: { creator: { name: 'Joel', slots: [] }, cohost: { name: 'Gremlin', slots: [] } }, final });
+  // b6e509: the Short opens 0.16 s before "Next: a pet tiger." on the firm handshake's board.
+  const boards = [frame(0, 285, 'A firm handshake'), frame(285, 304.08, 'A firm handshake'), frame(304.08, 313, 'A pet tiger'), frame(313, 400, 'A pet tiger')];
+  const words = [{ text: 'Next,', startSec: 304.24, endSec: 304.5, speaker: 'cohost' }, { text: 'a', startSec: 304.5, endSec: 304.6, speaker: 'cohost' }];
+  const out = openOnFirstItem(boards, [{ startSec: 303.92, endSec: 310 }], words);
+  const shown = out.find((f) => 303.92 >= f.startSec && 303.92 < f.endSec);
+  assert.equal(shown?.center?.label, 'A pet tiger');
+  // Later changes are left as they are.
+  assert.equal(out.at(-1)!.startSec, 313);
+  // A Short that opens on its item already up is left alone.
+  assert.deepEqual(openOnFirstItem(boards, [{ startSec: 305, endSec: 310 }], [{ text: 'Two.', startSec: 305.3, endSec: 305.6, speaker: 'creator' }]), boards);
+});
