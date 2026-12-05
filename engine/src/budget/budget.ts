@@ -28,6 +28,11 @@ import { liveSessions } from '../live/open.js';
  *
  * The prices for transcription, images and the reader are estimates (research/costs.md), not read from a
  * bill; YAPPED_PRICE_* corrects them. Models and voice use what the services report, or usage.ts's prices.
+ *
+ * A call whose cost is not known (a service that does not report it and has no price here: Gemini's text
+ * and vision calls, a model the price table does not list) is kept as a call of UNKNOWN cost, never as $0.
+ * Every figure shown then says so ("$1.20 + 3 calls of unknown cost"), and the limits are checked against
+ * what is known: the real spend is higher by those calls.
  */
 
 export type SpendKind = 'voice' | 'models' | 'transcription' | 'images' | 'reader' | 'posts';
@@ -120,16 +125,28 @@ const outboxDir = () => path.join(root(), '_publishing', 'outbox');
 export interface SpendEntry {
   at: string;
   kind: SpendKind;
-  usd: number;
+  /** Null: the call was made and billed, but what it cost is not known (see `unknown`). */
+  usd: number | null;
+  /** True for a call of unknown cost. */
+  unknown?: true;
   /** Characters, seconds, pictures or uploads, when that is what was counted. */
   units?: number;
   what: string;
 }
 
-/** A file read once and again only when it has changed. */
-const cache = new Map<string, { size: number; mtimeMs: number; rows: { at: number; kind: SpendKind; usd: number; units: number }[] }>();
+/** One counted spend: dollars, units, and whether its cost is unknown (1) or known (0). */
+interface Row {
+  at: number;
+  kind: SpendKind;
+  usd: number;
+  units: number;
+  unknown: 0 | 1;
+}
 
-function rowsOf(file: string, parse: (line: string) => { at: number; kind: SpendKind; usd: number; units: number } | null) {
+/** A file read once and again only when it has changed. */
+const cache = new Map<string, { size: number; mtimeMs: number; rows: Row[] }>();
+
+function rowsOf(file: string, parse: (line: string) => Row | null) {
   let stat: fs.Stats;
   try {
     stat = fs.statSync(file);
@@ -138,7 +155,7 @@ function rowsOf(file: string, parse: (line: string) => { at: number; kind: Spend
   }
   const was = cache.get(file);
   if (was && was.size === stat.size && was.mtimeMs === stat.mtimeMs) return was.rows;
-  const rows: { at: number; kind: SpendKind; usd: number; units: number }[] = [];
+  const rows: Row[] = [];
   for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
     if (!line.trim()) continue;
     try {
@@ -158,7 +175,7 @@ function ledgerRows() {
   return rowsOf(ledgerFile(), (line) => {
     const e = JSON.parse(line) as Partial<SpendEntry>;
     if (!e.kind || !SPEND_KINDS.includes(e.kind)) return null;
-    return { at: Date.parse(String(e.at)), kind: e.kind, usd: num(e.usd), units: num(e.units) };
+    return { at: Date.parse(String(e.at)), kind: e.kind, usd: num(e.usd), units: num(e.units), unknown: e.unknown === true || e.usd === null ? 1 : 0 };
   });
 }
 
@@ -166,7 +183,7 @@ function ledgerRows() {
 function voiceRows() {
   return rowsOf(usageFile(), (line) => {
     const u = JSON.parse(line) as { at?: string; cost?: { usd?: number } };
-    return { at: Date.parse(String(u.at)), kind: 'voice', usd: num(u.cost?.usd), units: 0 };
+    return { at: Date.parse(String(u.at)), kind: 'voice', usd: num(u.cost?.usd), units: 0, unknown: 0 };
   });
 }
 
@@ -199,10 +216,14 @@ export function trackOpenVoice(connectionId: string, spent: () => number): () =>
   };
 }
 
-/** Keep one spend. Zero costs are not written (a mock, a cached line). */
-export function noteSpend(kind: SpendKind, usd: number, what: string, units?: number): void {
-  if (!(usd > 0) && !(kind === 'posts' && units)) return;
-  const entry: SpendEntry = { at: new Date().toISOString(), kind, usd: Math.round(usd * 1e6) / 1e6, ...(units ? { units } : {}), what: what.slice(0, 120) };
+/**
+ * Keep one spend. Zero costs are not written (a mock, a cached line). `usd` null is a call that was made
+ * and billed at a price not known here: it is kept as a call of unknown cost, never as $0.
+ */
+export function noteSpend(kind: SpendKind, usd: number | null, what: string, units?: number): void {
+  const unknown = usd === null || !Number.isFinite(usd);
+  if (!unknown && !(usd! > 0) && !(kind === 'posts' && units)) return;
+  const entry: SpendEntry = { at: new Date().toISOString(), kind, usd: unknown ? null : Math.round(usd! * 1e6) / 1e6, ...(unknown ? { unknown: true as const } : {}), ...(units ? { units } : {}), what: what.slice(0, 120) };
   try {
     fs.mkdirSync(path.dirname(ledgerFile()), { recursive: true });
     fs.appendFileSync(ledgerFile(), `${JSON.stringify(entry)}\n`);
@@ -223,23 +244,32 @@ function periods(now: number) {
 }
 
 export interface Spent {
+  /** What is known: dollars, or uploads for posts. */
   day: number;
   month: number;
+  /** Calls made whose cost is not known, today and this month: not in the figures above. */
+  unknown: { day: number; month: number };
 }
 
-/** What a kind has cost today and this month: dollars, or uploads for posts. */
+/** What a kind has cost today and this month: dollars, or uploads for posts, and the calls of unknown cost. */
 export function spentOf(kind: SpendKind, now = Date.now()): Spent {
   const { dayStart, monthStart } = periods(now);
-  const out = { day: 0, month: 0 };
-  const add = (at: number, amount: number) => {
-    if (at >= monthStart && at <= now + 60_000) out.month += amount;
-    if (at >= dayStart && at <= now + 60_000) out.day += amount;
+  const out: Spent = { day: 0, month: 0, unknown: { day: 0, month: 0 } };
+  const add = (at: number, amount: number, unknown: 0 | 1 = 0) => {
+    if (at >= monthStart && at <= now + 60_000) {
+      out.month += amount;
+      out.unknown.month += unknown;
+    }
+    if (at >= dayStart && at <= now + 60_000) {
+      out.day += amount;
+      out.unknown.day += unknown;
+    }
   };
   if (kind === 'posts') {
     for (const at of uploadTimes()) add(at, 1);
     return out;
   }
-  for (const row of ledgerRows()) if (row.kind === kind) add(row.at, row.usd);
+  for (const row of ledgerRows()) if (row.kind === kind) add(row.at, row.usd, row.unknown);
   if (kind === 'voice') {
     for (const row of voiceRows()) add(row.at, row.usd);
     let open = 0;
@@ -272,6 +302,12 @@ export interface SpendStatus {
 
 export const amount = (unit: 'usd' | 'uploads', n: number) => (unit === 'usd' ? `$${n.toFixed(2)}` : `${Math.round(n)} upload${Math.round(n) === 1 ? '' : 's'}`);
 
+/** A spend with its calls of unknown cost said plainly: "$1.20", or "$1.20 + 3 calls of unknown cost". */
+export const amountKnown = (unit: 'usd' | 'uploads', n: number, unknownCalls = 0) => `${amount(unit, n)}${unknownCalls > 0 ? ` + ${unknownCalls} call${unknownCalls === 1 ? '' : 's'} of unknown cost` : ''}`;
+
+/** Said after a figure that leaves calls out, so nobody reads it as the whole bill. */
+const UNKNOWN_NOTE = 'Calls of unknown cost are not in the totals or the limits, so the real spend is higher.';
+
 /** One kind's standing. `extra` is room allowed past the limits (the live reserve). */
 export function spendStatus(kind: SpendKind, now = Date.now(), extra = 0): SpendStatus {
   const info = KINDS[kind];
@@ -291,8 +327,8 @@ export function spendStatus(kind: SpendKind, now = Date.now(), extra = 0): Spend
       period ??= p;
     }
   }
-  const part = (p: 'day' | 'month') => `${amount(info.unit, spent[p])} ${p === 'day' ? 'today' : 'this month'}${limits[p] === null ? '' : ` of ${amount(info.unit, limits[p]!)}`}`;
-  const detail = `${info.label}: ${part('day')}, ${part('month')}.`;
+  const part = (p: 'day' | 'month') => `${amountKnown(info.unit, spent[p], spent.unknown[p])} ${p === 'day' ? 'today' : 'this month'}${limits[p] === null ? '' : ` of ${amount(info.unit, limits[p]!)}`}`;
+  const detail = `${info.label}: ${part('day')}, ${part('month')}.${spent.unknown.month > 0 ? ` ${UNKNOWN_NOTE}` : ''}`;
   return { kind, label: info.label, unit: info.unit, spent, limits, level, period, detail, whenSpent: info.whenSpent };
 }
 
@@ -304,7 +340,7 @@ export function spentSentence(status: SpendStatus): string {
   const p = status.period ?? 'day';
   const cap = status.limits[p];
   if (cap === 0) return `The ${status.label.toLowerCase()} budget ${p === 'day' ? 'for today' : 'for this month'} is set to nothing (${limitKey(status.kind, p)}=0), so ${status.whenSpent}. Set a figure or "off" in .env to allow it.`;
-  return `The ${status.label.toLowerCase()} budget ${p === 'day' ? 'for today' : 'for this month'} is spent (${amount(status.unit, status.spent[p])}${cap === null ? '' : ` of ${amount(status.unit, cap)}`}), so ${status.whenSpent}. It resets ${p === 'day' ? 'at midnight' : 'on the 1st'}, or raise ${limitKey(status.kind, p)} in .env.`;
+  return `The ${status.label.toLowerCase()} budget ${p === 'day' ? 'for today' : 'for this month'} is spent (${amountKnown(status.unit, status.spent[p], status.spent.unknown[p])}${cap === null ? '' : ` of ${amount(status.unit, cap)}`}), so ${status.whenSpent}. It resets ${p === 'day' ? 'at midnight' : 'on the 1st'}, or raise ${limitKey(status.kind, p)} in .env.`;
 }
 
 /** A paid call refused because its budget is spent. Status 429: try again later. */
@@ -338,9 +374,46 @@ export function checkModels(): void {
   checkBudget('models', liveSessions.open > 0 ? liveReserve() : 0);
 }
 
-/** After a language-model call: keep what it cost (null when the service did not say). */
+/** After a language-model call: keep what it cost, or a call of unknown cost when the service did not say. */
 export function noteModelSpend(costUsd: number | null, model: string): void {
-  if (costUsd !== null) noteSpend('models', costUsd, model);
+  noteSpend('models', costUsd, model);
+}
+
+/** Gemini's own count of a call's tokens, as generateContent reports it. */
+export interface GeminiUsage {
+  promptTokenCount?: number;
+  candidatesTokenCount?: number;
+  thoughtsTokenCount?: number;
+  toolUsePromptTokenCount?: number;
+}
+
+/**
+ * The price of a Gemini text or vision call, from its token counts, when .env gives one: dollars a million
+ * tokens in (YAPPED_PRICE_GEMINI_IN_PER_M) and out, thinking included (YAPPED_PRICE_GEMINI_OUT_PER_M). The
+ * repo has no confirmed price for these models, so with either blank the cost is unknown (null), never 0.
+ * Search grounding, billed per search, is not priced here either.
+ */
+export function geminiCost(usage: GeminiUsage | undefined): number | null {
+  const inPerM = env('YAPPED_PRICE_GEMINI_IN_PER_M');
+  const outPerM = env('YAPPED_PRICE_GEMINI_OUT_PER_M');
+  if (!usage || inPerM === undefined || outPerM === undefined || inPerM.trim() === '' || outPerM.trim() === '') return null;
+  const i = Number(inPerM);
+  const o = Number(outPerM);
+  if (!Number.isFinite(i) || !Number.isFinite(o) || i < 0 || o < 0) return null;
+  const tokensIn = num(usage.promptTokenCount) + num(usage.toolUsePromptTokenCount);
+  const tokensOut = num(usage.candidatesTokenCount) + num(usage.thoughtsTokenCount);
+  return (tokensIn * i + tokensOut * o) / 1e6;
+}
+
+/**
+ * The one line after a Gemini generateContent call that answered (a refused call is not billed): keep it
+ * under the model budget, at its price when one is set, else as a call of unknown cost. `units` keeps the
+ * tokens Gemini counted, so the call can be priced later.
+ */
+export function noteGeminiCall(body: unknown, what: string): void {
+  const usage = body && typeof body === 'object' ? (body as { usageMetadata?: GeminiUsage }).usageMetadata : undefined;
+  const tokens = usage ? num(usage.promptTokenCount) + num(usage.toolUsePromptTokenCount) + num(usage.candidatesTokenCount) + num(usage.thoughtsTokenCount) : 0;
+  noteSpend('models', geminiCost(usage), `${what} (gemini${tokens ? `, ${tokens} tokens` : ''})`, tokens || undefined);
 }
 
 /**
@@ -366,8 +439,9 @@ export function spendingHealth(now = Date.now()): HealthState {
   const warn = all.filter((s) => s.level === 'warn');
   if (over.length) return { component: 'spending', state: 'down', detail: [...over.map(spentSentence), ...(warn.length ? [`Near a budget too. ${warn.map((s) => s.detail).join(' ')}`] : [])].join(' '), at: now };
   if (warn.length) return { component: 'spending', state: 'degraded', detail: `Near a budget. ${warn.map((s) => s.detail).join(' ')}`, at: now };
-  const today = all.filter((s) => s.unit === 'usd' && s.spent.day >= 0.005).map((s) => `${s.label.toLowerCase()} ${amount('usd', s.spent.day)}`);
-  return { component: 'spending', state: 'ok', detail: today.length ? `Within budgets. Today: ${today.join(', ')}.` : 'Within budgets. Nothing paid for yet today.', at: now };
+  const today = all.filter((s) => s.unit === 'usd' && (s.spent.day >= 0.005 || s.spent.unknown.day > 0)).map((s) => `${s.label.toLowerCase()} ${amountKnown('usd', s.spent.day, s.spent.unknown.day)}`);
+  const unknown = all.some((s) => s.spent.unknown.day > 0);
+  return { component: 'spending', state: 'ok', detail: today.length ? `Within budgets. Today: ${today.join(', ')}.${unknown ? ` ${UNKNOWN_NOTE}` : ''}` : 'Within budgets. Nothing paid for yet today.', at: now };
 }
 
 /** Which kind a cohost voice spends. Every one is the live voice; it is said here for the preflight's sake. */
@@ -382,9 +456,11 @@ export function spendingPreflight(model?: string, now = Date.now()): PreflightIt
   const voice = all.find((s) => s.kind === 'voice')!;
   const notes = all.filter((s) => s.level !== 'ok');
   const voiceName = model ? (VOICE_LABEL[model] ?? (model.startsWith('chain-') ? 'the chain (Claude and ElevenLabs)' : model)) : 'the live voice';
+  const unknownToday = all.reduce((n, s) => n + s.spent.unknown.day, 0);
+  const unknownSaid = unknownToday > 0 ? ` Today ${unknownToday} call${unknownToday === 1 ? '' : 's'} of unknown cost ${unknownToday === 1 ? 'is' : 'are'} not counted, so the real spend is higher.` : '';
   if (!notes.length) {
     const left = voice.limits.day === null ? 'no daily limit set' : `${amount('usd', Math.max(0, voice.limits.day - voice.spent.day))} of today's live-voice budget left`;
-    return { id: 'spending', label: 'Spending', state: 'ok', detail: `Within every budget; ${left} for ${voiceName}.` };
+    return { id: 'spending', label: 'Spending', state: 'ok', detail: `Within every budget; ${left} for ${voiceName}.${unknownSaid}` };
   }
   const said = notes.map((s) => (s.level === 'over' ? spentSentence(s) : `${s.detail} Past ${Math.round(warnShare() * 100)}% of its budget.`));
   return {

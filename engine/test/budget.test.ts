@@ -113,14 +113,16 @@ test('spending adds up from the ledger, the live-voice log, open connections and
   budget.noteSpend('models', 0, 'a mock costs nothing and is not written');
   budget.noteModelSpend(null, 'unpriced');
   assert.equal(budget.spentOf('models').day, 0.25);
-  assert.equal(fs.readFileSync(budget.ledgerFile(), 'utf8').trim().split('\n').length, 1);
+  // A call the service did not price is kept, as a call of unknown cost, never as $0.
+  assert.deepEqual(budget.spentOf('models').unknown, { day: 1, month: 1 });
+  assert.equal(fs.readFileSync(budget.ledgerFile(), 'utf8').trim().split('\n').length, 2);
 
   // Uploads are counted from the publishing outbox, read only.
   const outbox = path.join(dir, '_publishing', 'outbox');
   fs.mkdirSync(outbox, { recursive: true });
   fs.writeFileSync(path.join(outbox, 'a.json'), JSON.stringify({ attempts: [{ kind: 'upload', startedAt: new Date(now - 5000).toISOString() }, { kind: 'cancel', startedAt: new Date(now).toISOString() }, { kind: 'upload', startedAt: lastMonth }] }));
   fs.writeFileSync(path.join(outbox, 'broken.json'), '{');
-  assert.deepEqual(budget.spentOf('posts', now), { day: 1, month: 1 });
+  assert.deepEqual(budget.spentOf('posts', now), { day: 1, month: 1, unknown: { day: 0, month: 0 } });
   const before = fs.readFileSync(path.join(outbox, 'a.json'), 'utf8');
   budget.spendingHealth();
   assert.equal(fs.readFileSync(path.join(outbox, 'a.json'), 'utf8'), before, 'the outbox is never written');

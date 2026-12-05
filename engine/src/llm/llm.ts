@@ -28,8 +28,8 @@ export interface Tally {
   unpriced: number;
 }
 export const spending = new AsyncLocalStorage<Tally>();
-function charge(costUsd: number | null) {
-  noteModelSpend(costUsd, 'model call'); // the day's and month's model budget (budget/budget.ts)
+function charge(costUsd: number | null, model: string) {
+  noteModelSpend(costUsd, model); // the day's and month's model budget; a cost the service did not report is kept as unknown (budget/budget.ts)
   const tally = spending.getStore();
   if (!tally) return;
   tally.calls += 1;
@@ -114,7 +114,7 @@ function openAiCompatible(name: string, baseUrl: string, headers: Record<string,
       }
       const totalMs = performance.now() - began;
       if (!text.trim()) throw new UserError(`${name} returned an empty reply from ${model}.`, 502);
-      charge(costUsd);
+      charge(costUsd, model);
       return { text, firstTokenMs: firstTokenMs || totalMs, totalMs, costUsd };
     },
   };
@@ -167,7 +167,7 @@ function claudeFirst(router: LlmProvider | null): LlmProvider {
           },
           signal,
         );
-        charge(result.costUsd);
+        charge(result.costUsd, model);
         return result;
       } catch (err) {
         const why = err instanceof Error ? err.message : String(err);

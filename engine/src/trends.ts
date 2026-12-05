@@ -2,6 +2,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { projectsDir } from './config.js';
 import { geminiKey } from './live/gemini-live.js';
+import { checkModels, noteGeminiCall } from './budget/budget.js';
 
 /**
  * What everybody is talking about this week.
@@ -78,6 +79,7 @@ export async function findTrends(now = new Date()): Promise<Trend[] | null> {
   const key = geminiKey();
   if (!key) return null;
   try {
+    checkModels(); // a spent model budget: no search, as with no key (budget/budget.ts)
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
@@ -93,6 +95,7 @@ export async function findTrends(now = new Date()): Promise<Trend[] | null> {
       return null;
     }
     const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
+    noteGeminiCall(json, 'trends search');
     const text = (json.candidates?.[0]?.content?.parts ?? []).filter((part) => !part.thought).map((part) => part.text ?? '').join('');
     const trends = parseTrends(text);
     return trends.length ? trends : null;
@@ -191,6 +194,7 @@ export async function lookUp(theme: string, game: string, notes = '', now = new 
   const key = geminiKey();
   if (!key || !theme.trim()) return null;
   try {
+    checkModels();
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
@@ -206,6 +210,7 @@ export async function lookUp(theme: string, game: string, notes = '', now = new 
       return null;
     }
     const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
+    noteGeminiCall(json, 'deck theme look-up');
     return parseLookUp((json.candidates?.[0]?.content?.parts ?? []).filter((part) => !part.thought).map((part) => part.text ?? '').join(''));
   } catch (err) {
     console.log(`[decks] could not look the theme up: ${err instanceof Error ? err.message : err}`);
@@ -247,6 +252,7 @@ export async function checkClaim(said: string, about = '', now = new Date()): Pr
   const key = geminiKey();
   if (!key || said.trim().split(/\s+/).length < 4) return null;
   try {
+    checkModels();
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
@@ -255,6 +261,7 @@ export async function checkClaim(said: string, about = '', now = new Date()): Pr
     });
     if (!res.ok) return null;
     const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
+    noteGeminiCall(json, 'news check');
     return parseChecked((json.candidates?.[0]?.content?.parts ?? []).filter((part) => !part.thought).map((part) => part.text ?? '').join(''));
   } catch {
     return null;

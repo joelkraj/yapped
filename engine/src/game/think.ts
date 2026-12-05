@@ -1,5 +1,6 @@
 import { geminiKey } from '../live/gemini-live.js';
 import { getLlm, type LlmProvider } from '../llm/llm.js';
+import { checkModels, noteGeminiCall } from '../budget/budget.js';
 import type { Judgement } from './game.js';
 
 /** Asked directly, this answers in under a second. The same job through a model router took two to six. */
@@ -113,6 +114,7 @@ async function quick(system: string, user: string, signal: AbortSignal, via: Jud
   const key = via.geminiKey === undefined ? geminiKey() : via.geminiKey;
   if (!key) return { reply: null, why: 'no-model' };
   try {
+    if (!via.doFetch) checkModels(); // the real service only: a spent budget is an unknown answer (budget/budget.ts)
     const res = await (via.doFetch ?? fetch)(`https://generativelanguage.googleapis.com/v1beta/models/${FAST_MODEL}:generateContent`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
@@ -125,6 +127,7 @@ async function quick(system: string, user: string, signal: AbortSignal, via: Jud
     });
     if (!res.ok) return { reply: null, why: 'error' };
     const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+    if (!via.doFetch) noteGeminiCall(json, 'quick judge');
     return { reply: json.candidates?.[0]?.content?.parts?.map((part) => part.text ?? '').join('') || null, why: 'error' };
   } catch (err) {
     // (Stopped because the time ran out: the answer is already unknown, and says why.)
