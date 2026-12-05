@@ -783,8 +783,10 @@ Test: `engine/test/publish-destinations.test.ts` (plus the existing publishing, 
 - **Two separate approvals.** "Approve the cut" (editorial approval) records that a cut is good, for that
   exact render, and sends nothing. Choosing destinations and pressing Send (publication authorization) is the
   only thing that sends, and the Publishing and Review tabs only send a cut whose current render is approved.
-  A cut rendered again needs approving again. The phone's one-tap Post still does both at once, and is
-  recorded as both. No rule gives editorial approval. Today and Publishing count the same list the same way:
+  A cut rendered again needs approving again. The one-tap Post (the Shorts tab, on the computer or the phone,
+  and its episode button) still does both at once; it is recorded as editorial approval only once it has
+  authorized at least one destination, so a tap that fails (no key, already on its way, held) approves
+  nothing. No rule gives editorial approval. Today and Publishing count the same list the same way:
   "N cuts to approve, M approved and waiting for destinations". (**tested with fixtures/replays**)
 - **Sections.** The review shows Shorts (the editor's picks and Joel's trims of them), hand-cut edits (and
   edits left from an earlier cut), full episodes and segment videos apart. On a copy of the real projects
@@ -795,9 +797,18 @@ Test: `engine/test/publish-destinations.test.ts` (plus the existing publishing, 
   longer overwrite them once set. (**tested with fixtures/replays**)
 - **Camera off.** When the episode step found the camera off for the whole session (its warning in
   `episode/episode.json` or `produce.json`), every cut of that session says so in Review and Publishing, and
-  autopilot holds it instead of sending it. No real recording has that warning yet: the episodes on disk were
-  made before it was written, and 7506d8 (the known camera-off session) has no edit. (**tested with
-  fixtures/replays** only)
+  autopilot holds it instead of sending it. Each Short's own stretch of the camera is also looked at (one
+  look a second; at least half of it in still runs of five or more looks counts as off), so a cut is caught
+  when the camera was off for only part of the session, or when the episode step stopped before it looked.
+  Autopilot looks before it sends, and holds a cut whose camera cannot be read. The review shows what was
+  looked at before and looks at the rest in the background (about 2-7 s a cut), so a new cut's note shows on
+  the next load. The looks are kept in the publishing store (`camera/`). On copies of real cameras: a stretch
+  of 7506d8's card counts as off; the 7 cuts of 37c146 and 731f3d (camera on, one opening on a blank wall)
+  do not. (**tested with fixtures/replays** and **with real recordings, offline**)
+- **Holds stay with their profile.** Sending a cut to one profile replaces only that profile's earlier holds
+  (and holds that never found a profile); another profile's autopilot or camera-off hold stays.
+  Same-account notes name the profile and platform in words (`the "Main" profile`, `YouTube`), not ids.
+  (**tested with fixtures/replays**)
 - Not done: the Upload-Post account ids are only known after a recorded discovery run; until then two
   profiles are the same account only when they name the same Upload-Post profile. Nothing here has met the
   real Upload-Post. The new buttons have not been opened in a browser. (**awaiting Joel's performance review**)

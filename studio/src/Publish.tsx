@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ApprovalResult, OutboxRow, OutboxView, ProfileView, ReviewCard, StopState } from '@yapped/shared';
 import { engineFetch } from './engine';
-import { batchFrom, blockingIssues, editorialLabel, healthTone, inSection, resultLine, reviewCounts, rowWhen, SECTIONS, splitOutbox, targetNote, TONE_WORD, whenLabel, type Captions } from './publish-view';
+import { batchFrom, blockingIssues, destinationWords, editorialLabel, healthTone, inSection, resultLine, reviewCounts, rowWhen, SECTIONS, splitOutbox, targetNote, TONE_WORD, whenLabel, type Captions } from './publish-view';
 
 /**
  * Publishing: the profiles and their accounts, the cuts waiting for review (Shorts, hand-cut edits, full
@@ -138,7 +138,7 @@ export function Publish() {
                       <span>
                         <b style={{ color: TONE_COLOR[tone] }}>{TONE_WORD[tone]}</b> · {d.uploadPostProfile ?? 'no Upload-Post profile'} · {d.healthLabel}
                         {d.replaced ? ` · account replaced ${d.replaced.at}` : ''}
-                        {d.sameAccountAs?.length ? ` · the same account as ${d.sameAccountAs.join(', ')}: a video goes to it once` : ''}
+                        {d.sameAccountAs?.length ? ` · the same account as ${d.sameAccountAs.map((id) => destinationWords(id, profiles)).join(', ')}: a video goes to it once` : ''}
                       </span>
                     </li>
                   );
@@ -312,6 +312,7 @@ function ReviewEntry(props: { card: ReviewCard; busy: boolean; words: Captions; 
   const long = LONG.has(card.kind);
   const own = card.targets.filter((t) => !t.other);
   const others = card.targets.filter((t) => t.other);
+  const known = card.targets.map((t) => ({ id: t.profileId, name: t.profileName ?? t.profileId }));
   const box = (t: ReviewCard['targets'][number]) => (
     <li key={t.destinationId}>
       <label className="check">
@@ -327,7 +328,7 @@ function ReviewEntry(props: { card: ReviewCard; busy: boolean; words: Captions; 
         {t.visibility} · {whenLabel(t)}
         {t.existing ? ` · already ${t.existing}` : ''}
         {t.health !== 'connected' ? ` · ${t.health}` : ''}
-        {targetNote(t) ? ` · ${targetNote(t)}` : ''}
+        {targetNote(t, known) ? ` · ${targetNote(t, known)}` : ''}
       </span>
     </li>
   );

@@ -12,12 +12,12 @@ import { readSkips } from '../learning/sources.js';
 import { approve, approveEpisode, approveSegment, cancelScheduled, skippedKeys, upload, type Platform, type Post } from '../posting.js';
 import { segmentVideo, segmentVideos } from '../review/segments.js';
 import { listShorts, PART, renderOf, SESSION } from '../shorts.js';
-import { cameraOffNote, cameraOffReason } from './camera.js';
+import { cameraOffNote, cameraOffReason, cutCameraOff, lookLater } from './camera.js';
 import { cancelRemote, setDispatch, stopState } from './control.js';
 import { dispatchOne, keyFixed, type DispatchDeps } from './dispatch.js';
 import { discover } from './discovery.js';
 import { allEditorial, editorialState, readEditorial, sectionFor, setEditorial, type Rendered } from './editorial.js';
-import { duplicateOf, sharedAccounts, targetOfItem, destinationKey } from './identity.js';
+import { duplicateOf, sharedAccounts, targetOfItem, destinationName } from './identity.js';
 import { resolveProfile } from './profiles.js';
 import { publishing, type Publishing } from './service.js';
 import { outboxRow, profileView, reviewCard } from './views.js';
@@ -74,6 +74,8 @@ export interface ReviewFrom {
   projectsDir?: string;
   /** The Skips in the old posts file, when the caller has read them already. */
   skipped?: Set<string>;
+  /** Do not start looking at cameras not looked at yet (a one-off script reading the list). */
+  noLooks?: boolean;
 }
 
 /** A session's long-show review queue, as much of it as the review sections need: its clip ids and whether it offers segments. */
@@ -134,7 +136,16 @@ export async function reviewQueue(pub: Publishing, deps: RouteDeps, token = '', 
   const offer = async (video: { sessionId: string; id: string; title: string; channel?: string; layout: string; bytes: number; madeAt: string; url?: string; whole?: boolean; belowBar?: boolean; why?: string; kind: 'short' | 'episode' | 'segment' }, rendered: Rendered, section: ReviewSection) => {
     const key = `${video.sessionId}/${video.id}`;
     if (skipped.has(key)) return;
-    const { show, resolved, cameraOff } = await sessionOf(video.sessionId);
+    const { show, resolved, cameraOff: sessionOff } = await sessionOf(video.sessionId);
+    // A Short's own stretch of the camera, as it was looked at before; one not looked at yet is looked at in
+    // the background, and shows on the next look at the list.
+    let cameraOff = sessionOff;
+    if (!cameraOff && video.kind === 'short') {
+      const dir = path.join(root, video.sessionId);
+      const cut = await cutCameraOff(dir, video.id, pub.store, { look: false });
+      if (cut.reason) cameraOff = cameraOffNote(cut.reason);
+      else if (!cut.looked && !from.noLooks) lookLater(dir, video.id, pub.store);
+    }
     const last = items.filter((i) => i.plan.key === key).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
     const own = 'held' in resolved ? undefined : resolved.profile;
     const card = reviewCard({
@@ -388,7 +399,10 @@ export async function handlePublishing(req: http.IncomingMessage, res: http.Serv
     // Never a second copy on one account: if the same account already has this video (or is getting it), through any profile, it is not tried again.
     const was = await pub.outbox.get(body.id);
     const twin = was ? duplicateOf(was, (await pub.outbox.list()).items) : undefined;
-    if (twin) throw new UserError(`The same account already ${twin.state === 'published' ? 'has this video' : 'is getting this video'} through ${destinationKey(targetOfItem(twin))}, so this one is not tried again.`);
+    if (twin) {
+      const names = new Map((await pub.profiles.list()).map((p) => [p.id, p.name]));
+      throw new UserError(`The same account already ${twin.state === 'published' ? 'has this video' : 'is getting this video'} through ${destinationName(targetOfItem(twin), names)}, so this one is not tried again.`);
+    }
     const item = await pub.outbox.retry(body.id, 'Tried again by the creator.').catch((err) => {
       throw new UserError(err instanceof Error ? err.message : String(err));
     });

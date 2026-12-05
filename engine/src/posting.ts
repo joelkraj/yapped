@@ -9,9 +9,9 @@ import { env } from './env.js';
 import { UserError } from './http-util.js';
 import { getLlm } from './llm/llm.js';
 import { recordAsset } from './publish/assets.js';
-import { cameraOffNote, cameraOffReason } from './publish/camera.js';
+import { cameraOffNote, cameraOffReason, cutCameraOff } from './publish/camera.js';
 import { editorialState, readEditorial, sectionFor, setEditorial, type Rendered } from './publish/editorial.js';
-import { destinationKey, sameAccount, targetOfDestination, targetOfItem } from './publish/identity.js';
+import { destinationKey, platformName, profileName, sameAccount, targetOfDestination, targetOfItem } from './publish/identity.js';
 import { cancelOne, dispatchOne, tick, type DispatchDeps } from './publish/dispatch.js';
 import { measureDue, measureItem, readSnapshots } from './publish/metrics.js';
 import { mintSubmission, move, sha256, type OutboxTx } from './publish/outbox.js';
@@ -533,8 +533,9 @@ async function renderedOf(file: string): Promise<Rendered> {
 }
 
 /**
- * The creator's own one-tap Post (the phone's Shorts list) is both steps at once: it is recorded as the
- * editorial approval of that render too, unless one is already there. A rule's post never is.
+ * The creator's own one-tap Post (the Shorts tab, on the computer or the phone, and its episode button) is
+ * both steps at once: once it has authorized at least one destination, it is recorded as the editorial
+ * approval of that render too, unless one is already there. A rule's post never is.
  */
 async function noteCreatorsCut(pub: Publishing, a: Approval) {
   if (a.auto || a.test) return;
@@ -557,7 +558,7 @@ export function autopilotRule(profile: CreatorProfile): { id: string; revision: 
  * and ids it will be sent with; then send each. A platform already posted or on its way is left alone, so
  * "Try again" after a mixed result sends only the platforms that failed.
  */
-async function approveItems(a: Approval, doFetch: Fetch): Promise<{ post: Post; firstTime: boolean }> {
+async function approveItems(a: Approval, doFetch: Fetch, opts: { noteCut?: boolean } = {}): Promise<{ post: Post; firstTime: boolean }> {
   const pub = await publishing();
   const session = await sessionOf(a.dir);
   const channel = await findChannel(session.channel ?? (session.legacy ? 'main' : undefined));
@@ -631,9 +632,11 @@ async function approveItems(a: Approval, doFetch: Fetch): Promise<{ post: Post; 
         ? `"${profile.name}"'s autopilot does not cover ${a.kind === 'whole-game' ? 'whole-game cuts' : `${a.kind}s`}.`
         : '';
     if (why) return holdAll({ reason: 'policy', detail: why, action: 'Look at it and post it by hand, or change the profile\'s autopilot rule.', profileId: profile.id, timezone: profile.timezone, platforms: channel?.posting.platforms ?? [], ruleRevision: rule!.revision });
-    // A cut whose camera was off is never sent by a rule, whatever the rule covers.
-    const off = await cameraOffReason(a.dir);
-    if (off) return holdAll({ reason: 'policy', detail: cameraOffNote(off), action: 'Watch it, and post it by hand if it is right.', profileId: profile.id, timezone: profile.timezone, platforms: channel?.posting.platforms ?? [], ruleRevision: rule!.revision });
+    // A cut whose camera was off is never sent by a rule, whatever the rule covers: the whole session's
+    // (the episode said so), or this cut's own stretch of the camera, looked at now if it was not before.
+    const cam = a.kind === 'moment' || a.kind === 'whole-game' || a.kind === 'card' ? await cutCameraOff(a.dir, a.editId, pub.store, { look: true }) : { reason: await cameraOffReason(a.dir) };
+    const detail = cam.reason ? cameraOffNote(cam.reason) : 'unreadable' in cam && cam.unreadable ? 'The camera of this cut could not be looked at, so a rule does not send it: it might show the "camera off" card.' : '';
+    if (detail) return holdAll({ reason: 'policy', detail, action: 'Watch it, and post it by hand if it is right.', profileId: profile.id, timezone: profile.timezone, platforms: channel?.posting.platforms ?? [], ruleRevision: rule!.revision });
   }
   if (!env('UPLOAD_POST_API_KEY')) throw new UserError(NO_KEY);
   const destinations = (await pub.profiles.destinations(profile.id)).filter((d) => d.health.state !== 'unconfigured' && d.uploadPostProfile);
@@ -659,6 +662,7 @@ async function approveItems(a: Approval, doFetch: Fetch): Promise<{ post: Post; 
   const times = a.long ? profile.policy.longTimes : profile.policy.shortTimes;
   const wantsTime = !a.now && !test;
 
+  const names = new Map((await pub.profiles.list()).map((p) => [p.id, p.name]));
   const { send, firstTime, notes } = await pub.outbox.atomically(async (tx) => {
     const all = await tx.list();
     const mine = all.filter((i) => i.plan.key === a.key);
@@ -679,17 +683,19 @@ async function approveItems(a: Approval, doFetch: Fetch): Promise<{ post: Post; 
       const account = targetOfDestination(d);
       const here = mine.filter((i) => sameAccount(targetOfItem(i), account));
       const through = (i: OutboxItem) => destinationKey(targetOfItem(i));
+      const where = (i: OutboxItem) => profileName(targetOfItem(i), names);
+      const on = platformName(d.platform);
       // A private test that went out does not stop the real post.
       const posted = here.find((i) => i.state === 'published' && (!i.plan.test || test));
       if (posted) {
-        if (through(posted) === d.id) note(d, 'already-posted', `Already posted on ${d.platform}.`, posted.plan.id);
-        else note(d, 'same-account', `Already posted to this ${d.platform} account through ${through(posted)}, so it is not sent twice.`, posted.plan.id);
+        if (through(posted) === d.id) note(d, 'already-posted', `Already posted on ${on}.`, posted.plan.id);
+        else note(d, 'same-account', `Already posted to this ${on} account through ${where(posted)}, so it is not sent twice.`, posted.plan.id);
         continue;
       }
       const going = here.find((i) => !['published', 'failed', 'blocked', 'cancelled'].includes(i.state) || (i.state === 'blocked' && i.hold?.remoteJobId));
       if (going) {
-        if (through(going) === d.id) note(d, 'on-its-way', `Already on its way to ${d.platform} (${going.state}).`, going.plan.id);
-        else note(d, 'same-account', `Already on its way to this ${d.platform} account through ${through(going)}, so it is not sent twice.`, going.plan.id);
+        if (through(going) === d.id) note(d, 'on-its-way', `Already on its way to ${on}.`, going.plan.id);
+        else note(d, 'same-account', `Already on its way to this ${on} account through ${where(going)}, so it is not sent twice.`, going.plan.id);
         continue;
       }
       const same = here.filter((i) => i.plan.destinationId === d.id && i.plan.asset.sha256 === asset.sha256 && i.plan.metadataRevision === rev);
@@ -703,9 +709,10 @@ async function approveItems(a: Approval, doFetch: Fetch): Promise<{ post: Post; 
       }
       // What failed or was held before for this account is replaced by this approval, and kept as taken
       // back; so is a hold that never reached any account (no profile, no destination) on this platform.
-      const unbound = (i: OutboxItem) => !i.binding && i.plan.platform === d.platform;
+      // Another profile's hold (its autopilot rule, its camera-off hold, its missing account) is its own, and stays.
+      const unbound = (i: OutboxItem) => !i.binding && i.plan.platform === d.platform && (i.plan.profileId === profile.id || i.hold?.reason === 'unknown-profile');
       for (const old of mine.filter((i) => (i.state === 'failed' || (i.state === 'blocked' && !i.hold?.remoteJobId)) && (here.includes(i) || unbound(i)))) {
-        move(old, 'cancelled', through(old) === d.id || unbound(old) ? 'Replaced by a newer approval.' : `Replaced by a newer approval through ${d.id}, which reaches the same account.`, tx.at);
+        move(old, 'cancelled', through(old) === d.id || unbound(old) ? 'Replaced by a newer approval.' : `Replaced by a newer approval through ${profileName(targetOfDestination(d), names)}, which reaches the same account.`, tx.at);
         await tx.put(old);
       }
       const plan = planFor({ id: planId(`${d.id}|${asset.sha256}|${rev}`, same.length), repeat: same.length, profileId: profile.id, platform: d.platform, destinationId: d.id, visibility, timezone: profile.timezone, at: slot, ...(rule ? { ruleRevision: rule.revision } : {}) }, tx.at);
@@ -734,6 +741,9 @@ async function approveItems(a: Approval, doFetch: Fetch): Promise<{ post: Post; 
     return { send, firstTime: !all.some((i) => i.plan.key === a.key), notes };
   });
 
+  // The one-tap Post is recorded as editorial approval only once it authorized something: a tap that
+  // failed, or found everything already out, approves nothing.
+  if (opts.noteCut) await noteCreatorsCut(pub, a);
   const deps = depsFor(pub, doFetch);
   for (const id of send) await dispatchOne(pub.outbox, id, deps).catch((err) => console.error(`[publish] ${id} could not be sent:`, err instanceof Error ? err.message : err));
   return { post: { ...(await postFor(pub, a.key))!, notes }, firstTime: firstTime && !decided };
@@ -838,8 +848,7 @@ export async function approve(req: PostRequest, doFetch: Fetch = fetch): Promise
       ...(req.test ? { test: true } : {}),
       ...(req.auto ? { auto: true } : {}),
   };
-  await noteCreatorsCut(await publishing(), approval);
-  const { post, firstTime } = await approveItems(approval, doFetch);
+  const { post, firstTime } = await approveItems(approval, doFetch, { noteCut: true });
   if (firstTime && !req.test && !req.auto) await addVerdict(verdictFor(edit, true), (await sessionInfo(dir)).channel).catch(() => undefined);
   return post;
 }
@@ -881,8 +890,7 @@ export async function approveEpisode(req: EpisodeRequest, doFetch: Fetch = fetch
       ...(req.now ? { now: true } : {}),
       ...(req.test ? { test: true } : {}),
   };
-  await noteCreatorsCut(await publishing(), approval);
-  const { post } = await approveItems(approval, doFetch);
+  const { post } = await approveItems(approval, doFetch, { noteCut: true });
   return post;
 }
 

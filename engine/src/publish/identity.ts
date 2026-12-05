@@ -38,6 +38,28 @@ export const targetOfItem = (i: OutboxItem): Target => ({
 /** The destination a target stands for: `<profile>.<platform>`. */
 export const destinationKey = (t: Target) => t.destinationId ?? `${t.profileId}.${t.platform}`;
 
+const PLATFORM_NAMES: Record<PublishPlatform, string> = {
+  tiktok: 'TikTok',
+  youtube: 'YouTube',
+  instagram: 'Instagram',
+  facebook: 'Facebook',
+  x: 'X',
+  threads: 'Threads',
+  linkedin: 'LinkedIn',
+  bluesky: 'Bluesky',
+  pinterest: 'Pinterest',
+  reddit: 'Reddit',
+};
+
+/** A platform as people write it: "YouTube", not "youtube". */
+export const platformName = (p: string) => PLATFORM_NAMES[p as PublishPlatform] ?? p;
+
+/** A destination's profile in plain words, for notes and errors: `the "Main" profile`, by its name when it is known. */
+export const profileName = (t: Target, names?: Map<string, string>) => `the "${names?.get(t.profileId) ?? t.profileId}" profile`;
+
+/** A destination in plain words: `the "Main" profile on YouTube`. */
+export const destinationName = (t: Target, names?: Map<string, string>) => `${profileName(t, names)} on ${platformName(t.platform)}`;
+
 /**
  * Whether two targets reach the same account. Account ids decide when both are known; else the same
  * Upload-Post profile on the same platform is the same account (two ids that differ are two accounts even

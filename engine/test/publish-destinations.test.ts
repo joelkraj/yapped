@@ -133,9 +133,9 @@ test('the same cut to two profiles with different YouTube accounts is two submis
 test('the same account reached through a second profile is sent nothing, with a clear note, whether by account id or Upload-Post profile', async () => {
   const before = fake.uploads.length;
   // mirror: another Upload-Post profile, but discovery saw the same account id.
-  await assert.rejects(approve({ sessionId: 'sess-a', editId: 'e1', captions: words('sess-a/e1'), profileId: 'mirror', now: true }, fake.fetch), /already on its way to this youtube account through main\.youtube.*not sent to one account twice/);
+  await assert.rejects(approve({ sessionId: 'sess-a', editId: 'e1', captions: words('sess-a/e1'), profileId: 'mirror', now: true }, fake.fetch), /already on its way to this YouTube account through the "Main" profile.*not sent to one account twice/);
   // twin: the same Upload-Post profile as main.
-  await assert.rejects(approve({ sessionId: 'sess-a', editId: 'e1', captions: words('sess-a/e1'), profileId: 'twin', now: true }, fake.fetch), /through main\.youtube/);
+  await assert.rejects(approve({ sessionId: 'sess-a', editId: 'e1', captions: words('sess-a/e1'), profileId: 'twin', now: true }, fake.fetch), /through the "Main" profile/);
   assert.equal(fake.uploads.length, before);
   assert.equal((await itemsFor('sess-a/e1')).length, 2);
 
@@ -147,7 +147,7 @@ test('the same account reached through a second profile is sent nothing, with a 
   assert.ok(by('main.youtube').ok);
   assert.ok(by('gaming.youtube').ok);
   assert.ok(!by('mirror.youtube').ok);
-  assert.match(by('mirror.youtube').detail, /same|through main\.youtube/);
+  assert.match(by('mirror.youtube').detail, /through the "Main" profile/);
   assert.deepEqual(fake.uploads.slice(before).map((u) => u.fields.user![0]).sort(), ['up-gaming', 'up-main']);
 });
 
@@ -237,7 +237,7 @@ test('the review has sections, editorial approval sends nothing, and a camera-of
   const mirror = hand.targets.find((t) => t.destinationId === 'mirror.youtube')!;
   assert.equal(mirror.sameAccountAs, 'main.youtube');
   assert.ok(!mirror.approvable);
-  assert.match(targetNote(mirror), /same account as main\.youtube/);
+  assert.match(targetNote(mirror, hand.targets.map((t) => ({ id: t.profileId, name: t.profileName ?? t.profileId }))), /same account as "Main" on YouTube/);
 
   // The camera-off recording: the reason is on the card (Short and episode alike).
   assert.match(card('sess-off/o1').cameraOff!, /Camera off: The camera was off for the whole session/);

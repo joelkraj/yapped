@@ -103,10 +103,24 @@ export function editorialLabel(card: Pick<ReviewCard, 'editorial'>): string {
   return 'Not approved yet. Approving the cut sends nothing.';
 }
 
-/** What a destination checkbox says about the account behind it. */
-export function targetNote(t: Pick<ReviewTarget, 'sameAccountAs' | 'other' | 'profileName' | 'profileId'>): string {
+const PLATFORM_WORDS: Record<string, string> = { tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram', facebook: 'Facebook', x: 'X', threads: 'Threads', linkedin: 'LinkedIn', bluesky: 'Bluesky', pinterest: 'Pinterest', reddit: 'Reddit' };
+
+/**
+ * A destination id (`<profile>.<platform>`) in plain words: `"Main" on YouTube`, by the profile's name when
+ * one of the known profiles has it.
+ */
+export function destinationWords(id: string, known: { id: string; name: string }[] = []): string {
+  const dot = id.lastIndexOf('.');
+  const profileId = dot > 0 ? id.slice(0, dot) : id;
+  const platform = dot > 0 ? id.slice(dot + 1) : '';
+  const name = known.find((k) => k.id === profileId)?.name ?? profileId;
+  return platform ? `"${name}" on ${PLATFORM_WORDS[platform] ?? platform}` : `"${name}"`;
+}
+
+/** What a destination checkbox says about the account behind it. `known` names the profiles (the card's own targets will do). */
+export function targetNote(t: Pick<ReviewTarget, 'sameAccountAs' | 'other' | 'profileName' | 'profileId'>, known: { id: string; name: string }[] = []): string {
   const parts: string[] = [];
-  if (t.other) parts.push(`through ${t.profileName ?? t.profileId}`);
-  if (t.sameAccountAs) parts.push(`same account as ${t.sameAccountAs}: never posted twice`);
+  if (t.other) parts.push(`through "${t.profileName ?? t.profileId}"`);
+  if (t.sameAccountAs) parts.push(`same account as ${destinationWords(t.sameAccountAs, known)}: never posted twice`);
   return parts.join(' · ');
 }
