@@ -37,7 +37,8 @@
     "long-test": "tsx scripts/long-test.ts",
     "replay-test": "tsx scripts/replay-test.ts",
     "obs-collection": "tsx scripts/obs-collection.ts",
-    "publish-discover": "tsx scripts/publish-discover.ts"
+    "publish-discover": "tsx scripts/publish-discover.ts",
+    "check-setup": "tsx scripts/check-setup.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",

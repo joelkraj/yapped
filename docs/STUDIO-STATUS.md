@@ -25,6 +25,7 @@ Everything is on branch `personal-studio`. It is not merged to `main`. Nothing h
      - `OBS_WEBSOCKET_PORT` if it is not 4455.
      - The engine never starts a stream itself.
    - **Show limits:** `YAPPED_SHOW_MAX_HOURS` (6), `YAPPED_SHOW_IDLE_MINUTES` (20) and `YAPPED_SHOW_MAX_USD` (40, the live voice cost across a show).
+   - **Budgets:** `YAPPED_BUDGET_<KIND>_DAY` and `_MONTH` for the live voice, models, paid transcription, images and the reader (defaults $25/$300, $10/$100, $5/$30, $5/$40, $3/$20; `off` for none), warned at 80%. A spent budget never stops a recording: the cohost sits out, the producer uses plain rules, editing waits with the reason.
    - **Auction close:** `YAPPED_CLOSE_AFTER_ITS_BID_MS` and `YAPPED_CLOSE_AFTER_MS`. Left blank, nothing changes: Gremlin's bid sells after 8 s and his line keeps you company at 5 s. A shorter close is opt-in.
    - **Production:**
      - `YAPPED_BRIEF_MODEL`, the model that writes a brief (default `anthropic/claude-sonnet-5.5`; with no model, plain rules write it);
@@ -43,6 +44,7 @@ Everything is on branch `personal-studio`. It is not merged to `main`. Nothing h
    - Then check the five profiles' account mappings in the Publish tab.
    - This is the first real call to Upload-Post; nothing has posted.
 5. **Devices.** Pick the camera and mic in the studio. Today's step 1, "Check camera and mic", must come back with nothing unknown.
+6. **Prove each real piece once**, free steps first: `docs/studio/first-use-checklist.md`. `pnpm --filter @yapped/engine check-setup` says where you stand without spending anything.
 
 ### First use (the Today screen walks through it)
 
