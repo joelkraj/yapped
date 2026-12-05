@@ -781,6 +781,17 @@ export interface ChainExtras {
   murmur(words: string): Buffer | null;
 }
 
+/**
+ * What an OpenAI reply cost from its counts, or null when that is not known: a reply that came back
+ * without both its counts (what it read and what it wrote) cost something all the same, and one side
+ * missing is never priced as 0 tokens.
+ */
+export function openaiCost(usage: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } }, price: { inUsd: number; outUsd: number }): number | null {
+  if (typeof usage.prompt_tokens !== 'number' || typeof usage.completion_tokens !== 'number') return null;
+  const cached = usage.prompt_tokens_details?.cached_tokens ?? 0;
+  return ((usage.prompt_tokens - cached) * price.inUsd + cached * price.inUsd * 0.05 + usage.completion_tokens * price.outUsd) / 1e6;
+}
+
 export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup: string, handlers: LiveCohostHandlers, options: ChainOptions = {}): LiveCohost & ChainExtras {
   const silent = silentVoice(options);
   const ttsKey = env('ELEVENLABS_API_KEY');
@@ -1111,10 +1122,7 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       }
       return { id: call.id, name: call.name, input };
     });
-    const cached = usage.prompt_tokens_details?.cached_tokens ?? 0;
-    // (A reply that came back without its counts cost something all the same: not known, never $0.)
-    const reported = typeof usage.prompt_tokens === 'number' || typeof usage.completion_tokens === 'number';
-    const usd = reported ? (((usage.prompt_tokens ?? 0) - cached) * who.inUsd + cached * who.inUsd * 0.05 + (usage.completion_tokens ?? 0) * who.outUsd) / 1e6 : null;
+    const usd = openaiCost(usage, who);
     return { text, calls, usd, counted: { model: who.model, ...usage } };
   }
 
@@ -1593,11 +1601,23 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
         const write = () => (options.write ?? (who.by === 'openai' ? openaiWrites : claudeWrites))(shown, withTools, writing.signal, onText);
         // A connection that drops before a word is written is tried once more: one "fetch failed"
         // ended a whole test game on GPT-6.2 Sol. Once words are out, there is no taking them back.
+        // A writing stopped part way (cut off by their voice, a sentence of it wrong about the board, the
+        // session closing) was asked for and is billed for what it read and wrote, but it brings back no
+        // counts: it is a call of unknown cost, never left out of the count as if it were free. (A
+        // connection that failed before a word, which is asked once more, is not counted.)
+        const stoppedWriting = () =>
+          handlers.onUsage?.({ input_tokens: 0, output_tokens: 0, chain: { model: who.model, usd: null, unknown: true, stopped: true } });
         const written = await write()
           .catch(async (err) => {
             // (Stopped on purpose, because a sentence of it was wrong about the board.)
-            if (refused !== null && !stop.signal.aborted && !closed) return null;
-            if (stop.signal.aborted || closed || buffer || voiced || spare) throw err;
+            if (refused !== null && !stop.signal.aborted && !closed) {
+              stoppedWriting();
+              return null;
+            }
+            if (stop.signal.aborted || writing.signal.aborted || closed || buffer || voiced || spare) {
+              stoppedWriting();
+              throw err;
+            }
             handlers.onTrace?.(`chain: the writer did not answer (${err instanceof Error ? err.message : err}); asking once more`);
             await new Promise((resolve) => setTimeout(resolve, 250));
             return write();

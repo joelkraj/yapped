@@ -246,3 +246,34 @@ test('the live socket takes its lifespan from the URL, holds the studio while op
   show.studio.close();
   assert.deepEqual(lease.studioHolders(), []);
 });
+
+test("a show's cost limit says its calls of unknown cost with every figure, and warns that the limit cannot count them", (t) => {
+  resetShows();
+  const clock = { at: 1_800_000_000_000 };
+  let pulse = 0;
+  let spent = 0;
+  let unknown = 0;
+  const warned: HealthState[] = [];
+  const ended: string[] = [];
+  const parts = { pulse: () => pulse, spentUsd: () => spent, unknownCalls: () => unknown, warn: (h: HealthState) => warned.push(h), end: (m: string) => ended.push(m), now: () => clock.at, bare: true };
+  const first = startLifespan(new URL('ws://localhost/live?show=unpriced'), 'conn-unpriced-1', parts);
+  // An unpriced writer: nothing known is spent, but calls are made. Before, the show's limit said nothing at all.
+  unknown = 2;
+  pulse += 1;
+  first.check();
+  assert.equal(warned.length, 1, JSON.stringify(warned));
+  assert.match(warned[0]!.detail, /2 calls of the live voice this show are of unknown cost/);
+  assert.match(warned[0]!.detail, /only the \$0\.00 that is known/);
+  first.stop(); // a restart mid-show: its unknown calls stay the show's
+  unknown = 1;
+  const second = startLifespan(new URL('ws://localhost/live?show=unpriced'), 'conn-unpriced-2', parts);
+  t.after(() => second.stop());
+  spent = 33;
+  pulse += 1;
+  second.check();
+  assert.ok(warned.some((h) => /cost about \$33\.00 \+ 3 calls of unknown cost this show, of a \$40\.00 limit/.test(h.detail)), JSON.stringify(warned));
+  spent = 41;
+  pulse += 1;
+  second.check();
+  assert.match(ended[0]!, /\$41\.00 \+ 3 calls of unknown cost this show/);
+});

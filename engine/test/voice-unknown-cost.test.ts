@@ -16,7 +16,7 @@ process.env.YAPPED_PROJECTS = root;
 for (const key of Object.keys(process.env)) if (key.startsWith('YAPPED_BUDGET_') || key.startsWith('YAPPED_PRICE_')) delete process.env[key];
 globalThis.fetch = (() => Promise.reject(new Error('a test reached for the network'))) as typeof fetch;
 
-const { openChainCohost } = await import('../src/live/chain-voice.js');
+const { openChainCohost, openaiCost } = await import('../src/live/chain-voice.js');
 const { LiveUsage, recentUsage } = await import('../src/live/usage.js');
 const budget = await import('../src/budget/budget.js');
 
@@ -93,4 +93,46 @@ test("a session's usage, the week's live figure and the voice budget keep calls 
   } finally {
     budget.setBudgetRoot(null);
   }
+});
+
+test('a writing stopped part way (their voice came in before a word of it) is a call of unknown cost, not left out', async () => {
+  const used: Record<string, unknown>[] = [];
+  let done = 0;
+  let asked = 0;
+  const cohost = openChainCohost(
+    'sonnet',
+    persona,
+    'Tonight: a game.',
+    { onEvent: (event) => { if (event.type === 'cohost-done') done += 1; }, onAudio: () => undefined, onUsage: (usage) => used.push(usage) },
+    { silentVoice: true, silentRush: 10, instantPlayback: true, dice: () => 0.99, write: async (_turns, _tools, stop, onText) => {
+      asked += 1;
+      if (asked === 1) {
+        // The first writing hangs until it is stopped, as a service's stream does when it is cut.
+        await new Promise((_, reject) => stop.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
+      }
+      onText('Take that one.');
+      return { text: 'Take that one.', calls: [], usd: 0.002, counted: { model: 'claude-unlisted-9' } };
+    } },
+  );
+  cohost.heard!('I never wanted the generator anyway, not really.');
+  await until(() => asked === 1);
+  cohost.heard!('Actually, wait, the generator is fine.');
+  await until(() => done === 1);
+  cohost.close();
+  const chain = used.map((usage) => usage.chain as { usd?: unknown; unknown?: boolean; stopped?: boolean } | undefined).filter((c) => c && 'usd' in c);
+  assert.equal(chain.filter((c) => c!.unknown === true && c!.stopped === true).length, 1, JSON.stringify(used));
+  assert.equal(chain.filter((c) => c!.usd === 0.002).length, 1, JSON.stringify(used));
+  const counted = new LiveUsage();
+  for (const usage of used) counted.counted(usage);
+  assert.equal(counted.total(60_000).unknownCalls, 1);
+});
+
+test('an OpenAI reply with only one of its counts is of unknown cost, never priced with the other as 0', () => {
+  const price = { inUsd: 2, outUsd: 8 };
+  assert.equal(openaiCost({ completion_tokens: 500 }, price), null);
+  assert.equal(openaiCost({ prompt_tokens: 500 }, price), null);
+  assert.equal(openaiCost({}, price), null);
+  assert.ok(Math.abs(openaiCost({ prompt_tokens: 1000, completion_tokens: 100 }, price)! - (1000 * 2 + 100 * 8) / 1e6) < 1e-12);
+  // A count of zero is a count: a reply that wrote nothing still cost what it read.
+  assert.ok(Math.abs(openaiCost({ prompt_tokens: 1000, completion_tokens: 0 }, price)! - 0.002) < 1e-12);
 });

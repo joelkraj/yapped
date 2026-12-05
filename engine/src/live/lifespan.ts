@@ -84,6 +84,8 @@ interface ShowAccount {
   startedAt: number;
   /** Spent by its connections that have closed. */
   spentUsd: number;
+  /** Calls of unknown cost made by its connections that have closed (never counted as $0). */
+  unknownCalls?: number;
   open: number;
   lastClosedAt: number;
 }
@@ -97,8 +99,10 @@ export function resetShows(): void {
 export interface LifespanParts {
   /** Anything that changes whenever someone says or does something (the creator's voice, the cohost's, an event kept). */
   pulse: () => unknown;
-  /** What this connection's voice has cost so far, in dollars. */
+  /** What this connection's voice has cost so far, in dollars (the calls of known cost). */
   spentUsd: () => number;
+  /** How many of its voice's calls so far are of unknown cost: not in spentUsd, and never taken as $0. */
+  unknownCalls?: () => number;
   /** Tell the creator: a health event. */
   warn: (health: HealthState) => void;
   /** End the connection, with this said to the creator. */
@@ -156,7 +160,9 @@ export function startLifespan(url: URL, connectionId: string, parts: LifespanPar
   const untrack = trackOpenVoice(connectionId, parts.spentUsd);
   let lastPulse = parts.pulse();
   let activeAt = opened;
-  const warned = { max: false, idle: false, cost: false, budget: false, budgetOver: false };
+  const warned = { max: false, idle: false, cost: false, budget: false, budgetOver: false, unknown: false };
+  // The show's calls of unknown cost so far: said with every figure, so a partial sum is never read as the bill.
+  const unknownSoFar = () => (account?.unknownCalls ?? 0) + (parts.unknownCalls?.() ?? 0);
   const voice = (detail: string): HealthState => ({ component: 'voice', state: 'degraded', detail, at: now() });
   const minutes = (ms: number) => Math.max(1, Math.round(ms / 60_000));
   const finish = (why: 'max' | 'idle' | 'cost', message: string) => {
@@ -199,11 +205,18 @@ export function startLifespan(url: URL, connectionId: string, parts: LifespanPar
     if (retired) return; // its voice is closed: nothing more is spent, so there is nothing more to count
     if (policy.maxUsd !== null) {
       const spent = (account?.spentUsd ?? 0) + parts.spentUsd();
-      if (spent >= policy.maxUsd && parts.retire) return retire('cost', `The live voice has cost about $${spent.toFixed(2)} this show, its $${policy.maxUsd.toFixed(2)} limit, so the cohost is sitting out the rest of it and nothing more is billed. The recording and the game carry on.`);
-      if (spent >= policy.maxUsd) return finish('cost', `The live voice has cost about $${spent.toFixed(2)} this show, its $${policy.maxUsd.toFixed(2)} limit, so the connection was ended. The recording is kept.`);
+      const unknown = unknownSoFar();
+      const cost = `$${spent.toFixed(2)}${unknown > 0 ? ` + ${unknown} call${unknown === 1 ? '' : 's'} of unknown cost` : ''}`;
+      if (spent >= policy.maxUsd && parts.retire) return retire('cost', `The live voice has cost about ${cost} this show, its $${policy.maxUsd.toFixed(2)} limit, so the cohost is sitting out the rest of it and nothing more is billed. The recording and the game carry on.`);
+      if (spent >= policy.maxUsd) return finish('cost', `The live voice has cost about ${cost} this show, its $${policy.maxUsd.toFixed(2)} limit, so the connection was ended. The recording is kept.`);
       if (!warned.cost && spent >= policy.maxUsd * policy.warnAtShare) {
         warned.cost = true;
-        parts.warn(voice(`The live voice has cost about $${spent.toFixed(2)} this show, of a $${policy.maxUsd.toFixed(2)} limit.`));
+        parts.warn(voice(`The live voice has cost about ${cost} this show, of a $${policy.maxUsd.toFixed(2)} limit.`));
+      }
+      // Calls whose cost is not known cannot be held to the limit: said once, so the figure is not trusted as the whole bill.
+      if (unknown > 0 && !warned.unknown) {
+        warned.unknown = true;
+        parts.warn(voice(`${unknown} call${unknown === 1 ? '' : 's'} of the live voice this show ${unknown === 1 ? 'is' : 'are'} of unknown cost (a model with no price here, or a reply without its counts): the $${policy.maxUsd.toFixed(2)} limit counts only the $${spent.toFixed(2)} that is known, so the real spend is higher.`));
       }
     }
     // The day's and month's live-voice budget, across every connection (budget/budget.ts).
@@ -256,6 +269,7 @@ export function startLifespan(url: URL, connectionId: string, parts: LifespanPar
       release?.();
       if (account) {
         account.spentUsd += parts.spentUsd();
+        account.unknownCalls = (account.unknownCalls ?? 0) + (parts.unknownCalls?.() ?? 0);
         account.open -= 1;
         account.lastClosedAt = now();
       }

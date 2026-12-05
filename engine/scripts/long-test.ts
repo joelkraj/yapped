@@ -144,6 +144,8 @@ if (turns.length) {
   const pick = (i: number) => turns[Math.min(turns.length - 1, Math.floor(turns.length * i))]!;
   console.log(`Read per turn (text + audio tokens): at the start ${textOf(turns[0]!)} + ${audioOf(turns[0]!)}; a quarter in ${textOf(pick(0.25))} + ${audioOf(pick(0.25))}; half way ${textOf(pick(0.5))} + ${audioOf(pick(0.5))}; at the end ${textOf(turns.at(-1)!)} + ${audioOf(turns.at(-1)!)}. Largest: ${Math.max(...turns.map((u) => u.promptTokenCount ?? 0))}.`);
 }
-if (usage) console.log(`Counted: ${JSON.stringify(usage.tokens)}. Probably cost $${usage.cost.usd.toFixed(3)} (${usage.cost.from}), which is $${((usage.cost.usd / usage.sessionSec) * 3600).toFixed(2)} an hour at ${Math.round((replies / usage.sessionSec) * 3600)} replies an hour.`);
+// (Calls of unknown cost are said with the figure: it is then only what is known, never the whole bill.)
+const unknownCalls = usage && typeof usage.unknownCalls === 'number' && usage.unknownCalls > 0 ? ` + ${usage.unknownCalls} calls of unknown cost` : '';
+if (usage) console.log(`Counted: ${JSON.stringify(usage.tokens)}. Probably cost $${usage.cost.usd.toFixed(3)}${unknownCalls} (${usage.cost.from}), which is $${((usage.cost.usd / usage.sessionSec) * 3600).toFixed(2)}${unknownCalls ? ' (known calls only)' : ''} an hour at ${Math.round((replies / usage.sessionSec) * 3600)} replies an hour.`);
 for (const e of events.filter((x) => x.type === 'memory-summary')) console.log(`Story so far: ${e.text}`);
 process.exit(0);

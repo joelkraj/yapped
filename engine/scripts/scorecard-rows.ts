@@ -391,6 +391,11 @@ const near = (lines: Line[], who: Line['who'], t: number, within = 4) =>
 const tenth = (value: number) => Math.round(value * 10) / 10;
 const in100 = (part: number, whole: number): number | string => (whole ? tenth((part / whole) * 100) : '');
 const mid = (list: number[]): number | string => (list.length ? median(list) : '');
+/** Dollars an hour of what is known; with calls of unknown cost, said with it (never read as the whole bill). */
+const perHour = (usage: NonNullable<GameLog['usage']>): number | string => {
+  const usd = Math.round((usage.cost.usd / usage.sessionSec) * 3600 * 100) / 100;
+  return usage.unknownCalls ? `${usd} + ${usage.unknownCalls} calls of unknown cost` : usd;
+};
 const pct = (part: number, whole: number): number | string => (whole ? share(part, whole) : '');
 const nameOf = (item: unknown): string => (typeof item === 'string' ? item : ((item as { name?: string } | null)?.name ?? ''));
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -737,7 +742,7 @@ function scoreDraft(game: GameLog, mode: 'auction' | 'mystery', judged: Judged |
     'words in its last line': itsInGame.length ? wordsIn(itsInGame.at(-1)!.text) : '',
     // From the end of the reader's line to its first sound (0 when it was already talking as the line ended).
     'the category line to its first words, s': category && afterCategory ? tenth(Math.max(0, afterCategory.from - (category.to ?? category.t))) : '',
-    '$ an hour': game.usage ? Math.round((game.usage.cost.usd / game.usage.sessionSec) * 3600 * 100) / 100 : '',
+    '$ an hour': game.usage ? perHour(game.usage) : '',
   };
   return rows;
 }
@@ -1163,7 +1168,7 @@ function scoreWho(game: GameLog): Rows {
     'seconds between cards': list(waits),
     'cues that name the card on its head': its.length ? leaks.length : '',
     ...talkRows(game),
-    '$ an hour': game.usage ? Math.round((game.usage.cost.usd / game.usage.sessionSec) * 3600 * 100) / 100 : '',
+    '$ an hour': game.usage ? perHour(game.usage) : '',
   };
 }
 

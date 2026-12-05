@@ -75,7 +75,7 @@ export interface GameLog {
   /** The creator's name and the cohost's, where the log says them (its 'names' event, from 2026-11-25). */
   creatorName?: string;
   cohostName?: string;
-  usage?: { sessionSec: number; spokeSec: number; cost: { usd: number } };
+  usage?: { sessionSec: number; spokeSec: number; cost: { usd: number }; unknownCalls?: number };
 }
 
 /**

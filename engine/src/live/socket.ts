@@ -2562,6 +2562,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   const lifespan = startLifespan(url, connectionId, {
     pulse: () => `${micLoudAt}:${keptSeq}`,
     spentUsd: () => used.total(Date.now() - startedAt).cost.usd,
+    // (Calls of unknown cost are counted apart, never as $0: the limit's messages say how many.)
+    unknownCalls: () => used.total(Date.now() - startedAt).unknownCalls ?? 0,
     warn: (health) => send({ type: 'health', health }),
     end: (message) => {
       send({ type: 'error', message });
