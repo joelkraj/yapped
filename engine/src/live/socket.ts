@@ -908,6 +908,17 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   // If the session is being recorded, the same events (and the cohost's voice) also go into the project.
   const recording = new LiveRecording(url.searchParams.get('show') ? { captureGoesOn: captureStillRecording, ...(url.searchParams.get('segment') ? { segment: url.searchParams.get('segment')! } : {}) } : {});
   let currentReply = 0;
+  /**
+   * Words handed over while no reply was open, kept for the recording until the reply they belong to
+   * starts. The chain voice of 24 Nov handed each reply's first sentence over before that reply's start
+   * (2026-11-25T03-13-11, 41a022), and the record filed it under the reply before: every reply there
+   * lacks its own first sentence and ends with the next one's ("…wins?Doctor's good, Joel, I'll give you
+   * that." is reply 57's record; "Doctor's good" is heard as reply 58 begins). The chain has handed words
+   * over with their first sound since 8b4e5b1, but a voice that writes down its own sound (Gemini, Grok)
+   * can still send a transcript ahead of the sound that opens the reply. Words are never anyone's but the
+   * reply whose start follows them. Only the record reads this: what was said (cohostSaid) is as it was.
+   */
+  let textBeforeStart = '';
   let deckUsed: Deck | null = null;
   // Automated tests ask for no memory. Their sessions are not shows: they are not cut by themselves
   // (unless a test of the cutting asks for it), and autopilot never posts them.
@@ -1027,7 +1038,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     // A reply that waited (behind the reader, or for a breath) and was muted meanwhile is never shown,
     // played or said (see Direction.withholds).
     if (directed?.withholds(event)) {
-      if (event.type === 'cohost-start') cohost?.interrupted(0);
+      if (event.type === 'cohost-start') {
+        cohost?.interrupted(0);
+        textBeforeStart = ''; // (the words of a reply never heard are not the next one's)
+      }
       return;
     }
     if (event.type === 'cohost-text') {
@@ -1036,10 +1050,17 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       // afterReader), so where they begin in the reply is known: the recording keeps it, and the studio
       // shows them when that sound plays, not before (see heard.ts).
       const atMs = replyWords.words(event.delta);
-      recording.replyText(currentReply, event.delta, chainVoice);
+      // (Before any reply has started, the words wait for the one they belong to: see textBeforeStart.)
+      if (replyOpen) recording.replyText(currentReply, event.delta, chainVoice);
+      else textBeforeStart += event.delta;
       if (chainVoice) event = { ...event, atMs: Math.round(atMs) };
       spokenMoves(false);
     } else if (event.type === 'cohost-done') {
+      // Words with no reply around them that end with no sound: nothing was heard, so nothing is recorded.
+      if (!replyOpen && textBeforeStart) {
+        log({ type: 'trace', what: `words handed over outside a reply, with none started for them, not recorded: "${textBeforeStart.trim().slice(0, 80)}"` });
+        textBeforeStart = '';
+      }
       spokenMoves(true); // whatever it said last, with or without a full stop
       sentencesTaken = 0;
       replyOpen = false;
@@ -1222,6 +1243,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       cohostSaid = '';
     } else if (event.type === 'cohost-start') {
       currentReply = event.reply;
+      if (textBeforeStart) {
+        recording.replyText(currentReply, textBeforeStart, chainVoice);
+        textBeforeStart = '';
+      }
       replyAudioMs = 0;
       replyWords.begin();
       replyOpen = true;
