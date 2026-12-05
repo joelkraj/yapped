@@ -135,6 +135,10 @@ export function lastWithin(units: Unit[], fromSec: number, budgetSec: number): n
  */
 const REACTION_CAP_SEC = 10;
 const REACTION_OVERRUN_SEC = 2;
+/** The first reply to the last result is kept whole up to this many sentences, however long it runs. */
+const CLOSING_REPLY_SENTENCES = 6;
+/** Sentences of one player's this close together are one reply. */
+const REPLY_GAP_SEC = 1;
 /** A reply this short ("Five." "All right.") is the start of the line, not the line: the rest of its breath goes with it. */
 const FRAGMENT_WORDS = 3;
 /**
@@ -147,9 +151,9 @@ export const OFF_GAME = /\b(?:mic|microphone|can you hear|hear me|glitch(?:es)?|
 const words = (unit: Unit) => unit.text.trim().split(/\s+/).filter(Boolean).length;
 
 /**
- * The last line of the first reaction exchange after `fromSec`, or -1: lines in order until each player
- * has said one (a reply of a word or two runs on to the end of its breath), within REACTION_CAP_SEC as
- * it will play. A silence of MOMENT_OVER_SEC, the reader starting something new, or talk about the set
+ * The last line of the first reaction exchange after `fromSec`, or -1: the first reply whole (up to
+ * CLOSING_REPLY_SENTENCES sentences), then lines in order until each player has said one (a reply of a
+ * word or two runs on to the end of its breath), within REACTION_CAP_SEC as it will play. A silence of MOMENT_OVER_SEC, the reader starting something new, or talk about the set
  * ends it before that.
  */
 export function reactionExchange(units: Unit[], fromSec: number, after = -1): number {
@@ -158,10 +162,24 @@ export function reactionExchange(units: Unit[], fromSec: number, after = -1): nu
   // (A line still being said at `fromSec` is not a silence before the reaction.)
   let edge = Math.max(fromSec, ...units.filter((unit) => unit.startSec < fromSec).map((unit) => unit.endSec));
   const heard = new Set<string>();
+  // The first reply is kept to its end, by sentence: the cap counted from its first word stopped the
+  // 41a022 reply three sentences in, before "So I'm not sweating it." (5 Dec).
+  let replying: string | null = null;
+  let replied = 0;
   for (const [i, unit] of units.entries()) {
     if (i <= after || unit.startSec < fromSec) continue;
     const pause = unit.startSec - edge;
     if (pause >= MOMENT_OVER_SEC || unit.speaker === 'producer' || OFF_GAME.test(unit.text)) break;
+    if (kept < 0 || (replying === unit.speaker && pause <= REPLY_GAP_SEC && replied < CLOSING_REPLY_SENTENCES)) {
+      replying = unit.speaker;
+      replied++;
+      used += Math.min(Math.max(0, pause), PAUSE_KEPT_SEC) + (unit.endSec - unit.startSec);
+      edge = Math.max(edge, unit.endSec);
+      kept = i;
+      heard.add(unit.speaker);
+      continue;
+    }
+    replying = null;
     const both = heard.has('creator') && heard.has('cohost');
     if (both) {
       // Only the rest of a reply's breath, when what was said of it is a word or two.
@@ -193,9 +211,10 @@ export function reactionExchange(units: Unit[], fromSec: number, after = -1): nu
  * It ends on the last result and the first exchange after it. The last result is the reader's last line
  * once the game is over ("That's the auction.", the last thing read back in a mystery draft), or, with
  * no reader then, the game finishing, or the last item settled. The talk that goes on after a game (9 to
- * 84 s in the real sessions: a glitch for the developer, the next game) is the next conversation.
+ * 84 s in the real sessions: a glitch for the developer, the next game) is the next conversation. A
+ * player's sign-off said in it ("Good game") is kept after a jump: `codaFirst` to `coda` are its lines.
  */
-export function shortSpan(units: Unit[], events: SessionEvent[]): { first: number; last: number } | null {
+export function shortSpan(units: Unit[], events: SessionEvent[]): { first: number; last: number; codaFirst?: number; coda?: number } | null {
   const game = gameItems(events);
   if (!game || !game.items.length || !units.length) return null;
   const opening = game.items[0]!;
@@ -214,11 +233,76 @@ export function shortSpan(units: Unit[], events: SessionEvent[]): { first: numbe
   units.forEach((unit, i) => {
     if (unit.startSec < from) before = i;
   });
-  const last = Math.max(closing, before, reactionExchange(units, from, Math.max(closing, -1)));
-  return last >= first ? { first, last } : null;
+  const reacted = Math.max(closing, before, reactionExchange(units, from, Math.max(closing, -1)));
+  if (reacted < first) return null;
+  // Never on a line the next one runs straight into (see settleLast).
+  const last = settleLast(units, reacted, Math.max(first, closing, before));
+  // And the game's sign-off, when one is said once the talk has moved on ("Good game, my list is still
+  // right!", 13dad1, 40 s after the last rank): the Short jumps to it and ends there.
+  const coda = units.findIndex((unit, i) => i > last + 1 && unit.speaker !== 'producer' && SIGN_OFF.test(unit.text) && !OFF_GAME.test(unit.text) && unit.startSec - units[last]!.endSec <= CODA_WITHIN_SEC && unit.endSec - unit.startSec <= CODA_LONGEST_SEC);
+  if (coda < 0) return { first, last };
+  // (With the rest of that breath: "Good game." and "My list is still right!" are one reply.)
+  const sign = [coda];
+  for (let i = coda + 1; i < units.length && sign.length < 3; i++) {
+    const unit = units[i]!;
+    if (unit.speaker !== units[coda]!.speaker || unit.startSec - units[sign.at(-1)!]!.endSec > REPLY_GAP_SEC || OFF_GAME.test(unit.text)) break;
+    sign.push(i);
+  }
+  return { first, last, codaFirst: coda, coda: sign.at(-1)! };
 }
 
-const inSpan = (span: { first: number; last: number } | null, i: number) => !span || (i >= span.first && i <= span.last);
+/** Lines closer than this run straight on: a Short that ends between them has the next word under its end. */
+const RUN_ON_SEC = 0.15;
+/** How long the next line may be, to be taken in so that the end falls in a pause. */
+const NEXT_LINE_SEC = 5;
+/** With a question among them, taken in only with its answer: this long. */
+const NEXT_LINE_ASKED_SEC = 8;
+/** A player's closing word on the game. */
+const SIGN_OFF = /\b(?:good game|gg|well played|good match|great game)\b/i;
+const CODA_WITHIN_SEC = 60;
+const CODA_LONGEST_SEC = 4;
+
+/** How long after line `i` ends the next line starts (0 when one is said across its end). */
+function gapAfterLine(units: Unit[], i: number): number {
+  const end = units[i]!.endSec;
+  const next = units.filter((unit, j) => j !== i && unit.endSec > end + 0.02).map((unit) => Math.max(end, unit.startSec));
+  return next.length ? Math.min(...next) - end : Infinity;
+}
+
+/**
+ * The line a whole game ends on, so that a pause follows it (5 Dec: the d7678f whole game ended inside
+ * "food." with "Are you gonna eat the dog?" said straight after, 13dad1 0.01 s before "Mark", b5596f on
+ * "tub." 0.1 s before the next word). When line `last` runs straight on into the next, the next lines
+ * are taken in when they end, within NEXT_LINE_SEC, on a statement in the game that a pause follows (a
+ * question only with its answer, within NEXT_LINE_ASKED_SEC); otherwise the end goes back to the latest
+ * line from `floor` on that a pause follows.
+ */
+export function settleLast(units: Unit[], last: number, floor: number): number {
+  if (gapAfterLine(units, last) >= RUN_ON_SEC) return last;
+  let at = last;
+  let asked = false;
+  let weak = -1;
+  for (let lines = 0; lines < 4; lines++) {
+    const end = units[at]!.endSec;
+    const next = units.map((unit, j) => ({ unit, j })).filter(({ unit, j }) => j > at && unit.endSec > end + 0.02).sort((a, b) => a.unit.startSec - b.unit.startSec)[0];
+    if (!next) break;
+    const { unit } = next;
+    const question = /\?["')\]]*$/.test(unit.text.trim());
+    asked ||= question;
+    if (unit.speaker === 'producer' || OFF_GAME.test(unit.text) || unit.endSec - units[last]!.endSec > (asked ? NEXT_LINE_ASKED_SEC : NEXT_LINE_SEC)) break;
+    at = next.j;
+    const gap = gapAfterLine(units, at);
+    if (question || gap < RUN_ON_SEC) continue;
+    const following = units.filter((each, j) => j !== at && each.endSec > units[at]!.endSec + 0.02).sort((a, b) => a.startSec - b.startSec)[0];
+    if (gap >= 0.5 || !following || following.speaker !== unit.speaker) return at;
+    weak = at;
+  }
+  if (weak >= 0) return weak;
+  for (let k = last - 1; k >= floor; k--) if (gapAfterLine(units, k) >= RUN_ON_SEC) return k;
+  return last;
+}
+
+const inSpan = (span: { first: number; last: number; codaFirst?: number; coda?: number } | null, i: number) => !span || (i >= span.first && i <= span.last) || (span.coda !== undefined && i >= span.codaFirst! && i <= span.coda);
 
 const NUMBER = /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|first|second|third|fourth|fifth|last)\b/i;
 const GIVES_UP = /\b(?:take it|pass|all yours|it'?s yours|you can have|have it|keep it|i'?m out)\b/i;
@@ -333,6 +417,38 @@ export function planWholeGame(units: Unit[], events: SessionEvent[], colour: Rec
   }
   plan.kept = [...new Set([...plan.kept, ...ending])].sort((a, b) => a - b);
   return plan;
+}
+
+/** How long a whole game holds its final board once the last word is said. */
+export const FINAL_BOARD_HOLD_SEC = 1.5;
+
+/**
+ * The stretch a whole game's final board is held over: the first FINAL_BOARD_HOLD_SEC after `fromSec`
+ * with nobody in it, the room as recorded there. It is given to the edit as a last beat with nobody in
+ * it, which the edit holds rather than cuts by speech. Null when there is none before the recording ends.
+ */
+export async function finalHold(projectDir: string, timeline: Timeline, events: SessionEvent[], units: Unit[], fromSec: number): Promise<Cut | null> {
+  let speech: { startSec: number; endSec: number }[] = [];
+  try {
+    const { spoke, readerSpans } = await speechIn(projectDir, timeline, events);
+    speech = [...spoke.creator, ...spoke.cohost, ...readerSpans];
+  } catch {
+    // (Without the tracks, the words are all there is to go by.)
+  }
+  const words = units.flatMap((unit) => unit.words ?? [{ startSec: unit.startSec, endSec: unit.endSec }]);
+  return holdAfter(fromSec, timeline.durationSec, speech, words);
+}
+
+/** The first FINAL_BOARD_HOLD_SEC from `fromSec` on with no speech and no word in it, or null. */
+export function holdAfter(fromSec: number, durationSec: number, speech: { startSec: number; endSec: number }[], words: { startSec: number; endSec: number }[]): Cut | null {
+  const busy = [...speech, ...words].map((span) => ({ startSec: span.startSec - 0.1, endSec: span.endSec + 0.1 })).sort((a, b) => a.startSec - b.startSec);
+  let edge = fromSec;
+  for (const span of busy) {
+    if (span.endSec <= edge) continue;
+    if (span.startSec - edge >= FINAL_BOARD_HOLD_SEC) break;
+    edge = Math.max(edge, span.endSec);
+  }
+  return edge + FINAL_BOARD_HOLD_SEC <= durationSec ? { startSec: edge, endSec: edge + FINAL_BOARD_HOLD_SEC } : null;
 }
 
 /** A Short can run to three minutes. This is as long as the whole game is let run, with a little in hand. */
@@ -631,7 +747,7 @@ export async function wholeGameMoment(projectDir: string, timeline: Timeline, na
     // stretch, so nothing said is left out and only the dead air between lines goes (see cutsFromSpeech).
     const plan = planFullGame(units, events);
     if (plan && process.env.YAPPED_WHOLE !== 'lines') {
-      const beats = [{ startSec: opens, endSec: closes }];
+      const beats = [{ startSec: opens, endSec: closes }, ...(span?.coda !== undefined ? beatsFor(units, Array.from({ length: span.coda - span.codaFirst! + 1 }, (_, k) => span.codaFirst! + k), timeline) : [])];
       const playedSec = played(beats);
       if (playedSec <= PLAYED_LIMIT_SEC) fitted = { plan, beats, playedSec };
     }
@@ -650,7 +766,18 @@ export async function wholeGameMoment(projectDir: string, timeline: Timeline, na
     }, played, TARGET_SEC);
   }
   if (!fitted || fitted.plan.kept.length < 6) return null;
-  const { plan, beats, playedSec } = fitted;
+  const { plan } = fitted;
+  let { beats, playedSec } = fitted;
+  // The final board, held over the room once the last word is said (see holdBeat in autoedit.ts), when it
+  // still plays inside the limit.
+  const hold = await finalHold(projectDir, timeline, events, units, beats.at(-1)!.endSec);
+  if (hold) {
+    const held = played([...beats, hold]);
+    if (held <= PLAYED_LIMIT_SEC) {
+      beats = [...beats, hold];
+      playedSec = held;
+    }
+  }
   const deckTitle = (events as GameEvent[]).find((event) => event.type === 'game' && event.title)?.title ?? 'The whole game';
   const endingSec = plan.ending.reduce((sum, i) => sum + seconds(units[i]!), 0);
   return {

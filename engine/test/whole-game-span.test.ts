@@ -62,7 +62,10 @@ test('a ranking ends on the first exchange after its last rank, not on the talk 
   assert.equal(units[span.last]!.text, 'Nah, I think I have a better list than you.');
   const said = planFullGame(units, events)!.kept.map((i) => units[i]!.text);
   assert.ok(said.includes('My list is still right.'));
-  assert.ok(!said.some((text) => /next game|Good game|entertained/.test(text)), said.join(' | '));
+  assert.ok(!said.some((text) => /next game|entertained/.test(text)), said.join(' | '));
+  // The game's sign-off, said once the talk has moved on, is the Short's last line (13dad1, 5 Dec).
+  assert.equal(units[span.codaFirst!]!.text, 'Good game.');
+  assert.equal(units[planFullGame(units, events)!.kept.at(-1)!]!.text, 'Good game.');
 });
 
 test('a reply of a word or two runs on to the end of its breath, within about ten seconds', () => {
@@ -111,7 +114,9 @@ test("a mystery draft read back to its last line ends on the exchange after it, 
   const units = unitsOf(lines);
   const span = shortSpan(units, events as unknown as SessionEvent[])!;
   assert.equal(units[span.first]!.text, 'Next up is A comedian.');
-  assert.equal(units[span.last]!.text, 'All right.');
+  // ("All right." runs straight on into the talk about the set, 0 s later: the Short cannot end between
+  // them, so it ends on the line before, which a pause follows.)
+  assert.equal(units[span.last]!.text, "Okay, the Rock's good.");
 });
 
 test("a Who Am I card given up on ends counted from the line that reveals it, so the reaction to the reveal is kept", () => {

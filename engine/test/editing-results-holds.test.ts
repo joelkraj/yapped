@@ -76,9 +76,13 @@ test('a game result logged just after the deciding line rings at the end of that
   assert.equal(resultAt(2, cuts), 2);
   // Just before a cut starts, with something kept before it: as that cut starts.
   assert.ok(Math.abs(resultAt(6.5, [{ startSec: 1, endSec: 3 }, { startSec: 6.9, endSec: 9 }])! - 6.92) < 1e-9);
-  // Before the first cut (its deciding line is not in the Short), or nowhere near anything kept: no sound.
+  // Before the first cut (its deciding line is not in the Short): no sound.
   assert.equal(resultAt(0.7, cuts), null);
-  assert.equal(resultAt(6.0, [{ startSec: 1, endSec: 3 }, { startSec: 8, endSec: 9 }]), null);
+  // Further inside the Short, between two kept stretches: as the next one starts, where the board shows it
+  // (5 Dec: the golden retriever and Snoop Dogg sales fell in gaps the cut took out, and had no sound).
+  assert.ok(Math.abs(resultAt(6.0, [{ startSec: 1, endSec: 3 }, { startSec: 8, endSec: 9 }])! - 8.02) < 1e-9);
+  // After the last: no sound.
+  assert.equal(resultAt(11, [{ startSec: 1, endSec: 3 }, { startSec: 8, endSec: 9 }]), null);
 });
 
 /** A 16-bit mono WAV that is loud inside the given stretches and silent elsewhere. */

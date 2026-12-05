@@ -81,9 +81,11 @@ test("the Short's last cut stops at a sentence's end inside a word that runs two
   const words = said('cohost', ['the', 381.96, 382.18], ['fuel', 382.18, 382.32], ['runs', 382.32, 382.6], ['out.So', 382.6, 383.6], ["I'm", 383.66, 383.9], ['not', 383.9, 384.12], ['sweating', 384.12, 384.36], ['it.', 384.38, 384.68]);
   const spoke = { creator: [], cohost: [{ startSec: 381.9, endSec: 384.7 }] };
   const cuts = planCuts([{ startSec: 381.9, endSec: 382.8 }], spoke, [], 400, { words });
-  // "out." ends two thirds of the way into the word by its letters (four of six), at 383.27 s: the
-  // Short ends there, before "So", and does not run on to "it." at 384.68 s.
-  assert.ok(Math.abs(cuts.at(-1)!.endSec - 383.27) < 0.06, `ends at ${cuts.at(-1)!.endSec}`);
+  // "out." ends two thirds of the way into the word by its letters (four of six), at 383.27 s, and "So"
+  // starts right there: the Short cannot end between them (the next word would be under its end), so it
+  // takes in the short line that follows and ends after "it." at 384.68 s, in the pause (5 Dec, 41a022).
+  const end = cuts.at(-1)!.endSec;
+  assert.ok(end >= 384.68 && end <= 384.68 + 0.85, `ends at ${end}`);
 });
 
 test("the reader's line that names the item keeps its caption over the cohost talking at the same moment", () => {

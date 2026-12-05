@@ -247,6 +247,9 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
   // of it (up to a second and a half, or to the end of the sentence by the words), and never into the next
   // beat or a new sentence.
   const sorted = [...beatsIn].sort((a, b) => a.startSec - b.startSec);
+  // A last beat with nobody in it is not something said: it asks for a hold of that length on the end
+  // (a whole game's final board, see holdBeat), and is taken off the beats to be cut by speech.
+  const hold = sorted.length > 1 && isQuiet(sorted.at(-1)!, [...spoke.creator, ...spoke.cohost, ...readerSpans], pace.words ?? []) ? sorted.pop()! : null;
   // (And the other way round: the written "$2" was timed to the last sixth of a second of the breath it
   // was said in, so a beat that opens in the middle of someone's speech starts where they started.)
   const everyone = [...spoke.creator, ...spoke.cohost];
@@ -314,16 +317,213 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
   // going when the cut ends caps it too when there are no words to go by; with words, a laugh or a
   // breath with no word in it is held over, as it is the reaction.
   const lastCut = cuts.at(-1)!;
+  // A Short never ends with the next word starting under its last frame: when its last line runs
+  // straight on into the next, it takes that line in (when it is short and no question) or ends on an
+  // earlier sentence that a pause follows (d7678f, 13dad1 and b5596f whole games, 5 Dec).
+  if (words.length) {
+    const settled = settledEnd(words, lastCut);
+    if (settled !== null) {
+      const gap = gapAfter(words, settled);
+      lastCut.endSec = Math.max(lastCut.startSec + 0.1, settled + Math.min(TAIL, Math.max(0.02, gap - 0.04)));
+    }
+  }
   const end = lastCut.endSec;
   const speech = [...spoke.creator, ...spoke.cohost, ...readerSpans];
+  // A sound with no word in it, logged or written, begun within the post-roll is a reaction (a laugh),
+  // held rather than stopped before.
+  const said = [...words, ...(pace.logged ?? [])];
+  const reaction = (span: Span) => words.length > 0 && span.startSec < end + POST_ROLL_SEC && !said.some((word) => word.startSec < span.endSec && span.startSec < word.endSec);
   const nextWord = Math.min(
     durationSec,
-    ...speech.filter((span) => span.startSec > end - TAIL + 0.02).map((span) => span.startSec),
+    ...speech.filter((span) => span.startSec > end - TAIL + 0.02 && !reaction(span)).map((span) => span.startSec),
     ...(words.length
       ? words.filter((word) => word.endSec > end + 0.02).map((word) => Math.max(end + 0.04, word.startSec))
       : speech.filter((span) => span.startSec <= end - TAIL + 0.02 && span.endSec > end + 0.15).map(() => end + 0.04)),
   );
-  lastCut.endSec = Math.max(end, Math.min(end + FINAL_HOLD, nextWord - 0.04));
+  // The post-roll is short (about 15 Shorts of the 5 Dec final set ended in 1.5 to 3 s of near silence
+  // after their last word): POST_ROLL_SEC after the last word, longer only for a reaction still sounding
+  // with no word in it (a laugh) or for a hold the beats ask for (a whole game's final board).
+  const lastWordEnd = words.length ? lastWordIn(words, lastCut) ?? end - TAIL : end - TAIL;
+  const wanted = hold ? Math.min(FINAL_HOLD, hold.endSec - hold.startSec) : POST_ROLL_SEC;
+  let holdTo = lastWordEnd + wanted;
+  for (const span of speech) {
+    if (span.startSec < holdTo && span.endSec > end && !words.some((word) => word.endSec > end + 0.02 && word.startSec < span.endSec)) holdTo = Math.max(holdTo, Math.min(span.endSec + 0.2, lastWordEnd + FINAL_HOLD));
+  }
+  lastCut.endSec = Math.max(end, Math.min(holdTo, nextWord - 0.04));
+  return cuts;
+}
+
+/** After the last word, this much of the room is kept, unless a reaction or a final board is held longer. */
+export const POST_ROLL_SEC = 0.8;
+/** A Short's end with less than this after its last word gets a hold of quiet from nearby (see buildEdit). */
+export const POST_ROLL_MIN_SEC = 0.5;
+/** Before a Short's first word: a little of the room, so the first sound is not its first frame. */
+export const PRE_ROLL_SEC = 0.3;
+const PRE_ROLL_MIN_SEC = 0.15;
+const PRE_ROLL_MAX_SEC = 0.6;
+/** A gap shorter than this between a word and the next is no pause: a cut there has the next word under its end. */
+export const RUN_ON_SEC = 0.15;
+/** The next line a Short's end may take in, to end on a pause: at most this long. */
+const NEXT_LINE_SEC = 5;
+/** And with a question in them, taken in only with its answer: this long. */
+const NEXT_LINE_ASKED_SEC = 8;
+
+/** Whether nobody says or sounds anything in a stretch. */
+export function isQuiet(span: Cut, speech: Span[], words: Timed[]): boolean {
+  return !speech.some((each) => each.startSec < span.endSec && span.startSec < each.endSec) && !words.some((word) => word.startSec < span.endSec && span.startSec < word.endSec);
+}
+
+/** The end of the last word said inside a cut, or null. */
+function lastWordIn(words: Timed[], cut: Cut): number | null {
+  const inside = words.filter((word) => word.startSec >= cut.startSec - 0.06 && word.endSec <= cut.endSec + 0.02);
+  return inside.length ? Math.max(...inside.map((word) => word.endSec)) : null;
+}
+
+/** How long after `at` the next word starts (0 when someone is still talking across it). */
+export function gapAfter(words: Timed[], at: number): number {
+  const next = words.filter((word) => word.endSec > at + 0.02).map((word) => Math.max(at, word.startSec));
+  return next.length ? Math.min(...next) - at : Infinity;
+}
+
+/**
+ * Where a Short's last cut should end so that a pause follows its last word, or null when it already
+ * does (or nothing better can be found). When the last word runs straight on into the next (a gap under
+ * RUN_ON_SEC), the next lines are taken in when they end, within NEXT_LINE_SEC, on a statement that a
+ * pause follows (a question only with its answer, within NEXT_LINE_ASKED_SEC: d7678f's "Are you gonna eat
+ * the dog?" and "No! I'm not eating the dog!"); otherwise the cut ends on the latest earlier sentence end
+ * that a pause follows.
+ */
+export function settledEnd(words: Timed[], cut: Cut): number | null {
+  const kept = words.filter((word) => word.startSec >= cut.startSec - 0.06 && word.endSec <= cut.endSec + 0.02).sort((a, b) => a.endSec - b.endSec);
+  const last = kept.at(-1);
+  if (!last || gapAfter(words, last.endSec) >= RUN_ON_SEC) return null;
+  // The lines after it, one at a time: a statement a pause follows ends it, best where the next voice is
+  // another's or the pause is half a second; a question is only taken in with its answer.
+  let at = last.endSec;
+  let asked = false;
+  let weak: number | null = null;
+  for (let lines = 0; lines < 4; lines++) {
+    const next = words.filter((word) => word.endSec > at + 0.02).sort((a, b) => a.startSec - b.startSec)[0];
+    if (!next) break;
+    let end: number | null = null;
+    let question = false;
+    let edge = next.startSec;
+    for (const word of words.filter((each) => each.speaker === next.speaker && each.startSec >= next.startSec - 0.02).sort((a, b) => a.startSec - b.startSec)) {
+      if (word.startSec - edge > 0.6) break;
+      edge = word.endSec;
+      if (endsSentence(word)) {
+        end = word.endSec;
+        question = /\?["')\]]*$/.test(word.text ?? '');
+        break;
+      }
+    }
+    if (end === null) break;
+    asked ||= question;
+    if (end - last.endSec > (asked ? NEXT_LINE_ASKED_SEC : NEXT_LINE_SEC)) break;
+    // (Someone talking across it to past its end is part of it.)
+    at = Math.max(end, ...words.filter((word) => word.startSec < end! && word.endSec > end!).map((word) => word.endSec));
+    const gap = gapAfter(words, at);
+    if (question || gap < RUN_ON_SEC) continue;
+    const following = words.filter((word) => word.endSec > at + 0.02).sort((a, b) => a.startSec - b.startSec)[0];
+    if (gap >= 0.5 || !following || following.speaker !== next.speaker) return at;
+    weak = at;
+  }
+  if (weak !== null) return weak;
+  const earlier = kept.filter((word) => endsSentence(word) && word.endSec < last.endSec - 0.02 && word.endSec >= cut.startSec + 1).sort((a, b) => b.endSec - a.endSec);
+  return earlier.find((word) => gapAfter(words, word.endSec) >= RUN_ON_SEC)?.endSec ?? null;
+}
+
+/**
+ * A stretch of `lengthSec` with nobody in it, inside [from, to], as near `near` as there is one, never
+ * touching `avoid`. Null when there is none. The hold a Short's end or start is padded with: the room as
+ * it was then, not silence made up.
+ */
+export function quietStretch(from: number, to: number, lengthSec: number, near: number, speech: Span[], words: Timed[], avoid: Cut[] = []): Cut | null {
+  const busy = inOrder([...speech, ...words, ...avoid].map((span) => ({ startSec: span.startSec - 0.1, endSec: span.endSec + 0.1 })));
+  const free: Cut[] = [];
+  let edge = from;
+  for (const span of busy) {
+    if (span.startSec > edge) free.push({ startSec: edge, endSec: Math.min(span.startSec, to) });
+    edge = Math.max(edge, span.endSec);
+    if (edge >= to) break;
+  }
+  if (edge < to) free.push({ startSec: edge, endSec: to });
+  const fits = free.filter((span) => span.endSec - span.startSec >= lengthSec - 1e-9);
+  if (!fits.length) return null;
+  // The part of each free stretch nearest `near`.
+  const placed = fits.map((span) => {
+    const startSec = Math.min(Math.max(near - lengthSec / 2, span.startSec), span.endSec - lengthSec);
+    return { startSec, endSec: startSec + lengthSec };
+  });
+  return placed.sort((a, b) => Math.abs(a.startSec + lengthSec / 2 - near) - Math.abs(b.startSec + lengthSec / 2 - near))[0]!;
+}
+
+/** The hold a whole game asks for on its end: its last beat, when nobody is in it (see planCuts). */
+export function holdBeat(beats: Cut[], speech: Span[], words: Timed[]): Cut | null {
+  const sorted = [...beats].sort((a, b) => a.startSec - b.startSec);
+  return sorted.length > 1 && isQuiet(sorted.at(-1)!, speech, words) ? sorted.at(-1)! : null;
+}
+
+/**
+ * A Short's first and last cut, finished (editorial evaluation, 5 Dec).
+ *
+ * It opens a little before its first word, on the room, with the game's board already drawn: the dog
+ * Short (d7678f) opened on its first word at 0.00 s, and the samurai Short (6b90ef) half a second before
+ * the game had drawn anything. A lead-in of more than PRE_ROLL_MAX_SEC with nobody in it is trimmed; one
+ * with no room before the word (another word runs straight into it) is a short stretch of the room from
+ * just before, where nobody speaks.
+ *
+ * It ends with a pause after its last word: when the source has none (the next word follows at once),
+ * a short stretch of the room from after the end, before the board changes, is held; a whole game's
+ * final board is held over the stretch its beats asked for (`hold`). Every such stretch is the room as
+ * recorded, never silence made up, and never inside a stretch left out.
+ */
+export function shortEdges(cutsIn: Cut[], ctx: { speech: Span[]; words: Timed[]; changes: number[]; durationSec: number; hold?: Cut | null; out?: Span[] }): Cut[] {
+  const cuts = cutsIn.map((cut) => ({ ...cut }));
+  if (!cuts.length) return cuts;
+  const { speech, words, changes } = ctx;
+  const avoid = ctx.out ?? [];
+  const touchesOut = (from: number, to: number) => avoid.some((span) => span.startSec < to && from < span.endSec);
+  const first = cuts[0]!;
+  const firstWord = words.filter((word) => word.startSec >= first.startSec - 0.02 && word.startSec < first.endSec).sort((a, b) => a.startSec - b.startSec)[0];
+  const onsets = [...(firstWord ? [firstWord.startSec] : []), ...speech.filter((span) => span.startSec >= first.startSec - 0.05 && span.startSec < first.endSec).map((span) => span.startSec)];
+  const onset = onsets.length ? Math.min(...onsets) : null;
+  // When the game first drew its board.
+  const drawn = changes.length ? Math.min(...changes) + 0.05 : -Infinity;
+  if (onset !== null) {
+    if (first.startSec < drawn && drawn <= onset - 0.1) first.startSec = drawn;
+    if (onset - first.startSec > PRE_ROLL_MAX_SEC) first.startSec = Math.max(first.startSec, onset - PRE_ROLL_SEC);
+  }
+  if (firstWord && firstWord.startSec - first.startSec < PRE_ROLL_MIN_SEC) {
+    const want = firstWord.startSec - PRE_ROLL_SEC;
+    const blocked =
+      words.some((word) => word !== firstWord && word.endSec > want + 0.02 && word.startSec < firstWord.startSec - 0.02) ||
+      speech.some((span) => (span.endSec > want && span.endSec < firstWord.startSec - 0.02) || (span.startSec < want - 0.1 && span.endSec >= firstWord.startSec));
+    if (!blocked) {
+      const from = drawn > want && drawn <= firstWord.startSec - PRE_ROLL_MIN_SEC ? drawn : want;
+      if (!touchesOut(from, first.startSec)) first.startSec = Math.max(0, Math.min(first.startSec, from));
+    } else {
+      // (A result between it and the first word is not rung: see buildEdit.)
+      const pad = quietStretch(Math.max(0, firstWord.startSec - 30), first.startSec, PRE_ROLL_SEC, first.startSec, speech, words, avoid);
+      if (pad) cuts.unshift(pad);
+    }
+  }
+  const last = cuts.at(-1)!;
+  const lastWord = lastWordIn(words, last);
+  if (lastWord !== null) {
+    const holdSec = ctx.hold ? Math.min(FINAL_HOLD, ctx.hold.endSec - ctx.hold.startSec) : 0;
+    const have = last.endSec - lastWord;
+    if (have < (ctx.hold ? holdSec : POST_ROLL_MIN_SEC) - 0.05) {
+      const need = (ctx.hold ? holdSec : POST_ROLL_SEC) - have;
+      let pad: Cut | null = null;
+      if (ctx.hold && ctx.hold.startSec >= last.endSec && !touchesOut(ctx.hold.startSec, ctx.hold.startSec + need)) pad = { startSec: ctx.hold.startSec, endSec: ctx.hold.startSec + Math.min(need, holdSec) };
+      else {
+        const nextChange = Math.min(ctx.durationSec, ...changes.filter((t) => t > lastWord + 0.05));
+        pad = quietStretch(last.endSec, Math.min(nextChange, last.endSec + 30), Math.max(0.3, need), last.endSec, speech, words, avoid);
+      }
+      if (pad && pad.endSec - pad.startSec >= 0.25) cuts.push(pad);
+    }
+  }
   return cuts;
 }
 
@@ -518,8 +718,8 @@ const RESULT_LEAD_SEC = 0.6;
  * second after the line that decided it, so it often falls in a silence the cut took out, and its bell
  * was dropped (1 of 3 sales in the 17 Nov whole game). A result logged within RESULT_REACH_SEC of the
  * end of a kept line rings at the end of that line; one up to RESULT_LEAD_SEC before a cut starts rings
- * as it starts, when something before it was kept too.
- * Null when the result is nowhere near anything kept.
+ * as it starts, when something before it was kept too; one further between two kept stretches rings as
+ * the next one starts, where the board shows it. Null before the first kept stretch or after the last.
  */
 export function resultAt(atSec: number, cuts: Cut[]): number | null {
   if (cuts.some((cut) => atSec >= cut.startSec - 0.05 && atSec <= cut.endSec)) return atSec;
@@ -529,6 +729,10 @@ export function resultAt(atSec: number, cuts: Cut[]): number | null {
   // (Not before the first cut: the line that decided it is not in the Short, and the bell would ring
   // over its opening for nothing the viewer saw.)
   if (after && before && after.startSec - atSec <= RESULT_LEAD_SEC) return after.startSec + 0.02;
+  // Anywhere else between two kept stretches, the result is still part of the Short (the board changes
+  // where the next one starts): it rings there. The golden retriever ($1, d7678f) and the Snoop Dogg sale
+  // (f9340e) fell in a gap the cut took out, and the Short showed the board change with no sound.
+  if (after && before) return after.startSec + 0.02;
   return null;
 }
 
@@ -568,6 +772,19 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   const speech = [...spoke.creator, ...spoke.cohost, ...readerSpans];
   const cuts = subtract(planned, out).filter((cut) => !out.length || speech.some((span) => span.startSec < cut.endSec && cut.startSec < span.endSec));
   if (!cuts.length) throw new LeftOutError('everything in it is in a stretch the creator left out or flagged as a bad take');
+  // How it opens and how it ends: a little room before the first word with the board already drawn, and
+  // a pause or a held board after the last (see shortEdges).
+  const edges = shortEdges(cuts, {
+    speech,
+    words: sessionSaid,
+    changes: events.filter((event) => event.type === 'game').map((event) => event.t),
+    durationSec: timeline.durationSec,
+    hold: holdBeat(opts.beats, speech, sessionSaid),
+    out,
+  });
+  // (A stretch of the room put before the first cut: nothing between it and the first word is in the Short.)
+  const leadPad = edges.length > 1 && edges[0]!.endSec <= cuts[0]!.startSec - 0.001 ? 1 : 0;
+  cuts.splice(0, cuts.length, ...edges);
   const removed = out.filter((span) => planned.some((cut) => cut.startSec < span.endSec && span.startSec < cut.endSec));
   const kept = (at: number) => cuts.some((cut) => at >= cut.startSec && at < cut.endSec);
 
@@ -790,8 +1007,16 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   // resultAt), unless it happened inside a stretch the creator left out.
   for (const cue of resultSounds) {
     if (out.some((span) => cue.atSec >= span.startSec && cue.atSec <= span.endSec)) continue;
-    const at = resultAt(cue.atSec, cuts);
+    const at = resultAt(cue.atSec, cuts.slice(leadPad));
     if (at !== null) cue.atSec = at;
+    else if (leadPad && cue.atSec < cuts[1]!.startSec) cue.atSec = -1;
+  }
+  // Results that now ring at one moment (two sales cut out of one gap, shown on the board as it comes
+  // back) ring once there, not stacked twice or three times as loud (the 6b90ef samurai Short, 5 Dec).
+  const rung: SoundCue[] = [];
+  for (const cue of [...resultSounds].sort((a, b) => a.atSec - b.atSec)) {
+    if (rung.some((each) => each.name === cue.name && Math.abs(each.atSec - cue.atSec) < 0.1)) cue.atSec = -1;
+    else rung.push(cue);
   }
   const keptSounds = sounds.filter((cue) => inCut(cue.atSec));
   const keptPops = pops.filter((pop) => inCut(pop.atSec));
