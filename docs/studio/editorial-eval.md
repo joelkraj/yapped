@@ -546,3 +546,79 @@ The same limits apply as before: frames, spectrograms and numbers, no listening.
 | Loudness | Shorts −11 to −17 LUFS, peaks under −1 dBTP | No normalisation; episodes not limited. |
 
 **Judgement (awaiting Joel's review).** On what can be measured, the four fixes remove every pipeline fault §6 listed as a defect, except the `41a022` closing line and the cases Whisper missed. The biggest visible change is Studio Who Am I, which went from unreadable with the sound off to showing the round. The biggest open question is still whether a 160–170 s whole game holds a viewer at all, and that needs Joel to watch one. Nothing above says any of it is funny or works for a viewer.
+
+## 11. Final set
+
+Added 5 Dec 2026. §10 said no single video had all four fixes. This section is the one consistent set that answers that: every video was rendered again on one commit.
+
+**Rendered on** `8e7427ce59de7751c11333cbbe78599dfddf96d8` (`personal-studio`, not pushed). On that HEAD `pnpm -s typecheck` exits 0, the core and engine suites pass (62/62 and 1462/1462) and the studio builds.
+
+**How (tested with real recordings, re-edited offline).**
+- A fresh copy of each real session (`scratchpad/eval/final/projects`); the real `projects/` folder was only read. The copy's old `edits/`, `episode/` and `produce.json` were moved aside to `*.at-recording`.
+- Every model and voice key unset, `YAPPED_STT=local`, `HF_HUB_OFFLINE=1`. $0, no provider called, nothing posted.
+- Two runs per session: stock `produce-session.ts` (whole game where a rule exists, plus the episode), then the same-picks runner `_eval-same-picks.ts` to re-cut the model's November picks. The picks run reused the stock run's whole game and episode. Where the stock run had marked `select:moments` done with no moments, only that stage record was dropped from the copy.
+- Outputs: `evidence/editorial/<sessionId>/final/`. Each video has a contact sheet, first/last 3 s strips, a spectrogram, `ebur128`, `silencedetect`, `ffprobe`, the edit JSON and an analysis file. The run scripts are in `evidence/editorial/_final-tools-batch1/`.
+
+**What the labels mean.** **Measured**: numbers from ffmpeg, the edit JSONs and `events/words.json`. **Seen**: frames I or the render agents looked at (I looked myself at contact sheets or frames of `6b90ef`, `f9340e`, `d7678f`, `0130bf`, `13dad1`, `731f3d`, `b5596f`, `e1f767`, `5718f1`, `b7c11c` and `7506d8`, which covers every format). **Judgement**: an opinion, waiting for Joel. **Needs Joel**: only listening or watching at speed can settle it. Nobody has listened to any of these videos.
+
+### What changed since §10
+
+Three commits landed after §10 and are in every video here:
+- **`111ee26` loudness, Who Am I score and sounds, mystery board.**
+  - Every Short and episode gets one fixed gain to −14 LUFS under the limiter, with true peak at or under −1 dBTP. Measured: every Short is −14.0 to −14.5 LUFS, true peak −1.0 to −5.1 dBTP (was −11.0 to −17.1 LUFS). The `5718f1` episode, +0.5 dBTP in §10, is now −1.9 dBTP.
+  - Studio Who Am I draws the score after the solve and plays a ding or buzzer on each yes or no. Seen: `0130bf` who-2 shows ticks, crosses, the score and the IRON MAN reveal, and `e1f767` "Joel's win" now draws JOEL 1 beside the Iron Man card (§10: the 1–0 was never drawn).
+  - The mystery board's lists are larger and "Final Reveal" is no longer on Joel's face. Seen in `6b90ef` and `f9340e`.
+- **`54ace1a`** the score no longer blinks off for ~50 ms between a solve and its reveal.
+- **`1bf8ab6`, repaired by `8e7427c`** Gremlin's captions follow his voice. In the 25 Nov sessions each reply's record was one sentence behind its sound and sentences were glued ("wins?Doctor's"). The edit now lines the record up with the words heard; glued sentences are split; a closing cut ends in the quiet before the next word. Only the speaker layout burns these captions, and every 25 Nov video here is studio, so the change shows in what is kept, not in on-screen text. (Speaker checks are in `<id>/final-fix/` and `<id>/review-fix/`, outside this set.)
+
+### Per session
+
+Lengths in seconds, loudness integrated LUFS / true peak dBTP, all measured. "WG" is the rule-built whole game, "ep" the episode. Problems are measured or seen unless marked.
+
+| Session | Format, layout | Outputs (s, LUFS / dBTP) | Remaining problems |
+|---|---|---|---|
+| `6b90ef` | mystery $20 draft, studio | WG 136.0 (−14.0 / −1.4); samurai 67.4 (−14.3 / −1.5); ep 342.7 (**−15.9** / −2.1) | Episode 1.9 LU under target: its loudness record shows +6.7 dB gain, 1.6 dB more limiting and the same −15.9 before and after, which is not explained. Samurai: board empty for 0.5 s; teddy bear, flowers and Lamborghini land on the board in one jump at 43–45 s. Lower ~20% of the WG frame is empty wood. WG ends on "Yeah, this is pretty bad" with a 2.2 s hold; samurai ends on "The Fog Machine is just awful." (both lost in §10, back now). |
+| `f9340e` | mystery $20 draft, studio | WG 156.0 (−14.0 / −3.2); pizza 33.1 (−14.0 / −5.1); cheat 50.6 (−14.0 / −4.2); ep 322.1 (−14.0 / −2.0) | WG: the Snoop Dogg sale ($2) is cut and has no sale sound; glitch talk ("you there, oh no") is still in the read-back, which sits on a static final board for ~54 s. Episode ends on Joel's off-game "It's kind of sluggish" with speech in the last 0.1 s. |
+| `41a022` | bunker build, studio | WG 162.5 (−14.1 / −2.0); generator 35.6 (−14.5 / −1.0); ten years 60.9 (−14.0 / −5.0); flamethrower 40.3 (−14.1 / −2.3); ep 413.4 (−15.0 / −1.3) | WG still ends after "…dies when the fuel runs out."; "So I'm not sweating it." is not heard (whole-game.ts 10 s reaction cap; not fixed). Flamethrower ($6) and vending machine ($6) sales cut, no sale sound; Joel's "I pass" loses "pass". Flamethrower Short: no sale sound, item not drawn in Gremlin's room, ends in 2.57 s of digital silence. Ten years: 0.73 s dead air at 1.68 s. Generator true peak exactly −1.0. Episode −15.0. |
+| `d7678f` | bunker build, studio | WG 162.1 (−14.0 / −1.6); dog 35.8 (−14.1 / −2.1); karate 38.7 (−14.4 / −1.7); water 34.3 (−14.0 / −1.8); ep 314.1 (−15.0 / −1.1) | **WG ends on running speech**: the last cut ends at source 303.62 s inside "food." and "Are you gonna eat the dog?" follows at 303.64 s; last 0.3 s at −11.3 dBFS. Worse than §10. The golden retriever sale ($1) has no sound in WG or dog. Dog starts on its first word at 0.00 s. Dog, water and karate end in 1.9–2.6 s of silence; water ends on "Next, a home cinema." Episode −15.0; no glued "door.One" text. |
+| `b5596f` | bunker build, **studio** (was speaker) | WG 165.5 (−14.2 / −1.1); Wi-Fi 43.4; 20x food 72.7; outbids 33.4; water 21.0 (all −14.0 to −14.1); ep 418.4 (−14.4 / −1.1) | WG ends on running speech with no final-board hold (cut at the end of "tub.", next word 0.1 s later). Seen: at 2.5 s Joel's matte is a translucent ghost with a rectangular artefact; Joel's solo shots show the top of his head with his face behind the board title; a sliver of his cut-out shows in Gremlin's shots; the bunker items are small unlabelled icons. 20x food ends mid-sentence on the next lot's card; water ends in 2.23 s of digital silence. rembg matte: ~20 min for the WG. |
+| `37c146` | bunker, stopped mid-game, studio | WG 78.8 (−14.0 / −1.3); ai-wins 16.9; i-dare 13.3; ep 130.4 (−14.4 / −1.3) | WG: 12 pauses of 0.9–1.6 s; ends with 1.18 s of silence over an open $2 bid (game never finished); the 36.3 s bell rings over digital silence. i-dare ends in 2.56 s of silence. Lower ~40% of the frame empty. Episode opens on ~4 s of black then an empty wall. All 3 sale bells present (correlation 0.65–1.0). |
+| `b6e509` | mystery draft (parents), studio | WG 166.8 (−14.1 / −1.4); samurai 58.6; hug-a-sword 41.1; lasagna 22.3; flowers 20.1 (−14.0 to −14.2); ep 465.0 (−14.5 / −1.3) | 6 of 7 sales ring in WG (as §10). Samurai shows only the Final Reveal board, never an item card, and ends in 1.36 s of silence. Lasagna's board looks stale (the $5 tag while the talk says Joel has it); flowers' budget drops $12→$6 against a last tag of $5. Matte crops Joel's head; episode very dark (as recorded). |
+| `424877` | blind ranking, basketball, speaker | WG 80.3 (−14.1 / −1.9); Iverson 26.8; ep 99.3 (−14.4 / −1.1) | Iverson ends in 2.56 s of digital silence. WG has 6 pauses over 0.7 s. Joel's full-frame shots are mostly hair, the board covers his lower face; board labels ~10 px. All 5 lock sounds placed. |
+| `cae512` | blind ranking, superpowers (stopped), speaker | WG 72.4 (−14.1 / −1.1); mind-reading 25.6 (−14.0 / −1.5); ep 105.4 (−14.5 / −1.1) | WG burns Gremlin's live Chinese reply "不客气。" at 60.3 s; ends on a fragment then 3.0 s without speech over an unfinished board (pick 4/5). 6 pauses. Labels small. |
+| `731f3d` | blind ranking, superpowers, speaker | WG 171.4 (−14.1 / −1.6); mind-reading 58.4; only-got-it-right 16.8; cry-for-help 29.1 (all −14.1); ep 250.7 (−14.4 / −1.4) | WG opens with Gremlin's "Waiting on you to name something." over the reader's "First up: Time travel." (seen: the caption and card are the reader's; **needs Joel** to hear whether the reader is audible). 7 pauses up to 1.24 s. Mind-reading and cry-for-help end on 1.9–2.7 s without speech. |
+| `13dad1` | blind ranking, YouTubers, speaker | WG 164.5 (−14.0 / −2.0); i-created 24.4; Ryan's World 50.5; Jake 71.2; ai-insists 42.6 (all −14.0 to −14.1); ep 337.0 (−14.0 / −1.1) | **WG ends on running speech**: cut at 295.58 s after "…than you.", Joel's "Mark" starts at 295.59 s. "Good game, my list is still right!" still lost to the cap. Only 3 of 5 locks: Ryan's World and Cocomelon locks fall in dropped gaps; the Ryan's World Short has none. Seen: header still reads "MARK ROBER LOCK IT IN" at 5/5 locked. Ryan's World ends in 2.2 s of digital silence. |
+| `0130bf` | Who Am I, turns, studio | who-1 53.2 (−14.1 / −2.0); who-2 108.6 (−14.1 / −1.8); iron-man 84.8; rocket 21.7; is-healing 85.8; can-gremlin 42.6 (−14.0 to −14.1); ep 348.0 (−14.4 / −1.9) | is-healing ends on Gremlin's cut-off live reply "You really think a s" with a lone "s" caption. iron-man, is-healing and can-gremlin end in 1.75–2.65 s of digital silence. 1.2–1.75 s quiet stretches inside both turns. who-1 ends on Joel's lead-in to the next round. Seen: board strip small, lower frame empty wood; matte fringe at Joel's shoulder. |
+| `e1f767` | Who Am I, cards on heads, studio | humans 38.3 (−14.1 / −1.4); thanos 16.1; ai-says 9.9; ep 211.4 (−14.4 / −1.0). No WG (no rule for this format). | **Seen: the studio matte loses Joel** in most of his shots in humans (empty desk or a black blob, `humans.f07-f14s.png`), and in the Thanos and ai-says Shorts. Source frames show Joel in shot, so it is the matte. humans opens on an empty desk. Thanos and humans end in 2.5–2.6 s of near-silence. |
+| `fc1d12` | Who Am I, simultaneous, episode only | ep 438.9 (−14.2 / −1.3) | No Short of any kind without a model. |
+| `f77276` | Who Am I, simultaneous, studio | ai-insists 56.3; human-2 38.8; deal-the-cards 30.0 (all −14.2); ep 521.5 (−14.4 / −1.0) | human-2 ends on "Round three…" with the board resetting to Venom. deal-the-cards ends in 1.9 s of near-silence. ai-insists ends 0.1 s before Joel's next line. Grey matte smudges. Episode captions carry uncensored swearing. |
+| `b7c11c` | guess the number, speaker | penthouse 41.3 (−14.0 / −1.9); ep 168.6 (−14.4 / −1.3) | Seen: Gremlin's guess shows as "20" against "$2 MILLION" and Joel's as unformatted "120000"; the guess row is ~20 px. Caption row starts "-paid" (split "well-paid"). Episode captions "200 ,000?". Episode opens on 1 s of black. |
+| `ecd0db` | scale battle, speaker | meat 19.0 (−14.0 / −2.0); ep 127.2 (−14.2 / −1.1) | Title card wraps to 3 lines into the logo; board text 13–20 px; Gremlin's "Fine, pizza." not on the board; a caption repeats over cuts. Episode ends on running speech (the recording's end) and keeps off-game talk; 0 chapters. |
+| `5718f1` | guess the top 10, speaker | Hawaii 47.1 (−14.0 / −2.0); Gremlin 25.9 (−14.0 / −1.7); ep 146.5 (−14.5 / −1.9) | Both Shorts end in 1.5–1.9 s of digital silence on the held board. Seen: slot names ~12 px at 1080 wide, "NOT ON IT: WASHINGTON, FL…" ellipsized. Captions carry a stray "•" from the reply text. 0 chapters. |
+| `7506d8` | $20 auction, oldest engine, episode only | ep 192.4 (−14.5 / −1.5) | Seen: the camera track is the "camera off" placeholder for all 192 s, and the thumbnail uses it too; the pipeline packages it without noticing. Last chapter titled "Item 11". |
+
+### What still falls short of the references
+
+| Reference | Final set | Gap |
+|---|---|---|
+| Item on screen at 0 s; first stake 3.1 s / 7.6 s | WGs open on the first item at 0.1–0.5 s | Met. `731f3d` opens on Gremlin's line over the reader. |
+| A sound on every sale or lock | Most kept results ring | Missing where a sale falls in a dropped gap: `f9340e` Snoop Dogg, `41a022` flamethrower and vending machine, `d7678f` golden retriever, `13dad1` two locks, `b6e509` one sale. |
+| Ends on a reaction, final board held ≥ 2.5 s | Most WGs hold the board 0.5–2.5 s | Three WGs end on running speech (`d7678f`, `13dad1`, `b5596f`); `41a022` loses its closer; ~15 Shorts end in 1.5–3 s of digital silence (dead air the references never have). |
+| 84 s / 143.5 s | WGs 72–167 s | Auction WGs still 156–167 s. A length target is Joel's call. |
+| Items written in full, readable on a phone | Mystery lists readable at full size | Blind-ranking, top-10, guess-number and scale-battle boards use 10–20 px text (Judgement: likely unreadable on a phone). Studio boards leave the bottom 20–40% of the frame empty. |
+| The host in frame | Speaker and most studio shots show Joel | `e1f767` matte loses Joel; `b5596f` shows the top of his head; matte fringes in `0130bf`, `f77276`, `b6e509`. |
+| −14 LUFS | Shorts −14.0 to −14.5 | Met. Episodes −14.0 to −15.9 (`6b90ef` −15.9, `41a022` and `d7678f` −15.0). |
+| Last Picks silence 11% | Episodes uncut | Unchanged by design. |
+| A Short from every session | 12 of 19 sessions get a rule-built WG | 7 sessions (guess-number, scale-battle, top-10, early Who Am I, oldest engine) get no Short without a model. |
+
+### Decisions waiting for Joel
+
+- **Watch and listen** (nothing here has been heard): the six videos at the top of `evidence/editorial/README.md`. In particular: whether the three running-speech endings sound cut off; whether the reader is audible under Gremlin in `731f3d`; whether the episode limiting on clipped mics is audible; whether the ding and buzzer levels sit right under speech; whether the bunker and mystery whole games hold a viewer at 156–167 s.
+- **Is the studio layout right for `b5596f`?** It moved from speaker to studio here, and its matte ghosts and crops Joel. Same question for `e1f767`, where the matte loses him.
+- **Whole-game ending rule:** the 10 s reaction cap costs `41a022` "So I'm not sweating it." and `13dad1` "Good game, my list is still right!". Longer cap for the closing reply, or keep it?
+- **Whole-game length** (auctions 156–167 s against 84–143.5 s references) and **caption policy** (speaker shows all, studio none): unchanged from §8.
+- **Uncut episodes:** still 20–56% silence, and some end on off-game production talk (`f9340e`, `ecd0db`).
+- **Swearing in captions** (`f77276` episode): censor or keep?
+- **Model run** (§7, about $2–3): needed for picks, titles, and any Short for the 7 sessions without a rule.
+
+**Judgement (awaiting Joel's review).** On the numbers, loudness is now uniform and Studio Who Am I can be followed with the sound off. The faults left are mostly at the edges of a cut: endings that run into the next word or fall into digital silence, and results whose line the plan dropped. The studio matte is the largest visible fault. Nothing above says any video is funny or holds a viewer.
