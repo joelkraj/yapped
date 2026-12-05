@@ -1,17 +1,19 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { Timeline } from '@yapped/shared';
+import type { PoseChange, Timeline } from '@yapped/shared';
 import { getChannel, sessionInfo } from '../channels.js';
+import { painter } from '../cohost/paint.js';
 import { projectsDir as realProjectsDir, repoRoot } from '../config.js';
 import { checkPackaging, leftOut, readEditorial, subtract } from '../editing/evidence.js';
 import { LONG_DIR, queueOf, type QueueEntry } from '../editing/long.js';
-import { renderSegment as realRenderSegment, youtubeChapters, type SegmentCandidate } from '../editing/long-segments.js';
+import { onVideoClock, renderSegment as realRenderSegment, youtubeChapters, type SegmentCandidate } from '../editing/long-segments.js';
 import { referencedEdits } from '../editing/references.js';
 import { mediaIdentity, outputOf, sha256, stageKey } from '../editing/stages.js';
 import { UserError } from '../http-util.js';
 import { studioFree } from '../live/open.js';
 import { buildEdit as realBuild, editStyle, type BuiltEdit, type SessionEvent } from '../render/autoedit.js';
+import { buildSteps } from '../render/builds.js';
 import { renderShort as realRender } from '../render/layout.js';
 import { renderOf, SESSION } from '../shorts.js';
 import { boundsProblem, claimRevisionId, CLIP_ID, currentOf, readClip, readClips, REVIEW_DIR, serial, withBounds, writeClip, type ClipRecord, type ClipRevision } from './clips.js';
@@ -23,9 +25,17 @@ import { boundsProblem, claimRevisionId, CLIP_ID, currentOf, readClip, readClips
  * Joel records. One job runs at a time; what is queued is on disk in the clip's record, so a restart picks
  * it up again.
  *
- * Nothing here posts, and nothing calls a model: the title is checked against the new cut by rules
- * (editing/evidence.ts `checkPackaging`), and a title that now claims what the cut no longer shows is
- * replaced by the plain one, with the old one kept.
+ * Nothing here posts, and by default nothing calls a paid service: the title is checked against the new
+ * cut by rules (editing/evidence.ts `checkPackaging`), and a title that now claims what the cut no longer
+ * shows is replaced by the plain one, with the old one kept. The producer's build (render/autoedit.ts
+ * `buildEdit`) would ask a model for the cohost's faces and may paint a build-off's pictures; a trim does
+ * neither unless switched on:
+ *   YAPPED_REVIEW_FACES=model  ask the model for the faces again (one small text-model call per ten turns
+ *                              of the cut, Gemini flash-lite or the Haiku fallback: well under a cent a trim).
+ *                              Off: the faces the revision it came from had are carried over by time.
+ *   YAPPED_REVIEW_PAINT=on     let the build paint a build-off's pictures that were never painted (one
+ *                              image-model call per picture, cohost/paint.ts). Off: such a trim is refused
+ *                              with the reason, before anything is built.
  */
 
 /** The version of this work: a change that should make finished revisions be made again bumps it. */
@@ -42,6 +52,8 @@ export interface ReviewDeps {
   renderSegment: typeof realRenderSegment;
   now: () => Date;
   log: (line: string) => void;
+  /** Whether building this session's edit would paint pictures (render/builds.ts `ensureBuilds`'s own test). */
+  wouldPaint: (projectDir: string, events: SessionEvent[]) => boolean;
 }
 
 const defaults: ReviewDeps = {
@@ -54,7 +66,52 @@ const defaults: ReviewDeps = {
   renderSegment: realRenderSegment,
   now: () => new Date(),
   log: (line) => console.log(`[review] ${line}`),
+  wouldPaint: (projectDir, events) => process.env.YAPPED_BUILDS !== 'off' && !!painter() && !!buildSteps(events) && !fs.existsSync(path.join(projectDir, 'builds', 'manifest.json')),
 };
+
+/**
+ * The faces of a new cut taken from the revision it came from, so a trim asks no model: a turn the old cut
+ * also had keeps its face, a turn that is new takes the face in effect at its time, and one before them all
+ * keeps the build's plain face.
+ */
+export function carryFaces(poses: PoseChange[] | undefined, from: PoseChange[] | undefined): PoseChange[] | undefined {
+  if (!poses || !from?.length) return poses;
+  const old = [...from].sort((a, b) => a.atSec - b.atSec);
+  return poses.map((p) => {
+    const same = old.find((f) => Math.abs(f.atSec - p.atSec) < 0.05);
+    const before = same ?? old.filter((f) => f.atSec <= p.atSec).at(-1);
+    return before ? { ...p, pose: before.pose } : p;
+  });
+}
+
+/** The session time a point on a cut's own clock is at (the inverse of long-segments.ts `onVideoClock`). */
+export function onSessionClock(t: number, pieces: { startSec: number; endSec: number }[]): number | null {
+  let before = 0;
+  for (const [i, piece] of pieces.entries()) {
+    const length = piece.endSec - piece.startSec;
+    // A point exactly at a join is the start of the next piece.
+    if (t < before + length || (i === pieces.length - 1 && t <= before + length)) return t < before ? null : piece.startSec + (t - before);
+    before += length;
+  }
+  return null;
+}
+
+/**
+ * A segment's chapters on a trimmed cut's clock: each is taken back to where it is in the recording (on the
+ * old pieces' clock, which skips what was left out), then put on the new pieces' clock. A chapter the new
+ * start cut past opens the video at 0:00; one past the new end is gone.
+ */
+export function movedChapters(chapters: { atSec: number; title: string }[], oldPieces: { startSec: number; endSec: number }[], newPieces: { startSec: number; endSec: number }[]) {
+  const start = newPieces[0]?.startSec ?? 0;
+  const out: { atSec: number; title: string }[] = [];
+  for (const c of chapters) {
+    const at = onSessionClock(c.atSec, oldPieces);
+    if (at === null) continue;
+    const moved = at < start ? 0 : onVideoClock(at, newPieces);
+    if (moved !== null) out.push({ atSec: Math.round(moved * 100) / 100, title: c.title });
+  }
+  return out;
+}
 
 let deps: ReviewDeps = defaults;
 /** For tests: replace what does the work. */
@@ -292,14 +349,32 @@ async function make(job: Job) {
   }
 }
 
+/** The edit of the nearest revision up this one's line whose decision is on disk, else the producer's. */
+async function builtAncestor(projectDir: string, record: ClipRecord, revision: ClipRevision): Promise<BuiltEdit | null> {
+  const seen = new Set<number>([revision.n]);
+  const line: ClipRevision[] = [];
+  for (let r = record.revisions.find((x) => x.n === revision.parent); r && !seen.has(r.n); r = record.revisions.find((x) => x.n === r!.parent)) {
+    seen.add(r.n);
+    line.push(r);
+  }
+  if (!seen.has(1)) line.push(record.revisions[0]!);
+  for (const r of line) {
+    const edit = await fsp
+      .readFile(path.join(projectDir, 'edits', `${r.editId}.json`), 'utf8')
+      .then((t) => JSON.parse(t) as BuiltEdit)
+      .catch(() => null);
+    if (edit) return edit;
+  }
+  return null;
+}
+
 async function makeMoment(projectDir: string, timeline: Timeline, record: ClipRecord, revision: ClipRevision, job: Job, source: string) {
   const decision = path.join(projectDir, 'edits', `${revision.editId}.json`);
   // What it is made like: the revision it came from, else the producer's edit (its title, opening words and names).
   const parent = record.revisions.find((r) => r.n === revision.parent) ?? record.revisions[0]!;
-  const parentEdit = await fsp
-    .readFile(path.join(projectDir, 'edits', `${parent.editId}.json`), 'utf8')
-    .then((t) => JSON.parse(t) as BuiltEdit)
-    .catch(() => null);
+  // Its hook, names and faces: from the nearest revision up its line that was built (one made from a
+  // revision still waiting or failed takes them from that one's own parent, back to the producer's).
+  const parentEdit = await builtAncestor(projectDir, record, revision);
   const info = await sessionInfo(projectDir);
   const channel = await getChannel(info.channel);
   const persona = info.persona ?? channel.persona;
@@ -315,11 +390,15 @@ async function makeMoment(projectDir: string, timeline: Timeline, record: ClipRe
     await setState(projectDir, job, { state: 'building' });
     // The title may only claim what the new cut shows, checked the way the producer checks it.
     const events = await readEvents(projectDir, timeline);
+    if (process.env.YAPPED_REVIEW_PAINT !== 'on' && deps.wouldPaint(projectDir, events))
+      throw new Error("this session's build pictures were never painted, and building the cut would paint them now, a paid image-model call per picture; set YAPPED_REVIEW_PAINT=on to allow it");
+    const askFaces = process.env.YAPPED_REVIEW_FACES === 'model';
     const editorial = await readEditorial(projectDir, events as never, timeline.durationSec);
     const out = leftOut(editorial);
     const packaged = checkPackaging({ title: asked, ...(hook?.sub ? { stake: hook.sub } : {}) }, `${hook?.text || 'The game'}: ${names.creator} vs ${names.cohost}`, { ledger: editorial.ledger, production: editorial.production, names, events: events as never, within: subtract(revision.spans, out), out });
-    const built = await deps.build({ projectDir, timeline, id: revision.editId, title: packaged.title, beats: revision.spans, ...(hook ? { hook: { ...hook, ...(packaged.stake ? { sub: packaged.stake } : {}) } } : {}), names, avatarDir: path.join(repoRoot, 'personas', `${persona}-avatar`), style: editStyle() });
-    edit = { ...built, id: revision.editId, kind: parentEdit?.kind ?? 'moment', ...(packaged.checks.length ? { packaging: packaged.checks } : {}) };
+    const built = await deps.build({ projectDir, timeline, id: revision.editId, title: packaged.title, beats: revision.spans, ...(hook ? { hook: { ...hook, ...(packaged.stake ? { sub: packaged.stake } : {}) } } : {}), names, avatarDir: askFaces ? path.join(repoRoot, 'personas', `${persona}-avatar`) : path.join(projectDir, REVIEW_DIR, 'no-faces'), style: editStyle() });
+    const poses = askFaces ? built.poses : carryFaces(built.poses, parentEdit?.poses);
+    edit = { ...built, ...(poses ? { poses } : {}), id: revision.editId, kind: parentEdit?.kind ?? 'moment', ...(packaged.checks.length ? { packaging: packaged.checks } : {}) };
     await writeNew(decision, JSON.stringify(edit, null, 2));
     await setState(projectDir, job, { title: packaged.title, ...(packaged.title !== asked ? { titleWas: asked } : {}), kept: edit.cuts.map((c) => ({ startSec: c.startSec, endSec: c.endSec })) });
   }
@@ -346,10 +425,9 @@ async function makeSegment(projectDir: string, timeline: Timeline, record: ClipR
   const segment = segments.find((s) => s.id === record.clipId);
   if (!segment) throw new Error('that segment is no longer in segments.json');
   await setState(projectDir, job, { state: 'rendering' });
-  // The chapters move with the start: each is where it was in the recording, on the new video's clock.
-  const shift = segment.pieces.length ? segment.pieces[0]!.startSec - revision.spans[0]!.startSec : 0;
+  // The chapters stay where they were in the recording, on the new video's clock.
   const durationSec = Math.round(revision.spans.reduce((sum, s) => sum + s.endSec - s.startSec, 0) * 100) / 100;
-  const chapters = youtubeChapters(segment.chapters.map((c) => ({ atSec: Math.max(0, c.atSec + shift), title: c.title })).filter((c) => c.atSec < durationSec));
+  const chapters = youtubeChapters(movedChapters(segment.chapters, segment.pieces, revision.spans).filter((c) => c.atSec < durationSec));
   const outDir = path.join(projectDir, ...revision.editId.split('/'));
   if (fs.existsSync(path.join(outDir, 'segment.mp4'))) throw new Error('a segment video is already in this revision\'s folder, and is never written over');
   const made = await deps.renderSegment({ projectDir, timeline, candidate: { ...segment, pieces: revision.spans, durationSec, chapters: chapters.chapters, youtubeChapters: chapters.ok }, outDir, log: deps.log });

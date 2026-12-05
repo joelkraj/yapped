@@ -21,6 +21,14 @@ import { producerRevision, reviewDeps, workState } from './work.js';
 
 const r2 = (sec: number) => Math.round(sec * 100) / 100;
 const LINK_HOURS = 6;
+/**
+ * Links are signed as of the start of the hour, not the second, so the same file gets the same link on
+ * every read within the hour. The tab reads the show again every few seconds while a revision renders; a
+ * link that changed each time would reload both players and throw away where Joel was in the recording.
+ * (Each link still lasts at least LINK_HOURS - 1 hours from when it is handed out.)
+ */
+const SIGN_STEP_MS = 3600_000;
+export const signedAt = (now: number) => Math.floor(now / SIGN_STEP_MS) * SIGN_STEP_MS;
 const sign = (key: string, file: string, expires: number) => createHmac('sha256', key).update(`review|${file}|${expires}`).digest('base64url');
 
 /** The only files `/review-media/` serves: a segment video, the producer's or a reviewed revision's. */
@@ -50,10 +58,10 @@ export function checkReviewMediaLink(key: string, url: URL, projectsDir: string,
 }
 
 /** A link to a video inside a project, whichever route reaches it. */
-function linkTo(key: string, sessionId: string, rel: string): string | null {
+function linkTo(key: string, sessionId: string, rel: string, at: number): string | null {
   const parts = rel.split('/');
-  if (rel.endsWith('.mp4') && parts.length <= 3) return mediaLink(key, sessionId, rel);
-  if (SERVABLE.test(rel)) return reviewMediaLink(key, sessionId, rel);
+  if (rel.endsWith('.mp4') && parts.length <= 3) return mediaLink(key, sessionId, rel, at);
+  if (SERVABLE.test(rel)) return reviewMediaLink(key, sessionId, rel, at);
   return null;
 }
 
@@ -159,7 +167,8 @@ export interface ShowView {
 /** How much of the recording either side of a clip the source player opens with. */
 export const CONTEXT_SEC = 15;
 
-export async function showView(sessionId: string, key: string): Promise<ShowView | null> {
+export async function showView(sessionId: string, key: string, now = Date.now()): Promise<ShowView | null> {
+  const at = signedAt(now);
   if (!SESSION.test(sessionId) || sessionId.startsWith('_')) return null;
   const dir = path.join(reviewDeps().projectsDir(), sessionId);
   const queue = await queueOf(dir);
@@ -172,11 +181,11 @@ export async function showView(sessionId: string, key: string): Promise<ShowView
   const { clips, unreadable } = await readClips(dir);
 
   let source: ShowView['source'] = null;
-  if (fs.existsSync(path.join(dir, 'preview.mp4'))) source = { url: mediaLink(key, sessionId, 'preview.mp4'), kind: 'preview', offsetSec: 0 };
+  if (fs.existsSync(path.join(dir, 'preview.mp4'))) source = { url: mediaLink(key, sessionId, 'preview.mp4', at), kind: 'preview', offsetSec: 0 };
   else {
     const cam = timeline?.tracks.find((t) => t.id === 'creator-cam');
     const rel = cam?.file.split(path.sep).join('/');
-    if (cam && rel && rel.endsWith('.mp4') && rel.split('/').length <= 3 && fs.existsSync(path.join(dir, rel))) source = { url: mediaLink(key, sessionId, rel), kind: 'camera', offsetSec: cam.offsetSec };
+    if (cam && rel && rel.endsWith('.mp4') && rel.split('/').length <= 3 && fs.existsSync(path.join(dir, rel))) source = { url: mediaLink(key, sessionId, rel, at), kind: 'camera', offsetSec: cam.offsetSec };
   }
 
   const views: ClipView[] = [];
@@ -211,7 +220,7 @@ export async function showView(sessionId: string, key: string): Promise<ShowView
         ...(r.title ? { title: r.title } : {}),
         ...(r.titleWas ? { titleWas: r.titleWas } : {}),
         ...(r.kept ? { kept: r.kept } : {}),
-        url: video && (r.state === 'ready' || r.n === 1) ? linkTo(key, sessionId, video) : null,
+        url: video && (r.state === 'ready' || r.n === 1) ? linkTo(key, sessionId, video, at) : null,
         current: r.n === current,
       });
     }
@@ -238,7 +247,7 @@ export async function showView(sessionId: string, key: string): Promise<ShowView
     durationSec,
     segments: (index?.segments ?? []).map((s) => {
       const entry = segmentVideos.get(s.id);
-      return { id: s.id, title: s.title, kind: s.kind, startSec: s.startSec, endSec: s.endSec, ...(s.status ? { status: s.status } : {}), windows: s.windows.length, video: entry?.video && SERVABLE.test(`${entry.video}`) ? reviewMediaLink(key, sessionId, entry.video) : null, offered: entry?.status === 'proposed' };
+      return { id: s.id, title: s.title, kind: s.kind, startSec: s.startSec, endSec: s.endSec, ...(s.status ? { status: s.status } : {}), windows: s.windows.length, video: entry?.video && SERVABLE.test(`${entry.video}`) ? reviewMediaLink(key, sessionId, entry.video, at) : null, offered: entry?.status === 'proposed' };
     }),
     chapters: chapters?.chapters.map((c) => ({ atSec: c.atSec, title: c.title, clock: c.clock })) ?? [],
     youtubeChapters: chapters?.youtube ?? false,

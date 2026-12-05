@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ApprovalResult, ReviewCard } from '@yapped/shared';
 import { engineFetch } from '../engine';
 import { resultLine } from '../publish-view';
-import { clipBounds, clock, currentRevision, lengthWith, nudge, reviewChoices, startingWords, STATE_WORD, type Captions, type ClipView, type ShowSummary, type ShowView, type Span } from './review-view';
+import { clipBounds, clock, currentRevision, lengthWith, nudge, reviewChoices, startingWords, STATE_WORD, steadyLink, type Captions, type ClipView, type ShowSummary, type ShowView, type Span } from './review-view';
 import './review.css';
 
 /**
@@ -18,6 +18,13 @@ import './review.css';
 const nice = (platform: string) => ({ tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram', facebook: 'Facebook' })[platform] ?? platform;
 const STATUS_WORD = { proposed: 'suggested', alternative: 'alternative', 'below-bar': 'below the bar', 'not-selected': 'not offered' } as const;
 type Filter = 'suggested' | 'shorts' | 'segments' | 'all';
+
+/** A signed link held steady across reloads of the show (see steadyLink). */
+function useSteadyLink(given: string | null): string | null {
+  const held = useRef<string | null>(null);
+  held.current = steadyLink(held.current, given);
+  return held.current;
+}
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const res = await engineFetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -301,6 +308,8 @@ function ClipDetail({
   const [playing, setPlaying] = useState(now.n);
   useEffect(() => setPlaying(now.n), [now.n]);
   const shown = clip.revisions.find((r) => r.n === playing) ?? now;
+  const shownUrl = useSteadyLink(shown.url);
+  const sourceUrl = useSteadyLink(show.source?.url ?? null);
   const [bounds, setBounds] = useState<Span>(clipBounds(clip));
   const [note, setNote] = useState('');
   useEffect(() => setBounds(clipBounds(clip)), [clip.current, clip.revisions.length]);
@@ -333,17 +342,17 @@ function ClipDetail({
 
       <div className="review-players">
         <figure>
-          {shown.url ? <video key={shown.url} src={shown.url} controls preload="metadata" className={entry.kind === 'segment' ? 'wide' : 'tall'} /> : <div className="review-novideo">{STATE_WORD[shown.state]}</div>}
+          {shownUrl ? <video key={shownUrl} src={shownUrl} controls preload="metadata" className={entry.kind === 'segment' ? 'wide' : 'tall'} /> : <div className="review-novideo">{STATE_WORD[shown.state]}</div>}
           <figcaption>
             Revision {shown.n}
             {shown.current ? ' (in use)' : ''} · {clock(shown.startSec, true)}–{clock(shown.endSec, true)} · {Math.round(shown.durationSec)} s
           </figcaption>
         </figure>
         <figure className="review-source">
-          {show.source ? (
+          {show.source && sourceUrl ? (
             <video
               ref={source}
-              src={`${show.source.url}#t=${Math.max(0, (clip.source?.fromSec ?? 0) - offset).toFixed(2)}`}
+              src={`${sourceUrl}#t=${Math.max(0, (clip.source?.fromSec ?? 0) - offset).toFixed(2)}`}
               controls
               preload="metadata"
               onTimeUpdate={(e) => setAt(Math.round(((e.target as HTMLVideoElement).currentTime + offset) * 100) / 100)}

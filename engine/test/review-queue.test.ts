@@ -33,10 +33,12 @@ const { produce } = await import('../src/produce.js');
 const { queueOf } = await import('../src/editing/long.js');
 const { handleReview, sendReviewMedia } = await import('../src/review/routes.js');
 const { handlePublishing } = await import('../src/publish/routes.js');
-const { adjustClip, revertClip, retryRevision, resumeReview, setReviewDeps, settled, resetReviewWork } = await import('../src/review/work.js');
+const { adjustClip, revertClip, retryRevision, resumeReview, setReviewDeps, settled, resetReviewWork, carryFaces, movedChapters, onSessionClock } = await import('../src/review/work.js');
+const { onVideoClock } = await import('../src/editing/long-segments.js');
+const { posesIn } = await import('../src/render/avatar.js');
 const { withBounds, boundsProblem, readClip } = await import('../src/review/clips.js');
-const { showView, listShows, reviewMediaLink } = await import('../src/review/view.js');
-const { reviewChoices, clipBounds, nudge, lengthWith } = await import('../../studio/src/review/review-view.js');
+const { showView, listShows, reviewMediaLink, signedAt } = await import('../src/review/view.js');
+const { reviewChoices, clipBounds, nudge, lengthWith, steadyLink } = await import('../../studio/src/review/review-view.js');
 type WindowInput = import('../src/editing/long-select.js').WindowInput;
 type WindowProposal = import('../src/editing/long-select.js').WindowProposal;
 type Steps = NonNullable<Parameters<typeof produce>[1]>['steps'];
@@ -94,7 +96,7 @@ async function producedShow(id: string) {
 
 /** Stand-ins for the review's own build and render, recording what they were asked, and a lease the test holds. */
 function work() {
-  const calls = { build: [] as { id: string; beats: { startSec: number; endSec: number }[]; title: string }[], render: [] as string[], segments: [] as { outDir: string; pieces: { startSec: number; endSec: number }[] }[] };
+  const calls = { build: [] as { id: string; beats: { startSec: number; endSec: number }[]; title: string; hook?: unknown; avatarDir: string }[], render: [] as string[], segments: [] as { outDir: string; pieces: { startSec: number; endSec: number }[]; chapters: { atSec: number; title: string }[] }[] };
   let release: () => void = () => undefined;
   let held = false;
   const lease = {
@@ -118,8 +120,9 @@ function work() {
     references: async () => named,
     build: async (o) => {
       if (failBuild) throw new Error('the transcript could not be read');
-      calls.build.push({ id: o.id, beats: o.beats, title: o.title });
-      return { id: o.id, title: o.title, layout: 'speaker', cuts: o.beats, captions: [], names: o.names } as never;
+      calls.build.push({ id: o.id, beats: o.beats, title: o.title, hook: o.hook, avatarDir: o.avatarDir });
+      // The build's plain faces, one per stretch, as autoedit's fallback gives when it has no art.
+      return { id: o.id, title: o.title, layout: 'speaker', cuts: o.beats, captions: [], names: o.names, poses: o.beats.map((b) => ({ atSec: b.startSec, pose: 'smug' })) } as never;
     },
     render: async (o) => {
       calls.render.push(o.edit.id);
@@ -129,7 +132,7 @@ function work() {
       return { file: path.join(out, 'speaker.mp4'), layout: 'speaker' as const };
     },
     renderSegment: async (o) => {
-      calls.segments.push({ outDir: o.outDir, pieces: o.candidate.pieces });
+      calls.segments.push({ outDir: o.outDir, pieces: o.candidate.pieces, chapters: o.candidate.chapters });
       await fsp.mkdir(o.outDir, { recursive: true });
       await fsp.writeFile(path.join(o.outDir, 'segment.mp4'), 'reviewed segment');
       return { file: path.join(o.outDir, 'segment.mp4'), durationSec: o.candidate.durationSec };
@@ -325,6 +328,11 @@ test('a segment trimmed: rendered into a folder of its own with the chapters mov
   assert.equal(w.calls.segments[0]!.outDir, path.join(s.dir, 'production', 'review', 'segments', 'segment-talk-r2'));
   assert.equal(w.calls.segments[0]!.pieces[0]!.startSec, Math.round((r1.startSec + 30) * 100) / 100);
   assert.equal(sha(producerVideo), before);
+  // Each chapter is where it was in the recording: on the new clock, 30 s earlier, and the first opens it.
+  const old = (JSON.parse(await fsp.readFile(path.join(s.dir, 'production', 'long', 'segments.json'), 'utf8')) as { id: string; chapters: { atSec: number; title: string }[] }[]).find((x) => x.id === 'segment-talk')!.chapters;
+  const got = w.calls.segments[0]!.chapters;
+  assert.equal(got[0]!.atSec, 0);
+  for (const c of got.slice(1)) assert.equal(c.atSec, Math.round((old.find((o) => o.title === c.title)!.atSec - 30) * 100) / 100, c.title);
   const shown = clipOf(await view(s.sessionId), 'segment-talk');
   assert.match(shown.revisions[1]!.url!, /^\/review-media\/.+\/production\/review\/segments\/segment-talk-r2\/segment\.mp4\?/);
 });
@@ -431,4 +439,105 @@ test('through the routes: the review reads and changes, segment videos by signed
   assert.equal(sha(path.join(s.dir, 'edits', `${moment.entry.id}-r2`, 'speaker.mp4')), postedVideo);
   // Approving is not posting by itself of anything else: the queue of the show is as the producer left it.
   assert.equal((await queueOf(s.dir))!.entries.find((e) => e.id === moment.entry.id)!.lineage.editId, moment.entry.id);
+});
+
+test('reading the show again while a revision renders hands out the same links, so neither player reloads', async () => {
+  resetReviewWork();
+  const w = work();
+  named = new Set();
+  const s = await producedShow('2026-12-04-20-00-00-rev007');
+  await fsp.writeFile(path.join(s.dir, 'preview.mp4'), 'preview');
+  const moment = firstMoment(await view(s.sessionId));
+  w.lease.hold();
+  await adjustClip({ sessionId: s.sessionId, clipId: moment.entry.id, startSec: moment.revisions[0]!.startSec, endSec: moment.revisions[0]!.endSec + 2 });
+  const hour = signedAt(Date.now()) + 3600_000;
+  const links = (v: ShowView) => [v.source!.url, ...v.clips.flatMap((c) => c.revisions.map((r) => r.url)), ...v.segments.map((x) => x.video)];
+  const a = (await showView(s.sessionId, 'tok', hour + 5_000))!;
+  const b = (await showView(s.sessionId, 'tok', hour + 4_000 + 50 * 60_000))!;
+  assert.ok(links(a).filter(Boolean).length >= 4);
+  assert.deepEqual(links(b), links(a), 'polled within the hour: the same links');
+  const c = (await showView(s.sessionId, 'tok', hour + 3600_000 + 1_000))!;
+  assert.notEqual(c.source!.url, a.source!.url);
+  // Over the hour the studio keeps the link it has while it has more than half an hour left.
+  assert.equal(steadyLink(a.source!.url, c.source!.url, hour + 3600_000 + 1_000), a.source!.url);
+  assert.equal(steadyLink(a.source!.url, c.source!.url, hour + 6 * 3600_000 - 10 * 60_000), c.source!.url, 'near its end the fresh one is taken');
+  assert.equal(steadyLink(a.source!.url, links(a)[1] ?? null), links(a)[1] ?? null, 'another file: the new link');
+  w.lease.release();
+  await settled();
+});
+
+test('a trim asks no model for faces and paints nothing unless switched on: the faces come from the revision before', async () => {
+  // Pure: faces carried by time; a new turn takes the face in effect, one before them all keeps the plain face.
+  assert.deepEqual(
+    carryFaces([{ atSec: 9, pose: 'smug' }, { atSec: 10, pose: 'smug' }, { atSec: 14, pose: 'smug' }, { atSec: 30, pose: 'smug' }], [{ atSec: 10, pose: 'shocked' }, { atSec: 12, pose: 'gleeful' }, { atSec: 20, pose: 'deadpan' }]),
+    [{ atSec: 9, pose: 'smug' }, { atSec: 10, pose: 'shocked' }, { atSec: 14, pose: 'gleeful' }, { atSec: 30, pose: 'deadpan' }],
+  );
+  resetReviewWork();
+  const w = work();
+  named = new Set();
+  const s = await producedShow('2026-12-04-20-00-00-rev008');
+  const moment = firstMoment(await view(s.sessionId));
+  const id = moment.entry.id;
+  const producerEdit = path.join(s.dir, 'edits', `${id}.json`);
+  const r1 = moment.revisions[0]!;
+  const edit = JSON.parse(await fsp.readFile(producerEdit, 'utf8'));
+  await fsp.writeFile(producerEdit, JSON.stringify({ ...edit, poses: [{ atSec: r1.startSec, pose: 'gleeful' }] }));
+  await adjustClip({ sessionId: s.sessionId, clipId: id, startSec: r1.startSec, endSec: r1.endSec + 2 });
+  await settled();
+  assert.deepEqual(posesIn(w.calls.build[0]!.avatarDir), [], 'the build is given no faces to ask a model about');
+  const made = JSON.parse(await fsp.readFile(path.join(s.dir, 'edits', `${id}-r2.json`), 'utf8'));
+  assert.ok(made.poses.length && made.poses.every((p: { pose: string }) => p.pose === 'gleeful'), 'the producer\'s faces carried over');
+
+  // A build-off whose pictures were never painted: refused with the reason, nothing built.
+  setReviewDeps({ wouldPaint: () => true });
+  await adjustClip({ sessionId: s.sessionId, clipId: id, startSec: r1.startSec, endSec: r1.endSec + 3 });
+  await settled();
+  const record = (await readClip(s.dir, id))!;
+  assert.equal(record.revisions[2]!.state, 'failed');
+  assert.match(record.revisions[2]!.error!, /YAPPED_REVIEW_PAINT=on/);
+  assert.equal(w.calls.build.length, 1);
+  process.env.YAPPED_REVIEW_PAINT = 'on';
+  try {
+    await retryRevision({ sessionId: s.sessionId, clipId: id, n: 3 });
+    await settled();
+    assert.equal((await readClip(s.dir, id))!.revisions[2]!.state, 'ready', 'switched on, it is made');
+  } finally {
+    delete process.env.YAPPED_REVIEW_PAINT;
+  }
+});
+
+test('a revision made from one still waiting or failed takes the hook and names from the nearest built revision up its line', async () => {
+  resetReviewWork();
+  const w = work();
+  named = new Set();
+  const s = await producedShow('2026-12-04-20-00-00-rev009');
+  const moment = firstMoment(await view(s.sessionId));
+  const id = moment.entry.id;
+  const producerEdit = path.join(s.dir, 'edits', `${id}.json`);
+  const edit = JSON.parse(await fsp.readFile(producerEdit, 'utf8'));
+  const hook = { text: 'WHO WINS THE SWORD', sub: 'Human vs AI' };
+  await fsp.writeFile(producerEdit, JSON.stringify({ ...edit, hook, names: { creator: 'Joel', cohost: 'Gremlin' } }));
+  const r1 = moment.revisions[0]!;
+  w.failing(true);
+  await adjustClip({ sessionId: s.sessionId, clipId: id, startSec: r1.startSec + 1, endSec: r1.endSec });
+  await settled();
+  assert.equal((await readClip(s.dir, id))!.revisions[1]!.state, 'failed');
+  w.failing(false);
+  await adjustClip({ sessionId: s.sessionId, clipId: id, startSec: r1.startSec + 1, endSec: r1.endSec + 2, from: 2 });
+  await settled();
+  const built = w.calls.build.find((b) => b.id === `${id}-r3`)!;
+  assert.deepEqual(built.hook, hook);
+  const made = JSON.parse(await fsp.readFile(path.join(s.dir, 'edits', `${id}-r3.json`), 'utf8'));
+  assert.deepEqual(made.names, { creator: 'Joel', cohost: 'Gremlin' });
+});
+
+test('a segment trimmed past a gap keeps its chapters where they are in the recording', () => {
+  const pieces = [{ startSec: 1982, endSec: 2500 }, { startSec: 2600, endSec: 3179 }];
+  assert.equal(onVideoClock(2700, pieces), 618);
+  assert.equal(onSessionClock(618, pieces), 2700);
+  assert.equal(onSessionClock(518, pieces), 2600, 'a join is the start of the next piece');
+  const moved = movedChapters([{ atSec: 0, title: 'Open' }, { atSec: 300, title: 'Early' }, { atSec: 618, title: 'Later' }, { atSec: 1090, title: 'Past the end' }], pieces, [{ startSec: 2610, endSec: 3000 }]);
+  assert.deepEqual(moved, [{ atSec: 0, title: 'Open' }, { atSec: 0, title: 'Early' }, { atSec: 90, title: 'Later' }]);
+  // Trimmed inside the first piece, the gap stays skipped.
+  assert.deepEqual(movedChapters([{ atSec: 618, title: 'Later' }], pieces, [{ startSec: 2000, endSec: 2500 }, { startSec: 2600, endSec: 3179 }]), [{ atSec: 600, title: 'Later' }]);
 });

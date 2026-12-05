@@ -160,3 +160,17 @@ export const STATE_WORD: Record<RevisionView['state'], string> = {
   rendering: 'rendering',
   failed: 'failed',
 };
+
+/**
+ * The link a player keeps: the one it already has while it points at the same file and still has more
+ * than half an hour to run, so reading the show again (every few seconds while a revision renders) never
+ * changes a player's src, which would reload it and lose Joel's place in it.
+ */
+export function steadyLink(had: string | null, given: string | null, now = Date.now()): string | null {
+  if (!had || !given) return given;
+  const [hadPath, hadQuery = ''] = had.split('?');
+  const [givenPath] = given.split('?');
+  if (hadPath !== givenPath) return given;
+  const expires = Number(new URLSearchParams(hadQuery).get('e'));
+  return Number.isFinite(expires) && expires * 1000 - now > 30 * 60_000 ? had : given;
+}
