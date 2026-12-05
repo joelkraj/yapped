@@ -59,7 +59,8 @@ test('a dealt item with no picture blocks; one that will not be dealt does not; 
   const items = [item('a', 'Generator'), item('b', 'Water filter', { picture: '' }), item('c', 'Radio'), item('d', 'Shotgun')];
   const deck = auction(items, { itemsPerGame: 2 });
   // The file for "a" has gone missing on disk: a picture that is named but not there is no picture.
-  const exists = (rel: string) => rel !== 'test-auction/a.jpg';
+  // (No fallback name cards have been made for this deck: those are tested on their own below.)
+  const exists = (rel: string) => rel !== 'test-auction/a.jpg' && !rel.includes('/_fallback/');
   const dealt = deckChecks(deck, { dealt: ['a', 'c', 'b', 'd'], pictureExists: exists }).find((c) => c.code === 'missing-picture');
   assert.equal(dealt?.severity, 'block');
   assert.deepEqual(dealt?.itemIds, ['a']);

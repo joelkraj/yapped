@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Deck, DeckCheck, DeckSummary, GameItem } from '@yapped/shared';
+import { pictureFile as assetFile } from '../assets/paths.js';
+import { pictureState, withFallbackPictures } from '../assets/resolve.js';
 import { bearsMark, categoryMarks, thingMarks } from '../cohost/memory.js';
 import { repoRoot } from '../config.js';
 import { UserError } from '../http-util.js';
@@ -53,11 +55,15 @@ export function check(deck: Deck, file: string): Deck {
   }
 }
 
+/**
+ * A deck as it is played and shown. An item with no real picture shows its fallback name card, when one has
+ * been made (scripts/resolve-pictures.ts, assets/resolve.ts); the deck file itself is not changed.
+ */
 export async function getDeck(id: string): Promise<Deck> {
   if (!DECK_ID.test(id)) throw new UserError('Unknown deck.', 404);
   const file = path.join(decksDir, `${id}.json`);
   try {
-    return check(JSON.parse(await fsp.readFile(file, 'utf8')) as Deck, `${id}.json`);
+    return withFallbackPictures(check(JSON.parse(await fsp.readFile(file, 'utf8')) as Deck, `${id}.json`));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new UserError('Unknown deck.', 404);
     throw err;
@@ -112,12 +118,8 @@ export function dealCount(deck: Deck, whoStyle: 'turns' | 'together' = process.e
   }
 }
 
-/** Where an item's picture is kept, or null for a path that is not one of ours (as game/pictures.ts picturePath). */
-function pictureFile(rel: string): string | null {
-  const parts = rel.split('/');
-  if (parts.length !== 2 || !parts.every((p) => /^[a-z0-9][a-z0-9-]{0,60}(\.jpg)?$/.test(p)) || !parts[1]!.endsWith('.jpg')) return null;
-  return path.join(decksDir, 'pictures', ...parts);
-}
+/** Where an item's picture is kept, or null for a path that is not one of ours (a real picture or a fallback card: assets/paths.ts). */
+const pictureFile = (rel: string): string | null => assetFile(rel, path.join(decksDir, 'pictures'));
 
 /** Whether an item has a picture a viewer will see: one was found, and the file is still there. */
 export function hasPicture(item: GameItem, exists: (rel: string) => boolean = (rel) => !!pictureFile(rel) && fs.existsSync(pictureFile(rel)!)): boolean {
@@ -240,19 +242,30 @@ export function deckChecks(deck: Deck, opts: DeckCheckOptions = {}): DeckCheck[]
   }
 
   // Pictures, where the format shows them: a reveal with an empty card is a weaker shot, and a picture
-  // looked for during the round stalls it. With the order known, only the dealt items matter.
+  // looked for during the round stalls it. With the order known, only the dealt items matter. A fallback
+  // name card (made on this computer: scripts/resolve-pictures.ts) counts as a picture, with a warning,
+  // unless the deck says `"picturesRequired": true`.
   if (showsPictures(deck)) {
-    const exists = opts.pictureExists;
-    const without = (list: GameItem[]) => list.filter((item) => !hasPicture(item, exists)).map((item) => item.id);
+    const exists = opts.pictureExists ?? ((rel: string) => !!pictureFile(rel) && fs.existsSync(pictureFile(rel)!));
+    const required = (deck as { picturesRequired?: boolean }).picturesRequired === true;
+    const state = (item: GameItem) => pictureState(deck.id, item, exists);
+    const shown = (item: GameItem) => state(item) === 'real' || (!required && state(item) === 'fallback');
+    const without = (list: GameItem[]) => list.filter((item) => !shown(item)).map((item) => item.id);
+    const carded = (list: GameItem[]) => (required ? [] : list.filter((item) => state(item) === 'fallback').map((item) => item.id));
+    const needs = required ? 'real pictures (the deck requires them)' : 'pictures';
+    const fix = 'run scripts/resolve-pictures.ts --apply to make name cards';
+    let inScope = items;
     if (opts.dealt) {
-      const dealt = opts.dealt.slice(0, count).map((id) => byId.get(id)).filter((item): item is GameItem => !!item);
-      const bare = without(dealt);
-      if (bare.length) add('block', 'missing-picture', `${names(bare)} ${bare.length === 1 ? 'has' : 'have'} no picture but will be dealt: commit an order without ${bare.length === 1 ? 'it' : 'them'}, or add ${bare.length === 1 ? 'one' : 'pictures'}.`, bare);
+      inScope = opts.dealt.slice(0, count).map((id) => byId.get(id)).filter((item): item is GameItem => !!item);
+      const bare = without(inScope);
+      if (bare.length) add('block', 'missing-picture', `${names(bare)} ${bare.length === 1 ? 'has' : 'have'} no ${required ? 'real picture' : 'picture'} but will be dealt: commit an order without ${bare.length === 1 ? 'it' : 'them'}, or add ${bare.length === 1 ? 'one' : needs}${required ? '' : ` (${fix})`}.`, bare);
     } else {
       const bare = without(items);
-      if (items.length - bare.length < count) add('block', 'too-few-pictures', `Only ${items.length - bare.length} items have pictures, and a game deals ${count}: find pictures for more of them.`, bare);
+      if (items.length - bare.length < count) add('block', 'too-few-pictures', `Only ${items.length - bare.length} items have ${needs}, and a game deals ${count}: find pictures for more of them${required ? '' : `, or ${fix}`}.`, bare);
       else if (bare.length) add('warn', 'missing-picture', `${names(bare)} ${bare.length === 1 ? 'has' : 'have'} no picture; a produced order will leave ${bare.length === 1 ? 'it' : 'them'} out.`, bare);
     }
+    const cards = carded(inScope);
+    if (cards.length) add('warn', 'fallback-picture', `${names(cards)} ${cards.length === 1 ? 'shows a name card' : 'show name cards'} instead of a picture${opts.dealt ? ' when dealt' : ''}: fine to record, and a real picture would look better.`, cards);
   }
 
   // How the names will be heard.
@@ -314,6 +327,7 @@ const REDACTED: Record<string, string> = {
   'order-unknown-item': 'The order names an item the deck does not have.',
   'missing-picture': 'Some items have no picture.',
   'too-few-pictures': 'Too few items have pictures for a game.',
+  'fallback-picture': 'Some items show a name card instead of a picture.',
   'misheard-name': 'An item\'s name is likely to be misheard.',
   'no-aliases': 'Some items have no aliases.',
   'no-blurb': 'Some items have no line for the reader.',

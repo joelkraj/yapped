@@ -241,6 +241,10 @@ test('a coached cohost is told the plan after the game\'s rules', async (t) => {
 });
 
 test('a session whose deck blocks a produced recording is refused before the game is made, without naming the item', async (t) => {
+  // The dream pizza blocks for its missing pictures only with the fallback name cards switched off: with
+  // them on (the default since the deck pictures were resolved), a card stands in and it records.
+  process.env.YAPPED_FALLBACK_PICTURES = 'off';
+  t.after(() => delete process.env.YAPPED_FALLBACK_PICTURES);
   const deck = realDeck('dream-pizza');
   const run = await live(t, { deck: 'dream-pizza', preset: 'blind-challenge' });
   try {

@@ -5,6 +5,7 @@ import type { Deck, GameItem } from '@yapped/shared';
 import os from 'node:os';
 import { ffmpeg, probe } from '../ffmpeg.js';
 import { geminiKey } from '../live/gemini-live.js';
+import { isFallbackPicture, pictureFile } from '../assets/paths.js';
 import { decksDir } from './decks.js';
 
 /**
@@ -31,11 +32,12 @@ let wikiQueue: Promise<unknown> = Promise.resolve();
 // (Nor a top ten: forty names that are only ever read, never dealt as cards.)
 const pictured = (deck: Deck) => deck.format !== 'guess-number' && deck.format !== 'top-ten';
 
-/** The path a picture is stored under, relative to the pictures folder: `<deck>/<item>.jpg`. */
+/**
+ * The file a picture is stored in, from its path relative to the pictures folder: `<deck>/<item>.jpg`, or
+ * `<deck>/_fallback/<item>.jpg` for a fallback name card (assets/paths.ts). Null for anything else.
+ */
 export function picturePath(rel: string): string | null {
-  const parts = rel.split('/');
-  if (parts.length !== 2 || !parts.every((p) => /^[a-z0-9][a-z0-9-]{0,60}(\.jpg)?$/.test(p)) || !parts[1]!.endsWith('.jpg')) return null;
-  return path.join(picturesDir, ...parts);
+  return pictureFile(rel, picturesDir);
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -279,6 +281,8 @@ export async function findPicture(item: GameItem, deck: Deck, where: { wiki: str
  */
 export async function addPictures(deck: Deck, opts: { retry?: boolean; redo?: boolean; log?: (line: string) => void } = {}): Promise<number> {
   if (opts.redo) for (const item of deck.items) delete item.picture;
+  // A fallback name card a loaded deck shows is not a picture that was found: look again, and never save it.
+  for (const item of deck.items) if (isFallbackPicture(item.picture)) item.picture = '';
   if (!pictured(deck)) return 0;
   if (!geminiKey()) {
     opts.log?.('No GEMINI_API_KEY or GOOGLE_API_KEY, so pictures cannot be checked. Skipped.');
@@ -305,5 +309,9 @@ export async function addPictures(deck: Deck, opts: { retry?: boolean; redo?: bo
   };
   await Promise.all([worker(), worker(), worker()]);
   await fsp.writeFile(path.join(decksDir, `${deck.id}.json`), `${JSON.stringify(deck, null, 2)}\n`);
+  // A name card, made on this computer, for every item the search left without a picture.
+  await import('../assets/resolve.js')
+    .then(({ makeFallbackCards }) => makeFallbackCards(deck))
+    .catch((err: Error) => opts.log?.(`  name cards not made: ${err.message.split('\n')[0]}`));
   return deck.items.filter((item) => item.picture).length;
 }

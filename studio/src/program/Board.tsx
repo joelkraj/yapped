@@ -1,12 +1,34 @@
+import { useState } from 'react';
 import type { PublicBoard } from '@yapped/shared';
 
 type Slot = PublicBoard['sides'][number]['items'][number];
+
+/** "A guy who knows karate" -> "GK": what a tile shows when there is no picture to show. */
+export function initials(name: string | undefined): string {
+  const words = (name ?? '').replace(/^(?:a|an|the|your|my)\s+/i, '').split(/[\s-]+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  return words
+    .slice(0, 2)
+    .map((w) => [...w.replace(/[^\p{L}\p{N}]/gu, '')][0] ?? '')
+    .join('')
+    .toUpperCase();
+}
+
+/**
+ * An item's picture, or, when it has none or the picture will not load, a tile with its initials in the
+ * same place: the board never shows a broken image or a hole where a thing should be. (Most items with
+ * no real picture arrive with a name card made by the engine: scripts/resolve-pictures.ts.)
+ */
+function Thumb({ picture, name, media, blank }: { picture?: string; name?: string; media: (path: string) => string; blank: string }) {
+  const [failed, setFailed] = useState(false);
+  if (picture && !failed) return <img src={media(picture)} alt="" onError={() => setFailed(true)} />;
+  return <span className={name ? `${blank} named` : blank}>{name ? initials(name) : null}</span>;
+}
 
 /** One thing on a side: its picture, its name and its price or rank. An open rank is drawn empty. */
 function Item({ slot, media }: { slot: Slot; media: (path: string) => string }) {
   return (
     <li className={slot.name ? 'p-slot' : 'p-slot open'}>
-      {slot.picture ? <img src={media(slot.picture)} alt="" /> : <span className="p-slot-blank" />}
+      <Thumb key={slot.picture ?? ''} picture={slot.picture} name={slot.name} media={media} blank="p-slot-blank" />
       <span className="p-slot-name">{slot.name}</span>
       {slot.meta && <em>{slot.meta}</em>}
     </li>
@@ -21,7 +43,7 @@ export function Current({ board, media }: { board: PublicBoard | null; media: (p
       {board?.progress && <div className="p-progress">{board.progress}</div>}
       {current ? (
         <>
-          {current.picture ? <img src={media(current.picture)} alt="" /> : <div className="p-current-blank" />}
+          <Thumb key={current.picture ?? ''} picture={current.picture} name={current.name} media={media} blank="p-current-blank" />
           <h2>{current.name}</h2>
         </>
       ) : (
