@@ -153,13 +153,13 @@ export interface SpendEntry {
   what: string;
 }
 
-/** One counted spend: dollars, units, and whether its cost is unknown (1) or known (0). */
+/** One counted spend: dollars, units, and how many calls in it were of unknown cost (a ledger line is 1 or 0; a closed live session counts its own). */
 interface Row {
   at: number;
   kind: SpendKind;
   usd: number;
   units: number;
-  unknown: 0 | 1;
+  unknown: number;
 }
 
 /** A file read once and again only when it has changed. */
@@ -201,8 +201,9 @@ function ledgerRows() {
 /** Closed live connections, from live/usage.ts's running log. */
 function voiceRows() {
   return rowsOf(usageFile(), (line) => {
-    const u = JSON.parse(line) as { at?: string; cost?: { usd?: number } };
-    return { at: Date.parse(String(u.at)), kind: 'voice', usd: num(u.cost?.usd), units: 0, unknown: 0 };
+    const u = JSON.parse(line) as { at?: string; cost?: { usd?: number }; unknownCalls?: number };
+    // A session's calls of unknown cost (the chain's writer unpriced) stay unknown here too, never $0.
+    return { at: Date.parse(String(u.at)), kind: 'voice', usd: num(u.cost?.usd), units: 0, unknown: Math.max(0, Math.round(num(u.unknownCalls))) };
   });
 }
 
@@ -274,7 +275,7 @@ export interface Spent {
 export function spentOf(kind: SpendKind, now = Date.now()): Spent {
   const { dayStart, monthStart } = periods(now);
   const out: Spent = { day: 0, month: 0, unknown: { day: 0, month: 0 } };
-  const add = (at: number, amount: number, unknown: 0 | 1 = 0) => {
+  const add = (at: number, amount: number, unknown = 0) => {
     if (at >= monthStart && at <= now + 60_000) {
       out.month += amount;
       out.unknown.month += unknown;
@@ -290,7 +291,7 @@ export function spentOf(kind: SpendKind, now = Date.now()): Spent {
   }
   for (const row of ledgerRows()) if (row.kind === kind) add(row.at, row.usd, row.unknown);
   if (kind === 'voice') {
-    for (const row of voiceRows()) add(row.at, row.usd);
+    for (const row of voiceRows()) add(row.at, row.usd, row.unknown);
     let open = 0;
     for (const spent of openVoice.values()) {
       try {

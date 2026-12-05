@@ -30,6 +30,11 @@ export interface SessionUsage {
   tokens?: { textIn: number; audioIn: number; audioOut: number; textOut: number; reports: number };
   /** What that probably cost, in dollars, and how it was worked out. */
   cost: { usd: number; from: 'tokens' | 'minutes' };
+  /**
+   * Calls the voice made whose cost is not known (the chain's writer on a model with no price here, or a
+   * reply without its counts): not in cost.usd, which is then short by them. Never counted as $0.
+   */
+  unknownCalls?: number;
 }
 
 const BYTES_PER_SEC = LIVE_SAMPLE_RATE * 2;
@@ -88,6 +93,7 @@ export class LiveUsage {
   private spokeBytes = 0;
   private tokens = { textIn: 0, audioIn: 0, audioOut: 0, textOut: 0 };
   private reports = 0;
+  private unknownCalls = 0;
   /** When the voice service was hung up on mid-session (its budget was spent, budget/retire.ts), in session ms. */
   private hungUpAt: number | null = null;
 
@@ -112,6 +118,9 @@ export class LiveUsage {
    */
   counted(usage: Record<string, unknown>) {
     this.reports += 1;
+    // A call of unknown cost (see chain-voice.ts): counted apart, its zero tokens are not a price.
+    const chain = usage.chain as { unknown?: unknown; usd?: unknown } | undefined;
+    if (chain && (chain.unknown === true || chain.usd === null)) this.unknownCalls += 1;
     const by = (details: unknown, modality: string) =>
       Array.isArray(details) ? details.filter((d) => (d as { modality?: string }).modality === modality).reduce((sum, d) => sum + num((d as { tokenCount?: unknown }).tokenCount), 0) : 0;
     const audioIn = by(usage.promptTokensDetails, 'AUDIO');
@@ -133,7 +142,7 @@ export class LiveUsage {
       spokeSec: Math.round((this.spokeBytes / BYTES_PER_SEC) * 10) / 10,
       ...(this.reports ? { tokens: { ...this.tokens, reports: this.reports } } : {}),
     };
-    return { at: new Date().toISOString(), ...base, cost: costOf(base) };
+    return { at: new Date().toISOString(), ...base, cost: costOf(base), ...(this.unknownCalls ? { unknownCalls: this.unknownCalls } : {}) };
   }
 }
 
@@ -166,5 +175,7 @@ export function recentUsage(all: SessionUsage[], days = 7, now = Date.now()) {
   const usd = recent.reduce((sum, u) => sum + u.cost.usd, 0);
   // Only sessions the service itself counted give a real figure; the rest are worked out from minutes.
   const counted = recent.filter((u) => u.cost.from === 'tokens').length;
-  return { sessions: recent.length, counted, hours: Math.round(hours * 100) / 100, usd: Math.round(usd * 100) / 100, perHour: hours > 0.01 ? Math.round((usd / hours) * 100) / 100 : null };
+  // Calls whose cost is not known are not in usd: shown beside it, never as $0.
+  const unknownCalls = recent.reduce((sum, u) => sum + (typeof u.unknownCalls === 'number' && u.unknownCalls > 0 ? u.unknownCalls : 0), 0);
+  return { sessions: recent.length, counted, unknownCalls, hours: Math.round(hours * 100) / 100, usd: Math.round(usd * 100) / 100, perHour: hours > 0.01 ? Math.round((usd / hours) * 100) / 100 : null };
 }

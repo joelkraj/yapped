@@ -100,7 +100,7 @@ export function TodaySheet({
   /** The cohost whose memories are being looked at, or null. */
   const [remembering, setRemembering] = useState<{ persona: string; name: string } | null>(null);
   const [channels, setChannels] = useState<TodayChannel[] | null>(null);
-  const [live, setLive] = useState<{ sessions: number; counted: number; hours: number; usd: number; perHour: number | null } | null>(null);
+  const [live, setLive] = useState<{ sessions: number; counted: number; unknownCalls?: number; hours: number; usd: number; perHour: number | null } | null>(null);
   const [problem, setProblem] = useState('');
 
   useEffect(() => {
@@ -347,7 +347,8 @@ export function TodaySheet({
         {live && live.sessions > 0 && (
           <p className="today-note">
             Live voice this week: {live.hours < 1 ? `${Math.round(live.hours * 60)} minutes` : `${live.hours.toFixed(1)} hours`} over {live.sessions} session{live.sessions === 1 ? '' : 's'}, about ${live.usd.toFixed(2)}
-            {live.perHour !== null ? ` ($${live.perHour.toFixed(2)} an hour)` : ''}
+            {live.unknownCalls ? ` + ${live.unknownCalls} call${live.unknownCalls === 1 ? '' : 's'} of unknown cost` : ''}
+            {live.perHour !== null ? ` ($${live.perHour.toFixed(2)} an hour${live.unknownCalls ? ', not counting those' : ''})` : ''}
             {live.counted < live.sessions ? '. Partly worked out from minutes, not counted by the voice service.' : '.'}
           </p>
         )}

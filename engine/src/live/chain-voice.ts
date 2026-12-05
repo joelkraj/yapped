@@ -568,8 +568,11 @@ type Turn = { role: 'user'; content: string } | { role: 'assistant'; content: st
 interface Written {
   text: string;
   calls: Call[];
-  /** What the writing cost, in dollars, and the service's own count for the log. */
-  usd: number;
+  /**
+   * What the writing cost, in dollars, and the service's own count for the log. Null when it is not known
+   * (a model the price table does not list, a reply that came back without its counts): never 0 for that.
+   */
+  usd: number | null;
   counted: Record<string, unknown>;
   raw?: unknown;
 }
@@ -1040,7 +1043,7 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
     if (message.stop_reason === 'refusal') throw new Error(`Claude declined to answer (${message.stop_details?.category ?? 'no reason given'})`);
     const calls = message.content.flatMap((block) => (block.type === 'tool_use' ? [{ id: block.id, name: block.name, input: (block.input ?? {}) as Record<string, unknown> }] : []));
     const text = message.content.map((block) => (block.type === 'text' ? block.text : '')).join('');
-    return { text, calls, usd: claudeCost(message.model, message.usage) ?? 0, counted: { model: message.model, ...message.usage }, raw: message.content };
+    return { text, calls, usd: claudeCost(message.model, message.usage), counted: { model: message.model, ...message.usage }, raw: message.content };
   }
 
   /** OpenAI writes. GPT-6.2 Sol will not write with no thinking at all: "low" is the least it takes. */
@@ -1109,7 +1112,9 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
       return { id: call.id, name: call.name, input };
     });
     const cached = usage.prompt_tokens_details?.cached_tokens ?? 0;
-    const usd = (((usage.prompt_tokens ?? 0) - cached) * who.inUsd + cached * who.inUsd * 0.05 + (usage.completion_tokens ?? 0) * who.outUsd) / 1e6;
+    // (A reply that came back without its counts cost something all the same: not known, never $0.)
+    const reported = typeof usage.prompt_tokens === 'number' || typeof usage.completion_tokens === 'number';
+    const usd = reported ? (((usage.prompt_tokens ?? 0) - cached) * who.inUsd + cached * who.inUsd * 0.05 + (usage.completion_tokens ?? 0) * who.outUsd) / 1e6 : null;
     return { text, calls, usd, counted: { model: who.model, ...usage } };
   }
 
@@ -1604,8 +1609,13 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
         const wrong = ((): string | null => refused)();
         if (wrong === null) settleSpare(false);
         // Counted as the voice services are: what the writing cost, turned into the tokens that would
-        // cost the same at this writer's price for reading.
-        if (written) handlers.onUsage?.({ input_tokens: Math.round((written.usd / who.inUsd) * 1e6), output_tokens: 0, chain: { ...written.counted, usd: written.usd } });
+        // cost the same at this writer's price for reading. A writing of unknown cost is counted as a call
+        // of unknown cost (LiveUsage.counted), never as $0.
+        if (written) {
+          handlers.onUsage?.(written.usd === null
+            ? { input_tokens: 0, output_tokens: 0, chain: { ...written.counted, usd: null, unknown: true } }
+            : { input_tokens: Math.round((written.usd / who.inUsd) * 1e6), output_tokens: 0, chain: { ...written.counted, usd: written.usd } });
+        }
         if (wrong !== null) {
           // What it had said of this round stands. The sentence that was wrong about the board was never
           // said, and neither was anything after it: a move it made with that sentence is not made.
