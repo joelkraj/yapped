@@ -9,7 +9,7 @@ import { env } from './env.js';
 import { UserError } from './http-util.js';
 import { getLlm } from './llm/llm.js';
 import { recordAsset } from './publish/assets.js';
-import { cameraOffNote, cameraOffReason, cutCameraOff } from './publish/camera.js';
+import { cameraOffNote, cameraOffReason, cutCameraOff, longCameraOff } from './publish/camera.js';
 import { creditsFor, picturesShown, withCredits } from './publish/credits.js';
 import { editorialState, readEditorial, sectionFor, setEditorial, type Rendered } from './publish/editorial.js';
 import { destinationKey, platformName, profileName, sameAccount, targetOfDestination, targetOfItem } from './publish/identity.js';
@@ -637,7 +637,8 @@ async function approveItems(a: Approval, doFetch: Fetch, opts: { noteCut?: boole
     if (why) return holdAll({ reason: 'policy', detail: why, action: 'Look at it and post it by hand, or change the profile\'s autopilot rule.', profileId: profile.id, timezone: profile.timezone, platforms: channel?.posting.platforms ?? [], ruleRevision: rule!.revision });
     // A cut whose camera was off is never sent by a rule, whatever the rule covers: the whole session's
     // (the episode said so), or this cut's own stretch of the camera, looked at now if it was not before.
-    const cam = a.kind === 'moment' || a.kind === 'whole-game' || a.kind === 'card' ? await cutCameraOff(a.dir, a.editId, pub.store, { look: true }) : { reason: await cameraOffReason(a.dir) };
+    // An episode or a segment video: the session's, or a stretch of its own its edit found (episode.json, segment.edit.json).
+    const cam = a.kind === 'moment' || a.kind === 'whole-game' || a.kind === 'card' ? await cutCameraOff(a.dir, a.editId, pub.store, { look: true }) : { reason: (await cameraOffReason(a.dir)) ?? (await longCameraOff(a.dir, a.editId)) };
     const detail = cam.reason ? cameraOffNote(cam.reason) : 'unreadable' in cam && cam.unreadable ? 'The camera of this cut could not be looked at, so a rule does not send it: it might show the "camera off" card.' : '';
     if (detail) return holdAll({ reason: 'policy', detail, action: 'Watch it, and post it by hand if it is right.', profileId: profile.id, timezone: profile.timezone, platforms: channel?.posting.platforms ?? [], ruleRevision: rule!.revision });
   }

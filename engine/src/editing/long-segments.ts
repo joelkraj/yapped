@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Timeline } from '@yapped/shared';
+import { cameraOffInEdit, cameraOffSpans, type CameraOffSpan, type Look } from '../episode-edit.js';
 import { ffmpeg } from '../ffmpeg.js';
 import type { SessionEvent } from '../render/autoedit.js';
 import type { Unit } from '../render/moments.js';
@@ -217,8 +218,12 @@ export function openAt(from: number, length: number, offsetSec: number): { args:
  * Render one segment: the camera with the creator's mic and the cohost's voice mixed under it, the
  * stretches it keeps joined, and its chapters inside the file. Plain on purpose: the same picture the
  * preview shows, so what is judged is the segment, not a layout.
+ *
+ * Beside it, `segment.edit.json` says what it plays and where its camera shows no picture (black, the off
+ * card, a frozen frame: `cameraOffSpans`, on the video's own clock). Publishing reads that and never
+ * approves or sends a segment with any by a rule (publish/camera.ts `longCameraOff`).
  */
-export async function renderSegment(opts: { projectDir: string; timeline: Timeline; candidate: SegmentCandidate; outDir: string; log?: (line: string) => void }): Promise<{ file: string; durationSec: number }> {
+export async function renderSegment(opts: { projectDir: string; timeline: Timeline; candidate: SegmentCandidate; outDir: string; log?: (line: string) => void }): Promise<{ file: string; durationSec: number; cameraOff?: SegmentEditFile['cameraOff']['video'] }> {
   const { timeline, candidate } = opts;
   const cam = timeline.tracks.find((track) => track.id === 'creator-cam');
   if (!cam) throw new Error('a segment video needs the camera, and this recording has none');
@@ -266,5 +271,43 @@ export async function renderSegment(opts: { projectDir: string; timeline: Timeli
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', temp,
   ]);
   await fsp.rename(temp, file);
-  return { file, durationSec: candidate.durationSec };
+  // Where the camera shows no picture, a look a second over the stretch the segment covers.
+  const session = cameraOffSpans(await lookEverySecond(path.join(opts.projectDir, cam.file), cam.offsetSec, from, length));
+  const video = cameraOffInEdit(session, candidate.pieces).map(({ atSec, untilSec, kind }) => ({ atSec, untilSec, kind }));
+  if (video.length) opts.log?.(`The camera shows no picture for ${Math.round(video.reduce((sum, one) => sum + one.untilSec - one.atSec, 0))} s of "${candidate.title}": ${video.map((one) => `${clock(one.atSec)}-${clock(one.untilSec)}`).join(', ')}`);
+  const record: SegmentEditFile = { v: 1, title: candidate.title, pieces: candidate.pieces, durationSec: candidate.durationSec, cameraOff: { session, video } };
+  await fsp.writeFile(path.join(opts.outDir, SEGMENT_EDIT_FILE), JSON.stringify(record, null, 2));
+  return { file, durationSec: candidate.durationSec, ...(video.length ? { cameraOff: video } : {}) };
+}
+
+/** The record written beside a rendered segment video. */
+export const SEGMENT_EDIT_FILE = 'segment.edit.json';
+export interface SegmentEditFile {
+  v: 1;
+  title: string;
+  /** What it plays, on the session clock. */
+  pieces: Span[];
+  durationSec: number;
+  /** Where the camera shows no picture: on the session clock, and the parts of it the video plays on its own clock. */
+  cameraOff: { session: CameraOffSpan[]; video: { atSec: number; untilSec: number; kind: CameraOffSpan['kind'] }[] };
+}
+
+/** Looks at the camera once a second over a stretch of the session clock (`offsetSec`: where the camera file starts on it). Nothing when it cannot be read. */
+export async function lookEverySecond(file: string, offsetSec: number, fromSec: number, forSec: number): Promise<Look[]> {
+  const seek = Math.max(0, fromSec - offsetSec);
+  try {
+    const { stdout } = await ffmpeg(['-ss', seek.toFixed(3), '-t', forSec.toFixed(3), '-i', file, '-an', '-vf', 'fps=1,scale=160:-2,signalstats,metadata=print:file=-', '-f', 'null', '-']);
+    const looks: Look[] = [];
+    for (const block of stdout.toString().split(/(?=frame:)/)) {
+      const t = Number(/pts_time:([\d.]+)/.exec(block)?.[1]);
+      const low = Number(/YLOW=([\d.]+)/.exec(block)?.[1]);
+      const high = Number(/YHIGH=([\d.]+)/.exec(block)?.[1]);
+      const dif = Number(/YDIF=([\d.]+)/.exec(block)?.[1]);
+      const avg = Number(/YAVG=([\d.]+)/.exec(block)?.[1]);
+      if ([t, low, high, dif].every(Number.isFinite)) looks.push({ t: offsetSec + seek + t, low, high, dif, ...(Number.isFinite(avg) ? { avg } : {}) });
+    }
+    return looks;
+  } catch {
+    return [];
+  }
 }

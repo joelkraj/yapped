@@ -177,3 +177,33 @@ export function lookLater(projectDir: string, editId: string, store: JsonStore):
 export const looksDone = async () => {
   while (busy) await busy;
 };
+
+/**
+ * Whether a long video, the full episode or a segment video, shows no picture anywhere in it: the stretches
+ * its edit wrote down (episode/episode.json `cameraOff`, a segment's `segment.edit.json` beside its video),
+ * each looked at a second at a time when it was made. One stretch is enough for a rule never to approve or
+ * send it. A partial stretch is not a fact about the session, so it holds only this video, not the Shorts.
+ * Undefined when nothing says so, or the video was made before these were written (not guessed at).
+ */
+export async function longCameraOff(projectDir: string, editId: string): Promise<string | undefined> {
+  type Off = { atSec: number; untilSec: number }[];
+  const offOf = (value: unknown, field: 'episode' | 'segment'): Off => {
+    const off = field === 'episode' ? (value as { cameraOff?: unknown } | null)?.cameraOff : (value as { cameraOff?: { video?: unknown } } | null)?.cameraOff?.video;
+    return Array.isArray(off) ? off.filter((o): o is Off[number] => Number.isFinite(o?.atSec) && Number.isFinite(o?.untilSec)) : [];
+  };
+  let off: Off = [];
+  if (editId === 'episode') {
+    const read = await readJsonCached(path.join(projectDir, 'episode', 'episode.json'), 'episode-camera-off', (v) => offOf(v, 'episode'));
+    off = read.state === 'ok' ? read.value : [];
+  } else if (editId.startsWith('segment-')) {
+    const { segmentVideo } = await import('../review/segments.js');
+    const video = await segmentVideo(projectDir, editId).catch(() => null);
+    if (!video) return undefined;
+    const read = await readJsonCached(path.join(path.dirname(video.file), 'segment.edit.json'), 'segment-camera-off', (v) => offOf(v, 'segment'));
+    off = read.state === 'ok' ? read.value : [];
+  }
+  if (!off.length) return undefined;
+  const clock = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+  const secs = Math.round(off.reduce((sum, o) => sum + o.untilSec - o.atSec, 0));
+  return `The camera shows no picture (black, the "camera off" card or a frozen frame) for ${secs} s of this video: ${off.map((o) => `${clock(o.atSec)}-${clock(o.untilSec)}`).join(', ')}`;
+}

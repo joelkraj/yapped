@@ -6,6 +6,7 @@ import { getChannel, sessionInfo } from './channels.js';
 import { projectsDir, repoRoot } from './config.js';
 import { LeftOutError, leftOut, ledgerLines, readEditorial, unsupportedClaims, type ClaimContext, type PackagingCheck, type Span } from './editing/evidence.js';
 import { graphFromFile } from './editing/graph.js';
+import { lookEverySecond } from './editing/long-segments.js';
 import { ffmpeg } from './ffmpeg.js';
 import { UserError } from './http-util.js';
 import { getLlm } from './llm/llm.js';
@@ -14,6 +15,7 @@ import { posesIn, writeAvatarFrames } from './render/avatar.js';
 import { finishLoudness, MIX_AUDIO } from './render/render.js';
 import { sessionUnits, type Unit } from './render/moments.js';
 import { captionWord } from './render/speaker.js';
+import { cameraOffInEdit, cameraOffSpans, mergeSpans, planEdit, REASON_WORDS, roomLevel, soundsBetweenWords, soundThreshold, speechOf, toEditClock, toSessionClock, insideExpr, audioPiecesGraph, type CameraOffSpan, type Removal, type RemovalReason } from './episode-edit.js';
 import { OFF_GAME, shortSpan } from './render/whole-game.js';
 import { sessionWords, type Word } from './render/words.js';
 import { SESSION } from './shorts.js';
@@ -22,13 +24,16 @@ import { SESSION } from './shorts.js';
  * A session as one full-length video for YouTube: the whole game, wide, with the cohost on screen in
  * its room, both voices, captions, the score, chapters and a thumbnail.
  *
- * Nothing is cut except the dead air before the first word and after the last. The Shorts are the
- * highlights; this is the game.
+ * The Shorts are the highlights; this is the game, edited: the game, its talk, its reactions and its
+ * payoffs whole, without the technical dead time and the housekeeping (episode-edit.ts says what goes and
+ * what never does). What was taken out, and why, is written beside it (`episode.edit.json`, and its sums
+ * in episode.json's `edit`). The raw recording stays in the project, and the same render is also written
+ * uncut (`episode.uncut.mp4`: from just before the first word to just after the last, nothing taken out),
+ * which is never offered for posting.
  *
- * It is one piece, so it honours what the creator left out only at its two ends: a leave-out or a bad take
- * at the start or the end is trimmed off, and one in the middle means no episode is made (it would show
- * it). Its title, description and thumbnail words are checked against the ledger and the production mode
- * like a Short's title (see editing/evidence.ts).
+ * What the creator left out or flagged as a bad take is taken out of it like the rest. Its title,
+ * description and thumbnail words are checked against the ledger and the production mode like a Short's
+ * title (see editing/evidence.ts).
  */
 
 export interface Chapter {
@@ -50,6 +55,41 @@ export interface Episode {
   packaging?: PackagingCheck[];
   /** What is wrong with it that a person should know before posting it (the camera was off, say). */
   warnings?: string[];
+  /** How it was edited: the recording's length, the uncut render's, the edit's, and the seconds taken out per reason (the whole list is in `episode.edit.json`). */
+  edit?: EpisodeEditSummary;
+  /**
+   * Where, on the episode's own clock, the camera shows no picture (black, the off card, a frozen frame).
+   * Publishing never approves or sends an episode with any by a rule.
+   */
+  cameraOff?: { atSec: number; untilSec: number; kind: CameraOffSpan['kind'] }[];
+}
+
+export interface EpisodeEditSummary {
+  recordingSec: number;
+  uncutSec: number;
+  editedSec: number;
+  removedSec: Record<RemovalReason, number>;
+  /** Files beside episode.mp4. */
+  file: 'episode.edit.json';
+  uncut: 'episode.uncut.mp4';
+}
+
+/** The edit file beside the episode: everything it keeps and takes out, on the session clock, with the reasons. */
+export interface EpisodeEditFile {
+  v: 1;
+  recordingSec: number;
+  /** The uncut render's stretch of the session clock. */
+  uncut: Span;
+  /** What the episode plays, in order (session clock). */
+  pieces: Span[];
+  removed: Removal[];
+  removedSec: Record<RemovalReason, number>;
+  reasons: Record<RemovalReason, string>;
+  editedSec: number;
+  /** Where the camera shows nothing: on the session clock, and the parts of it the episode plays on its own clock. */
+  cameraOff: { session: CameraOffSpan[]; episode: { atSec: number; untilSec: number; kind: CameraOffSpan['kind'] }[] };
+  /** What the finishing pass measured on each file. */
+  loudness?: { episode: { integrated: number; truePeak: number }; uncut: { integrated: number; truePeak: number } };
 }
 
 /** One look at the camera: when (seconds into what was looked at), how spread its brightness is (10th to 90th percentile), and how much it changed since the look before. */
@@ -281,7 +321,7 @@ const clock = (sec: number) => {
  * One per round of the game, or, in a game played lot by lot (an auction keeps no rounds), one per lot,
  * named for what was up. Returns none when the session does not have enough of them.
  */
-export function chaptersFor(events: GameEvent[], startSec: number, endSec: number): Chapter[] {
+export function chaptersFor(events: GameEvent[], startSec: number, endSec: number, at: (t: number) => number = (t) => t - startSec): Chapter[] {
   const chapters: Chapter[] = [{ atSec: 0, title: 'The setup' }];
   const byRound = events.some((event) => event.type === 'game' && !!event.round);
   let last = 0;
@@ -294,7 +334,7 @@ export function chaptersFor(events: GameEvent[], startSec: number, endSec: numbe
     // (The game's end counts on as a lot with nothing on the block: 7506d8's last chapter was "Item 11".)
     const title = byRound ? `Round ${unit}` : event.item?.trim() ? event.item.trim().replace(/^./, (c) => c.toUpperCase()).slice(0, 60) : event.phase === 'finished' ? 'The result' : null;
     if (!title) continue;
-    const atSec = event.t - startSec;
+    const atSec = at(event.t);
     if (atSec - chapters.at(-1)!.atSec < 10) {
       // Too close to the one before: this one takes over that chapter, unless it is the opening.
       if (chapters.length > 1) chapters[chapters.length - 1] = { atSec: chapters.at(-1)!.atSec, title };
@@ -492,7 +532,11 @@ export function checkedPackaging(written: { title: string; description: string; 
 /** The description as YouTube reads it: the words, then the chapters as timestamps. */
 export const withChapters = (description: string, chapters: Chapter[]) => (chapters.length ? `${description}\n\n${chapters.map((c) => `${clock(c.atSec)} ${c.title}`).join('\n')}` : description);
 
-export async function makeEpisode(sessionId: string, log: (line: string) => void = () => undefined): Promise<Episode> {
+/**
+ * Make the session's episode. `planOnly` stops before anything is rendered and hands over the edit it would
+ * make (for looking at the edits of many sessions at once: scripts/episode-plans.ts).
+ */
+export async function makeEpisode(sessionId: string, log: (line: string) => void = () => undefined, opts: { planOnly?: (plan: EpisodeEditFile) => void } = {}): Promise<Episode> {
   if (!SESSION.test(sessionId) || sessionId.startsWith('_')) throw new UserError('That is not a session.');
   const projectDir = path.join(projectsDir, sessionId);
   let timeline: Timeline;
@@ -526,19 +570,25 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
     : [];
   // The reader's voice shares the cohost's track: told apart here, so its lines are not drawn as the cohost's.
   const allWords = withCohostLines(heard, events as SessionEvent[]);
-  // What the creator left out: trimmed off the ends, or no episode if it is in the middle.
+  // The uncut stretch: from just before the first word to just after the last, nothing taken out.
+  const uncut = { startSec: Math.max(0, allWords[0]!.startSec - 1), endSec: Math.min(timeline.durationSec, allWords.at(-1)!.endSec + 1.5) };
+  // What the creator left out: trimmed off the ends, and taken out of the middle like the rest of the edit.
   const editorial = await readEditorial(projectDir, events as never, timeline.durationSec);
-  const whole = episodeSpan({ startSec: Math.max(0, allWords[0]!.startSec - 1), endSec: Math.min(timeline.durationSec, allWords.at(-1)!.endSec + 1.5) }, leftOut(editorial));
+  const out = leftOut(editorial);
+  const whole = episodeSpan(uncut, out);
   if (!whole.span) throw new LeftOutError('Everything said in this session is in a stretch the creator left out.');
-  if (whole.inside.length) {
-    const at = whole.inside.map((one) => `${clock(one.startSec)}-${clock(one.endSec)}`).join(', ');
-    throw new LeftOutError(`The creator left out ${at}, in the middle of the game; a full episode in one piece would show it, so none is made.`);
-  }
   let { startSec, endSec } = whole.span;
+  const outer: Removal[] = [];
+  const takeOff = (from: number, to: number, reason: RemovalReason, why: string) => {
+    if (to - from > 0.001) outer.push({ startSec: from, endSec: to, reason, why });
+  };
+  takeOff(0, uncut.startSec, 'before-start', 'before the first word');
+  takeOff(uncut.startSec, startSec, 'left-out', 'left out by the creator at the start');
   const warnings: string[] = [];
   // Whatever the camera showed: nothing but a still card the whole time, or an empty picture at the start.
   const camFile = path.join(projectDir, cam.file);
-  if (cameraWasOff(await lookAtCamera(camFile, 0, timeline.durationSec, true))) {
+  const wholeOff = cameraWasOff(await lookAtCamera(camFile, 0, timeline.durationSec, true));
+  if (wholeOff) {
     const note = 'The camera was off for the whole session: the episode shows the "camera off" picture throughout, and so does its thumbnail.';
     warnings.push(note);
     log(note);
@@ -547,31 +597,82 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
     if (empty > 0.2) {
       const from = openingStartSec(startSec, startSec + empty, allWords);
       log(`The camera shows nothing for the first ${empty.toFixed(1)} s; the episode starts ${(from - startSec).toFixed(1)} s in, in a pause before the first word`);
+      takeOff(startSec, from, 'before-start', `the camera shows nothing for the first ${empty.toFixed(1)} s`);
       startSec = from;
     }
   }
   // The end: the game's end and its closing exchange, before the talk turns to the set.
-  const gameEnd = gameEndSec((await sessionUnits(projectDir, timeline)).units, events as SessionEvent[], endSec);
+  const { units } = await sessionUnits(projectDir, timeline);
+  const gameEnd = gameEndSec(units, events as SessionEvent[], endSec);
+  const trimmedEnd = endSec;
   if (gameEnd < endSec - 0.5 && gameEnd > startSec + 10) {
     log(`The talk after the game turns to the set at ${clock(gameEnd)}; the episode ends there`);
     endSec = gameEnd;
   }
-  const words = allWords.filter((word) => word.startSec >= startSec && word.endSec <= endSec);
-  if (!words.length) throw new UserError('Nobody says anything in what is left of this session.');
-  const durationSec = endSec - startSec;
+  takeOff(endSec, trimmedEnd, 'after-end', 'after the game: the talk turns to the set');
+  takeOff(trimmedEnd, uncut.endSec, 'left-out', 'left out by the creator at the end');
+  takeOff(uncut.endSec, timeline.durationSec, 'after-end', 'after the last word');
 
-  const out = episodeDir(sessionId);
-  await fsp.mkdir(out, { recursive: true });
-  const lines = captionLines(words);
-  await fsp.writeFile(path.join(out, 'episode.ass'), buildAss(lines, events, startSec, endSec, names));
+  // The edit: dead air tightened, housekeeping and what was left out taken out. Sounds that are not words
+  // (a laugh, a groan, a bell) are found on both tracks and never taken.
+  log('Editing out the dead time and the housekeeping');
+  // (A word the transcriber timed as an instant, 731f3d's "Okay." at 15.6 s, still takes a moment to say.)
+  const heardSpans = allWords.map((word) => {
+    const mid = (word.startSec + word.endSec) / 2;
+    return word.endSec - word.startSec >= 0.25 ? { startSec: word.startSec, endSec: word.endSec } : { startSec: mid - 0.125, endSec: mid + 0.125 };
+  });
+  const speech = mergeSpans([...speechOf(units), ...heardSpans]);
+  const sounds: Span[] = [];
+  for (const track of [mic, voice]) {
+    const levels = await levelsOf(path.join(projectDir, track.file)).catch(() => null);
+    if (!levels) continue;
+    const room = roomLevel(levels, LEVEL_WINDOW_SEC, track.offsetSec, speech, uncut);
+    sounds.push(...soundsBetweenWords(levels, LEVEL_WINDOW_SEC, track.offsetSec, soundThreshold(room), speech));
+  }
+  const plan = planEdit({ recordingSec: timeline.durationSec, startSec, endSec, outer, units, events, leftOut: out, heard: heardSpans, sounds });
+  if (!plan.pieces.length) throw new UserError('Nothing is left of this session once its dead time is taken out.');
+  const durationSec = plan.editedSec;
+  const taken = Object.entries(plan.removedSec).filter(([, sec]) => sec >= 0.05).map(([reason, sec]) => `${reason} ${sec.toFixed(1)} s`).join(', ');
+  log(`The edit keeps ${clock(durationSec)} of the ${clock(uncut.endSec - uncut.startSec)} said (${plan.pieces.length} pieces); taken out: ${taken}`);
+
+  // Where the camera shows no picture, a second at a time over the uncut stretch: each span, on both clocks.
+  const offSession = wholeOff ? [{ startSec: uncut.startSec, endSec: uncut.endSec, kind: 'still' as const }] : cameraOffSpans(await lookEverySecond(camFile, cam.offsetSec, uncut.startSec, uncut.endSec - uncut.startSec));
+  const offEpisode = cameraOffInEdit(offSession, plan.pieces).map(({ atSec, untilSec, kind }) => ({ atSec, untilSec, kind }));
+  if (!wholeOff && offEpisode.length) {
+    const secs = offEpisode.reduce((sum, one) => sum + one.untilSec - one.atSec, 0);
+    const note = `The camera shows no picture (black, the "camera off" card or a frozen frame) for ${Math.round(secs)} s of the episode: ${offEpisode.map((one) => `${clock(one.atSec)}-${clock(one.untilSec)}`).join(', ')}.`;
+    warnings.push(note);
+    log(note);
+  }
+
+  if (opts.planOnly) {
+    opts.planOnly({ v: 1, recordingSec: timeline.durationSec, uncut, pieces: plan.pieces, removed: plan.removed, removedSec: plan.removedSec, reasons: REASON_WORDS, editedSec: durationSec, cameraOff: { session: offSession, episode: offEpisode } });
+    return { kind: 'episode', title: '', description: '', chapters: [], durationSec, thumbnailText: '', madeAt: new Date().toISOString(), ...(warnings.length ? { warnings } : {}) };
+  }
+  const words = allWords.filter((word) => word.startSec >= uncut.startSec && word.endSec <= uncut.endSec);
+  const kept = allWords.filter((word) => plan.pieces.some((piece) => (word.startSec + word.endSec) / 2 >= piece.startSec && (word.startSec + word.endSec) / 2 < piece.endSec));
+  if (!kept.length) throw new UserError('Nobody says anything in what is left of this session.');
+  const onEdit = (t: number) => toEditClock(t, plan.pieces) ?? durationSec;
+
+  const dir = episodeDir(sessionId);
+  await fsp.mkdir(dir, { recursive: true });
+  // Captions: the uncut render's from every word on its own clock; the edit's from the words it keeps, on its clock.
+  const uncutLines = captionLines(words);
+  await fsp.writeFile(path.join(dir, 'episode.uncut.ass'), buildAss(uncutLines, events, uncut.startSec, uncut.endSec, names));
+  const lines = captionLines(kept.map((word) => ({ ...word, startSec: onEdit(word.startSec), endSec: Math.max(onEdit(word.startSec), onEdit(word.endSec)) })));
+  const editEvents = events.flatMap((event) => {
+    const at = toEditClock(event.t, plan.pieces);
+    return at === null ? [] : [{ ...event, t: at }];
+  });
+  await fsp.writeFile(path.join(dir, 'episode.ass'), buildAss(lines, editEvents, 0, durationSec, names));
   await writeAvatarFrames({
     dir: avatarDir,
     voiceFile: path.join(projectDir, voice.file),
     voiceOffsetSec: voice.offsetSec,
-    cuts: [{ startSec, endSec }],
+    cuts: [{ startSec: uncut.startSec, endSec: uncut.endSec }],
     poses: reactionsFor(events, known),
     fps: FPS,
-    listFile: path.join(out, 'episode.avatar.txt'),
+    listFile: path.join(dir, 'episode.avatar.txt'),
   });
 
   // The deck's own name is what the game is called.
@@ -585,18 +686,19 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
     .join('\n');
   const fallback = deckTitle || `${names.creator} vs ${names.cohost}`;
   const observed = editorial.ledger.filter((entry) => entry.atSec >= startSec && entry.atSec <= endSec);
-  const written = checkedPackaging(await describe(script, fallback, ledgerLines(observed, (sec) => clock(sec - startSec)), names), fallback, { ledger: editorial.ledger, production: editorial.production, names, events: events as never, within: [{ startSec, endSec }] });
+  const written = checkedPackaging(await describe(script, fallback, ledgerLines(observed, (sec) => clock(onEdit(sec))), names), fallback, { ledger: editorial.ledger, production: editorial.production, names, events: events as never, within: plan.pieces });
   for (const check of written.checks) log(`The ${check.field} said what the evidence does not show (${check.unsupported.join('; ')}); the plain one is used`);
-  const chapters = chaptersFor(events, startSec, endSec);
+  const chapters = chaptersFor(events, startSec, endSec, onEdit);
 
-  log(`Rendering the full episode (${clock(durationSec)})`);
+  const uncutSec = uncut.endSec - uncut.startSec;
+  log(`Rendering the full episode (${clock(durationSec)}) and the uncut one (${clock(uncutSec)})`);
   // A track's own clock is the session's minus its offset.
-  const seek = (offsetSec: number) => Math.max(0, startSec - offsetSec).toFixed(3);
+  const seek = (offsetSec: number) => Math.max(0, uncut.startSec - offsetSec).toFixed(3);
   const hasDen = fs.existsSync(den);
   const inputs = [
-    '-ss', startSec.toFixed(3), '-t', durationSec.toFixed(3), '-i', path.join(projectDir, cam.file),
-    '-ss', seek(mic.offsetSec), '-t', durationSec.toFixed(3), '-i', path.join(projectDir, mic.file),
-    '-ss', seek(voice.offsetSec), '-t', durationSec.toFixed(3), '-i', path.join(projectDir, voice.file),
+    '-ss', seek(cam.offsetSec), '-t', uncutSec.toFixed(3), '-i', path.join(projectDir, cam.file),
+    '-ss', seek(mic.offsetSec), '-t', uncutSec.toFixed(3), '-i', path.join(projectDir, mic.file),
+    '-ss', seek(voice.offsetSec), '-t', uncutSec.toFixed(3), '-i', path.join(projectDir, voice.file),
     '-f', 'concat', '-safe', '0', '-i', 'episode.avatar.txt',
     ...(hasDen ? ['-loop', '1', '-framerate', String(FPS), '-i', den] : []),
   ];
@@ -607,30 +709,57 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
     hasDen ? `[4:v]crop=iw:iw:0:ih*0.2,scale=${inner}:${inner},fps=${FPS}[room]` : `color=c=0x241a3f:s=${inner}x${inner}:r=${FPS}[room]`,
     `[3:v]fps=${FPS},scale=${Math.round(inner * 0.92)}:-1[body]`,
     `[room][body]overlay=(W-w)/2:H-h+${Math.round(inner * 0.06)}:shortest=1,pad=${PANEL}:${PANEL}:6:6:white[panel]`,
-    `[cam][panel]overlay=${W - PANEL - MARGIN}:${H - PANEL - MARGIN}:shortest=1[framed]`,
-    '[framed]subtitles=episode.ass[v]',
+    `[cam][panel]overlay=${W - PANEL - MARGIN}:${H - PANEL - MARGIN}:shortest=1,split=2[whole][cut]`,
+    // The uncut render keeps every frame; the edit keeps the frames of its pieces, on the same frame grid
+    // as its sound, so the two are cut at the same instants.
+    '[whole]subtitles=episode.uncut.ass[vu]',
+    `[cut]select='${insideExpr(plan.pieces, uncut.startSec)}',setpts=N/FRAME_RATE/TB,subtitles=episode.ass[v]`,
     '[1:a]aresample=48000[me]',
     '[2:a]aresample=48000[them]',
     // The mix at full level, unlimited; the second pass sets its loudness with one fixed gain and limits it.
     // (ffmpeg's one-pass loudnorm rode the level up and down and let the 5718f1 episode out at +0.5 dBTP.)
     // A short fade at each end, so a cut in a pause never starts or stops on a click of room noise.
-    `[me][them]amix=inputs=2:duration=longest:normalize=0,afade=t=in:d=0.05,afade=t=out:st=${Math.max(0, durationSec - 0.12).toFixed(3)}:d=0.12[a]`,
+    `[me][them]amix=inputs=2:duration=longest:normalize=0,asplit=2[wholea][cuta]`,
+    `[wholea]afade=t=in:d=0.05,afade=t=out:st=${Math.max(0, uncutSec - 0.12).toFixed(3)}:d=0.12[au]`,
+    // The edit's sound: its pieces, each faded at its joins, one after the other.
+    ...audioPiecesGraph('cuta', plan.pieces, uncut.startSec, 'a'),
   ];
   await ffmpeg(
-    [...inputs, ...(await graphFromFile(graph, path.join(out, 'episode.graph.txt'))), '-map', '[v]', '-map', '[a]', '-t', durationSec.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', ...MIX_AUDIO, '-ar', '48000', 'episode.mix.mkv'],
-    { cwd: out },
+    [
+      ...inputs,
+      ...(await graphFromFile(graph, path.join(dir, 'episode.graph.txt'))),
+      '-map', '[vu]', '-map', '[au]', '-t', uncutSec.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', ...MIX_AUDIO, '-ar', '48000', 'episode.uncut.mix.mkv',
+      '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', ...MIX_AUDIO, '-ar', '48000', '-max_muxing_queue_size', '4096', 'episode.mix.mkv',
+    ],
+    { cwd: dir },
   );
-  await finishLoudness(path.join(out, 'episode.mix.mkv'), path.join(out, 'episode.part.mp4'), { cwd: out });
-  await fsp.unlink(path.join(out, 'episode.mix.mkv')).catch(() => undefined);
+  const loud = await finishLoudness(path.join(dir, 'episode.mix.mkv'), path.join(dir, 'episode.part.mp4'), { cwd: dir });
+  const loudUncut = await finishLoudness(path.join(dir, 'episode.uncut.mix.mkv'), path.join(dir, 'episode.uncut.part.mp4'), { cwd: dir });
+  log(`Loudness: the episode ${loud.integrated} LUFS / ${loud.truePeak} dBTP, the uncut one ${loudUncut.integrated} LUFS / ${loudUncut.truePeak} dBTP`);
+  for (const name of ['episode.mix.mkv', 'episode.uncut.mix.mkv']) await fsp.unlink(path.join(dir, name)).catch(() => undefined);
   // Written under another name and renamed when whole: a render killed part way left a half episode.mp4
   // behind, which the phone lists as the finished episode.
-  await fsp.rename(path.join(out, 'episode.part.mp4'), path.join(out, 'episode.mp4'));
+  await fsp.rename(path.join(dir, 'episode.uncut.part.mp4'), path.join(dir, 'episode.uncut.mp4'));
+  await fsp.rename(path.join(dir, 'episode.part.mp4'), path.join(dir, 'episode.mp4'));
+  const editFile: EpisodeEditFile = {
+    v: 1,
+    recordingSec: timeline.durationSec,
+    uncut,
+    pieces: plan.pieces,
+    removed: plan.removed,
+    removedSec: plan.removedSec,
+    reasons: REASON_WORDS,
+    editedSec: durationSec,
+    cameraOff: { session: offSession, episode: offEpisode },
+    loudness: { episode: loud, uncut: loudUncut },
+  };
+  await fsp.writeFile(path.join(dir, 'episode.edit.json'), JSON.stringify(editFile, null, 2));
 
   // The thumbnail: a frame from a third of the way in, darkened, with the cohost gloating and a few big words.
   log('Making the thumbnail');
   const face = ['gleeful', 'smug', known[0]!].find((pose) => known.includes(pose))!;
   await fsp.writeFile(
-    path.join(out, 'thumb.ass'),
+    path.join(dir, 'thumb.ass'),
     [
       '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1280', 'PlayResY: 720', 'WrapStyle: 0', '',
       '[V4+ Styles]',
@@ -644,14 +773,47 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
   await ffmpeg(
     [
       // From the camera itself, so the thumbnail has no captions or score burned into it.
-      '-ss', (startSec + durationSec / 3).toFixed(2), '-i', path.join(projectDir, cam.file), '-i', path.join(avatarDir, `${face}-open.png`),
+      '-ss', Math.max(0, toSessionClock(durationSec / 3, plan.pieces) - cam.offsetSec).toFixed(2), '-i', path.join(projectDir, cam.file), '-i', path.join(avatarDir, `${face}-open.png`),
       '-filter_complex', `[0:v]scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,eq=brightness=-0.12:saturation=1.15[bg];[1:v]scale=620:620[face];[bg][face]overlay=660:110,subtitles=thumb.ass[v]`,
       '-map', '[v]', '-frames:v', '1', '-update', '1', '-q:v', '3', 'thumb.jpg',
     ],
-    { cwd: out },
+    { cwd: dir },
   ).catch(() => undefined);
 
-  const episode: Episode = { kind: 'episode', title: written.title, description: written.description, chapters, durationSec, thumbnailText: written.thumbnail, madeAt: new Date().toISOString(), ...(written.checks.length ? { packaging: written.checks } : {}), ...(warnings.length ? { warnings } : {}) };
-  await fsp.writeFile(path.join(out, 'episode.json'), JSON.stringify(episode, null, 2));
+  const episode: Episode = {
+    kind: 'episode',
+    title: written.title,
+    description: written.description,
+    chapters,
+    durationSec,
+    thumbnailText: written.thumbnail,
+    madeAt: new Date().toISOString(),
+    ...(written.checks.length ? { packaging: written.checks } : {}),
+    ...(warnings.length ? { warnings } : {}),
+    edit: { recordingSec: timeline.durationSec, uncutSec: Math.round(uncutSec * 1000) / 1000, editedSec: durationSec, removedSec: plan.removedSec, file: 'episode.edit.json', uncut: 'episode.uncut.mp4' },
+    ...(offEpisode.length ? { cameraOff: offEpisode } : {}),
+  };
+  await fsp.writeFile(path.join(dir, 'episode.json'), JSON.stringify(episode, null, 2));
   return episode;
+}
+
+/** The window the tracks' levels are read in. */
+const LEVEL_WINDOW_SEC = 0.05;
+
+/** A track's level (RMS, 0 to 1) in windows of LEVEL_WINDOW_SEC from its own start: decoded to one channel at 8 kHz. */
+async function levelsOf(file: string): Promise<number[]> {
+  const { stdout } = await ffmpeg(['-v', 'error', '-i', file, '-map', '0:a:0', '-ac', '1', '-ar', '8000', '-f', 's16le', '-']);
+  const per = Math.round(8000 * LEVEL_WINDOW_SEC);
+  const samples = Math.floor(stdout.length / 2);
+  const out: number[] = [];
+  for (let from = 0; from < samples; from += per) {
+    const to = Math.min(samples, from + per);
+    let sum = 0;
+    for (let i = from; i < to; i++) {
+      const v = stdout.readInt16LE(i * 2) / 32768;
+      sum += v * v;
+    }
+    out.push(Math.sqrt(sum / Math.max(1, to - from)));
+  }
+  return out;
 }
