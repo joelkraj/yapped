@@ -1,5 +1,6 @@
 import type { MetricSnapshot, OutboxItem, OutboxState } from '@yapped/shared';
 import type { Metrics, Platform, PlatformResult, Post, PostDestination } from '../posting.js';
+import { destinationKey, targetOfItem } from './identity.js';
 import { latestMetrics } from './metrics.js';
 
 /**
@@ -10,7 +11,11 @@ import { latestMetrics } from './metrics.js';
  * platform it went to is published; anything still in flight, or whose outcome is unknown, keeps it
  * "posting"; a time the provider holds is "scheduled"; otherwise something failed or is held, and it is
  * "failed" with each platform's own result beside it, so "Try again" can mean only the ones that need it.
- * Each platform's real state is in `destinations`.
+ *
+ * The same video can go to two accounts on one platform (two profiles), so the newest approval speaks for
+ * each destination, not for each platform. Each destination's real state, link and numbers are in
+ * `destinations`, kept apart. The per-platform `results` and `metrics` the older screens read speak for one
+ * destination per platform (the newest), and are never a sum of two accounts.
  */
 
 const IN_FLIGHT: OutboxState[] = ['draft', 'ready', 'submitting', 'processing', 'outcome-unknown', 'cancel-requested'];
@@ -21,10 +26,10 @@ const remoteHeld = (i: OutboxItem) => i.state === 'blocked' && !!i.hold?.remoteJ
 export function postOf(items: OutboxItem[], snapshots: Map<string, MetricSnapshot[]>, now: number): Post | undefined {
   const live = items.filter((i) => i.state !== 'cancelled').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   if (!live.length) return undefined;
-  // The newest approval for each platform speaks for it.
-  const byPlatform = new Map<string, OutboxItem>();
-  for (const item of live) byPlatform.set(item.plan.platform, item);
-  const shown = [...byPlatform.values()];
+  // The newest approval for each destination speaks for it.
+  const byDestination = new Map<string, OutboxItem>();
+  for (const item of live) byDestination.set(destinationKey(targetOfItem(item)), item);
+  const shown = [...byDestination.values()];
   const newest = shown[shown.length - 1]!;
   const status: Post['status'] = shown.some((i) => IN_FLIGHT.includes(i.state))
     ? 'posting'
@@ -37,6 +42,7 @@ export function postOf(items: OutboxItem[], snapshots: Map<string, MetricSnapsho
   const results: Partial<Record<Platform, PlatformResult>> = {};
   const metrics: Partial<Record<Platform, Metrics>> = {};
   const metricStates: NonNullable<Post['metricStates']> = {};
+  const own = new Map<string, { metrics?: Metrics; metricStates?: Record<string, MetricSnapshot['state']> }>();
   for (const item of shown) {
     const p = item.plan.platform as Platform;
     if (item.state === 'published') {
@@ -48,8 +54,12 @@ export function postOf(items: OutboxItem[], snapshots: Map<string, MetricSnapsho
         // Only a number that was measured is a number. Nothing else becomes a zero.
         if (typeof value === 'number') numbers[name] = value;
       }
+      const states = Object.fromEntries(Object.entries(latest).map(([name, m]) => [name, m.state]));
+      own.set(item.plan.id, { ...(Object.keys(numbers).length ? { metrics: numbers } : {}), ...(Object.keys(states).length ? { metricStates: states } : {}) });
       if (Object.keys(numbers).length) metrics[p] = numbers;
-      if (Object.keys(latest).length) metricStates[p] = Object.fromEntries(Object.entries(latest).map(([name, m]) => [name, m.state]));
+      else delete metrics[p];
+      if (Object.keys(latest).length) metricStates[p] = states;
+      else delete metricStates[p];
     } else if (item.state === 'failed') results[p] = { ok: false, error: item.failure?.error ?? 'failed' };
     else if (item.state === 'blocked' && !remoteHeld(item)) results[p] = { ok: false, error: item.hold?.detail ?? 'held' };
   }
@@ -60,8 +70,13 @@ export function postOf(items: OutboxItem[], snapshots: Map<string, MetricSnapsho
     id: i.plan.id,
     platform: i.plan.platform,
     profileId: i.plan.profileId,
-    ...(i.binding?.destinationId ? { destinationId: i.binding.destinationId } : {}),
+    ...((i.binding?.destinationId ?? i.plan.destinationId) ? { destinationId: i.binding?.destinationId ?? i.plan.destinationId } : {}),
     ...(i.binding?.handle ? { handle: i.binding.handle } : {}),
+    ...(i.binding?.uploadPostProfile ? { uploadPostProfile: i.binding.uploadPostProfile } : {}),
+    ...(i.binding?.accountId ? { accountId: i.binding.accountId } : {}),
+    ...(i.plan.scheduledAt ? { scheduledAt: i.plan.scheduledAt } : {}),
+    ...(i.published?.url ? { url: i.published.url } : {}),
+    ...own.get(i.plan.id),
     state: i.state,
     ...(i.state === 'blocked' && i.hold ? { reason: i.hold.reason } : {}),
     ...((i.hold?.detail ?? i.failure?.error ?? i.unknown?.detail) ? { detail: i.hold?.detail ?? i.failure?.error ?? i.unknown?.detail } : {}),
@@ -76,7 +91,7 @@ export function postOf(items: OutboxItem[], snapshots: Map<string, MetricSnapsho
     editId: rest.join('/'),
     title: newest.plan.title,
     status,
-    platforms: shown.map((i) => i.plan.platform as Platform),
+    platforms: [...new Set(shown.map((i) => i.plan.platform as Platform))],
     captions: { caption: newest.plan.metadata.caption, youtubeTitle: newest.plan.metadata.title, youtubeDescription: newest.plan.metadata.description },
     ...(newest.plan.scheduledAt ? { at: newest.plan.scheduledAt, timezone: newest.plan.timezone, ...(newest.plan.localTime ? { localTime: newest.plan.localTime } : {}) } : {}),
     ...(newest.provider?.jobId ? { jobId: newest.provider.jobId } : {}),

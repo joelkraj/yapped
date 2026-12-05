@@ -55,7 +55,19 @@ export interface Headquarters {
   publishing: {
     /** Exactly the Publishing review queue's length ("Waiting for review (n)" there). */
     awaitingApproval: number;
-    review?: { total: number; picked: number; wholeGame: number; episodes: number; other: number; sessions: number };
+    review?: {
+      total: number;
+      picked: number;
+      wholeGame: number;
+      episodes: number;
+      other: number;
+      sessions: number;
+      /** By the review's sections (an older engine leaves these out). */
+      sections?: { shorts: number; manual: number; episodes: number; segments: number };
+      /** Cuts not yet approved, and approved cuts still waiting for destinations: two separate steps. */
+      editorial?: number;
+      authorize?: number;
+    };
     scheduled: { id: string; key: string; title: string; platform: string; profileId: string; at: string; where: 'computer' | 'provider'; auto: boolean }[];
     attention: { blocked: number; failed: number; unknown: number };
     published7d: number;
@@ -252,8 +264,15 @@ export function reviewParts(r: NonNullable<Headquarters['publishing']['review']>
     r.wholeGame && plural(r.wholeGame, 'whole-game cut'),
     r.episodes && plural(r.episodes, 'full episode'),
     r.other && `${plural(r.other, 'other edit')} (cut by hand, or left from an earlier edit)`,
+    r.sections?.segments && plural(r.sections.segments, 'segment video'),
   ].filter(Boolean) as string[];
   return parts.length ? parts.join(', ') : plural(r.total, 'video');
+}
+
+/** The two steps, as Publishing says them: cuts to approve, and approved cuts waiting for where and when. */
+export function reviewSteps(r: NonNullable<Headquarters['publishing']['review']>): string {
+  if (r.editorial === undefined || r.authorize === undefined) return '';
+  return `${plural(r.editorial, 'cut')} to approve, ${r.authorize} approved and waiting for destinations`;
 }
 
 const shortWhen = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
@@ -274,7 +293,7 @@ export function waitingLines(hq: Headquarters): Waiting[] {
       key: 'review',
       // The same number, in the same words, as Publishing's "Waiting for review" heading.
       text: `${pub.awaitingApproval} waiting for review in Publishing`,
-      detail: `${r ? `${reviewParts(r)}, from ${plural(r.sessions, 'recording')}` : `From ${plural(inv.ready.length, 'session')}`}${newest ? `; the newest is ${sessionLabel(newest)}` : ''}.`,
+      detail: `${r ? `${reviewParts(r)}, from ${plural(r.sessions, 'recording')}${reviewSteps(r) ? `; ${reviewSteps(r)}` : ''}` : `From ${plural(inv.ready.length, 'session')}`}${newest ? `; the newest is ${sessionLabel(newest)}` : ''}.`,
       tone: 'go',
       link: 'publish',
     });

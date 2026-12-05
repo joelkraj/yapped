@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ApprovalResult, ReviewCard } from '@yapped/shared';
 import { engineFetch } from '../engine';
-import { resultLine } from '../publish-view';
+import { editorialLabel, resultLine, targetNote } from '../publish-view';
 import { clipBounds, clock, currentRevision, lengthWith, nudge, reviewChoices, setFromPlayhead, startingWords, STATE_WORD, steadyLink, type Captions, type ClipView, type ShowSummary, type ShowView, type Span } from './review-view';
 import './review.css';
 
@@ -220,12 +220,14 @@ export function Review() {
       {show && (
         <section className={batch.length ? 'panel review-approve ready' : 'panel review-approve'}>
           <div className="board-top">
-            <h2>{batch.length ? `Approve ${batch.map((b) => show.clips.find((c) => c.approveKey === `${b.sessionId}/${b.editId}`)?.entry.title ?? b.editId).join(', ')}` : 'Approve'}</h2>
+            <h2>{batch.length ? `Send ${batch.map((b) => show.clips.find((c) => c.approveKey === `${b.sessionId}/${b.editId}`)?.entry.title ?? b.editId).join(', ')}` : 'Send'}</h2>
             <button className="primary" disabled={!!busy || batch.length === 0} onClick={() => void approve()}>
-              {busy === 'approve' ? 'Approving…' : `Approve ${batch.reduce((n, b) => n + b.destinationIds.length, 0)} destination(s) for ${batch.length} clip(s)`}
+              {busy === 'approve' ? 'Sending…' : `Send to ${batch.reduce((n, b) => n + b.destinationIds.length, 0)} destination(s) for ${batch.length} clip(s)`}
             </button>
           </div>
-          <p className="today-note">{batch.length ? '' : 'Tick destinations on a Short to approve it. '}Approving puts it in the outbox for those destinations, exactly as the Publishing tab does; Publishing shows it and can stop it. Autopilot is not changed.</p>
+          <p className="today-note">
+            {batch.length ? '' : 'Approve a cut, then tick its destinations. '}Approving a cut sends nothing. Sending puts it in the outbox for the ticked destinations, exactly as the Publishing tab does; Publishing shows it and can stop it. Autopilot is not changed.
+          </p>
           {results.length > 0 && (
             <ul className="saved">
               {results.map((r) => (
@@ -485,26 +487,53 @@ function ClipDetail({
         <p className="today-note">Publishing has nothing waiting for revision {now.n}: it was approved or skipped already, or it is still being rendered.</p>
       ) : (
         <>
+          {card.cameraOff && <p className="today-note bad">{card.cameraOff}</p>}
+          <div className="post-row">
+            <span className="today-note">1. The cut: {editorialLabel(card)}</span>
+            <button
+              className="chip"
+              disabled={!!busy}
+              onClick={() => void act('editorial', async () => void (await call('/api/publishing/editorial', { sessionId: card.sessionId, editId: card.editId, approved: card.editorial?.state !== 'approved' })))}
+            >
+              {card.editorial?.state === 'approved' ? 'Take back the approval' : 'Approve the cut'}
+            </button>
+          </div>
+          <p className="today-note">2. Where and when it goes{card.editorial?.state === 'approved' ? '' : ' (after the cut is approved)'}:</p>
+          {card.kind !== 'segment' && (
+            <label className="field">
+              <span>Caption (TikTok, Instagram)</span>
+              <input value={words.caption} onChange={(e) => setWords({ ...words, caption: e.target.value })} />
+            </label>
+          )}
           <label className="field">
-            <span>Caption (TikTok, Instagram)</span>
-            <input value={words.caption} onChange={(e) => setWords({ ...words, caption: e.target.value })} />
+            <span>Title (YouTube{card.kind === 'segment' ? '' : ', Facebook'})</span>
+            <input value={words.youtubeTitle} maxLength={100} onChange={(e) => setWords({ ...words, youtubeTitle: e.target.value, ...(card.kind === 'segment' ? { caption: e.target.value } : {}) })} />
           </label>
-          <label className="field">
-            <span>Title (YouTube, Facebook)</span>
-            <input value={words.youtubeTitle} maxLength={100} onChange={(e) => setWords({ ...words, youtubeTitle: e.target.value })} />
-          </label>
+          {card.kind === 'segment' && (
+            <label className="field">
+              <span>Description (YouTube)</span>
+              <textarea value={words.youtubeDescription} rows={3} onChange={(e) => setWords({ ...words, youtubeDescription: e.target.value })} />
+            </label>
+          )}
           <ul className="saved">
             {card.targets.length === 0 && <li className="muted">Its profile has no destinations. Set them up in Publishing.</li>}
             {card.targets.map((t) => (
               <li key={t.destinationId}>
                 <label className="check">
-                  <input type="checkbox" disabled={!t.approvable} checked={chosen.includes(t.destinationId)} onChange={(e) => setChosen(e.target.checked ? [...chosen, t.destinationId] : chosen.filter((x) => x !== t.destinationId))} />
-                  {nice(t.platform)} → {t.handle ? `@${t.handle}` : 'account unknown'} ({card.profileId ?? 'no profile'})
+                  <input
+                    type="checkbox"
+                    disabled={!t.approvable || card.editorial?.state !== 'approved'}
+                    checked={chosen.includes(t.destinationId)}
+                    onChange={(e) => setChosen(e.target.checked ? [...chosen, t.destinationId] : chosen.filter((x) => x !== t.destinationId))}
+                  />
+                  {nice(t.platform)} → {t.handle ? `@${t.handle}` : 'account unknown'} ({t.profileName ?? t.profileId})
                 </label>
                 <span>
                   {t.visibility}
+                  {t.intendedAt ? ` · ${t.localTime ?? t.intendedAt} ${t.timezone}` : ' · straight away'}
                   {t.existing ? ` · already ${t.existing}` : ''}
                   {t.health !== 'connected' ? ` · ${t.health}` : ''}
+                  {targetNote(t) ? ` · ${targetNote(t)}` : ''}
                 </span>
               </li>
             ))}

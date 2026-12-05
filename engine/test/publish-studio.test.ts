@@ -115,20 +115,24 @@ test('reading the tab sends nothing, and no account reads as connected until Upl
   assert.deepEqual(review.map((c) => c.key).sort(), ['sess-cooking/c1', 'sess-cooking/c2', 'sess-cooking/c3', 'sess-fitness/f1', 'sess-orphan/o1']);
   const c1 = review.find((c) => c.key === 'sess-cooking/c1')!;
   assert.equal(c1.profileId, 'cooking');
-  assert.deepEqual(c1.targets.map((t) => [t.destinationId, t.uploadPostProfile, t.visibility, t.timezone]).sort(), [
+  assert.equal(c1.section, 'manual', 'an edit the editor never listed is reviewed with the hand-cut ones');
+  assert.equal(c1.editorial.state, 'waiting');
+  // The show's own profile's destinations; another profile's that could take it are offered apart, as other.
+  assert.ok(c1.targets.filter((t) => t.other).every((t) => t.profileId !== 'cooking'));
+  assert.deepEqual(c1.targets.filter((t) => !t.other).map((t) => [t.destinationId, t.uploadPostProfile, t.visibility, t.timezone]).sort(), [
     ['cooking.tiktok', 'up-cooking', 'public', 'America/New_York'],
     ['cooking.youtube', 'up-cooking', 'public', 'America/New_York'],
   ]);
-  assert.ok(c1.targets.every((t) => t.intendedAt && t.localTime && t.approvable));
+  assert.ok(c1.targets.filter((t) => !t.other).every((t) => t.intendedAt && t.localTime && t.approvable));
   // Unchecked accounts and missing words are said, not hidden.
   assert.ok(c1.issues.some((i) => i.kind === 'technical' && !i.blocking && /not been checked/.test(i.text)));
   assert.ok(c1.issues.some((i) => i.kind === 'editorial' && i.blocking && i.text === 'No caption yet.'));
   assert.deepEqual(blockingIssues(c1, captions(c1.key)), []);
   const f1 = review.find((c) => c.key === 'sess-fitness/f1')!;
-  assert.ok(f1.targets.every((t) => !t.intendedAt));
+  assert.ok(f1.targets.filter((t) => !t.other).every((t) => !t.intendedAt));
   assert.ok(f1.issues.some((i) => /no posting times/.test(i.text)));
   const o1 = review.find((c) => c.key === 'sess-orphan/o1')!;
-  assert.ok(o1.targets.every((t) => !t.approvable));
+  assert.ok(o1.targets.filter((t) => !t.other).every((t) => !t.approvable));
   assert.ok(o1.issues.some((i) => i.blocking && /not connected/.test(i.text)));
 });
 
@@ -152,7 +156,33 @@ test('read-only discovery only reads; recording it is what makes an account conn
   assert.equal(fake.uploads.length, 0);
 });
 
-test('batch approval goes to the chosen destinations only, each with its own status, and never across profiles', async () => {
+const editorial = (key: string, approved = true) => {
+  const [sessionId, editId] = key.split('/');
+  return call<{ state: string }>('editorial', { sessionId, editId, approved });
+};
+
+test('editorial approval sends nothing, and a cut is only authorized for destinations after it', async () => {
+  const before = fake.sent.length;
+  // Authorizing before the cut is approved is refused, and sends nothing.
+  const early = (await call<{ results: ApprovalResult[] }>('approve', { items: [{ sessionId: 'sess-cooking', editId: 'c1', captions: captions('sess-cooking/c1'), destinationIds: ['cooking.tiktok'] }] })).body;
+  assert.ok(!early.results[0]!.ok && /Approve the cut first/.test(early.results[0]!.detail));
+  for (const key of ['sess-cooking/c1', 'sess-cooking/c2', 'sess-cooking/c3', 'sess-fitness/f1']) assert.equal((await editorial(key)).body.state, 'approved');
+  assert.equal(fake.sent.length, before, 'approving cuts made no request');
+  const review = (await call<ReviewCard[]>('review')).body;
+  assert.equal(review.find((c) => c.key === 'sess-cooking/c1')!.editorial.state, 'approved');
+  assert.equal(review.find((c) => c.key === 'sess-orphan/o1')!.editorial.state, 'waiting');
+  // The Studio's batch only carries editorially approved cuts.
+  const words = Object.fromEntries(review.map((c) => [c.key, captions(c.key)]));
+  const orphanCard = { ...review.find((c) => c.key === 'sess-orphan/o1')!, targets: [{ destinationId: 'orphan.tiktok', approvable: true }] } as unknown as ReviewCard;
+  assert.deepEqual(batchFrom([orphanCard], { 'sess-orphan/o1': ['orphan.tiktok'] }, words), []);
+  // A cut rendered again after approval waits for a new approval.
+  fs.writeFileSync(path.join(projects, 'sess-cooking', 'edits', 'c3', 'speaker.mp4'), 'video sess-cooking/c3, rendered again');
+  renders.set('sess-cooking/c3', sha('video sess-cooking/c3, rendered again'));
+  assert.equal((await call<ReviewCard[]>('review')).body.find((c) => c.key === 'sess-cooking/c3')!.editorial.state, 'stale');
+  await editorial('sess-cooking/c3');
+});
+
+test('batch approval goes to the chosen destinations only, each with its own status, and to two profiles one profile at a time', async () => {
   const review = (await call<ReviewCard[]>('review')).body;
   const words = Object.fromEntries(review.map((c) => [c.key, captions(c.key)]));
   const items = batchFrom(review, { 'sess-cooking/c1': ['cooking.tiktok'], 'sess-fitness/f1': ['fitness.instagram'], 'sess-orphan/o1': ['orphan.tiktok'] }, words);
@@ -162,18 +192,23 @@ test('batch approval goes to the chosen destinations only, each with its own sta
   const result = (key: string, dest: string) => got.results.find((r) => r.key === key && r.destinationId === dest)!;
   assert.equal(result('sess-cooking/c1', 'cooking.tiktok').state, 'remotely-scheduled');
   assert.equal(result('sess-fitness/f1', 'fitness.instagram').state, 'processing');
-  assert.ok(!result('sess-cooking/c2', 'cooking.youtube').ok && /different profiles/.test(result('sess-cooking/c2', 'fitness.instagram').detail));
-  // Exactly two uploads, each to its own account and file; YouTube was not chosen for c1, so it was not sent.
+  // One cut to two profiles' accounts: each profile's destination is sent on its own, at its own profile's time.
+  assert.equal(result('sess-cooking/c2', 'cooking.youtube').state, 'remotely-scheduled');
+  assert.equal(result('sess-cooking/c2', 'fitness.instagram').state, 'processing');
+  assert.ok(got.results.every((r) => r.ok), JSON.stringify(got.results));
+  // Each upload to its own account and file; YouTube was not chosen for c1, so it was not sent.
   assert.deepEqual(fake.uploads.map((u) => [u.fields.user![0], u.fields['platform[]']![0], u.videoSha]).sort(), [
     ['up-cooking', 'tiktok', renders.get('sess-cooking/c1')],
+    ['up-cooking', 'youtube', renders.get('sess-cooking/c2')],
+    ['up-fitness', 'instagram', renders.get('sess-cooking/c2')],
     ['up-fitness', 'instagram', renders.get('sess-fitness/f1')],
-  ]);
+  ].sort());
   // The outbox shows the local / provider split, and no request ids outside the diagnostics.
   const parts = splitOutbox(got.outbox.rows);
-  assert.equal(parts.provider.length, 2);
+  assert.equal(parts.provider.length, 4);
   assert.ok(!JSON.stringify(got.outbox.rows).includes('Idempotency') && !JSON.stringify(got.outbox.rows).includes('idempotencyKey'));
   const diag = (await call<{ requests: { idempotencyKey: string; platform: string }[] }>('diagnostics')).body;
-  assert.equal(diag.requests.filter((r) => r.idempotencyKey).length, 2);
+  assert.equal(diag.requests.filter((r) => r.idempotencyKey).length, 4);
 });
 
 test('stopping this computer and cancelling what Upload-Post holds are separate, and the pause never claims everything stopped', async () => {
@@ -193,7 +228,7 @@ test('stopping this computer and cancelling what Upload-Post holds are separate,
   // Cancelling needs saying so, and only touches what Upload-Post holds.
   assert.equal((await call('cancel-remote', {})).status, 400);
   const cancelled = (await call<{ reports: { key: string; ok: boolean; state: string }[] }>('cancel-remote', { confirm: true, profileId: 'cooking' })).body;
-  assert.deepEqual(cancelled.reports.map((r) => [r.key, r.ok, r.state]), [['sess-cooking/c1', true, 'cancelled']]);
+  assert.deepEqual(cancelled.reports.map((r) => [r.key, r.ok, r.state]).sort(), [['sess-cooking/c1', true, 'cancelled'], ['sess-cooking/c2', true, 'cancelled']]);
   assert.equal(fake.jobs.find((j) => j.externalId.startsWith('sess-cooking/c1#'))!.state, 'cancelled');
   assert.ok(fake.jobs.filter((j) => j.externalId.startsWith('sess-fitness/')).every((j) => j.state !== 'cancelled'));
   const after = (await call<OutboxView>('outbox')).body;

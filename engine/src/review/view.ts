@@ -138,7 +138,11 @@ export interface ClipView {
   current: number;
   revisions: RevisionView[];
   history: ClipEvent[];
-  /** What approving sends: `<session>/<edit id>` of the current revision, when it is a Short that is rendered. */
+  /**
+   * What approving sends: `<session>/<edit id>` of the current revision when it is a Short that is
+   * rendered, or `<session>/<clip>` for a segment video whose current revision is rendered (a segment is one
+   * video whatever its revision, so an account that has one revision is not sent another).
+   */
   approveKey: string | null;
   /** Why it cannot be approved from here, in plain words. */
   notApprovable?: string;
@@ -226,14 +230,14 @@ export async function showView(sessionId: string, key: string, now = Date.now())
     }
     const now = revisionViews.find((r) => r.current) ?? revisionViews[0]!;
     let notApprovable: string | undefined;
-    if (entry.kind === 'segment') notApprovable = 'A segment video cannot be sent from the outbox yet: only Shorts can. It can be watched and trimmed here.';
+    if (entry.kind === 'segment' && entry.status !== 'proposed') notApprovable = 'This segment does not stand on its own, so it is not offered as a video of its own. It can be watched and trimmed here.';
     else if (now.state !== 'ready') notApprovable = now.state === 'failed' ? `Revision ${now.n} could not be made. Go back to an earlier one, or try it again.` : now.state === 'unrendered' ? 'It has not been rendered yet.' : `Revision ${now.n} is ${now.state === 'queued' ? 'waiting its turn (it renders only while the studio is free)' : now.state}.`;
     views.push({
       entry,
       current,
       revisions: revisionViews,
       history: record?.history ?? [],
-      approveKey: notApprovable ? null : `${sessionId}/${now.editId}`,
+      approveKey: notApprovable ? null : entry.kind === 'segment' ? `${sessionId}/${entry.id}` : `${sessionId}/${now.editId}`,
       ...(notApprovable ? { notApprovable } : {}),
       source: source ? { fromSec: r2(Math.max(0, now.startSec - CONTEXT_SEC)), toSec: r2(Math.min(durationSec || now.endSec + CONTEXT_SEC, now.endSec + CONTEXT_SEC)), fileOffsetSec: source.offsetSec } : null,
     });

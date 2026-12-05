@@ -216,12 +216,17 @@ test('a show in the review: its segments, chapters and clips, each Short playabl
   assert.equal(moment.approveKey, `${s.sessionId}/${moment.entry.id}`);
   assert.equal(v.source!.kind, 'preview');
   assert.equal(moment.source!.fromSec, Math.round(Math.max(0, moment.entry.source.spans[0]!.startSec - 15) * 100) / 100);
+  // A rendered segment video is approved as one video, `<session>/<clip>`, whatever its revision.
   const segment = clipOf(v, 'segment-talk');
-  assert.equal(segment.approveKey, null);
-  assert.match(segment.notApprovable!, /only Shorts/);
-  // The studio's choice of what to approve: only Shorts whose current revision is rendered, and only the destinations Joel ticked.
-  const cards = [{ key: moment.approveKey!, sessionId: s.sessionId, editId: moment.entry.id, captions: { caption: '', youtubeTitle: '', youtubeDescription: '' }, targets: [{ destinationId: 'main.tiktok', approvable: true }, { destinationId: 'main.youtube', approvable: false }] }] as unknown as ReviewCard[];
-  const items = reviewChoices(v.clips, cards, { [moment.entry.id]: ['main.tiktok', 'main.youtube'] }, { [moment.entry.id]: { caption: 'cap', youtubeTitle: 'title', youtubeDescription: '' } });
+  assert.equal(segment.approveKey, `${s.sessionId}/segment-talk`);
+  assert.equal(segment.notApprovable, undefined);
+  // The studio's choice of what to approve: only clips whose current revision is rendered and whose cut is
+  // approved editorially, and only the destinations Joel ticked.
+  const card = { key: moment.approveKey!, sessionId: s.sessionId, editId: moment.entry.id, captions: { caption: '', youtubeTitle: '', youtubeDescription: '' }, targets: [{ destinationId: 'main.tiktok', approvable: true }, { destinationId: 'main.youtube', approvable: false }] };
+  const words = { [moment.entry.id]: { caption: 'cap', youtubeTitle: 'title', youtubeDescription: '' } };
+  assert.deepEqual(reviewChoices(v.clips, [{ ...card, editorial: { state: 'waiting' } }] as unknown as ReviewCard[], { [moment.entry.id]: ['main.tiktok'] }, words), [], 'a cut not yet approved is not sent');
+  const cards = [{ ...card, editorial: { state: 'approved' } }] as unknown as ReviewCard[];
+  const items = reviewChoices(v.clips, cards, { [moment.entry.id]: ['main.tiktok', 'main.youtube'] }, words);
   assert.deepEqual(items, [{ sessionId: s.sessionId, editId: moment.entry.id, captions: { caption: 'cap', youtubeTitle: 'title', youtubeDescription: '' }, destinationIds: ['main.tiktok'] }]);
   assert.deepEqual(clipBounds(moment), { startSec: moment.revisions[0]!.startSec, endSec: moment.revisions[0]!.endSec });
 });
@@ -433,9 +438,19 @@ test('through the routes: the review reads and changes, segment videos by signed
   assert.equal(clip.approveKey, `${s.sessionId}/${moment.entry.id}-r2`);
 
   // The Publishing tab's own list has the revision as a card, and approving it goes to the outbox under its own key.
+  const before = (await call<ReviewCard[]>('/api/publishing/review')).body.find((c) => c.key === clip.approveKey)!;
+  assert.ok(before, 'the revision is a card in the Publishing review');
+  assert.equal(before.editorial.state, 'waiting');
+  assert.equal(before.section, 'shorts', 'a trim of a clip the editor picked is reviewed with the Shorts');
+  // First the editorial approval (the cut is good), which sends nothing; then the destinations.
+  const sentBefore = fake.sent.length;
+  const ed = await call<{ state: string; via: string }>('/api/publishing/editorial', { sessionId: s.sessionId, editId: `${moment.entry.id}-r2`, approved: true });
+  assert.equal(ed.status, 200, JSON.stringify(ed.body));
+  assert.equal(ed.body.state, 'approved');
+  assert.equal(fake.sent.length, sentBefore, 'approving the cut made no request');
   const cards = (await call<ReviewCard[]>('/api/publishing/review')).body;
   const card = cards.find((c) => c.key === clip.approveKey)!;
-  assert.ok(card, 'the revision is a card in the Publishing review');
+  assert.equal(card.editorial.state, 'approved');
   const items = reviewChoices(after1.body.clips, cards, { [moment.entry.id]: card.targets.filter((t) => t.approvable).map((t) => t.destinationId) }, { [moment.entry.id]: { caption: 'is a fog machine a gift #ai', youtubeTitle: 'Is a fog machine a gift???', youtubeDescription: '' } });
   assert.equal(items.length, 1);
   assert.equal(items[0]!.editId, `${moment.entry.id}-r2`);
@@ -452,6 +467,29 @@ test('through the routes: the review reads and changes, segment videos by signed
   assert.equal(sha(path.join(s.dir, 'edits', `${moment.entry.id}-r2`, 'speaker.mp4')), postedVideo);
   // Approving is not posting by itself of anything else: the queue of the show is as the producer left it.
   assert.equal((await queueOf(s.dir))!.entries.find((e) => e.id === moment.entry.id)!.lineage.editId, moment.entry.id);
+
+  // A segment video: its own section, offered only where long videos go, approved, then sent at the long-video time.
+  const segKey = `${s.sessionId}/segment-talk`;
+  const segCard = (await call<ReviewCard[]>('/api/publishing/review')).body.find((c) => c.key === segKey)!;
+  assert.ok(segCard, 'the segment video is a card');
+  assert.equal(segCard.section, 'segments');
+  assert.equal(segCard.kind, 'segment');
+  const segTargets = segCard.targets.filter((t) => !t.other);
+  assert.ok(segTargets.filter((t) => t.approvable).every((t) => t.platform === 'youtube'), JSON.stringify(segTargets));
+  const segYoutube = segTargets.find((t) => t.platform === 'youtube' && t.approvable)!;
+  assert.ok(segYoutube, JSON.stringify(segTargets));
+  assert.ok(!segTargets.find((t) => t.platform === 'tiktok')!.approvable, 'TikTok takes no segment videos');
+  {
+    const refused = await call<{ results: ApprovalResult[] }>('/api/publishing/approve', { items: [{ sessionId: s.sessionId, editId: 'segment-talk', captions: { caption: 'Talk', youtubeTitle: 'Is the AI a sore loser', youtubeDescription: 'The talk.' }, destinationIds: [segYoutube.destinationId] }] });
+    assert.ok(!refused.body.results[0]!.ok && /Approve the cut first/.test(refused.body.results[0]!.detail));
+    await call('/api/publishing/editorial', { sessionId: s.sessionId, editId: 'segment-talk', approved: true });
+    const uploads = fake.uploads.length;
+    const sent = await call<{ results: ApprovalResult[] }>('/api/publishing/approve', { items: [{ sessionId: s.sessionId, editId: 'segment-talk', captions: { caption: 'Talk', youtubeTitle: 'Is the AI a sore loser', youtubeDescription: 'The talk.' }, destinationIds: [segYoutube.destinationId] }] });
+    assert.ok(sent.body.results.every((r) => r.ok), JSON.stringify(sent.body.results));
+    const up = fake.uploads.slice(uploads);
+    assert.deepEqual(up.map((u) => u.fields['platform[]']![0]), ['youtube']);
+    assert.equal(up[0]!.fields.youtube_title![0], 'Is the AI a sore loser');
+  }
 });
 
 test('reading the show again while a revision renders hands out the same links, so neither player reloads', async () => {

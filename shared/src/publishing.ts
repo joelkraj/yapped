@@ -46,6 +46,11 @@ export interface PostingPolicy {
   shortTimes: string[];
   /** Times of day for long videos, kept apart from the Shorts times. */
   longTimes: string[];
+  /**
+   * The long-video times were set for this profile in Publishing, so the channel's own times no longer
+   * overwrite them. Unset: they follow the channel's posting times, as they always did.
+   */
+  longOwn?: boolean;
   visibility: Visibility;
 }
 
@@ -480,6 +485,8 @@ export interface DestinationView {
   /** Only true when read-only discovery against the real provider found it connected. */
   trusted: boolean;
   replaced?: Destination['replaced'];
+  /** Other destinations (of other profiles) that reach this same account: posting through both would post twice. */
+  sameAccountAs?: string[];
 }
 
 export interface ProfileView {
@@ -492,6 +499,9 @@ export interface ProfileView {
   approval: PostingPolicy['approval'];
   autopilotOn: boolean;
   visibility: Visibility;
+  /** Posting times for Shorts and for long videos, read in the profile's timezone. */
+  shortTimes?: string[];
+  longTimes?: string[];
   destinations: DestinationView[];
 }
 
@@ -508,6 +518,10 @@ export interface ReviewIssue {
 export interface ReviewTarget {
   destinationId: string;
   profileId: string;
+  /** The profile's name, for showing. */
+  profileName?: string;
+  /** A profile other than the one the session's show publishes to: offered for sending the same cut to a second account. */
+  other?: boolean;
   platform: PublishPlatform;
   /** The account it would actually go to. */
   uploadPostProfile?: string;
@@ -520,8 +534,41 @@ export interface ReviewTarget {
   localTime?: string;
   /** Already posted, on its way, or held there: the state of its outbox item. */
   existing?: OutboxState;
+  /** When the account behind it already has (or is getting) this video through another destination: that destination's id. */
+  sameAccountAs?: string;
   approvable: boolean;
 }
+
+/**
+ * Which part of the review a card belongs to. Shorts the editor picked (and Joel's trims of them), edits
+ * cut by hand, full episodes and long-form segment videos are each reviewed in a section of their own.
+ */
+export type ReviewSection = 'shorts' | 'manual' | 'episodes' | 'segments';
+
+/**
+ * Editorial approval: Joel says the cut is good. It names the exact rendered file it was given for (path,
+ * size, time written), so a cut rendered again needs approving again. It sends nothing. Publication
+ * authorization is separate: approving destinations and a time in the outbox, which only an editorially
+ * approved cut can get from the Publishing and Review tabs.
+ */
+export interface EditorialRecord {
+  v: 1;
+  key: string;
+  sessionId: string;
+  editId: string;
+  section: ReviewSection;
+  state: 'approved' | 'withdrawn';
+  /** Only the creator gives editorial approval: no rule, autopilot or batch does. */
+  by: 'creator';
+  /** Where the creator gave it: the review, or the phone's one-tap Post (which is both at once). */
+  via: 'review' | 'post';
+  revision: { path: string; bytes: number; mtime: string };
+  at: string;
+  note?: string;
+}
+
+/** How a card stands editorially. stale: approved, but the file was rendered again since. */
+export type EditorialState = 'waiting' | 'approved' | 'stale';
 
 export interface ReviewCard {
   key: string;
@@ -530,6 +577,12 @@ export interface ReviewCard {
   title: string;
   channel?: string;
   kind: ContentKind;
+  /** Which section of the review it is in. */
+  section: ReviewSection;
+  /** Editorial approval of this exact render: the first of the two separate steps. */
+  editorial: { state: EditorialState; at?: string };
+  /** Set when the camera was off for most of it: why. Such a cut is never approved or sent by a rule. */
+  cameraOff?: string;
   /** The rendered version that would be sent. */
   rendered: { layout: string; bytes: number; madeAt: string; url?: string };
   /** The words last used for it, if it was ever approved; otherwise empty, to be written. */
@@ -575,5 +628,16 @@ export interface ApprovalResult {
   destinationId: string;
   ok: boolean;
   state?: OutboxState;
+  detail: string;
+}
+
+/** What one approval did for one destination: sent, joined what was there, or left alone and why. */
+export interface DestinationNote {
+  destinationId: string;
+  profileId: string;
+  platform: PublishPlatform;
+  /** The outbox item that speaks for it now. */
+  itemId?: string;
+  outcome: 'sent' | 'already-posted' | 'on-its-way' | 'same-account';
   detail: string;
 }

@@ -364,7 +364,7 @@ At merge (`cec5566`), the show's state and direction's state became one combined
 - **tested with actual providers/devices**: not done. No request went to the real Upload-Post. Idempotency replay, the status, history and schedule lookups, DELETE on a schedule, rate-limit headers and the accounts reply are modelled from its docs. Every destination reads "unverified" until a real recorded discovery run.
 - The Publishing tab has not been opened in a browser. (**implemented**)
 - `publish-discover` exists now (see above). The Publish tab's own account check (the route with `record:false`) still writes when it opens the records, because it carries over old posts and brings in channels. Use the script for a first look. (**implemented**)
-- The same Short cannot go to two profiles' accounts on one platform. Try again on a held or failed row sends at once. Autopilot stays off. (**tested with fixtures/replays**)
+- ~~The same Short cannot go to two profiles' accounts on one platform.~~ It can now (Phase 2 §9). Try again on a held or failed row sends at once. Autopilot stays off. (**tested with fixtures/replays**)
 - The first engine start with this code carries Joel's real `projects/_posting/posts.json` into the outbox once; nothing in it is sent. (**implemented**)
 - Whether the tab's layout and wording work for Joel. (**awaiting Joel's performance review**)
 
@@ -704,7 +704,7 @@ batch approval that sends the same items Publishing does.
 - Trims build a new revision behind the render lease; every earlier revision is kept and can be gone back
   to; a failed one can be retried. The trim buttons say which boundary they move. (**tested with
   fixtures/replays**)
-- Not yet: approving a segment video; review revisions also show as cards in Publishing.
+- Segment videos can now be approved and sent from the Review tab (§9). Review revisions also show as cards in Publishing.
 
 ### 5. Deck pictures
 
@@ -767,6 +767,41 @@ built from core events. (**tested with fixtures/replays** and **real recordings,
 studio's own auction does not run on the core, and nothing reads the `inferred` marks. The commercial
 application itself was not built.
 
+### 9. Publishing: one video to several accounts, and two separate approvals
+
+`engine/src/publish/{identity,editorial,camera}.ts`, `engine/src/review/segments.ts`, and changes in
+`posting.ts`, `publish/{routes,views,projection,profiles}.ts`, `hq/headquarters.ts`, the Publish and Review tabs.
+Test: `engine/test/publish-destinations.test.ts` (plus the existing publishing, review and Today tests).
+
+- **One video, several accounts.** Every "is this a second copy?" decision is made per account (profile,
+  platform and the account behind it), not per platform. The same cut can go to two YouTube accounts through
+  two profiles: two submissions. The same account reached through a second profile (the same account id, or
+  the same Upload-Post profile) gets nothing, with a note saying which destination already has it. Each
+  profile posts at its own times; taking back or trying again one destination leaves the other alone; each
+  destination keeps its own link and numbers. Two profiles bound to one account are shown on both in
+  Publishing's profile list. (**tested with fixtures/replays**)
+- **Two separate approvals.** "Approve the cut" (editorial approval) records that a cut is good, for that
+  exact render, and sends nothing. Choosing destinations and pressing Send (publication authorization) is the
+  only thing that sends, and the Publishing and Review tabs only send a cut whose current render is approved.
+  A cut rendered again needs approving again. The phone's one-tap Post still does both at once, and is
+  recorded as both. No rule gives editorial approval. Today and Publishing count the same list the same way:
+  "N cuts to approve, M approved and waiting for destinations". (**tested with fixtures/replays**)
+- **Sections.** The review shows Shorts (the editor's picks and Joel's trims of them), hand-cut edits (and
+  edits left from an earlier cut), full episodes and segment videos apart. On a copy of the real projects
+  (videos replaced by stand-ins) the 143 waiting are 80 Shorts, 34 hand-cut or older edits and 29 episodes.
+  (**tested with real recordings, offline**)
+- **Long videos.** Episodes and reviewed segment videos go only where long videos go (YouTube), at the
+  profile's own long-video times. Those times can be set per profile in Publishing; the channel's settings no
+  longer overwrite them once set. (**tested with fixtures/replays**)
+- **Camera off.** When the episode step found the camera off for the whole session (its warning in
+  `episode/episode.json` or `produce.json`), every cut of that session says so in Review and Publishing, and
+  autopilot holds it instead of sending it. No real recording has that warning yet: the episodes on disk were
+  made before it was written, and 7506d8 (the known camera-off session) has no edit. (**tested with
+  fixtures/replays** only)
+- Not done: the Upload-Post account ids are only known after a recorded discovery run; until then two
+  profiles are the same account only when they name the same Upload-Post profile. Nothing here has met the
+  real Upload-Post. The new buttons have not been opened in a browser. (**awaiting Joel's performance review**)
+
 ### Decisions waiting for Joel
 
 1. Approve or decline the model-picked evaluation (about $3.50).
@@ -776,4 +811,4 @@ application itself was not built.
 4. The six Gremlin persona proposals in `research/gremlin-review.md`.
 5. Budget defaults (`.env.example`).
 6. Whether `deck-writer.ts` may download pictures from the web.
-7. Whether full episodes and hand-cut edits belong in Publishing's approval list.
+7. Full episodes and hand-cut edits are now in Publishing's review, each in a section of its own (§9). Whether they should be there at all is still Joel's call.

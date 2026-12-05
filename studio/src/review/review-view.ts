@@ -145,16 +145,17 @@ export function setFromPlayhead(bounds: Span, spans: Span[], which: 'start' | 'e
 }
 
 /**
- * What one batch approval sends from the Review tab: the same items the Publishing tab sends, for the
- * clips whose current revision can be approved, to the destinations Joel ticked that its Publishing card
- * offers as approvable, with a caption and a title written.
+ * What one batch approval (publication authorization) sends from the Review tab: the same items the
+ * Publishing tab sends, for the clips whose current revision can be approved and whose cut Joel approved
+ * editorially, to the destinations he ticked that its Publishing card offers as approvable, with a caption
+ * and a title written. Approving the cut alone sends nothing.
  */
 export function reviewChoices(clips: Pick<ClipView, 'entry' | 'approveKey'>[], cards: ReviewCard[], chosen: Record<string, string[]>, words: Record<string, Captions>) {
   const out: { sessionId: string; editId: string; captions: Captions; destinationIds: string[] }[] = [];
   for (const clip of clips) {
     if (!clip.approveKey) continue;
     const card = cards.find((c) => c.key === clip.approveKey);
-    if (!card) continue;
+    if (!card || card.editorial?.state !== 'approved') continue;
     const allowed = new Set(card.targets.filter((t) => t.approvable).map((t) => t.destinationId));
     const destinationIds = (chosen[clip.entry.id] ?? []).filter((id) => allowed.has(id));
     const captions = words[clip.entry.id] ?? card.captions;

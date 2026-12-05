@@ -211,7 +211,8 @@ export async function syncChannels(profiles: Profiles, channels: Channel[], time
       ...defaultPolicy(),
       ...managed?.policy,
       shortTimes: times,
-      longTimes: times,
+      // Long-video times set in Publishing are the profile's own; otherwise they follow the channel's times.
+      longTimes: managed?.policy.longOwn ? managed.policy.longTimes : times,
       autopilot: { on: channel.autopost?.on === true, perDay: channel.autopost?.perDay ?? 3, kinds: managed?.policy.autopilot.kinds ?? (['moment'] as ContentKind[]) },
     };
     const same = managed && JSON.stringify(managed.policy) === JSON.stringify(policy) && managed.name === channel.name;

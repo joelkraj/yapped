@@ -1,4 +1,4 @@
-import type { ApprovalResult, DestinationView, OutboxRow, ReviewCard, ReviewTarget } from '@yapped/shared';
+import type { ApprovalResult, DestinationView, OutboxRow, ReviewCard, ReviewSection, ReviewTarget } from '@yapped/shared';
 
 /**
  * The Publishing tab's decisions, kept apart from its markup so they can be tested on their own.
@@ -45,9 +45,13 @@ export interface Captions {
   youtubeDescription: string;
 }
 
-/** What a batch approval sends: only cards with at least one destination chosen, and only destinations that card offers as approvable. */
+/**
+ * What a batch approval (publication authorization) sends: only cards whose cut is editorially approved,
+ * with at least one destination chosen, and only destinations that card offers as approvable.
+ */
 export function batchFrom(cards: ReviewCard[], chosen: Record<string, string[]>, words: Record<string, Captions>) {
   return cards
+    .filter((card) => card.editorial?.state === 'approved')
     .map((card) => {
       const allowed = new Set(card.targets.filter((t) => t.approvable).map((t) => t.destinationId));
       const destinationIds = (chosen[card.key] ?? []).filter((id) => allowed.has(id));
@@ -69,4 +73,40 @@ export function blockingIssues(card: ReviewCard, words?: Captions): string[] {
 /** One line per destination of a batch result. */
 export function resultLine(r: ApprovalResult): string {
   return `${r.key} → ${r.destinationId || 'nothing chosen'}: ${r.ok ? (r.state ?? 'sent') : 'not sent'}. ${r.detail}`;
+}
+
+/** The review's sections, in the order the tab shows them, with their headings. */
+export const SECTIONS: { id: ReviewSection; title: string; empty: string }[] = [
+  { id: 'shorts', title: 'Shorts', empty: 'No Shorts waiting.' },
+  { id: 'manual', title: 'Hand-cut edits', empty: 'No hand-cut edits waiting.' },
+  { id: 'episodes', title: 'Full episodes', empty: 'No full episodes waiting.' },
+  { id: 'segments', title: 'Segment videos', empty: 'No segment videos waiting.' },
+];
+
+/** The cards of one section. A card from an engine that names no section is a Short. */
+export const inSection = (cards: ReviewCard[], section: ReviewSection) => cards.filter((c) => (c.section ?? 'shorts') === section);
+
+/**
+ * The two separate counts, the same way Today counts them: cuts waiting for Joel to say they are good
+ * (editorial approval), and approved cuts waiting for him to say where and when they go (authorization).
+ */
+export function reviewCounts(cards: ReviewCard[]) {
+  const editorial = cards.filter((c) => c.editorial?.state !== 'approved').length;
+  return { total: cards.length, editorial, authorize: cards.length - editorial };
+}
+
+/** The words for a card's editorial state. */
+export function editorialLabel(card: Pick<ReviewCard, 'editorial'>): string {
+  const e = card.editorial ?? { state: 'waiting' };
+  if (e.state === 'approved') return 'Cut approved. Choose where and when it goes (nothing is sent until you do).';
+  if (e.state === 'stale') return 'You approved an earlier render; this one was made since. Approve this cut to send it.';
+  return 'Not approved yet. Approving the cut sends nothing.';
+}
+
+/** What a destination checkbox says about the account behind it. */
+export function targetNote(t: Pick<ReviewTarget, 'sameAccountAs' | 'other' | 'profileName' | 'profileId'>): string {
+  const parts: string[] = [];
+  if (t.other) parts.push(`through ${t.profileName ?? t.profileId}`);
+  if (t.sameAccountAs) parts.push(`same account as ${t.sameAccountAs}: never posted twice`);
+  return parts.join(' · ');
 }

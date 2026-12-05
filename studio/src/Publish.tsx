@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ApprovalResult, OutboxRow, OutboxView, ProfileView, ReviewCard, StopState } from '@yapped/shared';
 import { engineFetch } from './engine';
-import { batchFrom, blockingIssues, healthTone, resultLine, rowWhen, splitOutbox, TONE_WORD, whenLabel, type Captions } from './publish-view';
+import { batchFrom, blockingIssues, editorialLabel, healthTone, inSection, resultLine, reviewCounts, rowWhen, SECTIONS, splitOutbox, targetNote, TONE_WORD, whenLabel, type Captions } from './publish-view';
 
 /**
- * Publishing: the profiles and their accounts, the Shorts waiting for review, the outbox, and the two
- * separate ways of stopping (this computer's sending, and what Upload-Post already holds).
+ * Publishing: the profiles and their accounts, the cuts waiting for review (Shorts, hand-cut edits, full
+ * episodes and segment videos, each in a section of its own), the outbox, and the two separate ways of
+ * stopping (this computer's sending, and what Upload-Post already holds).
+ *
+ * A cut goes out in two separate steps: "Approve the cut" (editorial approval: it is good, nothing is sent)
+ * and then choosing destinations and approving them (publication authorization: only this sends).
  *
  * Opening this tab never sends anything: every read here is read-only. Request details (ids, receipts)
  * stay in the diagnostics drawer, so the everyday view is about accounts and posts, not plumbing.
@@ -60,6 +64,7 @@ export function Publish() {
   };
 
   const batch = batchFrom(cards, chosen, words);
+  const counts = reviewCounts(cards);
   const approve = () =>
     act('approve', async () => {
       const got = await call<{ results: ApprovalResult[] }>('/api/publishing/approve', { items: batch });
@@ -81,6 +86,13 @@ export function Publish() {
   const discover = () => act('discover', async () => void (await call('/api/publishing/discover', { record: true })));
   const keyFixed = () => act('key', async () => void (await call('/api/publishing/key-fixed', {})));
   const retry = (id: string) => act('retry', async () => void (await call('/api/publishing/retry', { id })));
+  const takeBack = (id: string) => {
+    if (!window.confirm('Take back this one post? Only this account\'s post is cancelled; the same video on other accounts is left alone.')) return;
+    void act('cancel-one', async () => void (await call('/api/publishing/cancel', { id })));
+  };
+  const setEditorial = (card: ReviewCard, approved: boolean) => act(`editorial-${card.key}`, async () => void (await call('/api/publishing/editorial', { sessionId: card.sessionId, editId: card.editId, approved })));
+  const saveLongTimes = (profileId: string, text: string) =>
+    act('long-times', async () => void (await call('/api/publishing/long-times', { profileId, longTimes: text.split(/[,\s]+/).filter(Boolean) })));
   const openDrawer = async (id?: string) => {
     try {
       setDrawer({ ...(id ? { id } : {}), body: await call(`/api/publishing/diagnostics${id ? `?id=${encodeURIComponent(id)}` : ''}`) });
@@ -113,6 +125,7 @@ export function Publish() {
                 </span>
               </header>
               <p className="today-note">{p.standingLabel}</p>
+              <LongTimes profile={p} busy={!!busy} save={saveLongTimes} />
               <ul className="saved">
                 {p.destinations.length === 0 && <li className="muted">No destinations.</li>}
                 {p.destinations.map((d) => {
@@ -125,6 +138,7 @@ export function Publish() {
                       <span>
                         <b style={{ color: TONE_COLOR[tone] }}>{TONE_WORD[tone]}</b> · {d.uploadPostProfile ?? 'no Upload-Post profile'} · {d.healthLabel}
                         {d.replaced ? ` · account replaced ${d.replaced.at}` : ''}
+                        {d.sameAccountAs?.length ? ` · the same account as ${d.sameAccountAs.join(', ')}: a video goes to it once` : ''}
                       </span>
                     </li>
                   );
@@ -139,62 +153,38 @@ export function Publish() {
         <div className="board-top">
           <h2>Waiting for review ({cards.length})</h2>
           <button className="pill on" disabled={!!busy || batch.length === 0} onClick={() => void approve()}>
-            {busy === 'approve' ? 'Approving…' : `Approve ${batch.reduce((n, b) => n + b.destinationIds.length, 0)} destination(s)`}
+            {busy === 'approve' ? 'Sending…' : `Send to ${batch.reduce((n, b) => n + b.destinationIds.length, 0)} destination(s)`}
           </button>
         </div>
+        <p className="today-note">
+          {counts.editorial} cut{counts.editorial === 1 ? '' : 's'} to approve, {counts.authorize} approved and waiting for destinations. Approving a cut sends nothing; only "Send" does, to the destinations you tick.
+        </p>
         {cards.length === 0 && <p className="muted">Nothing waiting.</p>}
-        <div className="entries">
-          {cards.map((card) => {
-            const w = words[card.key] ?? card.captions;
-            const setW = (patch: Partial<Captions>) => setWords((all) => ({ ...all, [card.key]: { ...w, ...patch } }));
-            const mine = chosen[card.key] ?? [];
-            const blockers = blockingIssues(card, w);
-            return (
-              <div className="entry" key={card.key}>
-                <header>
-                  <span className="who">{card.title}</span>
-                  <span className="muted">
-                    {card.profileId ?? 'no profile'} · {card.kind} · rendered {card.rendered.layout}, {(card.rendered.bytes / 1e6).toFixed(1)} MB, {new Date(card.rendered.madeAt).toLocaleString()}
-                  </span>
-                </header>
-                {card.rendered.url && <video src={card.rendered.url} controls preload="none" style={{ width: 160, borderRadius: 8 }} />}
-                <label className="field">
-                  <span>Caption (TikTok, Instagram)</span>
-                  <input value={w.caption} onChange={(e) => setW({ caption: e.target.value })} />
-                </label>
-                <label className="field">
-                  <span>Title (YouTube, Facebook)</span>
-                  <input value={w.youtubeTitle} maxLength={100} onChange={(e) => setW({ youtubeTitle: e.target.value })} />
-                </label>
-                <ul className="saved">
-                  {card.targets.map((t) => (
-                    <li key={t.destinationId}>
-                      <label className="check">
-                        <input
-                          type="checkbox"
-                          disabled={!t.approvable}
-                          checked={mine.includes(t.destinationId)}
-                          onChange={(e) => setChosen((all) => ({ ...all, [card.key]: e.target.checked ? [...mine, t.destinationId] : mine.filter((x) => x !== t.destinationId) }))}
-                        />
-                        {nice(t.platform)} → {t.handle ? `@${t.handle}` : 'account unknown'} on {t.uploadPostProfile ?? 'nothing'}
-                      </label>
-                      <span>
-                        {t.visibility} · {whenLabel(t)}
-                        {t.existing ? ` · already ${t.existing}` : ''}
-                        {t.health !== 'connected' ? ` · ${t.health}` : ''}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                {[...blockers, ...card.issues.filter((i) => !(i.blocking && !i.destinationId)).map((i) => `${i.kind === 'editorial' ? 'Editorial' : 'Technical'}: ${i.text}`)].map((text) => (
-                  <p key={text} className={blockers.includes(text) ? 'today-note bad' : 'today-note'}>
-                    {text}
-                  </p>
+        {SECTIONS.map((section) => {
+          const mine = inSection(cards, section.id);
+          if (!mine.length) return null;
+          return (
+            <div key={section.id}>
+              <h3>
+                {section.title} ({mine.length})
+              </h3>
+              <div className="entries">
+                {mine.map((card) => (
+                  <ReviewEntry
+                    key={card.key}
+                    card={card}
+                    busy={!!busy}
+                    words={words[card.key] ?? card.captions}
+                    setWords={(w) => setWords((all) => ({ ...all, [card.key]: w }))}
+                    chosen={chosen[card.key] ?? []}
+                    setChosen={(ids) => setChosen((all) => ({ ...all, [card.key]: ids }))}
+                    setEditorial={(approved) => void setEditorial(card, approved)}
+                  />
                 ))}
               </div>
-            );
-          })}
-        </div>
+            </div>
+          );
+        })}
         {results.length > 0 && (
           <ul className="saved">
             {results.map((r) => (
@@ -240,10 +230,10 @@ export function Publish() {
               ))}
             </ul>
           )}
-          <Rows title={`Still on this computer (${parts.local.length})`} rows={parts.local} retry={retry} open={openDrawer} />
-          <Rows title={`Handed to Upload-Post (${parts.provider.length})`} rows={parts.provider} retry={retry} open={openDrawer} />
-          <Rows title={`Sent, no answer yet (${parts.unknown.length})`} rows={parts.unknown} retry={retry} open={openDrawer} />
-          <Rows title={`Finished (${parts.done.length})`} rows={parts.done.slice(0, 30)} retry={retry} open={openDrawer} />
+          <Rows title={`Still on this computer (${parts.local.length})`} rows={parts.local} retry={retry} open={openDrawer} takeBack={takeBack} />
+          <Rows title={`Handed to Upload-Post (${parts.provider.length})`} rows={parts.provider} retry={retry} open={openDrawer} takeBack={takeBack} />
+          <Rows title={`Sent, no answer yet (${parts.unknown.length})`} rows={parts.unknown} retry={retry} open={openDrawer} takeBack={takeBack} />
+          <Rows title={`Finished (${parts.done.length})`} rows={parts.done.slice(0, 30)} retry={retry} open={openDrawer} takeBack={takeBack} />
         </section>
       )}
 
@@ -266,7 +256,9 @@ export function Publish() {
 
 const RETRYABLE = ['auth', 'refused', 'unconfigured', 'disconnected'];
 
-function Rows({ title, rows, retry, open }: { title: string; rows: OutboxRow[]; retry(id: string): void; open(id: string): void }) {
+const TAKE_BACK = ['ready', 'draft', 'remotely-scheduled', 'blocked'];
+
+function Rows({ title, rows, retry, open, takeBack }: { title: string; rows: OutboxRow[]; retry(id: string): void; open(id: string): void; takeBack(id: string): void }) {
   if (!rows.length) return null;
   return (
     <>
@@ -275,7 +267,7 @@ function Rows({ title, rows, retry, open }: { title: string; rows: OutboxRow[]; 
         {rows.map((r) => (
           <li key={r.id}>
             <strong>
-              {r.title} · {r.profileId} · {nice(r.platform)} {r.handle ? `@${r.handle}` : ''}
+              {r.title} · {r.profileId} · {nice(r.platform)} {r.handle ? `@${r.handle}` : ''} {r.uploadPostProfile ? `(${r.uploadPostProfile})` : ''}
             </strong>
             <span>
               {r.state}
@@ -293,6 +285,11 @@ function Rows({ title, rows, retry, open }: { title: string; rows: OutboxRow[]; 
                   Try again
                 </button>
               )}{' '}
+              {TAKE_BACK.includes(r.state) && (
+                <button className="pill" onClick={() => takeBack(r.id)} title="Cancels this destination's post only.">
+                  Take back
+                </button>
+              )}{' '}
               <button className="pill" onClick={() => open(r.id)}>
                 Details
               </button>
@@ -301,5 +298,100 @@ function Rows({ title, rows, retry, open }: { title: string; rows: OutboxRow[]; 
         ))}
       </ul>
     </>
+  );
+}
+
+const LONG = new Set(['episode', 'segment']);
+
+/** One cut waiting for review: its editorial step, then where and when it goes. */
+function ReviewEntry(props: { card: ReviewCard; busy: boolean; words: Captions; setWords(w: Captions): void; chosen: string[]; setChosen(ids: string[]): void; setEditorial(approved: boolean): void }) {
+  const { card, words: w, chosen } = props;
+  const setW = (patch: Partial<Captions>) => props.setWords({ ...w, ...patch });
+  const blockers = blockingIssues(card, w);
+  const approved = card.editorial?.state === 'approved';
+  const long = LONG.has(card.kind);
+  const own = card.targets.filter((t) => !t.other);
+  const others = card.targets.filter((t) => t.other);
+  const box = (t: ReviewCard['targets'][number]) => (
+    <li key={t.destinationId}>
+      <label className="check">
+        <input
+          type="checkbox"
+          disabled={!t.approvable || !approved}
+          checked={chosen.includes(t.destinationId)}
+          onChange={(e) => props.setChosen(e.target.checked ? [...chosen, t.destinationId] : chosen.filter((x) => x !== t.destinationId))}
+        />
+        {nice(t.platform)} → {t.handle ? `@${t.handle}` : 'account unknown'} on {t.uploadPostProfile ?? 'nothing'}
+      </label>
+      <span>
+        {t.visibility} · {whenLabel(t)}
+        {t.existing ? ` · already ${t.existing}` : ''}
+        {t.health !== 'connected' ? ` · ${t.health}` : ''}
+        {targetNote(t) ? ` · ${targetNote(t)}` : ''}
+      </span>
+    </li>
+  );
+  return (
+    <div className="entry">
+      <header>
+        <span className="who">{card.title}</span>
+        <span className="muted">
+          {card.profileId ?? 'no profile'} · {card.kind} · rendered {card.rendered.layout}, {(card.rendered.bytes / 1e6).toFixed(1)} MB, {new Date(card.rendered.madeAt).toLocaleString()}
+        </span>
+      </header>
+      {card.cameraOff && <p className="today-note bad">{card.cameraOff}</p>}
+      {card.rendered.url ? <video src={card.rendered.url} controls preload="none" style={{ width: long ? 320 : 160, borderRadius: 8 }} /> : <p className="muted">Watch it in the Review tab.</p>}
+      <div className="post-row">
+        <span className="today-note">1. The cut: {editorialLabel(card)}</span>
+        <button className="pill" disabled={props.busy} onClick={() => props.setEditorial(!approved)}>
+          {approved ? 'Take back the approval' : 'Approve the cut'}
+        </button>
+      </div>
+      <p className="today-note">2. Where and when it goes{approved ? '' : ' (after the cut is approved)'}:</p>
+      {!long && (
+        <label className="field">
+          <span>Caption (TikTok, Instagram)</span>
+          <input value={w.caption} onChange={(e) => setW({ caption: e.target.value })} />
+        </label>
+      )}
+      <label className="field">
+        <span>Title (YouTube{long ? '' : ', Facebook'})</span>
+        <input value={w.youtubeTitle} maxLength={100} onChange={(e) => setW({ youtubeTitle: e.target.value, ...(long ? { caption: e.target.value } : {}) })} />
+      </label>
+      {long && (
+        <label className="field">
+          <span>Description (YouTube)</span>
+          <textarea value={w.youtubeDescription} rows={3} onChange={(e) => setW({ youtubeDescription: e.target.value })} />
+        </label>
+      )}
+      <ul className="saved">{own.map(box)}</ul>
+      {others.length > 0 && (
+        <details>
+          <summary className="muted">Also send to another profile&apos;s account ({others.filter((t) => t.approvable).length} possible)</summary>
+          <ul className="saved">{others.map(box)}</ul>
+        </details>
+      )}
+      {[...blockers, ...card.issues.filter((i) => !(i.blocking && !i.destinationId) && i.text !== card.cameraOff).map((i) => `${i.kind === 'editorial' ? 'Editorial' : 'Technical'}: ${i.text}`)].map((text) => (
+        <p key={text} className={blockers.includes(text) ? 'today-note bad' : 'today-note'}>
+          {text}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/** A profile's own times for long videos (episodes, segment videos), kept apart from its Shorts times. */
+function LongTimes({ profile, busy, save }: { profile: ProfileView; busy: boolean; save(profileId: string, text: string): void }) {
+  const [text, setText] = useState('');
+  return (
+    <div className="post-row">
+      <label className="field">
+        <span>Long-video times ({profile.timezone})</span>
+        <input placeholder={(profile.longTimes ?? []).join(', ') || 'none: straight away'} value={text} onChange={(e) => setText(e.target.value)} />
+      </label>
+      <button className="pill" disabled={busy || !text.trim()} onClick={() => save(profile.id, text)}>
+        Save
+      </button>
+    </div>
   );
 }

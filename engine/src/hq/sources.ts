@@ -74,7 +74,7 @@ export const hqSources: HqSources = {
   async review(at) {
     // Publishing's own list, built by its own function over plain readers: no migration, no provider, no key.
     const cards = await reviewQueue(openPublishing(at.publishingDir), { doFetch: noNetwork, apiKey: () => undefined, now: () => at.now }, '', { projectsDir: at.projectsDir, skipped: at.skipped });
-    return cards.map((c) => ({ sessionId: c.sessionId, editId: c.editId, kind: c.kind }));
+    return cards.map((c) => ({ sessionId: c.sessionId, editId: c.editId, kind: c.kind, section: c.section, approved: c.editorial.state === 'approved' }));
   },
 };
 

@@ -228,7 +228,7 @@ test('the inventory sorts every live session by where its edit stands, and leave
   // the failed edit's one rendered Short still waits for a yes or a Skip.
   assert.equal(hq.inventory.awaitingReview, 3);
   assert.equal(hq.publishing.awaitingApproval, 3);
-  assert.deepEqual(hq.publishing.review, { total: 3, picked: 2, wholeGame: 1, episodes: 0, other: 0, sessions: 2 });
+  assert.deepEqual(hq.publishing.review, { total: 3, picked: 2, wholeGame: 1, episodes: 0, other: 0, sessions: 2, sections: { shorts: 3, manual: 0, episodes: 0, segments: 0 }, editorial: 3, authorize: 0 });
   assert.equal(hq.inventory.ready.find((s) => s.sessionId === READY)!.awaiting, 2);
   assert.deepEqual(hq.inventory.longReview, { sessions: 1, proposed: 2, alternatives: 1 });
   assert.deepEqual(hq.inventory.ready.map((s) => s.sessionId), [READY, LONG], 'a long show with proposals waiting is ready for review');
@@ -438,7 +438,7 @@ test('waiting on you: what needs a look first, then the review, the long-show qu
   assert.equal(lines[0]!.tone, 'bad');
   const review = lines.find((l) => l.key === 'review')!;
   assert.equal(review.text, '3 waiting for review in Publishing', 'the same number and words as the Publishing heading');
-  assert.match(review.detail ?? '', /^2 Shorts the editor picked, 1 whole-game cut, from 2 recordings; the newest is /);
+  assert.match(review.detail ?? '', /^2 Shorts the editor picked, 1 whole-game cut, from 2 recordings; 3 cuts to approve, 0 approved and waiting for destinations; the newest is /);
   assert.match(lines.find((l) => l.key === 'scheduled')!.detail ?? '', /^Next: Post o3 on youtube/);
   assert.equal(deckSummary(hq.decks).text, '3 of 4 decks can be recorded; 1 of those miss some pictures.');
   assert.deepEqual(voiceSummary(hq.voices), { ok: true, text: 'Cohost voice: Gemini 3.8 Live. Reader voice not set up (reveals shown, not spoken).' });

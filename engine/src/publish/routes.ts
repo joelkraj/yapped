@@ -1,18 +1,23 @@
 import fsp from 'node:fs/promises';
 import type http from 'node:http';
 import path from 'node:path';
-import type { ApprovalResult, OutboxItem, OutboxView, ProfileView, PublishPlatform, ReviewCard } from '@yapped/shared';
+import type { ApprovalResult, ContentKind, CreatorProfile, Destination, OutboxItem, OutboxView, ProfileView, PublishPlatform, ReviewCard, ReviewSection } from '@yapped/shared';
 import { projectsDir } from '../config.js';
+import { LONG_DIR } from '../editing/long.js';
 import { env } from '../env.js';
 import type { Guard } from '../guard.js';
 import { readJson, sendJson, UserError } from '../http-util.js';
 import { readJsonCached } from '../json-cache.js';
 import { readSkips } from '../learning/sources.js';
-import { approve, skippedKeys, upload, type Platform } from '../posting.js';
-import { listShorts } from '../shorts.js';
+import { approve, approveEpisode, approveSegment, cancelScheduled, skippedKeys, upload, type Platform, type Post } from '../posting.js';
+import { segmentVideo, segmentVideos } from '../review/segments.js';
+import { listShorts, PART, renderOf, SESSION } from '../shorts.js';
+import { cameraOffNote, cameraOffReason } from './camera.js';
 import { cancelRemote, setDispatch, stopState } from './control.js';
 import { dispatchOne, keyFixed, type DispatchDeps } from './dispatch.js';
 import { discover } from './discovery.js';
+import { allEditorial, editorialState, readEditorial, sectionFor, setEditorial, type Rendered } from './editorial.js';
+import { duplicateOf, sharedAccounts, targetOfItem, destinationKey } from './identity.js';
 import { resolveProfile } from './profiles.js';
 import { publishing, type Publishing } from './service.js';
 import { outboxRow, profileView, reviewCard } from './views.js';
@@ -46,7 +51,9 @@ function dispatchDeps(pub: Publishing, deps: RouteDeps): DispatchDeps {
 
 export async function profileViews(pub: Publishing): Promise<ProfileView[]> {
   const [profiles, destinations] = await Promise.all([pub.profiles.list(), pub.profiles.destinations()]);
-  return profiles.map((p) => profileView(p, destinations.filter((d) => d.profileId === p.id))).sort((a, b) => a.name.localeCompare(b.name));
+  // Two profiles bound to one account are said on both, so nobody takes them for two audiences.
+  const shared = sharedAccounts(destinations);
+  return profiles.map((p) => profileView(p, destinations.filter((d) => d.profileId === p.id), shared)).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export async function outboxView(pub: Publishing): Promise<OutboxView> {
@@ -69,45 +76,146 @@ export interface ReviewFrom {
   skipped?: Set<string>;
 }
 
+/** A session's long-show review queue, as much of it as the review sections need: its clip ids and whether it offers segments. */
+async function longQueueOf(dir: string): Promise<{ ids: Set<string>; segments: boolean }> {
+  const queue = await readJsonCached(path.join(dir, LONG_DIR, 'queue.json'), 'review-sections', (v) => {
+    const entries = Array.isArray((v as { entries?: unknown } | null)?.entries) ? ((v as { entries: { id?: unknown; kind?: unknown; status?: unknown }[] }).entries) : [];
+    return { ids: entries.map((e) => String(e.id ?? '')), segments: entries.some((e) => e.kind === 'segment' && e.status === 'proposed') };
+  });
+  return queue.state === 'ok' ? { ids: new Set(queue.value.ids), segments: queue.value.segments } : { ids: new Set(), segments: false };
+}
+
+/** The edits a session's editor picked (produce.json lists them), for telling them from hand-cut ones. */
+async function pickedOf(dir: string): Promise<Set<string>> {
+  const made = await readJsonCached(path.join(dir, 'produce.json'), 'review-picked', (v) => {
+    const shorts = (v as { shorts?: unknown } | null)?.shorts;
+    return Array.isArray(shorts) ? shorts.map((x) => String((x as { id?: unknown }).id ?? '')) : [];
+  });
+  return new Set(made.state === 'ok' ? made.value : []);
+}
+
+const relTo = (root: string, file: string) => path.relative(root, file).split(path.sep).join('/');
+
 /**
- * Every rendered Short with something left to decide: not skipped, and not already out or on its way
- * everywhere it could go. This is the one rule for "waiting for review": Today counts this same list.
+ * Every rendered video with something left to decide, in its section: Shorts the editor picked (and Joel's
+ * trims of them), edits cut by hand, full episodes, and reviewed long-form segment videos. Skipped ones are
+ * left out, and so is one already out or on its way everywhere its show's profile could send it. This is
+ * the one rule for "waiting for review": Today counts this same list, by section and by editorial state.
  */
 export async function reviewQueue(pub: Publishing, deps: RouteDeps, token = '', from: ReviewFrom = {}): Promise<ReviewCard[]> {
   const root = from.projectsDir ?? projectsDir;
-  const [shorts, skipped, { items }, destinations] = await Promise.all([listShorts(token, root), from.skipped ?? (root === projectsDir ? skippedKeys() : readSkips(root, []).then((list) => new Set(list.map((p) => p.key)))), pub.outbox.list(), pub.profiles.destinations()]);
+  const [shorts, skipped, { items }, destinations, profiles, editorial] = await Promise.all([
+    listShorts(token, root),
+    from.skipped ?? (root === projectsDir ? skippedKeys() : readSkips(root, []).then((list) => new Set(list.map((p) => p.key)))),
+    pub.outbox.list(),
+    pub.profiles.destinations(),
+    pub.profiles.list(),
+    allEditorial(pub.store),
+  ]);
   const now = deps.now();
   const cards: ReviewCard[] = [];
-  // One session's Shorts share its show and profile: work each out once, not once per Short.
-  const shows = new Map<string, Promise<{ show: { channel?: string; legacy: boolean }; resolved: Awaited<ReturnType<typeof resolveProfile>> }>>();
-  const routeOf = (sessionId: string) => {
-    let known = shows.get(sessionId);
+  const groupOf = (p: CreatorProfile) => ({ profile: p, destinations: destinations.filter((d: Destination) => d.profileId === p.id) });
+  // One session's videos share its show, profile, camera and queue: work each out once, not once per video.
+  const sessions = new Map<string, Promise<{ show: { channel?: string; legacy: boolean }; resolved: Awaited<ReturnType<typeof resolveProfile>>; cameraOff?: string; long: { ids: Set<string>; segments: boolean }; picked: Set<string> }>>();
+  const sessionOf = (sessionId: string) => {
+    let known = sessions.get(sessionId);
     if (!known) {
-      known = showOf(sessionId, root).then(async (show) => ({ show, resolved: await resolveProfile(pub.profiles, { ...(show.channel ? { channel: show.channel } : {}), legacySession: show.legacy }) }));
-      shows.set(sessionId, known);
+      const dir = path.join(root, sessionId);
+      known = (async () => {
+        const show = await showOf(sessionId, root);
+        const [resolved, off, long, picked] = await Promise.all([resolveProfile(pub.profiles, { ...(show.channel ? { channel: show.channel } : {}), legacySession: show.legacy }), cameraOffReason(dir), longQueueOf(dir), pickedOf(dir)]);
+        return { show, resolved, ...(off ? { cameraOff: cameraOffNote(off) } : {}), long, picked };
+      })();
+      sessions.set(sessionId, known);
     }
     return known;
   };
-  for (const short of shorts) {
-    // The session's raw preview (camera plus both voices, uncut) plays in the phone's feed but is not an
-    // edit: offered here it put every recorded session on the approval list as a public post.
-    if (short.kind === 'preview') continue;
-    const key = `${short.sessionId}/${short.id}`;
-    if (skipped.has(key)) continue;
-    const { show, resolved } = await routeOf(short.sessionId);
+
+  const offer = async (video: { sessionId: string; id: string; title: string; channel?: string; layout: string; bytes: number; madeAt: string; url?: string; whole?: boolean; belowBar?: boolean; why?: string; kind: 'short' | 'episode' | 'segment' }, rendered: Rendered, section: ReviewSection) => {
+    const key = `${video.sessionId}/${video.id}`;
+    if (skipped.has(key)) return;
+    const { show, resolved, cameraOff } = await sessionOf(video.sessionId);
     const last = items.filter((i) => i.plan.key === key).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    const own = 'held' in resolved ? undefined : resolved.profile;
     const card = reviewCard({
-      short: { ...short, ...(show.channel ? { channel: show.channel } : show.legacy ? { channel: 'main' } : { channel: undefined }) },
-      route: 'held' in resolved ? { held: `${resolved.held.detail} ${resolved.held.action}` } : { profile: resolved.profile, destinations: destinations.filter((d) => d.profileId === resolved.profile.id) },
+      short: { ...video, ...(show.channel ? { channel: show.channel } : show.legacy ? { channel: 'main' } : { channel: undefined }) },
+      section,
+      editorial: editorialState(editorial.get(key), rendered),
+      ...(cameraOff ? { cameraOff } : {}),
+      route: own ? groupOf(own) : { held: `${(resolved as { held: { detail: string; action: string } }).held.detail} ${(resolved as { held: { detail: string; action: string } }).held.action}` },
+      others: profiles.filter((p) => p.id !== own?.id).map(groupOf),
       items,
       ...(last ? { captions: { caption: last.plan.metadata.caption, youtubeTitle: last.plan.metadata.title, youtubeDescription: last.plan.metadata.description } } : {}),
       apiKey: !!deps.apiKey(),
       now,
     });
-    const settled = card.targets.length > 0 && card.targets.every((t) => t.existing && t.existing !== 'blocked');
+    // Settled once the show's own profile has it out or on its way everywhere it could go.
+    const mineOnly = card.targets.filter((t) => !t.other);
+    const settled = mineOnly.length > 0 && mineOnly.every((t) => t.existing && t.existing !== 'blocked');
     if (!settled) cards.push(card);
+  };
+
+  for (const short of shorts) {
+    // The session's raw preview (camera plus both voices, uncut) plays in the phone's feed but is not an
+    // edit: offered here it put every recorded session on the approval list as a public post.
+    if (short.kind === 'preview') continue;
+    const { long, picked: listed } = await sessionOf(short.sessionId);
+    const section = short.kind === 'episode' ? 'episodes' : sectionFor(short.id, (id) => listed.has(id) || long.ids.has(id));
+    const rel = short.kind === 'episode' ? `${short.sessionId}/episode/episode.mp4` : `${short.sessionId}/edits/${short.id}/${short.layout}.mp4`;
+    await offer({ ...short, kind: short.kind }, { path: rel, bytes: short.bytes, mtime: short.madeAt }, section);
+  }
+  // Long-form segment videos the long-show review proposes, rendered, in their current revision.
+  const withSegments = [...new Set(shorts.map((s) => s.sessionId))];
+  const more = (await fsp.readdir(root).catch(() => [] as string[])).filter((name) => SESSION.test(name) && !name.startsWith('_') && !withSegments.includes(name));
+  for (const sessionId of [...withSegments, ...more]) {
+    const dir = path.join(root, sessionId);
+    if (!(await longQueueOf(dir)).segments) continue;
+    for (const v of await segmentVideos(dir)) {
+      const stat = await fsp.stat(v.file).catch(() => null);
+      if (!stat) continue;
+      const rendered = { path: relTo(root, v.file), bytes: stat.size, mtime: stat.mtime.toISOString() };
+      await offer({ sessionId, id: v.clipId, title: v.title, layout: 'segment', bytes: stat.size, madeAt: rendered.mtime, kind: 'segment' }, rendered, 'segments');
+    }
   }
   return cards.sort((a, b) => b.rendered.madeAt.localeCompare(a.rendered.madeAt));
+}
+
+/** A cut as it stands now: what it is, its section, and its exact render. Null when it has none. */
+export async function currentCut(sessionId: string, editId: string, root: string = projectsDir): Promise<{ key: string; kind: ContentKind; section: ReviewSection; file: string; rendered: Rendered } | null> {
+  if (!SESSION.test(sessionId) || sessionId.startsWith('_') || !PART.test(editId)) return null;
+  const dir = path.join(root, sessionId);
+  const key = `${sessionId}/${editId}`;
+  const at = async (file: string) => {
+    const s = await fsp.stat(file).catch(() => null);
+    return s?.isFile() ? { path: relTo(root, file), bytes: s.size, mtime: s.mtime.toISOString() } : null;
+  };
+  if (editId === 'episode') {
+    const file = path.join(dir, 'episode', 'episode.mp4');
+    const rendered = await at(file);
+    return rendered ? { key, kind: 'episode', section: 'episodes', file, rendered } : null;
+  }
+  if (editId.startsWith('segment-')) {
+    const v = await segmentVideo(dir, editId);
+    const rendered = v ? await at(v.file) : null;
+    if (v && rendered) return { key, kind: 'segment', section: 'segments', file: v.file, rendered };
+  }
+  const render = await renderOf(dir, editId);
+  if (!render) return null;
+  const rendered = await at(render.file);
+  if (!rendered) return null;
+  const made = await readJsonCached<{ shorts?: { id: string; whole?: boolean }[] }>(path.join(dir, 'produce.json'));
+  const shorts = made.state === 'ok' ? (made.value?.shorts ?? []) : [];
+  const [long, picked] = await Promise.all([longQueueOf(dir), pickedOf(dir)]);
+  const section = sectionFor(editId, (id) => picked.has(id) || long.ids.has(id));
+  return { key, kind: shorts.find((s) => s.id === editId)?.whole ? 'whole-game' : 'moment', section, file: render.file, rendered };
+}
+
+/** Joel's editorial approval of a cut's current render, or taking it back. Sends nothing. */
+export async function setCutEditorial(pub: Publishing, body: { sessionId?: string; editId?: string; approved?: unknown; note?: string }) {
+  if (typeof body.approved !== 'boolean') throw new UserError('Say whether the cut is approved.');
+  const cut = await currentCut(String(body.sessionId ?? ''), String(body.editId ?? ''));
+  if (!cut) throw new UserError('That cut has no rendered video to approve.', 404);
+  return setEditorial(pub.store, { key: cut.key, sessionId: String(body.sessionId), editId: String(body.editId), section: cut.section, revision: cut.rendered, approved: body.approved, ...(body.note ? { note: String(body.note) } : {}) });
 }
 
 export interface BatchItem {
@@ -120,16 +228,18 @@ export interface BatchItem {
 }
 
 /**
- * Approve several Shorts at once, each to the destinations chosen for it, and report each destination on
- * its own. One Short goes to one profile per approval: destinations of two profiles for one Short are
- * refused here rather than guessed between.
+ * Publication authorization: send several cuts, each to the destinations chosen for it, and report each
+ * destination on its own. Only a cut whose current render Joel has approved editorially is sent; the rest
+ * are refused, and nothing goes out for them. Destinations of several profiles are sent profile by
+ * profile, so the same cut can reach two accounts on one platform; an account that already has it, through
+ * any profile, is not sent it again.
  */
 export async function approveBatch(pub: Publishing, batch: BatchItem[], deps: RouteDeps): Promise<ApprovalResult[]> {
   const results: ApprovalResult[] = [];
   for (const entry of batch) {
     const key = `${entry.sessionId}/${entry.editId}`;
     const ids = [...new Set(entry.destinationIds ?? [])];
-    const fail = (detail: string) => ids.forEach((destinationId) => results.push({ key, destinationId, ok: false, detail }));
+    const fail = (detail: string, which = ids) => which.forEach((destinationId) => results.push({ key, destinationId, ok: false, detail }));
     if (!ids.length) {
       results.push({ key, destinationId: '', ok: false, detail: 'No destination was chosen.' });
       continue;
@@ -137,25 +247,41 @@ export async function approveBatch(pub: Publishing, batch: BatchItem[], deps: Ro
     const known = await Promise.all(ids.map((id) => pub.profiles.destination(id)));
     const missing = ids.filter((_, i) => !known[i]);
     if (missing.length) {
-      fail(`No such destination: ${missing.join(', ')}. Nothing was sent for this Short.`);
+      fail(`No such destination: ${missing.join(', ')}. Nothing was sent for this one.`);
       continue;
     }
-    const owners = new Set(known.map((d) => d!.profileId));
-    if (owners.size > 1) {
-      fail('Those destinations belong to different profiles. Approve this Short for one profile at a time.');
+    const cut = await currentCut(entry.sessionId, entry.editId);
+    if (!cut) {
+      fail('It has no rendered video to send.');
       continue;
     }
-    const profileId = [...owners][0]!;
-    const platforms = known.map((d) => d!.platform as PublishPlatform);
-    try {
-      const post = await approve({ sessionId: entry.sessionId, editId: entry.editId, captions: entry.captions, profileId, platforms: platforms as Platform[], ...(entry.now ? { now: true } : {}) }, deps.doFetch);
-      for (const d of known) {
-        const mine = post.destinations?.find((x) => x.platform === d!.platform && x.profileId === profileId && x.state !== 'cancelled');
-        const ok = !!mine && !['blocked', 'failed'].includes(mine.state);
-        results.push({ key, destinationId: d!.id, ok, ...(mine ? { state: mine.state } : {}), detail: mine?.detail ?? (mine ? `Now ${mine.state}.` : 'Not sent.') });
+    const verdict = editorialState(await readEditorial(pub.store, key), cut.rendered);
+    if (verdict.state !== 'approved') {
+      fail(verdict.state === 'stale' ? 'It was rendered again after you approved the cut: approve the new cut first. Nothing was sent.' : 'Approve the cut first: choosing destinations comes after the editorial approval. Nothing was sent.');
+      continue;
+    }
+    const byProfile = new Map<string, Destination[]>();
+    for (const d of known) byProfile.set(d!.profileId, [...(byProfile.get(d!.profileId) ?? []), d!]);
+    for (const [profileId, mine] of byProfile) {
+      const platforms = mine.map((d) => d.platform as PublishPlatform);
+      try {
+        const words = { title: entry.captions?.youtubeTitle ?? '', description: entry.captions?.youtubeDescription ?? '' };
+        const post: Post =
+          cut.kind === 'episode'
+            ? await approveEpisode({ sessionId: entry.sessionId, ...words, profileId, ...(entry.now ? { now: true } : {}) }, deps.doFetch)
+            : cut.kind === 'segment'
+              ? await approveSegment({ sessionId: entry.sessionId, clipId: entry.editId, ...words, profileId, platforms, ...(entry.now ? { now: true } : {}) }, deps.doFetch)
+              : await approve({ sessionId: entry.sessionId, editId: entry.editId, captions: entry.captions, profileId, platforms: platforms as Platform[], ...(entry.now ? { now: true } : {}) }, deps.doFetch);
+        for (const d of mine) {
+          const note = post.notes?.find((n) => n.destinationId === d.id);
+          const dest = post.destinations?.find((x) => (x.destinationId ?? `${x.profileId}.${x.platform}`) === d.id && x.state !== 'cancelled');
+          const sent = note?.outcome === 'sent';
+          const ok = sent && !!dest && !['blocked', 'failed'].includes(dest.state);
+          results.push({ key, destinationId: d.id, ok, ...(dest ? { state: dest.state } : {}), detail: sent ? (dest?.detail ?? `Now ${dest?.state ?? 'sent'}.`) : (note?.detail ?? 'Not sent.') });
+        }
+      } catch (err) {
+        fail(err instanceof Error ? err.message : String(err), mine.map((d) => d.id));
       }
-    } catch (err) {
-      fail(err instanceof Error ? err.message : String(err));
     }
   }
   return results;
@@ -235,9 +361,34 @@ export async function handlePublishing(req: http.IncomingMessage, res: http.Serv
     const reports = await cancelRemote(pub.outbox, dispatchDeps(pub, deps), { ...(body.profileId ? { profileId: body.profileId } : {}), ...(Array.isArray(body.ids) ? { ids: body.ids } : {}) });
     return answer({ reports, outbox: await outboxView(pub) });
   }
+  if (post && route === 'editorial') {
+    // Editorial approval only: the cut is good. Nothing is put in the outbox or sent by this.
+    return answer(await setCutEditorial(pub, await readJson<{ sessionId?: string; editId?: string; approved?: unknown; note?: string }>(req)));
+  }
+  if (post && route === 'cancel') {
+    // Take back one destination's post: another account's post of the same video is left alone.
+    const body = await readJson<{ id?: string }>(req);
+    const item = body.id ? await pub.outbox.get(body.id) : undefined;
+    if (!item) throw new UserError('No such outbox item.', 404);
+    await cancelScheduled(item.plan.key, deps.doFetch, { id: item.plan.id });
+    return answer(outboxRow((await pub.outbox.get(item.plan.id)) ?? item));
+  }
+  if (post && route === 'long-times') {
+    // A profile's own times for long videos (episodes, segment videos), kept apart from its Shorts times.
+    const body = await readJson<{ profileId?: string; longTimes?: unknown }>(req);
+    const profile = body.profileId ? await pub.profiles.get(body.profileId) : undefined;
+    if (!profile) throw new UserError('No such profile.', 404);
+    if (!Array.isArray(body.longTimes) || body.longTimes.some((t) => typeof t !== 'string')) throw new UserError('Give the long-video times as a list, like ["18:00"].');
+    const saved = await pub.profiles.save({ id: profile.id, name: profile.name, policy: { ...profile.policy, longTimes: (body.longTimes as string[]).map((t) => t.trim()).filter(Boolean), longOwn: true } });
+    return answer({ id: saved.id, longTimes: saved.policy.longTimes, shortTimes: saved.policy.shortTimes, timezone: saved.timezone });
+  }
   if (post && route === 'retry') {
     const body = await readJson<{ id?: string }>(req);
     if (!body.id) throw new UserError('Which item?');
+    // Never a second copy on one account: if the same account already has this video (or is getting it), through any profile, it is not tried again.
+    const was = await pub.outbox.get(body.id);
+    const twin = was ? duplicateOf(was, (await pub.outbox.list()).items) : undefined;
+    if (twin) throw new UserError(`The same account already ${twin.state === 'published' ? 'has this video' : 'is getting this video'} through ${destinationKey(targetOfItem(twin))}, so this one is not tried again.`);
     const item = await pub.outbox.retry(body.id, 'Tried again by the creator.').catch((err) => {
       throw new UserError(err instanceof Error ? err.message : String(err));
     });

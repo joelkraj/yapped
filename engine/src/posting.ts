@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { AccountBinding, ContentKind, CreatorProfile, Destination, EditDecision, HoldReason, OutboxItem, OutboxState, PublicationMetadata, PublicationPlan, PublishPlatform } from '@yapped/shared';
+import type { AccountBinding, ContentKind, CreatorProfile, Destination, DestinationNote, EditDecision, HoldReason, MetricState, OutboxItem, OutboxState, PublicationMetadata, PublicationPlan, PublishPlatform, ReviewSection } from '@yapped/shared';
 import { findChannel, listChannels, sessionInfo, type Channel } from './channels.js';
 import { projectsDir, repoRoot } from './config.js';
 import { episodeDir, episodeOf, withChapters } from './episode.js';
@@ -9,6 +9,9 @@ import { env } from './env.js';
 import { UserError } from './http-util.js';
 import { getLlm } from './llm/llm.js';
 import { recordAsset } from './publish/assets.js';
+import { cameraOffNote, cameraOffReason } from './publish/camera.js';
+import { editorialState, readEditorial, sectionFor, setEditorial, type Rendered } from './publish/editorial.js';
+import { destinationKey, sameAccount, targetOfDestination, targetOfItem } from './publish/identity.js';
 import { cancelOne, dispatchOne, tick, type DispatchDeps } from './publish/dispatch.js';
 import { measureDue, measureItem, readSnapshots } from './publish/metrics.js';
 import { mintSubmission, move, sha256, type OutboxTx } from './publish/outbox.js';
@@ -18,6 +21,7 @@ import { API, linkOf, readUploadReply, type PlatformReply, type UploadOutcome } 
 import { publishing, type Publishing } from './publish/service.js';
 import { localLabel, nextSlotIn } from './publish/slots.js';
 import { addVerdict, verdictFor } from './render/moments.js';
+import { segmentVideo } from './review/segments.js';
 import { PART, SESSION, renderOf } from './shorts.js';
 
 /**
@@ -70,6 +74,14 @@ export interface PostDestination {
   reason?: HoldReason;
   detail?: string;
   action?: string;
+  /** The account it was bound to, when known. */
+  uploadPostProfile?: string;
+  accountId?: string;
+  scheduledAt?: string;
+  url?: string;
+  /** This destination's own numbers: never added to another destination's, even on the same platform. */
+  metrics?: Metrics;
+  metricStates?: Record<string, MetricState>;
 }
 
 export interface Post {
@@ -113,6 +125,8 @@ export interface Post {
   duplicate?: boolean;
   /** Each destination's own state in the outbox. */
   destinations?: PostDestination[];
+  /** What the approval that returned this post did for each destination it was asked for. */
+  notes?: DestinationNote[];
   updatedAt: string;
 }
 
@@ -504,6 +518,29 @@ interface Approval {
   long?: boolean;
   /** The only platforms this kind of video goes to. */
   only?: PublishPlatform[];
+  /** Which part of the review it belongs to, for its editorial record. */
+  section: ReviewSection;
+  /** The segment it was cut from, for a segment video. */
+  segmentId?: string;
+}
+
+const NOUN: Record<ContentKind, string> = { moment: 'Short', 'whole-game': 'Short', card: 'Short', episode: 'episode', segment: 'segment video' };
+
+/** The exact render, as an editorial approval names it. */
+async function renderedOf(file: string): Promise<Rendered> {
+  const s = await fsp.stat(file);
+  return { path: relative(file), bytes: s.size, mtime: s.mtime.toISOString() };
+}
+
+/**
+ * The creator's own one-tap Post (the phone's Shorts list) is both steps at once: it is recorded as the
+ * editorial approval of that render too, unless one is already there. A rule's post never is.
+ */
+async function noteCreatorsCut(pub: Publishing, a: Approval) {
+  if (a.auto || a.test) return;
+  const revision = await renderedOf(a.file);
+  if (editorialState(await readEditorial(pub.store, a.key), revision).state === 'approved') return;
+  await setEditorial(pub.store, { key: a.key, sessionId: a.sessionId, editId: a.editId, section: a.section, revision, approved: true, via: 'post' });
 }
 
 /**
@@ -526,7 +563,8 @@ async function approveItems(a: Approval, doFetch: Fetch): Promise<{ post: Post; 
   const channel = await findChannel(session.channel ?? (session.legacy ? 'main' : undefined));
   const resolved = await resolveProfile(pub.profiles, { ...(a.profileId !== undefined ? { profileId: a.profileId } : {}), ...(session.channel ? { channel: session.channel } : {}), legacySession: session.legacy });
   const decided = !!(await load())[a.key];
-  const asset = await recordAsset(pub.store, { file: a.file, projectsDir, sessionId: a.sessionId, editId: a.editId, layout: a.layout, kind: a.kind });
+  const asset = await recordAsset(pub.store, { file: a.file, projectsDir, sessionId: a.sessionId, editId: a.editId, layout: a.layout, kind: a.kind, ...(a.segmentId ? { segmentId: a.segmentId } : {}) });
+  const noun = NOUN[a.kind];
   const test = !!a.test;
   const metadata: PublicationMetadata = {
     title: a.captions.youtubeTitle.trim().slice(0, 100),
@@ -593,6 +631,9 @@ async function approveItems(a: Approval, doFetch: Fetch): Promise<{ post: Post; 
         ? `"${profile.name}"'s autopilot does not cover ${a.kind === 'whole-game' ? 'whole-game cuts' : `${a.kind}s`}.`
         : '';
     if (why) return holdAll({ reason: 'policy', detail: why, action: 'Look at it and post it by hand, or change the profile\'s autopilot rule.', profileId: profile.id, timezone: profile.timezone, platforms: channel?.posting.platforms ?? [], ruleRevision: rule!.revision });
+    // A cut whose camera was off is never sent by a rule, whatever the rule covers.
+    const off = await cameraOffReason(a.dir);
+    if (off) return holdAll({ reason: 'policy', detail: cameraOffNote(off), action: 'Watch it, and post it by hand if it is right.', profileId: profile.id, timezone: profile.timezone, platforms: channel?.posting.platforms ?? [], ruleRevision: rule!.revision });
   }
   if (!env('UPLOAD_POST_API_KEY')) throw new UserError(NO_KEY);
   const destinations = (await pub.profiles.destinations(profile.id)).filter((d) => d.health.state !== 'unconfigured' && d.uploadPostProfile);
@@ -609,34 +650,46 @@ async function approveItems(a: Approval, doFetch: Fetch): Promise<{ post: Post; 
   const targets = destinations.filter(
     (d) => asked.includes(d.platform) && (!a.only || a.only.includes(d.platform)) && (!test || d.capabilities?.canBePrivate) && (!d.capabilities || d.capabilities.kinds.includes(a.kind)),
   );
-  if (!targets.length) throw new UserError(test ? 'A private test needs TikTok or YouTube.' : a.only ? 'Full episodes go to YouTube, and this channel does not post there.' : 'Pick at least one place to post it.');
+  if (!targets.length)
+    throw new UserError(
+      test ? 'A private test needs TikTok or YouTube.' : a.kind === 'episode' || a.kind === 'segment' ? `A ${noun} goes to YouTube, and this profile does not post there.` : 'Pick at least one place to post it.',
+    );
   const visibility = test ? 'private' : profile.policy.visibility;
   const rev = metadataRevision(metadata, visibility, test);
   const times = a.long ? profile.policy.longTimes : profile.policy.shortTimes;
   const wantsTime = !a.now && !test;
 
-  const { send, firstTime } = await pub.outbox.atomically(async (tx) => {
+  const { send, firstTime, notes } = await pub.outbox.atomically(async (tx) => {
     const all = await tx.list();
     const mine = all.filter((i) => i.plan.key === a.key);
-    // One Short goes out at one time: a platform added to a Short already waiting joins it then.
-    const waiting = mine.find((i) => i.plan.scheduledAt && HOLDS_A_TIME.includes(i.state) && Date.parse(i.plan.scheduledAt) > tx.now + 10 * 60_000);
+    // One video goes out at one time on a profile: a platform added to one already waiting there joins it then.
+    // Another profile has its own times, so its waiting items are not joined.
+    const waiting = mine.find((i) => i.plan.profileId === profile.id && i.plan.scheduledAt && HOLDS_A_TIME.includes(i.state) && Date.parse(i.plan.scheduledAt) > tx.now + 10 * 60_000);
     const slot = !wantsTime
       ? null
       : waiting
         ? { at: new Date(waiting.plan.scheduledAt!), local: waiting.plan.localTime ?? localLabel(Date.parse(waiting.plan.scheduledAt!), profile.timezone) }
         : nextSlotIn(times, takenSlots(all, profile.id, a.key), profile.timezone, tx.now);
     const send: string[] = [];
-    let out = 0;
-    let busy = 0;
+    const notes: DestinationNote[] = [];
+    const note = (d: Destination, outcome: DestinationNote['outcome'], detail: string, itemId?: string) => notes.push({ destinationId: d.id, profileId: d.profileId, platform: d.platform, outcome, detail, ...(itemId ? { itemId } : {}) });
     for (const d of targets) {
-      const here = mine.filter((i) => i.plan.platform === d.platform);
+      // Everything for this video that reaches the same account, through this destination or another
+      // profile's: a second account on the same platform is not here, the same account twice is.
+      const account = targetOfDestination(d);
+      const here = mine.filter((i) => sameAccount(targetOfItem(i), account));
+      const through = (i: OutboxItem) => destinationKey(targetOfItem(i));
       // A private test that went out does not stop the real post.
-      if (here.some((i) => i.state === 'published' && (!i.plan.test || test))) {
-        out += 1;
+      const posted = here.find((i) => i.state === 'published' && (!i.plan.test || test));
+      if (posted) {
+        if (through(posted) === d.id) note(d, 'already-posted', `Already posted on ${d.platform}.`, posted.plan.id);
+        else note(d, 'same-account', `Already posted to this ${d.platform} account through ${through(posted)}, so it is not sent twice.`, posted.plan.id);
         continue;
       }
-      if (here.some((i) => !['published', 'failed', 'blocked', 'cancelled'].includes(i.state) || (i.state === 'blocked' && i.hold?.remoteJobId))) {
-        busy += 1;
+      const going = here.find((i) => !['published', 'failed', 'blocked', 'cancelled'].includes(i.state) || (i.state === 'blocked' && i.hold?.remoteJobId));
+      if (going) {
+        if (through(going) === d.id) note(d, 'on-its-way', `Already on its way to ${d.platform} (${going.state}).`, going.plan.id);
+        else note(d, 'same-account', `Already on its way to this ${d.platform} account through ${through(going)}, so it is not sent twice.`, going.plan.id);
         continue;
       }
       const same = here.filter((i) => i.plan.destinationId === d.id && i.plan.asset.sha256 === asset.sha256 && i.plan.metadataRevision === rev);
@@ -645,11 +698,14 @@ async function approveItems(a: Approval, doFetch: Fetch): Promise<{ post: Post; 
         await retryIn(tx, again);
         await tx.put(again);
         send.push(again.plan.id);
+        note(d, 'sent', 'Approved again.', again.plan.id);
         continue;
       }
-      // What failed or was held before on this platform is replaced by this approval, and kept as taken back.
-      for (const old of here.filter((i) => i.state === 'failed' || i.state === 'blocked')) {
-        move(old, 'cancelled', 'Replaced by a newer approval.', tx.at);
+      // What failed or was held before for this account is replaced by this approval, and kept as taken
+      // back; so is a hold that never reached any account (no profile, no destination) on this platform.
+      const unbound = (i: OutboxItem) => !i.binding && i.plan.platform === d.platform;
+      for (const old of mine.filter((i) => (i.state === 'failed' || (i.state === 'blocked' && !i.hold?.remoteJobId)) && (here.includes(i) || unbound(i)))) {
+        move(old, 'cancelled', through(old) === d.id || unbound(old) ? 'Replaced by a newer approval.' : `Replaced by a newer approval through ${d.id}, which reaches the same account.`, tx.at);
         await tx.put(old);
       }
       const plan = planFor({ id: planId(`${d.id}|${asset.sha256}|${rev}`, same.length), repeat: same.length, profileId: profile.id, platform: d.platform, destinationId: d.id, visibility, timezone: profile.timezone, at: slot, ...(rule ? { ruleRevision: rule.revision } : {}) }, tx.at);
@@ -665,20 +721,29 @@ async function approveItems(a: Approval, doFetch: Fetch): Promise<{ post: Post; 
       };
       const { item } = await pub.outbox.createIn(tx, plan, { state: 'ready', binding, why: a.auto ? 'Approved by autopilot.' : test ? 'Approved as a private test.' : 'Approved by the creator.' });
       send.push(item.plan.id);
+      mine.push(item);
+      note(d, 'sent', a.auto ? 'Approved by autopilot.' : 'Approved.', item.plan.id);
     }
-    if (!send.length) throw new UserError(out && !busy ? (a.kind === 'episode' ? 'That episode is already posted.' : 'That Short is already posted.') : a.kind === 'episode' ? 'That episode is already on its way.' : 'That Short is already on its way.');
-    return { send, firstTime: !mine.length };
+    if (!send.length) {
+      const twice = notes.filter((n) => n.outcome === 'same-account');
+      if (twice.length === notes.length) throw new UserError(`That ${noun} ${twice.map((n) => n.detail.replace(/^Already /, 'is already ').replace(/, so it is not sent twice\.$/, '')).join('; ')}: it is not sent to one account twice.`);
+      const out = notes.some((n) => n.outcome === 'already-posted');
+      const busy = notes.some((n) => n.outcome === 'on-its-way');
+      throw new UserError(out && !busy ? `That ${noun} is already posted.` : `That ${noun} is already on its way.`);
+    }
+    return { send, firstTime: !all.some((i) => i.plan.key === a.key), notes };
   });
 
   const deps = depsFor(pub, doFetch);
   for (const id of send) await dispatchOne(pub.outbox, id, deps).catch((err) => console.error(`[publish] ${id} could not be sent:`, err instanceof Error ? err.message : err));
-  return { post: (await postFor(pub, a.key))!, firstTime: firstTime && !decided };
+  return { post: { ...(await postFor(pub, a.key))!, notes }, firstTime: firstTime && !decided };
 }
 
-/** What kind of Short an edit is, from its session's production record. */
-async function kindOf(dir: string, editId: string): Promise<ContentKind> {
+/** What kind of Short an edit is, and which review section it belongs to, from its session's production record. */
+async function kindOf(dir: string, editId: string): Promise<{ kind: ContentKind; section: ReviewSection }> {
   const production = JSON.parse(await fsp.readFile(path.join(dir, 'produce.json'), 'utf8').catch(() => '{}')) as { shorts?: { id: string; whole?: boolean }[] };
-  return production.shorts?.find((s) => s.id === editId)?.whole ? 'whole-game' : 'moment';
+  const listed = new Set((production.shorts ?? []).map((s) => s.id));
+  return { kind: production.shorts?.find((s) => s.id === editId)?.whole ? 'whole-game' : 'moment', section: sectionFor(editId, (id) => listed.has(id)) };
 }
 
 /** Read the numbers of a few published posts that are due a look. */
@@ -755,8 +820,8 @@ export async function approve(req: PostRequest, doFetch: Fetch = fetch): Promise
   if (!render) throw new UserError('That Short has not been rendered yet.');
   const c = req.captions;
   if (!c?.caption?.trim() || !c.youtubeTitle?.trim()) throw new UserError('A Short needs a caption and a YouTube title.');
-  const { post, firstTime } = await approveItems(
-    {
+  const { kind, section } = await kindOf(dir, req.editId);
+  const approval: Approval = {
       key: `${req.sessionId}/${req.editId}`,
       title: edit.title,
       sessionId: req.sessionId,
@@ -764,16 +829,17 @@ export async function approve(req: PostRequest, doFetch: Fetch = fetch): Promise
       dir,
       file: render.file,
       layout: render.layout,
-      kind: await kindOf(dir, req.editId),
+      kind,
+      section,
       captions: c,
       ...(req.platforms ? { platforms: req.platforms } : {}),
       ...(req.profileId !== undefined ? { profileId: req.profileId } : {}),
       ...(req.now ? { now: true } : {}),
       ...(req.test ? { test: true } : {}),
       ...(req.auto ? { auto: true } : {}),
-    },
-    doFetch,
-  );
+  };
+  await noteCreatorsCut(await publishing(), approval);
+  const { post, firstTime } = await approveItems(approval, doFetch);
   if (firstTime && !req.test && !req.auto) await addVerdict(verdictFor(edit, true), (await sessionInfo(dir)).channel).catch(() => undefined);
   return post;
 }
@@ -797,8 +863,7 @@ export async function approveEpisode(req: EpisodeRequest, doFetch: Fetch = fetch
   const title = (req.title ?? '').trim().slice(0, 100);
   if (!title) throw new UserError('An episode needs a title.');
   const thumb = path.join(episodeDir(req.sessionId), 'thumb.jpg');
-  const { post } = await approveItems(
-    {
+  const approval: Approval = {
       key: `${req.sessionId}/episode`,
       title,
       sessionId: req.sessionId,
@@ -807,6 +872,7 @@ export async function approveEpisode(req: EpisodeRequest, doFetch: Fetch = fetch
       file,
       layout: 'episode',
       kind: 'episode',
+      section: 'episodes',
       ...(fs.existsSync(thumb) ? { thumbnail: relative(thumb) } : {}),
       captions: { caption: title, youtubeTitle: title, youtubeDescription: withChapters((req.description ?? '').trim(), episode.chapters) },
       only: ['youtube'],
@@ -814,10 +880,60 @@ export async function approveEpisode(req: EpisodeRequest, doFetch: Fetch = fetch
       ...(req.profileId !== undefined ? { profileId: req.profileId } : {}),
       ...(req.now ? { now: true } : {}),
       ...(req.test ? { test: true } : {}),
-    },
-    doFetch,
-  );
+  };
+  await noteCreatorsCut(await publishing(), approval);
+  const { post } = await approveItems(approval, doFetch);
   return post;
+}
+
+export interface SegmentRequest {
+  sessionId: string;
+  /** The review clip of the segment, `segment-<id>`. */
+  clipId: string;
+  title: string;
+  description: string;
+  profileId?: string;
+  platforms?: PublishPlatform[];
+  now?: boolean;
+  test?: boolean;
+}
+
+/**
+ * The creator authorized a reviewed long-form segment video: its current revision (the producer's, or
+ * Joel's trim) goes to the destinations that take long videos, at the profile's long-video times. It is
+ * keyed `<session>/<clip>`, so a later revision of the same segment is the same video and is not sent
+ * to an account twice.
+ */
+export async function approveSegment(req: SegmentRequest, doFetch: Fetch = fetch): Promise<Post> {
+  if (!SESSION.test(req.sessionId) || req.sessionId.startsWith('_') || !/^segment-[a-z0-9-]{1,100}$/.test(req.clipId ?? '')) throw new UserError('That is not a segment video.');
+  const dir = path.join(projectsDir, req.sessionId);
+  const video = await segmentVideo(dir, req.clipId);
+  if (!video) throw new UserError('That segment video has not been rendered yet.', 404);
+  const title = (req.title ?? '').trim().slice(0, 100);
+  if (!title) throw new UserError('A segment video needs a title.');
+  return (
+    await approveItems(
+      {
+        key: `${req.sessionId}/${req.clipId}`,
+        title,
+        sessionId: req.sessionId,
+        editId: req.clipId,
+        dir,
+        file: video.file,
+        layout: 'segment',
+        kind: 'segment',
+        section: 'segments',
+        segmentId: video.segmentId,
+        captions: { caption: title, youtubeTitle: title, youtubeDescription: (req.description ?? '').trim() },
+        long: true,
+        ...(req.platforms?.length ? { platforms: req.platforms } : {}),
+        ...(req.profileId !== undefined ? { profileId: req.profileId } : {}),
+        ...(req.now ? { now: true } : {}),
+        ...(req.test ? { test: true } : {}),
+      },
+      doFetch,
+    )
+  ).post;
 }
 
 /**
@@ -825,9 +941,10 @@ export async function approveEpisode(req: EpisodeRequest, doFetch: Fetch = fetch
  * holds is cancelled there, and only its word counts: a cancel that raced the post going out ends as
  * posted, and one it never confirmed stays visibly unconfirmed. The records are kept either way.
  */
-export async function cancelScheduled(key: string, doFetch: Fetch = fetch): Promise<void> {
+export async function cancelScheduled(key: string, doFetch: Fetch = fetch, only: { destinationId?: string; id?: string } = {}): Promise<void> {
   const pub = await publishing();
-  const mine = (await pub.outbox.list()).items.filter((i) => i.plan.key === key);
+  // One destination's post can be taken back on its own: another account's post of the same video is left alone.
+  const mine = (await pub.outbox.list()).items.filter((i) => i.plan.key === key && (!only.id || i.plan.id === only.id) && (!only.destinationId || destinationKey(targetOfItem(i)) === only.destinationId));
   if (!mine.length) throw new UserError('That post is not on the schedule.', 404);
   const waiting = mine.filter((i) => ['ready', 'draft', 'remotely-scheduled', 'blocked'].includes(i.state));
   if (!waiting.length) throw new UserError(mine.some((i) => i.state === 'published') ? 'That one has already gone out.' : 'That one is not waiting to go out.');

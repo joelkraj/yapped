@@ -1,4 +1,4 @@
-import type { ContentKind, CreatorProfile, DeckCheck, Destination, OutboxItem, OutboxSummary, ProfileStanding, PublishPlatform, SegmentKind } from '@yapped/shared';
+import type { ContentKind, CreatorProfile, DeckCheck, Destination, OutboxItem, OutboxSummary, ProfileStanding, PublishPlatform, ReviewSection, SegmentKind } from '@yapped/shared';
 import type { SessionFacts, SkipDecision } from '../learning/model.js';
 import { profileView } from '../publish/views.js';
 import { recordIdeas, type RecordIdea } from '../today.js';
@@ -101,6 +101,15 @@ export interface HqReview {
   other: number;
   /** How many recordings they come from. */
   sessions: number;
+  /** The same list by the review's own sections: Shorts, hand-cut edits, full episodes, segment videos. */
+  sections: Record<ReviewSection, number>;
+  /**
+   * The two separate steps. editorial: cuts Joel has not approved yet (or that were rendered again since).
+   * authorize: cuts he approved that still wait for him to choose where and when they go. Nothing in
+   * either is sent: only an authorization sends.
+   */
+  editorial: number;
+  authorize: number;
 }
 
 export interface HqPublishing {
@@ -195,6 +204,10 @@ export interface ReviewEntry {
   sessionId: string;
   editId: string;
   kind: ContentKind;
+  /** The review section it is in. Unset (an older reader): worked out as before. */
+  section?: ReviewSection;
+  /** Whether Joel approved this cut editorially. */
+  approved?: boolean;
 }
 
 export interface HqInputs {
@@ -322,12 +335,28 @@ export function profilesOf(inputs: Pick<HqInputs, 'profiles' | 'destinations' | 
 
 /** The review queue by kind; an edit counts as picked when its session's produce.json lists it as a moment. */
 export function reviewBreakdown(inputs: Pick<HqInputs, 'review' | 'sessions'>): HqReview {
-  const out: HqReview = { total: inputs.review.length, picked: 0, wholeGame: 0, episodes: 0, other: 0, sessions: new Set(inputs.review.map((r) => r.sessionId)).size };
+  const out: HqReview = {
+    total: inputs.review.length,
+    picked: 0,
+    wholeGame: 0,
+    episodes: 0,
+    other: 0,
+    sessions: new Set(inputs.review.map((r) => r.sessionId)).size,
+    sections: { shorts: 0, manual: 0, episodes: 0, segments: 0 },
+    editorial: 0,
+    authorize: 0,
+  };
   for (const r of inputs.review) {
     if (r.editId === 'episode') out.episodes++;
+    // A segment video is counted in its own section only, never as an "other edit".
+    else if (r.kind === 'segment') void 0;
     else if (r.kind === 'whole-game') out.wholeGame++;
     else if (inputs.sessions[r.sessionId]?.shorts.some((s) => s.id === r.editId && !s.whole)) out.picked++;
     else out.other++;
+    const section: ReviewSection = r.section ?? (r.editId === 'episode' ? 'episodes' : r.kind === 'segment' ? 'segments' : r.kind === 'whole-game' || inputs.sessions[r.sessionId]?.shorts.some((s) => s.id === r.editId) ? 'shorts' : 'manual');
+    out.sections[section]++;
+    if (r.approved) out.authorize++;
+    else out.editorial++;
   }
   return out;
 }
