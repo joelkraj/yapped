@@ -144,6 +144,27 @@ export async function personaForSession(id: string, options: { version?: string 
   return sessionPersonaOf(base, version, revision, language);
 }
 
+/** Which version of a persona a live session would run now, for the studio to show before it starts. */
+export interface PersonaVersionStatus {
+  id: string;
+  /** The version asked for: YAPPED_PERSONA_VERSION, else the newest written. */
+  chosen: string;
+  /** The version that would run ("v1" when the chosen one no longer fits the persona file). */
+  runs: string;
+  /** YAPPED_PERSONA_VERSION as set, or null when it is blank. */
+  setting: string | null;
+  /** Why the chosen revision would not be used (see sessionPersonaOf). */
+  fellBack?: string;
+}
+
+/** The version a session of this persona would run now, worked out the way personaForSession does it. */
+export async function personaVersionStatus(id: string): Promise<PersonaVersionStatus> {
+  const base = await getPersona(id);
+  const chosen = await chosenVersion(base.id);
+  const ran = sessionPersonaOf(base, chosen, await readRevision(base.id, chosen), null);
+  return { id: base.id, chosen, runs: ran.version, setting: env('YAPPED_PERSONA_VERSION') ?? null, ...(ran.fellBack ? { fellBack: ran.fellBack } : {}) };
+}
+
 /**
  * The persona a session runs, from the file as it is and the revision chosen. A revision that no longer
  * fits the file (a line it swaps was reworded in the studio) is not used: the session runs v1, and says

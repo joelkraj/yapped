@@ -15,6 +15,7 @@ import { seeDevices } from './production/devices';
 import { useStartBlock } from './production/prep';
 import { ShowPanel } from './production/ShowPanel';
 import { showFlow } from './production/segment-flow';
+import { PersonaVersionNote, usePersonaVersions } from './persona-version';
 
 type Status = 'idle' | 'connecting' | 'live' | 'saving';
 
@@ -57,6 +58,7 @@ export function Live() {
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [decks, setDecks] = useState<DeckSummary[]>([]);
   const [personaId, setPersonaId] = useState('');
+  const personaVersions = usePersonaVersions();
   const [deckId, setDeckId] = useSaved('deckId', '');
   // The show this session is for. Everything made from it lands on that channel.
   const [channelId, setChannelId] = useSaved('channelId', 'main');
@@ -477,6 +479,7 @@ export function Live() {
                 </option>
               ))}
             </select>
+            <PersonaVersionNote versions={personaVersions} personaId={personaId} />
           </label>
           <label className="field">
             <span>Game (run by the producer)</span>

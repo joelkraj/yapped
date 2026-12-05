@@ -29,6 +29,7 @@ import { approve, approveEpisode, draftCaptions, listPosts, skip, type EpisodeRe
 import { episodeOf } from './episode.js';
 import { channelProblems, listChannels, saveChannel, type Channel } from './channels.js';
 import { listPersonas } from './cohost/persona.js';
+import { personaVersionStatus } from './cohost/revision.js';
 import { makingOf, repaintLook, startArt, startMaking } from './cohost/maker.js';
 import { produceLater, productionOf, resumeProductions } from './produce.js';
 import { today } from './today.js';
@@ -159,6 +160,11 @@ export function startEngine(port: number): Promise<Engine> {
         return sendJson(res, 200, { ok: true, reached: await notify() });
       }
       if (req.method === 'GET' && url.pathname === '/api/today') return sendJson(res, 200, await today(guard.token));
+      // Which persona version a live session would run for each cohost, and why v1 if the chosen one no longer fits.
+      if (req.method === 'GET' && url.pathname === '/api/personas/versions') {
+        const all = await listPersonas();
+        return sendJson(res, 200, await Promise.all(all.map((p) => personaVersionStatus(p.id).catch(() => ({ id: p.id, chosen: 'v1', runs: 'v1', setting: null })))));
+      }
       if (req.method === 'GET' && url.pathname === '/api/channels') {
         const personas = (await listPersonas()).map((p) => p.id);
         return sendJson(res, 200, (await listChannels()).map((channel) => ({ ...channel, problems: channelProblems(channel, personas) })));

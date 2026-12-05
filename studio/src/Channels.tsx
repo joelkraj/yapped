@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Persona } from '@yapped/shared';
 import { engineFetch } from './engine';
 import { MakerSheet } from './Maker';
+import { languageText, PersonaVersionNote, usePersonaVersions } from './persona-version';
 
 export interface Channel {
   id: string;
@@ -10,6 +11,8 @@ export interface Channel {
   creator: string;
   shortsPerSession: number;
   formats?: string[];
+  /** How the cohost may talk on this show (engine: channels.ts). Missing: the persona's own. */
+  language?: 'clean' | 'soft';
   autopost?: { on: boolean; perDay: number };
   posting: { profile?: string; platforms: string[]; times: string[] };
   problems: string[];
@@ -38,6 +41,7 @@ export function ChannelForm({ channel, personas, formats, done }: { channel: Cha
   const [makingCohost, setMakingCohost] = useState(false);
   // Cohosts made while this form is open, which the list it was given does not have yet.
   const [made, setMade] = useState<{ id: string; name: string }[]>([]);
+  const versions = usePersonaVersions();
   const flip = (list: string[], item: string) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
 
   const save = async () => {
@@ -91,6 +95,8 @@ export function ChannelForm({ channel, personas, formats, done }: { channel: Cha
             ))}
           </select>
         </label>
+        <PersonaVersionNote versions={versions} personaId={persona} />
+        <p className="today-note">{languageText(channel?.language, channel?.id)}</p>
         <button className="today-row" onClick={() => setMakingCohost(true)}>
           <strong>Make a new cohost</strong>
           <span>Describe it, and its personality, voice and art are made for you</span>
