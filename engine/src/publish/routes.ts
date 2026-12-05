@@ -13,6 +13,7 @@ import { approve, approveEpisode, approveSegment, cancelScheduled, skippedKeys, 
 import { segmentVideo, segmentVideos } from '../review/segments.js';
 import { listShorts, PART, renderOf, SESSION } from '../shorts.js';
 import { cameraOffNote, cameraOffReason, cutCameraOff, lookLater } from './camera.js';
+import { shortCredits } from './credits.js';
 import { cancelRemote, setDispatch, stopState } from './control.js';
 import { dispatchOne, keyFixed, type DispatchDeps } from './dispatch.js';
 import { discover } from './discovery.js';
@@ -76,6 +77,8 @@ export interface ReviewFrom {
   skipped?: Set<string>;
   /** Do not start looking at cameras not looked at yet (a one-off script reading the list). */
   noLooks?: boolean;
+  /** Where deck pictures and their provenance.json are (a test's own folder); unset: games/decks/pictures. */
+  picturesRoot?: string;
 }
 
 /** A session's long-show review queue, as much of it as the review sections need: its clip ids and whether it offers segments. */
@@ -147,6 +150,8 @@ export async function reviewQueue(pub: Publishing, deps: RouteDeps, token = '', 
       else if (!cut.looked && !from.noLooks) lookLater(dir, video.id, pub.store);
     }
     const last = items.filter((i) => i.plan.key === key).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    // The credit lines owed for CC BY / BY-SA deck pictures a Short shows: they go in its description.
+    const credits = video.kind === 'short' ? await shortCredits(path.join(root, video.sessionId), video.id, from.picturesRoot) : [];
     const own = 'held' in resolved ? undefined : resolved.profile;
     const card = reviewCard({
       short: { ...video, ...(show.channel ? { channel: show.channel } : show.legacy ? { channel: 'main' } : { channel: undefined }) },
@@ -157,6 +162,7 @@ export async function reviewQueue(pub: Publishing, deps: RouteDeps, token = '', 
       others: profiles.filter((p) => p.id !== own?.id).map(groupOf),
       items,
       ...(last ? { captions: { caption: last.plan.metadata.caption, youtubeTitle: last.plan.metadata.title, youtubeDescription: last.plan.metadata.description } } : {}),
+      ...(credits.length ? { credits } : {}),
       apiKey: !!deps.apiKey(),
       now,
     });

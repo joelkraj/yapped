@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ApprovalResult, OutboxRow, OutboxView, ProfileView, ReviewCard, StopState } from '@yapped/shared';
 import { engineFetch } from './engine';
-import { batchFrom, blockingIssues, destinationWords, editorialLabel, healthTone, inSection, resultLine, reviewCounts, rowWhen, SECTIONS, splitOutbox, targetNote, TONE_WORD, whenLabel, type Captions } from './publish-view';
+import { batchFrom, blockingIssues, destinationWords, editorialLabel, healthTone, inSection, resultLine, reviewCounts, rowWhen, SECTIONS, splitOutbox, targetNote, TONE_WORD, whenLabel, withCredits, type Captions } from './publish-view';
 
 /**
  * Publishing: the profiles and their accounts, the cuts waiting for review (Shorts, hand-cut edits, full
@@ -310,6 +310,9 @@ function ReviewEntry(props: { card: ReviewCard; busy: boolean; words: Captions; 
   const blockers = blockingIssues(card, w);
   const approved = card.editorial?.state === 'approved';
   const long = LONG.has(card.kind);
+  // Credit lines owed for CC BY / BY-SA deck pictures this cut shows, and those its description lacks.
+  const credits = card.credits ?? [];
+  const owed = credits.filter((line) => !w.youtubeDescription.includes(line));
   const own = card.targets.filter((t) => !t.other);
   const others = card.targets.filter((t) => t.other);
   const known = card.targets.map((t) => ({ id: t.profileId, name: t.profileName ?? t.profileId }));
@@ -359,11 +362,19 @@ function ReviewEntry(props: { card: ReviewCard; busy: boolean; words: Captions; 
         <span>Title (YouTube{long ? '' : ', Facebook'})</span>
         <input value={w.youtubeTitle} maxLength={100} onChange={(e) => setW({ youtubeTitle: e.target.value, ...(long ? { caption: e.target.value } : {}) })} />
       </label>
-      {long && (
+      {(long || credits.length > 0) && (
         <label className="field">
-          <span>Description (YouTube)</span>
+          <span>Description (YouTube{long ? '' : ', with the picture credits'})</span>
           <textarea value={w.youtubeDescription} rows={3} onChange={(e) => setW({ youtubeDescription: e.target.value })} />
         </label>
+      )}
+      {owed.length > 0 && (
+        <div className="post-row">
+          <span className="today-note bad">It shows {owed.length === 1 ? 'a picture' : `${owed.length} pictures`} under CC BY / BY-SA whose credit is not in the description.</span>
+          <button className="pill" onClick={() => setW({ youtubeDescription: withCredits(w.youtubeDescription, owed) })}>
+            Add the credits
+          </button>
+        </div>
       )}
       <ul className="saved">{own.map(box)}</ul>
       {others.length > 0 && (
@@ -372,7 +383,7 @@ function ReviewEntry(props: { card: ReviewCard; busy: boolean; words: Captions; 
           <ul className="saved">{others.map(box)}</ul>
         </details>
       )}
-      {[...blockers, ...card.issues.filter((i) => !(i.blocking && !i.destinationId) && i.text !== card.cameraOff).map((i) => `${i.kind === 'editorial' ? 'Editorial' : 'Technical'}: ${i.text}`)].map((text) => (
+      {[...blockers, ...card.issues.filter((i) => !(i.blocking && !i.destinationId) && i.text !== card.cameraOff && !(i.text.startsWith('The description does not credit') && owed.length === 0)).map((i) => `${i.kind === 'editorial' ? 'Editorial' : 'Technical'}: ${i.text}`)].map((text) => (
         <p key={text} className={blockers.includes(text) ? 'today-note bad' : 'today-note'}>
           {text}
         </p>

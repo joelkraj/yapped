@@ -13,6 +13,7 @@ import type {
   ReviewTarget,
 } from '@yapped/shared';
 import { destinationKey, liveItem, sameAccount, targetOfDestination, targetOfItem } from './identity.js';
+import { CREDITS_NOTE, missingCredits, withCredits } from './credits.js';
 import { profileStanding } from './profiles.js';
 import { nextSlotIn } from './slots.js';
 
@@ -138,6 +139,8 @@ export interface CardInput {
   items: OutboxItem[];
   /** Words the Short was last approved with, if any. */
   captions?: { caption: string; youtubeTitle: string; youtubeDescription: string };
+  /** The credit lines owed for the CC BY / BY-SA deck pictures it shows (publish/credits.ts). */
+  credits?: string[];
   apiKey: boolean;
   now: number;
 }
@@ -152,7 +155,9 @@ export function reviewCard(input: CardInput): ReviewCard {
   const kind: ContentKind = short.kind === 'episode' ? 'episode' : short.kind === 'segment' ? 'segment' : short.whole ? 'whole-game' : 'moment';
   const long = kind === 'episode' || kind === 'segment';
   const section: ReviewSection = input.section ?? (kind === 'episode' ? 'episodes' : kind === 'segment' ? 'segments' : 'shorts');
-  const captions = input.captions ?? { caption: '', youtubeTitle: '', youtubeDescription: '' };
+  const credits = input.credits ?? [];
+  // Words not written yet start with the picture credits in the description: the suggestion carries them.
+  const captions = input.captions ?? { caption: '', youtubeTitle: '', youtubeDescription: withCredits('', credits) };
   const issues: ReviewIssue[] = [];
   const mine = input.items.filter((i) => i.plan.key === key);
   if (!input.apiKey) issues.push({ kind: 'technical', blocking: true, text: 'Posting is not set up: there is no Upload-Post API key.' });
@@ -161,6 +166,8 @@ export function reviewCard(input: CardInput): ReviewCard {
   if (captions.youtubeTitle.length > LIMITS.youtubeTitle) issues.push({ kind: 'editorial', blocking: false, text: `The title is ${captions.youtubeTitle.length} characters; YouTube cuts it at ${LIMITS.youtubeTitle}.` });
   if (short.belowBar) issues.push({ kind: 'editorial', blocking: false, text: `The picker ranked it below its bar${short.why ? `: ${short.why}` : '.'}` });
   if (input.cameraOff) issues.push({ kind: 'editorial', blocking: false, text: input.cameraOff });
+  const owed = missingCredits(captions.youtubeDescription, credits);
+  if (owed.length) issues.push({ kind: 'editorial', blocking: false, text: `${CREDITS_NOTE} ${owed.join(' ')}` });
   const card: ReviewCard = {
     key,
     sessionId: short.sessionId,
@@ -173,6 +180,7 @@ export function reviewCard(input: CardInput): ReviewCard {
     ...(input.cameraOff ? { cameraOff: input.cameraOff } : {}),
     rendered: { layout: short.layout, bytes: short.bytes, madeAt: short.madeAt, ...(short.url ? { url: short.url } : {}) },
     captions,
+    ...(credits.length ? { credits } : {}),
     targets: [],
     issues,
   };

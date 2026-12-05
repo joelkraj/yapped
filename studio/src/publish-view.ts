@@ -124,3 +124,15 @@ export function targetNote(t: Pick<ReviewTarget, 'sameAccountAs' | 'other' | 'pr
   if (t.sameAccountAs) parts.push(`same account as ${destinationWords(t.sameAccountAs, known)}: never posted twice`);
   return parts.join(' · ');
 }
+
+/**
+ * A description with the picture credit lines it lacks added at its end, under "Pictures:" (the same
+ * shape as the engine's suggestion, engine/src/publish/credits.ts withCredits).
+ */
+export function withCredits(description: string, credits: string[]): string {
+  const missing = credits.filter((line) => !description.includes(line));
+  if (!missing.length) return description;
+  const body = description.trimEnd();
+  if (body.includes('Pictures:')) return `${body}\n${missing.join('\n')}`;
+  return `${body}${body ? '\n\n' : ''}Pictures:\n${missing.join('\n')}`;
+}

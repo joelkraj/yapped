@@ -10,6 +10,7 @@ import { UserError } from './http-util.js';
 import { getLlm } from './llm/llm.js';
 import { recordAsset } from './publish/assets.js';
 import { cameraOffNote, cameraOffReason, cutCameraOff } from './publish/camera.js';
+import { creditsFor, picturesShown, withCredits } from './publish/credits.js';
 import { editorialState, readEditorial, sectionFor, setEditorial, type Rendered } from './publish/editorial.js';
 import { destinationKey, platformName, profileName, sameAccount, targetOfDestination, targetOfItem } from './publish/identity.js';
 import { cancelOne, dispatchOne, tick, type DispatchDeps } from './publish/dispatch.js';
@@ -248,9 +249,11 @@ async function titleNotes(): Promise<string> {
 }
 
 /** Words to post a Short with, written from its title and what is said in it. */
-export async function draftCaptions(sessionId: string, editId: string): Promise<Captions> {
+export async function draftCaptions(sessionId: string, editId: string, picturesDir?: string): Promise<Captions> {
   const { edit } = await readEdit(sessionId, editId);
-  const plain: Captions = { caption: `${edit.title} #ai #gaming`, youtubeTitle: edit.title.slice(0, 100), youtubeDescription: `${edit.title} #ai #shorts` };
+  // The credit lines owed for CC BY / BY-SA deck pictures the Short shows, at the end of its description.
+  const credits = await creditsFor(picturesShown(edit), picturesDir).catch(() => [] as string[]);
+  const plain: Captions = { caption: `${edit.title} #ai #gaming`, youtubeTitle: edit.title.slice(0, 100), youtubeDescription: withCredits(`${edit.title} #ai #shorts`, credits) };
   const llm = getLlm();
   if (!llm) return plain;
   const script = verdictFor(edit, true).script.join('\n');
@@ -263,7 +266,7 @@ export async function draftCaptions(sessionId: string, editId: string): Promise<
     return {
       caption: got.caption?.trim() || plain.caption,
       youtubeTitle: (got.youtube_title?.trim() || plain.youtubeTitle).replace(/[<>]/g, '').slice(0, 100),
-      youtubeDescription: got.youtube_description?.trim() || plain.youtubeDescription,
+      youtubeDescription: withCredits(got.youtube_description?.trim() || plain.youtubeDescription, credits),
     };
   } catch {
     return plain;

@@ -585,8 +585,10 @@ export interface ReviewCard {
   cameraOff?: string;
   /** The rendered version that would be sent. */
   rendered: { layout: string; bytes: number; madeAt: string; url?: string };
-  /** The words last used for it, if it was ever approved; otherwise empty, to be written. */
+  /** The words last used for it, if it was ever approved; otherwise empty, to be written (the description starts with its picture credits). */
   captions: { caption: string; youtubeTitle: string; youtubeDescription: string };
+  /** The credit lines owed for the CC BY / BY-SA deck pictures it shows, to go in its description. */
+  credits?: string[];
   profileId?: string;
   targets: ReviewTarget[];
   issues: ReviewIssue[];
