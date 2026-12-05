@@ -109,12 +109,15 @@ test('7506d8: the game\'s end is not a chapter called "Item 11"', () => {
 });
 
 test('37c146: a black and blank-wall opening is trimmed; a picture from the start is not', () => {
-  const look = (t: number, low: number, high: number) => ({ t, low, high, dif: 5 });
-  // Measured on the 37c146 camera at 2 looks a second: black (15..15), wall (110..135), then the room (31..167).
-  const opening = [look(0, 15, 15), look(1, 15, 15), look(2, 110, 135), look(3, 109, 135), look(4.25, 31, 166), look(5, 33, 167)];
+  const look = (t: number, low: number, high: number, edges: number) => ({ t, low, high, dif: 5, edges });
+  // Measured on the 37c146 camera: black (15..15), wall (110..135, edges 0.4), then the room (31..167, edges 9.6).
+  const opening = [look(0, 15, 15, 0), look(1, 15, 15, 0), look(2, 110, 135, 0.42), look(3, 109, 135, 0.53), look(4.25, 31, 166, 9.6), look(5, 33, 167, 9)];
   assert.equal(emptyOpeningSec(opening), 4.25);
-  assert.equal(emptyOpeningSec([look(0, 31, 166), look(1, 33, 167)]), 0);
-  assert.equal(emptyOpeningSec([look(0, 15, 15), look(40, 31, 166)]), 15);
+  assert.equal(emptyOpeningSec([look(0, 31, 166, 10), look(1, 33, 167, 10)]), 0);
+  assert.equal(emptyOpeningSec([look(0, 15, 15, 0), look(40, 31, 166, 10)]), 15);
+  // A dark room with Joel in it is not empty: 6b90ef (15..51, edges 5) and b6e509 (16..47, edges 0.56).
+  assert.equal(emptyOpeningSec([look(0, 15, 51, 5.07), look(1, 15, 51, 5.07)]), 0);
+  assert.equal(emptyOpeningSec([look(0, 16, 47, 0.56), look(1, 16, 47, 1.37)]), 0);
 });
 
 test('7506d8: a camera that showed one still card the whole session is said to have been off', () => {

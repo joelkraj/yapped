@@ -58,20 +58,29 @@ export interface CameraLook {
   low: number;
   high: number;
   dif: number;
+  /** How much of the picture is edges (the mean of an edge-detected frame, 0 to 255). */
+  edges?: number;
 }
 
-/** A picture with less spread than this is black or one flat colour: a lens cap, a blank wall, a camera still starting. */
-const FLAT_SPREAD = 40;
+/**
+ * Whether a look shows nothing: one flat colour (black: a spread of 0), or a blank wall, out of focus and
+ * nearly one shade (37c146: a spread of 21 to 26 and edges of 0.3 to 0.5). A dark room with someone in it is
+ * not: 6b90ef's opening has a spread of 36 and edges of 5, b6e509's a spread of 31 and edges of 0.6 to 2.4.
+ */
+export function emptyLook(look: CameraLook): boolean {
+  const spread = look.high - look.low;
+  return spread < 10 || (spread < 28 && (look.edges ?? 0) < 0.6);
+}
 /** The most of an episode's opening that is trimmed for an empty picture. */
 const MOST_EMPTY_OPENING_SEC = 15;
 
 /**
- * Where the camera's picture starts, in seconds from the start of the looks: the first look that is not flat,
- * if the looks before it are (37c146 opened on 1.2 s of black and 3 s of blank wall; b7c11c on 1 s of black).
- * Zero if the first look already shows something, and never more than MOST_EMPTY_OPENING_SEC.
+ * Where the camera's picture starts, in seconds from the start of the looks: the first look that is not
+ * empty (`emptyLook`), if the looks before it are (37c146 opened on 1.2 s of black and 3 s of blank wall;
+ * b7c11c on 1 s of black). Zero if the first look already shows something, and never more than MOST_EMPTY_OPENING_SEC.
  */
 export function emptyOpeningSec(looks: CameraLook[], most = MOST_EMPTY_OPENING_SEC): number {
-  const shown = looks.find((look) => look.high - look.low >= FLAT_SPREAD);
+  const shown = looks.find((look) => !emptyLook(look));
   if (!shown) return 0;
   return Math.min(most, Math.max(0, shown.t));
 }
@@ -102,7 +111,18 @@ async function lookAtCamera(file: string, fromSec: number, forSec: number, keyfr
       const dif = Number(/YDIF=([\d.]+)/.exec(block)?.[1]);
       if ([t, low, high, dif].every(Number.isFinite)) looks.push({ t, low, high, dif });
     }
-    return looks;
+    if (keyframesOnly) return looks;
+    // And the edges in each, from a second pass over the same frames.
+    const { stdout: edged } = await ffmpeg([
+      '-ss', fromSec.toFixed(3), '-t', forSec.toFixed(3), '-i', file, '-an',
+      '-vf', 'fps=4,scale=320:-2,format=gray,edgedetect=low=0.05:high=0.15,signalstats,metadata=print:file=-', '-f', 'null', '-',
+    ]);
+    const edges = edged
+      .toString()
+      .split(/(?=frame:)/)
+      .map((block) => Number(/YAVG=([\d.]+)/.exec(block)?.[1]))
+      .filter(Number.isFinite);
+    return looks.map((look, i) => ({ ...look, edges: edges[i] ?? 255 }));
   } catch {
     return [];
   }
