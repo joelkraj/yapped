@@ -47,7 +47,8 @@ GENERIC = re.compile(
 # A view of its own: a judgement of the thing, a want, a comparison.
 OPINION = re.compile(r"\b(i think|i feel like|i'?d rather|i love|i hate|i need|i want|best|worst|overrated|underrated|better than|worse than|nobody|no way|trash|garbage|steal|perfect|useless|the whole game|mine|obviously)\b", re.I)
 # What it says when it loses a lot or gives one up: credit or a sore line.
-CREDIT = re.compile(r"\b(fine|good (?:pick|one|move)|smart|you got (?:it|me)|fair|i'?ll give you|okay,? that|well played|take it|enjoy)\b", re.I)
+# ("Enjoy the headache." is a jab, not credit, so "enjoy" is not on the list.)
+CREDIT = re.compile(r"\b(fine|good (?:pick|one|move)|smart|you got (?:it|me)|fair|i'?ll give you|okay,? that|well played|take it)\b", re.I)
 SORE = re.compile(r"\b(come on|you don'?t even|no way|bailed|every time|i didn'?t want|whatever|ugh|seriously|cooked|wasting)\b", re.I)
 
 
@@ -174,7 +175,9 @@ def session(path):
             if not line:
                 after.append(('nothing', ' / '.join(said)))
             else:
-                after.append(('credit' if CREDIT.search(line) else 'sore' if SORE.search(line) else 'other', line))
+                # (A first guess by word list only. Whatever matches neither list is 'unclassified', not
+                # dismissive: the review's table of these lines is a hand count, line by line.)
+                after.append(('credit' if CREDIT.search(line) else 'sore' if SORE.search(line) else 'unclassified', line))
         s['afterLosing'] = after
     return s
 

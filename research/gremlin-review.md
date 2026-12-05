@@ -74,8 +74,8 @@ So the close window matters in the silences, not in the typical lot.
 | Rule | Window shorter than | Of those, before his bid |
 |---|---|---|
 | Fixed 8 s / 5 s (today's default) | 2 | 0 |
-| Fixed 5 s (the shipped switch) | 4 | 0 by this count, 1 in the lot replay: it sells over his "$1" at 2026-11-27-19-39-08 t=34.9 |
-| A flat 4 s | 6 | 1 ("five?"), and 2 in the lot replay ("five?" and "$1") |
+| Fixed 5 s (the shipped switch) | 4 | 0 by this count, 1 in the lot replay run without the needle (`--no-needle`): it sells over his "$1" at 2026-11-27-19-39-08 t=34.9 |
+| A flat 4 s | 6 | 1 ("five?"), and 2 in the lot replay without the needle ("five?" and "$1"; 1 with it) |
 | **Adaptive** | **3** | **0** |
 
 The three silences the adaptive close does sell through are a lot Gremlin had already given up (12.2 s), "All right, let's go next item" (6.5 s) and "I'll let it go. I pass" (6.3 s). Selling sooner there costs nothing.
@@ -86,12 +86,12 @@ The three silences the adaptive close does sell through are a lot Gremlin had al
 
 - A standing bid sells after **4 s of quiet** when nothing is going on.
 - It sells after **6 s of quiet** while the talk is live (`liveTalk` in `close-window.ts`). The talk is live when any of these is true:
-  - **weighing:** Gremlin holds the bid and Joel has not answered it, or Gremlin had the last word since. This is the case that produced every late bid above.
+  - **weighing:** Gremlin holds the bid. It stays his to weigh until he bids or gives it up, whatever he says meanwhile. This is the case that produced every late bid above. (Fixed 2026-12-04 after review: it used to need Gremlin to have had the last word, so a plain comment of his, "Nobody needs a teddy bear.", dropped Gremlin's bid to the 4 s window with the needle 2 s after his line. The recordings never reached that path: all 20 silences under a Gremlin bid were already "weighing".)
   - **question:** the last line in the lot, either side's, is a question.
   - **thinking:** his last words think out loud ("hmm", "let me think", "is it worth", "I don't know", a line that trails off on "and", "for", "...").
-  - **talk-over:** the two talked over each other since the bid.
+  - **overlap:** he talked since the bid while Gremlin's floor was taken: its voice or the reader's sounding, or a reply of its being made (`Set.voicesSounding`). It is not only talking over a voice he can hear, so it was renamed from "talk-over" on 2026-12-04. It only ever lengthens the close.
 - Quiet is the same quiet as before, so nothing sells while anyone talks or a reply is being made. The holds for the ears and the referee are unchanged.
-- The needle comes at `needleAfter(window in force)`: 3 s in the 6 s window, 2 s in the 4 s one. It is always before the sale.
+- The needle comes at `needleAfter(window in force)`. It is only for Gremlin's bid, which always has the 6 s window, so it comes 3 s into the quiet. It is always before the sale.
   - If it is said, the floor is busy until it ends, and the window is counted again after it.
   - If it is still waiting when the lot sells, it is dropped unsent (tested).
 - Tuning: `YAPPED_CLOSE_QUIET_MS` (3000 to 5000) and `YAPPED_CLOSE_LIVE_MS` (the quiet to 8000), in `.env.example`. Free: it only reads what the ears already wrote down.
@@ -99,7 +99,7 @@ The three silences the adaptive close does sell through are a lot Gremlin had al
 | Situation | Today | Adaptive |
 |---|---|---|
 | His bid; Gremlin says a plain line that is not a move | 5 s after its line | 4 s |
-| Gremlin's bid; he answers with a plain statement, nobody says more | 8 s | 4 s |
+| Gremlin's bid; he answers with a plain statement, nobody says more | 8 s | 6 s (4 s before the 2026-12-04 fix) |
 | Gremlin's bid; he says nothing; the needle is said | about 5 + 2.5 + 8 = 15.5 s | about 3 + 2.5 + 6 = 11.5 s |
 | Gremlin's bid; he says nothing; no needle (one time in six) | 8 s | 6 s |
 | Any bid; the last line was a question, or him thinking aloud | 8 s or 5 s | 6 s |
@@ -121,6 +121,7 @@ Limits of the replay:
 
 - It models quiet from the words file and the log. A reply is taken to be in the making from the end of the voice before it, when it began within 4 s.
 - It cannot know what would have happened after a sale that came sooner than the real one.
+- It feeds `liveTalk` what the live game would have, as near as the recording allows (fixed 2026-12-04 after review): Gremlin's line counts from its last word, since `socket.ts` passes it on once heard to its end; a Gremlin line that carried a bid is not passed on, as in `socket.ts`; and "overlap" counts a reply in the making as well as a voice. Before the fix it stamped Gremlin's lines at their first word and counted lines with moves. The rerun gives the same counts as above: 24 silences, of which fixed 8/5 is shorter than 2, fixed 5/5 than 4, flat 4 than 6 and adaptive than 3, none of adaptive's before a bid; with the needle, adaptive sold before the real sale in 2 of 87 lots and lost no bid.
 - The pace setting and the referee are left out. Both rules have them alike.
 
 ---
@@ -228,14 +229,18 @@ So it competes, and it wins its share. "It has to win its share" is item 8 of "M
 
 **When he beats it to a lot** (45 lots), its first words after the move:
 
+Counted by hand, line by line (2026-12-04). The script's word lists only make a first guess, and what matches neither list is "unclassified", not dismissive. An earlier version of this table put all 34 unclassified lines under "dismissive", which was wrong.
+
 | What it said | Lots | Examples |
 |---|---|---|
-| Dismissive or sour grapes | 34 | "You paid way too much." "I'm saving my money." "That tiger is going to eat you." "Garbage? You paid fourteen for a pizza guy." |
-| Grudging credit | 6 | "Fine, take it. Food's food..." "Okay, water was my whole point." "Fine, the kit's real." |
-| Openly sore | 1 | "Bear Grylls? You're cooked." |
-| Nothing but "Take it." | 4 | |
+| Knocks his buy, or sour grapes | 19 | "You paid way too much." "That tiger is going to eat you." "Enjoy the headache." "Garbage? You paid fourteen for a pizza guy." "Bear Grylls? You're cooked." "I don't really care for wine." |
+| Sticks to its own plan ("I'm saving") | 7 | "I'm saving my money." "Hydration is not optional." "I only need one more big one." "Water beats everything, I told you. Okay, water was my whole point." |
+| Gives it up plainly | 7 | "He's yours." "Nah, all yours." (twice) "It is all yours." "Fine, take it." "I know." "Yeah." |
+| Grudging or backhanded credit | 3 | "Fine, take it. Food's food, but..." "Fine, the kit's real." "I mean, you finally got a W on your category guess." |
+| Neutral or off the point | 5 | "You still have money left, you're not broke." "Five bucks." "The Rock and a baby." "Nobody is online to chat." "Looks like you're adding some atmosphere." |
+| Nothing but the move ("Take it.") | 4 | |
 
-His rule of 2026-11-25 is sore when behind, and conceding in one line when it has plainly lost. That holds for the game as a whole: the concede-or-claim at the end is in the code. Lot by lot, credit is rare (proposal 2).
+His rule of 2026-11-25 is sore when behind, and conceding in one line when it has plainly lost. That holds for the game as a whole: the concede-or-claim at the end is in the code. Lot by lot, credit is rare: 3 of 45, with 7 more plain concessions (proposal 2).
 
 ---
 
@@ -282,7 +287,7 @@ These change who Gremlin is, so they are his call.
    - "delulu".
 
    In daily streams a signature line can be part of the character; in Shorts it is the same joke in every video. If he wants them retired, the worn-run memory that already works per deck can be widened to every deck of this persona (a few lines in `cohost/worn.ts`, plus the session's reading of earlier logs).
-2. **Credit when he beats it to a lot.** Today 6 of 45 lost lots get grudging credit. Most get a dismissal or "I'm saving". Should a lot he plainly won at a good price get the grudging credit more often, which his 2026-11-25 answers describe for the game as a whole?
+2. **Credit when he beats it to a lot.** By hand count, 3 of 45 lost lots get grudging credit and 7 a plain "it's yours". 19 get a knock at his buy and 7 an "I'm saving". Should a lot he plainly won at a good price get the grudging credit more often, which his 2026-11-25 answers describe for the game as a whole?
 3. **Questions to him.** 1.3 a minute against 3.2 to 3.3 for the reference pairs, the same as before the chemistry study's fixes. Asking more is a change in how present it is in the conversation.
 4. **No opinion in a stalled stretch.** In 2026-11-27-19-46 it filled the stalled game with reassurance ("No worries, we've got plenty of time.") and had no view of its own in 25 lines. Should it, when the game stalls, talk about the thing on the table or about itself instead of the game? The pace lines are now a slip either way.
 5. **The real swear.** "Horse shit?" came out under `swears: 'soft'`, repeating his own words back. Is handing his word back allowed?
