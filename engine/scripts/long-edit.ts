@@ -36,7 +36,7 @@ if (has('make-show')) {
     console.error('--make-show writes a synthetic session: set YAPPED_PROJECTS to a scratch folder (not the projects folder) first.');
     process.exit(1);
   }
-  const { makeLongShow } = await import('../test/fixtures/long-show.js');
+  const { makeLongShow, longShowSessionId } = await import('../test/fixtures/long-show.js');
   const hours = Number(arg('hours') ?? '3');
   const minutes = hours * 60;
   // The shape of a Sunday show: talk, a challenge, chat, a break, a rematch, a long conversation, goodbye.
@@ -49,9 +49,8 @@ if (has('make-show')) {
     { id: 'talk', kind: 'conversation' as const, title: 'Is the AI a sore loser', share: 0.27 },
     { id: 'close', kind: 'conversation' as const, title: 'Goodbye', share: 0.11 },
   ];
-  // A session id the engine would make (six hex digits after the time), or Today and the learning view
-  // pass it by: 'a1' and the hours, so a 3-hour show is ...-a10030 and a 1.5-hour one ...-a10015.
-  sessionId = `2026-12-04-20-00-00-a1${String(Math.round(hours * 10)).padStart(4, '0')}`;
+  // An id the engine would make, one per length in minutes (see longShowSessionId).
+  sessionId = longShowSessionId(hours);
   if (fs.existsSync(path.join(projectsDir, sessionId))) console.log(`${sessionId} is already there; using it as it is.`);
   else {
     console.log(`Writing a synthetic ${hours}-hour show into ${projectsDir}${has('media') ? ', with test media' : ''}`);

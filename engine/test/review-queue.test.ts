@@ -28,7 +28,7 @@ process.env.YAPPED_EDITING = path.join(root, 'editing');
 fs.writeFileSync(path.join(channelsDir, 'main.json'), JSON.stringify({ name: 'Main', posting: { profile: 'up-main', platforms: ['tiktok', 'youtube'], times: [], tiktokPrivacy: '' } }, null, 2));
 
 const { FakeUploadPost, forbidNetwork } = await import('./fake-upload-post.js');
-const { makeLongShow } = await import('./fixtures/long-show.js');
+const { makeLongShow, longShowSessionId, showBegunAt } = await import('./fixtures/long-show.js');
 const { produce } = await import('../src/produce.js');
 const { queueOf } = await import('../src/editing/long.js');
 const { handleReview, sendReviewMedia } = await import('../src/review/routes.js');
@@ -553,4 +553,15 @@ test('a segment trimmed past a gap keeps its chapters where they are in the reco
   assert.deepEqual(moved, [{ atSec: 0, title: 'Open' }, { atSec: 0, title: 'Early' }, { atSec: 90, title: 'Later' }]);
   // Trimmed inside the first piece, the gap stays skipped.
   assert.deepEqual(movedChapters([{ atSec: 618, title: 'Later' }], pieces, [{ startSec: 2000, endSec: 2500 }, { startSec: 2600, endSec: 3179 }]), [{ atSec: 600, title: 'Later' }]);
+});
+
+test('a synthetic long show gets one session id per length, one the engine would make, and refuses a length it would have to round', () => {
+  const ids = [1, 1.25, 1.3, 1.5, 3].map(longShowSessionId);
+  assert.deepEqual(ids, ['2026-12-04-20-00-00-a10060', '2026-12-04-20-00-00-a10075', '2026-12-04-20-00-00-a10078', '2026-12-04-20-00-00-a10090', '2026-12-04-20-00-00-a10180']);
+  assert.equal(new Set(ids).size, ids.length, 'no two lengths share a folder');
+  for (const id of ids) {
+    assert.match(id, /^\d{4}-\d\d-\d\d-\d\d-\d\d-\d\d-[0-9a-f]{6}$/);
+    assert.equal(showBegunAt(id), new Date(2026, 11, 4, 20, 0, 0).getTime());
+  }
+  for (const bad of [1.001, 0, -1, Number.NaN, 200]) assert.throws(() => longShowSessionId(bad), /whole number of minutes/);
 });

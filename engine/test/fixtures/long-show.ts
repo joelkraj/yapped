@@ -70,6 +70,21 @@ export function showBegunAt(sessionId: string): number {
   return m ? new Date(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +m[6]!).getTime() : Date.parse('2026-12-04T10:00:00.000Z');
 }
 
+/**
+ * The session id `long-edit.ts --make-show` gives a synthetic show of `hours`: one the engine would make
+ * (six hex digits after the time), so Today and the learning view do not pass it by. The digits are 'a1'
+ * and the show's length in whole minutes, so two lengths never share an id (a folder already there is
+ * reused as it is): 3 hours is ...-a10180, 1.25 hours ...-a10075. A length that is not whole minutes, or
+ * is 10 000 minutes or more, is refused rather than rounded onto another length's id.
+ */
+export function longShowSessionId(hours: number): string {
+  const minutes = hours * 60;
+  if (!Number.isFinite(minutes) || minutes <= 0 || Math.abs(minutes - Math.round(minutes)) > 1e-9 || Math.round(minutes) >= 10_000) {
+    throw new Error(`--hours ${hours} is not a whole number of minutes between 1 and 9999.`);
+  }
+  return `2026-12-04-20-00-00-a1${String(Math.round(minutes)).padStart(4, '0')}`;
+}
+
 /** Write a long show's project into `projectsDir/<sessionId>`, and its rundown into `projectsDir/_shows/<showId>`. */
 export async function makeLongShow(projectsDir: string, opts: { sessionId: string; showId: string; segments: ShowSegmentPlan[]; media?: boolean }): Promise<LongShow> {
   const dir = path.join(projectsDir, opts.sessionId);
