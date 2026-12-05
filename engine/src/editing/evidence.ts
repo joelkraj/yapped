@@ -460,6 +460,8 @@ const REVERSAL =
   /\b(?:chang(?:e|es|ed|ing) (?:his|her|their|its|my) mind|flip[- ]?flop\w*|u-?turns?|(?:eats?|ate|eating) (?:his|her|their|its) words|takes? it (?:all )?back|took it (?:all )?back|(?:went|goes|going) back on|backtrack\w*|contradict\w*|after (?:saying|swearing|claiming|insisting|vowing)|(?:said|swore|swears|says|claimed) (?:he|she|they|it|w+)? ?(?:would ?n[o']?t|wouldn't|would never|won'?t|didn'?t want|did not want)|(?:buys?|bought|gets?|got|takes?|took|pays? for|paid for|grabs?|grabbed) (?:it|them|one|the \w+) anyway|caves?|caved|hypocrit\w*|backfires?|backfired|regrets? (?:it|buying|paying)|eats crow)\b/i;
 const WIN = /\b(?:wins?|won|winning|beats?|beat|beating|destroys?|destroyed|crushes|crushed|defeats?|defeated|outsmarts?|outsmarted)\b/i;
 const LOSE = /\b(?:loses?|lost|losing)\b/i;
+/** A verb that reports what someone else did or said: "Joel says Gremlin won". */
+const REPORTING = /\b(?:says?|said|thinks?|thought|claims?|claimed|insists?|insisted|swears?|swore|admits?|admitted|reckons?|reckoned|believes?|believed|argues?|argued)\b/gi;
 const PAID = /\b(?:paid|pays|paying|spent|spends|spending|bids?|bidding|for)\s+\$\s?(\d+)/gi;
 const UNSCRIPTED = /\b(?:unscripted|no script|not scripted|improvised|improv)\b/i;
 const UNPLANNED = /\b(?:unplanned|nothing (?:was )?planned|spontaneous(?:ly)?|unrehearsed)\b/i;
@@ -560,9 +562,13 @@ function claimsIn(text: string, verb: RegExp, names: ClaimContext['names']): { w
       out.push({ who: owner, object });
       continue;
     }
-    for (const who of ['creator', 'cohost'] as const) {
-      if (alias[who].some((name) => new RegExp(`\\b${escape(name)}\\b[^.?!,]{0,24}?$`, 'i').test(clause))) out.push({ who, object });
-    }
+    // "Joel says Gremlin won": the one who reports it is not the one who won. After the last reporting
+    // verb, a name there is the subject; with none there ("Joel says he won") the reporter is.
+    const named = (part: string, who: 'creator' | 'cohost') => alias[who].some((name) => new RegExp(`\\b${escape(name)}\\b[^.?!,]{0,24}?$`, 'i').test(part));
+    const reported = [...clause.matchAll(REPORTING)].at(-1);
+    const after = reported ? clause.slice((reported.index ?? 0) + reported[0].length) : '';
+    const subject = reported && (['creator', 'cohost'] as const).some((who) => named(after, who)) ? after : clause;
+    for (const who of ['creator', 'cohost'] as const) if (named(subject, who)) out.push({ who, object });
   }
   return out;
 }
@@ -572,16 +578,39 @@ function subjectsIn(text: string, verb: RegExp, names: ClaimContext['names']): (
   return [...new Set(claimsIn(text, verb, names).map((claim) => claim.who))];
 }
 
-/** The sentences that assert rather than ask: a question ("Can Gremlin beat Joel?") says nobody won. */
-const statements = (text: string) =>
-  text
-    .split(/(?<=[.?!…])\s+/)
-    .filter((sentence) => !/\?[\s"'”’)\]…!.]*$/.test(sentence.trim()))
-    .join(' ');
+/** A word that opens a question: "Can Gremlin beat Joel?", "Who wins?". */
+const ASKS = /^(?:(?:and|but|so|or|then|now|well)\s+)?(?:can|could|will|would|did|does|do|is|are|was|were|has|have|had|should|shall|might|may|who|whom|whose|what|which|when|where|why|how)\b/i;
+/** A reply that answers the question before it with yes: "Did Gremlin win? Yes he did". */
+const AFFIRMS = /^["'“‘]?(?:yes|yep|yeah|yup|absolutely|of course|obviously|(?:he|she|it|they) (?:did|does|is|was|has|will))\b/i;
+
+/**
+ * What the text asserts rather than asks. A question ("Can Gremlin beat Joel?") says nobody won, but
+ * only the asking part is dropped: "Gremlin wins, can Joel come back?" still says Gremlin won. An aside
+ * in brackets ("(somehow?)") asks nothing of the rest; "Gremlin wins?!" with no question word is
+ * disbelief at a win, not a question; and a question answered yes ("Did Gremlin win? Yes he did")
+ * asserts what it asked.
+ */
+const statements = (text: string) => {
+  const sentences = text.replace(/\([^()]*\?[^()]*\)/g, ' ').split(/(?<=[.?!…])\s+/);
+  const kept: string[] = [];
+  sentences.forEach((raw, at) => {
+    const sentence = raw.trim();
+    const end = /[\s"'”’)\]…!.?]*$/.exec(sentence)?.[0] ?? '';
+    if (!end.includes('?')) return void kept.push(sentence);
+    if (AFFIRMS.test(sentences[at + 1]?.trim() ?? '')) return void kept.push(sentence.replace(/\?/g, '.'));
+    const clauses = sentence.split(/\s*(?:[,;:—–]|\s-\s)\s*/);
+    const asks = clauses.findIndex((clause) => ASKS.test(clause.replace(/^["'“‘(\[]+/, '')));
+    if (asks > 0) return void kept.push(`${clauses.slice(0, asks).join(', ')}.`);
+    if (asks < 0 && /\?!|!\?/.test(end)) return void kept.push(sentence.replace(/[?!]+/g, '!'));
+  });
+  return kept.join(' ');
+};
 
 /** Words of a thing's name worth matching on: "A guy who knows karate" is "guy", "knows", "karate". */
 const STOP = new Set(['the', 'and', 'for', 'who', 'with', 'that', 'this', 'from', 'your', 'their', 'some', 'one', 'its', 'his', 'her', 'into', 'over', 'what', 'then']);
 const namesWords = (text: string) => new Set((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((word) => word.length >= 3 && !STOP.has(word)));
+/** Words that name the contest, not a thing in it: "wins the whole game" is the board's to say, whatever a lot is called. */
+const CONTEST = new Set(['game', 'games', 'round', 'rounds', 'match', 'whole', 'entire', 'everything', 'auction', 'battle', 'challenge', 'contest', 'showdown', 'final', 'finale', 'argument', 'debate', 'fight', 'war']);
 
 /**
  * The claims a piece of packaging makes that the evidence does not support, in plain words. Empty when
@@ -621,8 +650,12 @@ export function unsupportedClaims(text: string, ctx: ClaimContext): string[] {
   const asserted = statements(said);
   // "AI wins a karate guy for $1": in an auction, winning a thing is buying it, and the ledger's
   // purchase of that thing, by that player, inside the cut is what backs it.
+  // Only an auction's choice is a purchase (a ranking's is a place on the list), and only a word that
+  // names the thing, not the contest, matches: "wins the game" is not backed by a lot called "A board game".
+  const auction = events.some((event) => event.type === 'game' && event.format === 'blind-auction');
   const bought = (who: 'creator' | 'cohost', object: string) => {
-    const words = namesWords(object);
+    if (!auction) return false;
+    const words = new Set([...namesWords(object)].filter((word) => !CONTEST.has(word)));
     return ctx.ledger.some((entry) => entry.kind === 'choice' && entry.by === who && !!entry.item && [...namesWords(entry.item)].some((word) => word.length >= 4 && words.has(word)) && resultShown(entry.atSec, ctx));
   };
   const wins = claimsIn(asserted, WIN, ctx.names).filter((claim) => !bought(claim.who, claim.object));

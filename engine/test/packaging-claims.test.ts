@@ -112,3 +112,54 @@ test('an auction, which keeps no rounds, gets a chapter per lot named for what w
   const round = (t: number, n: number) => ({ t, type: 'game', round: n, itemNumber: 9 });
   assert.deepEqual(chaptersFor([round(12, 1), round(190, 2), round(360, 3)], 2, 500).map((c) => c.title), ['The setup', 'Round 1', 'Round 2', 'Round 3']);
 });
+
+// Review of 5df1664: the purchase rule and the question rule each let a false win through.
+
+test('winning a lot is a purchase only in an auction, and only for a word that names the thing', () => {
+  // Gremlin buys "A board game" at 20 s inside the cut; Joel wins the game at 200 s, outside it.
+  const events = [
+    { t: 1, type: 'game', format: 'blind-auction', phase: 'bidding', itemNumber: 1, item: 'A board game', score: { creator: 0, cohost: 0 } },
+    { t: 20, type: 'game', format: 'blind-auction', phase: 'sold', itemNumber: 1, item: 'A board game', lineups: { creator: [], cohost: [{ item: 'A board game', price: 4 }] }, lastResult: { item: 'A board game', winner: 'cohost', price: 4 } },
+    { t: 200, type: 'game', format: 'blind-auction', phase: 'finished', score: { creator: 1, cohost: 0 } },
+  ];
+  const ctx = { ledger: ledgerFromEvents(events), production: null, names, events, within: [{ startSec: 5, endSec: 25 }] };
+  assert.ok(ctx.ledger.some((entry) => entry.kind === 'choice' && entry.item === 'A board game'));
+  assert.ok(unsupportedClaims('Gremlin wins the game', ctx).length);
+  assert.ok(unsupportedClaims('Gremlin wins the whole game', ctx).length);
+  // The thing itself, named, is still the purchase.
+  assert.deepEqual(unsupportedClaims('Gremlin wins a board game for $4', ctx), []);
+
+  // In a blind ranking a choice is a place on the list, not a purchase.
+  const ranking = [
+    { t: 1, type: 'game', format: 'blind-ranking', item: 'Pizza', placed: { creator: null, cohost: null }, score: { creator: 0, cohost: 0 } },
+    { t: 10, type: 'game', format: 'blind-ranking', item: 'Pizza', placed: { creator: null, cohost: 3 } },
+  ];
+  const ranked = { ledger: ledgerFromEvents(ranking), production: null, names, events: ranking, within: [{ startSec: 0, endSec: 30 }] };
+  assert.ok(ranked.ledger.some((entry) => entry.kind === 'choice' && entry.item === 'Pizza'));
+  assert.ok(unsupportedClaims('Gremlin wins the pizza argument', ranked).length);
+});
+
+test('only the asking part of a sentence is a question', () => {
+  const scored = [{ t: 5, type: 'game', format: 'who-am-i', score: { creator: 0, cohost: 0 } }];
+  const ctx = { ledger: [], production: null, names, events: scored, within: [{ startSec: 0, endSec: 60 }] };
+  for (const title of ['Gremlin wins, can Joel come back?', 'Gremlin beats Joel (somehow?)', 'Gremlin wins?! No way', 'Did Gremlin really win? Yes he did']) {
+    assert.ok(unsupportedClaims(title, ctx).some((fault) => /Gremlin won/.test(fault)), title);
+  }
+  for (const title of ['Can Gremlin beat Joel, or will he choke?', 'Who wins: Joel or Gremlin?', 'Did Gremlin win? Nobody knows', 'So who won?!']) {
+    assert.deepEqual(unsupportedClaims(title, ctx), [], title);
+  }
+});
+
+test('the one who reports a win is not the winner', () => {
+  const scored = [
+    { t: 5, type: 'game', format: 'who-am-i', score: { creator: 0, cohost: 0 } },
+    { t: 40, type: 'game', format: 'who-am-i', score: { creator: 0, cohost: 1 } },
+  ];
+  const ctx = { ledger: [], production: null, names, events: scored, within: [{ startSec: 30, endSec: 50 }] };
+  assert.deepEqual(unsupportedClaims('Joel says Gremlin won', ctx), []);
+  const missed = unsupportedClaims('Joel says Gremlin won', { ...ctx, within: [{ startSec: 0, endSec: 20 }] });
+  assert.equal(missed.length, 1);
+  assert.match(missed[0]!, /Gremlin won/);
+  // With no name after the reporting verb, the reporter is the subject.
+  assert.ok(unsupportedClaims('Joel swears he won', ctx).some((fault) => /Joel won/.test(fault)));
+});
