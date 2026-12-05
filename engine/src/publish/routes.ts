@@ -69,6 +69,9 @@ export async function reviewQueue(pub: Publishing, deps: RouteDeps, token = ''):
   const now = deps.now();
   const cards: ReviewCard[] = [];
   for (const short of shorts) {
+    // The session's raw preview (camera plus both voices, uncut) plays in the phone's feed but is not an
+    // edit: offered here it put every recorded session on the approval list as a public post.
+    if (short.kind === 'preview') continue;
     const key = `${short.sessionId}/${short.id}`;
     if (skipped.has(key)) continue;
     const show = await showOf(short.sessionId);

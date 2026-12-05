@@ -46,6 +46,8 @@ function session(id: string, show: string, edits: string[]) {
 session('sess-cooking', 'cooking', ['c1', 'c2', 'c3']);
 session('sess-fitness', 'fitness', ['f1']);
 session('sess-orphan', 'orphan', ['o1']);
+// A finished session's raw preview is not an edit, so it is never on the review list.
+fs.writeFileSync(path.join(projects, 'sess-cooking', 'preview.mp4'), 'raw session preview');
 
 const fake = new FakeUploadPost();
 fake.users = [
