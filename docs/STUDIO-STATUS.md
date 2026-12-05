@@ -11,6 +11,54 @@ Evidence labels used throughout:
 - **tested with actual providers/devices**
 - **awaiting Joel's performance review**
 
+## Start here: setup and first use
+
+Everything is on branch `personal-studio`. It is not merged to `main`. Nothing has met a real device or provider yet; the M0–M7 sections below say exactly what was tested how.
+
+### Setup, once
+
+1. **Get the branch.** `git switch personal-studio` in the main checkout, then `pnpm install`. Ordinary recording works exactly as before with no new settings.
+2. **`.env` keys.** Every new key is in `.env.example`. All are optional, and blank means the defaults below.
+   - **OBS control** (only if you want the studio to switch OBS scenes and start or stop its recording):
+     - `YAPPED_OBS=on`;
+     - `OBS_WEBSOCKET_PASSWORD`, from OBS under Tools, WebSocket Server Settings, Show Connect Info;
+     - `OBS_WEBSOCKET_PORT` if it is not 4455.
+     - The engine never starts a stream itself.
+   - **Show limits:** `YAPPED_SHOW_MAX_HOURS` (6), `YAPPED_SHOW_IDLE_MINUTES` (20) and `YAPPED_SHOW_MAX_USD` (40, the live voice cost across a show).
+   - **Auction close:** `YAPPED_CLOSE_AFTER_ITS_BID_MS` and `YAPPED_CLOSE_AFTER_MS`. Left blank, nothing changes: Gremlin's bid sells after 8 s and his line keeps you company at 5 s. A shorter close is opt-in.
+   - **Production:**
+     - `YAPPED_BRIEF_MODEL`, the model that writes a brief (default `anthropic/claude-sonnet-5.5`; with no model, plain rules write it);
+     - `YAPPED_DIRECTOR_REWORD=on`, if the quick model should reword cues.
+   - **Editing:**
+     - `YAPPED_EDIT_STYLE` (`tight` or `moment`);
+     - `YAPPED_LONG*`, the window-at-a-time editing of long recordings. Set `YAPPED_LONG=off` for the old way.
+   - **Program page:** `YAPPED_PROGRAM_PORT` and `YAPPED_PROGRAM_KEY`. Blank gives port 4748 and a made key.
+3. **OBS** (`docs/studio/sources.md`):
+   - Run `pnpm --filter @yapped/engine obs-collection`. Add `--record-path E:/Yapped/obs` to record on E:.
+   - In OBS, import `config/obs/Yapped.json` as a scene collection, and import the profile.
+   - Your "Just Chatting" collection and the shorts_factory profile are left alone.
+   - Then run the 11-step device test in `sources.md`, with recording only and nothing streaming.
+4. **Publishing profiles.**
+   - Run `cd engine && pnpm publish-discover`. It is read-only: it reaches Upload-Post with your key and lists which accounts each profile can post to. It writes nothing unless you add `--record`.
+   - Then check the five profiles' account mappings in the Publish tab.
+   - This is the first real call to Upload-Post; nothing has posted.
+5. **Devices.** Pick the camera and mic in the studio. Today's step 1, "Check camera and mic", must come back with nothing unknown.
+
+### First use (the Today screen walks through it)
+
+1. **Check the set:** preflight shows camera, mic, voice, disk, profile and deck checks, each problem with its fix.
+2. **Record one produced challenge.**
+   - Open Production above Start and choose a deck and the produced-challenge preset.
+   - Read the brief, then Start and play as usual.
+   - Use the controls: cue, mute direction or Gremlin, participation, hold, Mark, Bad take, Leave-out.
+   - Two decks are refused for missing pictures: dream-pizza and the GTA 6 missions ranking.
+3. **Review the cuts.** The edit honours your marks and leave-outs, and titles claim only what the cut keeps.
+4. **Approve a post** in the Publish tab. Nothing posts by itself, and autopilot stays as you left it.
+5. **Look back in the Learning tab.** It will read "nothing to learn from yet" until real posts have numbers.
+
+When that feels right, try a show: a rundown of segments under one capture, with the program page in OBS.
+
+
 ## M0: Audit and baseline (4 Dec 2026)
 
 **Starting point.**
@@ -264,28 +312,6 @@ At merge (`cec5566`), the show's state and direction's state became one combined
 - Replay of the 27 Nov mystery draft: the ledger finds all eight sales; the memory naming the samurai sword 1.7 s before its reveal is now removed for a blind cohost.
 - `ps/show` program step: 26 tests, including a replay of the 27 Nov $20 draft. `ps/core` step 2: 50 core and 832 engine tests.
 - Merged branch: typecheck clean, 1159 engine and 51 core tests, studio Vite build succeeds.
-- **The 5-hour run** on the fully merged wave 1 (`cec5566`), in real time: 18,052 s real for 18,000 s of show, with 20-minute segments. The report is in `evidence/m5-endurance-5h/endurance.md`, which git ignores.
-  - **Memory:**
-    - heap 27.2 MB after the first minute and 32.8 MB at the end, both after a full GC: 5.6 MB of growth over 5 hours;
-    - heap high-water 58.3 MB, rss high-water 304.5 MB, array buffers high-water 379.3 MB.
-  - **Queues:**
-    - lane writes waiting peaked at 380,640 bytes and 16 lines;
-    - track and live sockets never buffered.
-  - **Capture:** every check passes.
-    - camera 18,000.41 s and mic 18,000.00 s, against an 18,000.03 s session;
-    - camera-to-mic drift 0.0 ms, steady at -53 ms from start to end;
-    - no mic gaps.
-    - The 1 s camera overshoot seen in the 10-minute run did not come back.
-  - **Live:**
-    - 16 connections (15 segment changes plus 1 forced reconnect at 8,102 s), 16 lanes composed, 0 skipped;
-    - 0 gaps, 0 clock jumps, 0 damaged chunks, 0 s missing;
-    - 2,210 cohost replies placed, 435 of them talked over and recorded as cut;
-    - a reply crossing a chunk file matches sample for sample.
-  - **Render under the lease:** queued at 5,400 s; the lease was released at 18,004 s; the render ran at 18,050 s with no holders, so it never ran under the lease.
-  - **Disk:** 3,156 MB of project, 10.5 MB a minute. The stand-in camera is 60 kb/s, far below a real one.
-  - **Sound:** samples at the start, middle, end, chunk boundary and reconnect were read on a spectrogram and checked sample by sample.
-    - The cohost track has no clicks or gaps: its largest sample steps are the tone's own.
-    - The mic samples have three single-sample clicks. Each falls exactly where the stand-in voice switches between talking and quiet: for example, 131 rms in the 20 ms before and 4,199 rms in the 20 ms after. The generator starts and stops each burst with no fade, so the clicks are not the recorder's.
 
 **Where to look.** `engine/src/production/*`, `engine/src/cohost/{story,context,memory}.ts`, `engine/src/show/{program,program-server}.ts`, `engine/src/game/{decks,deal,ranking-table,game-record}.ts`, `studio/src/production/{PrepPanel,DirectorStrip,LiveControls,PhoneDirector}.tsx` with `prep.ts`, `devices.ts` and `bus.ts`, `studio/program.html`, `studio/src/program/*`.
 
@@ -395,6 +421,28 @@ At merge (`cec5566`), the show's state and direction's state became one combined
   - one check failed: the camera file was 601.01 s against a 599.98 s session.
 - A 60-minute run at 15x passed every capture check: 6 lanes, 334 replies, 0 gaps, 0 MB heap growth.
 - Merged branch: typecheck clean, 1159 engine and 51 core tests, studio Vite build succeeds.
+- **The 5-hour run** on the fully merged wave 1 (`cec5566`), in real time: 18,052 s real for 18,000 s of show, with 20-minute segments. The report is in `evidence/m5-endurance-5h/endurance.md`, which git ignores.
+  - **Memory:**
+    - heap 27.2 MB after the first minute and 32.8 MB at the end, both after a full GC: 5.6 MB of growth over 5 hours;
+    - heap high-water 58.3 MB, rss high-water 304.5 MB, array buffers high-water 379.3 MB.
+  - **Queues:**
+    - lane writes waiting peaked at 380,640 bytes and 16 lines;
+    - track and live sockets never buffered.
+  - **Capture:** every check passes.
+    - camera 18,000.41 s and mic 18,000.00 s, against an 18,000.03 s session;
+    - camera-to-mic drift 0.0 ms, steady at -53 ms from start to end;
+    - no mic gaps.
+    - The 1 s camera overshoot seen in the 10-minute run did not come back.
+  - **Live:**
+    - 16 connections (15 segment changes plus 1 forced reconnect at 8,102 s), 16 lanes composed, 0 skipped;
+    - 0 gaps, 0 clock jumps, 0 damaged chunks, 0 s missing;
+    - 2,210 cohost replies placed, 435 of them talked over and recorded as cut;
+    - a reply crossing a chunk file matches sample for sample.
+  - **Render under the lease:** queued at 5,400 s; the lease was released at 18,004 s; the render ran at 18,050 s with no holders, so it never ran under the lease.
+  - **Disk:** 3,156 MB of project, 10.5 MB a minute. The stand-in camera is 60 kb/s, far below a real one.
+  - **Sound:** samples at the start, middle, end, chunk boundary and reconnect were read on a spectrogram and checked sample by sample.
+    - The cohost track has no clicks or gaps: its largest sample steps are the tone's own.
+    - The mic samples have three single-sample clicks. Each falls exactly where the stand-in voice switches between talking and quiet: for example, 131 rms in the 20 ms before and 4,199 rms in the 20 ms after. The generator starts and stops each burst with no fade, so the clicks are not the recorder's.
 
 **Where to look.** `engine/src/live/{open,lifespan,disk,recover}.ts`, `engine/src/track-socket.ts`, `engine/scripts/{endurance,release-studio,recover-session}.ts`. Run: `cd engine && npx tsx --expose-gc scripts/endurance.ts --minutes 300 [--fast 20]`.
 
