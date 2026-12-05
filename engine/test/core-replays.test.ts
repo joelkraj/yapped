@@ -16,7 +16,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { EventLogError, toJsonl, fromJsonl } from '@yapped/game-core';
 import type { AuctionDeck, RankingDeck } from '@yapped/shared';
-import { gameEventEntry, readAuctionRecord, readRankingRecord } from '../src/game/game-record.js';
+import { gameEventEntries, gameEventEntry, readAuctionRecord, readRankingRecord } from '../src/game/game-record.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dir = path.join(here, 'fixtures', 'core-replays');
@@ -43,6 +43,14 @@ const MISSED_BIDS: Record<string, number> = {
   '2026-11-21-06-18-50-8d258f': 1,
 };
 
+/**
+ * Recordings whose studio closed a lot sooner than the rules' clock or a give-up would have (the reader's
+ * last resort, `settled.table`). Only one: a partial session from the first afternoon of spoken bids.
+ */
+const TABLE_CLOSED: Record<string, number> = {
+  '2026-11-17-15-44-25-37c146': 1,
+};
+
 const read = (fixture: (typeof fixtures)[number], entries: readonly unknown[]) =>
   fixture.deck.format === 'blind-auction' ? readAuctionRecord(entries, fixture.deck as AuctionDeck) : readRankingRecord(entries, fixture.deck as RankingDeck);
 
@@ -67,6 +75,12 @@ test('the recorded games replay through the core move for move, every published 
         assert.equal(auction.state.players[seat]!.budget, (last.budgets as Record<string, number>)[seat], `${fixture.id} ${seat}'s money`);
       }
       assert.equal(auction.missed, MISSED_BIDS[fixture.id] ?? 0, `${fixture.id}: missed bids`);
+      assert.equal(auction.settled!.table, TABLE_CLOSED[fixture.id] ?? 0, `${fixture.id}: lots the table closed`);
+      // Every move the reader put in is marked, one mark per missed bid and per give-up it made up.
+      const marks = Object.values(auction.inferred);
+      assert.equal(marks.filter((mark) => mark.kind === 'missed-bid').length, auction.missed, `${fixture.id}: missed bids marked`);
+      assert.equal(marks.filter((mark) => mark.kind === 'gave-up').length, auction.settled!.gaveUp, `${fixture.id}: give-ups marked`);
+      for (const seq of Object.keys(auction.inferred)) assert.match(auction.events[Number(seq)]!.type, /^(bid|passed)$/, `${fixture.id}: only a seat's move is marked`);
       t.diagnostic(`${fixture.id} auction ${String(last.phase)}: ${auction.events.length} events, settled ${JSON.stringify(auction.settled)}, missed bids ${auction.missed}, tries ${auction.tries}`);
     } else {
       const boards = last.boards as Record<'creator' | 'cohost', (string | null)[]>;
@@ -77,16 +91,20 @@ test('the recorded games replay through the core move for move, every published 
     }
     if (last.phase === 'finished') assert.equal(state.phase, 'finished', fixture.id);
     // Kept as the studio keeps them now (game-event entries), they read back as version 1 to the same game.
-    const kept = fromJsonl(toJsonl(record.events)).map((event) => gameEventEntry(fixture.deck.format, event));
-    const again = read(fixture, kept);
+    // Kept as the studio keeps them now (game-event entries), they read back as version 1 to the same
+    // game, and the moves the reader put in are still marked as such.
+    const inferred = 'inferred' in record ? record.inferred : {};
+    const kept = gameEventEntries(fixture.deck.format, fromJsonl(toJsonl(record.events)), inferred);
+    const again = read(fixture, JSON.parse(JSON.stringify(kept)));
     assert.equal(again.version, 1);
     assert.deepEqual(again.state, state, `${fixture.id} read back from its events`);
+    if ('inferred' in again) assert.deepEqual(again.inferred, inferred, `${fixture.id}: the inferred marks survive being written back`);
     replayed[fixture.deck.format as 'blind-auction' | 'blind-ranking'].push(fixture.id);
   }
   t.diagnostic(`replayed: ${replayed['blind-auction'].length} auctions and drafts, ${replayed['blind-ranking'].length} rankings; diverged as pinned: ${Object.keys(DIVERGES).length}`);
   assert.ok(replayed['blind-auction'].length >= 5, `${replayed['blind-auction'].length} auctions replayed`);
   assert.ok(replayed['blind-ranking'].length >= 3, `${replayed['blind-ranking'].length} rankings replayed`);
-  for (const id of Object.keys(DIVERGES)) assert.ok(fixtures.some((fixture) => fixture.id === id), `${id} has a fixture`);
+  for (const id of [...Object.keys(DIVERGES), ...Object.keys(TABLE_CLOSED), ...Object.keys(MISSED_BIDS)]) assert.ok(fixtures.some((fixture) => fixture.id === id), `${id} has a fixture`);
 });
 
 test('a version-0 auction that does not follow from its moves is refused with the snapshot it went wrong at, never guessed at', () => {
@@ -110,4 +128,48 @@ test('a version-0 auction that does not follow from its moves is refused with th
   // No deck, no game.
   assert.match(code(fixture.game, null), /needs the deck/);
   assert.match(code([]), /^not-a-game/);
+});
+
+test('a move the reader made up is marked on its event, and the mark is kept when the log is written back', () => {
+  // The 2026-11-27 mystery draft: the cohost bid $2 at 18.019 s, and the studio showed the sale at
+  // 23.004 s, 15 ms before the rules' window ran out. The reader puts the creator down as letting it go;
+  // nothing in the record says Joel did (his only line in that span is a thank-you).
+  const fixture = fixtures.find((entry) => entry.id === '2026-11-27-19-46-20-6b90ef')!;
+  const record = readAuctionRecord(fixture.game, fixture.deck as AuctionDeck);
+  const passAt = record.events.find((event) => event.type === 'passed' && event.at === 23_004);
+  assert.ok(passAt, 'the made-up pass is in the log');
+  assert.equal((passAt as { seat?: string }).seat, 'creator');
+  assert.equal(record.inferred[passAt.seq]?.kind, 'gave-up');
+  // The sale that pass brings about is what the board showed, so it is not marked.
+  const sale = record.events[passAt.seq + 1]!;
+  assert.equal(sale.type, 'awarded');
+  assert.equal(record.inferred[sale.seq], undefined);
+  // No seat move in this game was seen except those not marked: every pass here was made up.
+  const passes = record.events.filter((event) => event.type === 'passed');
+  assert.ok(passes.every((event) => record.inferred[event.seq]?.kind === 'gave-up'));
+  assert.equal(passes.length, record.settled!.gaveUp);
+  // Written back with gameEventEntries, the mark is on the entry; written back bare, a reader cannot tell.
+  const kept = gameEventEntries('blind-auction', record.events, record.inferred);
+  assert.deepEqual(kept[passAt.seq]!.inferred?.kind, 'gave-up');
+  assert.deepEqual(readAuctionRecord(kept).inferred, record.inferred);
+  assert.deepEqual(readAuctionRecord(record.events.map((event) => gameEventEntry('blind-auction', event))).inferred, {});
+});
+
+test('a missed bid the reader put in is marked as made up, never shown as said', () => {
+  for (const id of Object.keys(MISSED_BIDS)) {
+    const fixture = fixtures.find((entry) => entry.id === id)!;
+    const record = readAuctionRecord(fixture.game, fixture.deck as AuctionDeck);
+    const marked = Object.entries(record.inferred).filter(([, mark]) => mark.kind === 'missed-bid');
+    assert.equal(marked.length, MISSED_BIDS[id]);
+    for (const [seq, mark] of marked) {
+      const event = record.events[Number(seq)] as { type: string; seat: string; amount: number };
+      const next = record.events[Number(seq) + 1] as { type: string; seat: string; amount: number };
+      assert.equal(event.type, 'bid');
+      // The bid the studio showed follows it, by the other seat, a dollar higher.
+      assert.equal(next.type, 'bid');
+      assert.notEqual(next.seat, event.seat);
+      assert.equal(next.amount, event.amount + 1);
+      assert.match(mark.why, /never heard/);
+    }
+  }
 });

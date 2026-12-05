@@ -39,13 +39,37 @@ import {
 
 export const GAME_EVENT = 'game-event';
 
+/**
+ * A move a reader of an old record put in although the record never showed it, so that the rules see
+ * the bidding the board showed (see readAuctionRecord). It is a guess about what someone said or meant,
+ * not something seen, and is kept beside the event it made so that no reader (an edit, a replay) takes
+ * it for a seat's own move:
+ * - 'missed-bid': a bid of the other seat's, a dollar under the number the high bidder said over its own;
+ * - 'gave-up': a pass by the seat that lost the lot, where the studio sold before the rules' clock would.
+ */
+export interface Inferred {
+  kind: 'missed-bid' | 'gave-up';
+  why: string;
+}
+
 export type GameEventEntry = {
   type: typeof GAME_EVENT;
   format: string;
   event: Stamped<{ type: string }>;
+  /** Set only on an event a reader inferred from an old record, never on a live game's. */
+  inferred?: Inferred;
 };
 
-export const gameEventEntry = (format: string, event: Stamped<{ type: string }>): GameEventEntry => ({ type: GAME_EVENT, format, event });
+export const gameEventEntry = (format: string, event: Stamped<{ type: string }>, inferred?: Inferred): GameEventEntry => ({
+  type: GAME_EVENT,
+  format,
+  event,
+  ...(inferred ? { inferred: { kind: inferred.kind, why: inferred.why } } : {}),
+});
+
+/** A record's events as game-event entries, each inferred one marked as such. */
+export const gameEventEntries = (format: string, events: readonly Stamped<{ type: string }>[], inferred: Readonly<Record<number, Inferred>> = {}): GameEventEntry[] =>
+  events.map((event) => gameEventEntry(format, event, inferred[event.seq]));
 
 /** The studio's two seats as the core knows them. */
 export const STUDIO_SEATS: readonly Seat[] = [
@@ -88,16 +112,18 @@ const isEntry = (entry: unknown): entry is GameEventEntry => !!entry && typeof e
  * Every game's log among a session's entries, in the order they were kept. A session holds one game; a
  * show's recording, composed from several connections, can hold more, each starting with its deal.
  */
-export function gameLogsIn(entries: readonly unknown[]): { format: string; events: Stamped<{ type: string }>[] }[] {
-  const logs: { format: string; events: Stamped<{ type: string }>[] }[] = [];
+export function gameLogsIn(entries: readonly unknown[]): { format: string; events: Stamped<{ type: string }>[]; inferred: Record<number, Inferred> }[] {
+  const logs: { format: string; events: Stamped<{ type: string }>[]; inferred: Record<number, Inferred> }[] = [];
   for (const entry of entries.filter(isEntry)) {
     const event = entry.event as Partial<Stamped<{ type: string }>> | undefined;
     if (!event || typeof event !== 'object') throw new EventLogError('bad-line', 'A game-event entry holds no event.');
-    if (event.type === 'created' || !logs.length) logs.push({ format: entry.format, events: [] });
+    if (event.type === 'created' || !logs.length) logs.push({ format: entry.format, events: [], inferred: {} });
     const log = logs.at(-1)!;
     if (entry.format !== log.format) throw new EventLogError('wrong-game', `A ${entry.format} event in the middle of a ${log.format} game.`);
     // Checked here as well as by the core, so that a newer version is named as such and not taken for a broken line.
     log.events.push(checkEvent(event, log.events.length));
+    const mark = entry.inferred;
+    if (mark && typeof mark === 'object' && (mark.kind === 'missed-bid' || mark.kind === 'gave-up')) log.inferred[log.events.length - 1] = { kind: mark.kind, why: String(mark.why ?? '') };
   }
   return logs;
 }
@@ -240,6 +266,14 @@ export interface AuctionRecord {
    */
   missed?: number;
   /**
+   * The events, by `seq`, that a reader put in although the record never showed them: each missed bid
+   * above, and a pass made for the seat that lost a lot the studio sold before the rules' clock would
+   * have. Found while reading a version-0 record; for a version-1 one, read from the marks on its
+   * game-event entries (gameEventEntries keeps them). Empty for a live game. Anything that says what a
+   * seat did (a caption, the ledger) must not take these for the seat's own words or choices.
+   */
+  inferred: Record<number, Inferred>;
+  /**
    * Version 0 only: how many deals and seeds were played before one made the recorded boards. The
    * order of leftovers handed out without ever being put up, and the coin the studio tossed between two
    * seats level on items and money, were never written down: they are looked for, among a bounded few,
@@ -252,7 +286,12 @@ export interface AuctionRecord {
  * The auction in a session's entries, as the core's events and the state they add up to: version 1 when
  * the session kept game events; otherwise version 0, read from the snapshots by playing their moves
  * through the core's rules (needs the deck it was played with). Times are the snapshots' `t` on the
- * session clock, in ms, plus `epoch`.
+ * session clock, in ms, plus `epoch`: every move is made at the time of the snapshot that showed it, so
+ * a version-0 record's times are the studio's by construction, not the core's own timing. The one time
+ * the core decides is a sale at the bid itself, when nobody else can pay more. How a live core session
+ * would time a close (its own windows, not the studio's) is not shown by reading a record.
+ *
+ * Moves put in that the record never showed are listed in `inferred` (see AuctionRecord).
  *
  * Throws an EventLogError naming the first snapshot the rules do not reproduce: a bid they refuse, a
  * lot they sell or end differently, or a board or budget that does not follow from the moves.
@@ -261,7 +300,7 @@ export function readAuctionRecord(entries: readonly unknown[], deck?: AuctionDec
   const logs = gameLogsIn(entries).filter((log) => log.format === 'blind-auction');
   if (logs.length) {
     const events = logs[0]!.events as Stamped<AuctionEvent>[];
-    return { version: 1, events, state: replay(auction, events) };
+    return { version: 1, events, state: replay(auction, events), inferred: logs[0]!.inferred };
   }
   const snapshots = entries.filter(isAuctionSnapshot);
   if (!snapshots.length) throw new EventLogError('not-a-game', 'There is no auction in this record.');
@@ -327,6 +366,21 @@ function playAuctionSnapshots(snapshots: AuctionSnapshot[], deck: AuctionDeck, e
     if (!outcome.ok) throw fail(`the rules refuse ${command.type}${'amount' in command ? ` $${command.amount}` : ''}${command.seat ? ` for the ${command.seat}` : ''}: ${outcome.reason}`);
   };
   const attempt = (command: AuctionCommand) => session.command(command).ok;
+  const inferred: Record<number, Inferred> = {};
+  /**
+   * Make a seat's move the record never showed, marking the move's own event (its bid or pass). What the
+   * rules settle because of it in the same command (a sale the board did show) is not marked.
+   */
+  const infer = (command: Extract<AuctionCommand, { type: 'bid' | 'pass' }>, mark: Inferred, must = true) => {
+    const outcome = session.command(command);
+    if (!outcome.ok) {
+      if (must) throw fail(`the rules refuse ${command.type} for the ${command.seat}: ${outcome.reason}`);
+      return false;
+    }
+    const own = command.type === 'bid' ? 'bid' : 'passed';
+    for (const event of outcome.events) if (event.type === own) inferred[event.seq] = { ...mark };
+    return true;
+  };
 
   /** The high bid the snapshot shows. A lower one, or none, is a bid the studio took back (a misheard number put right). */
   const syncHigh = (target: AuctionSnapshot['highBid']) => {
@@ -341,7 +395,10 @@ function playAuctionSnapshots(snapshots: AuctionSnapshot[], deck: AuctionDeck, e
       // above its own"). The missed bid is never in the record, so it is put in at the most it could
       // have been. The rules themselves never let a seat outbid itself.
       if (target.amount - own.amount < 2) throw fail(`the ${target.by} raised their own high bid from $${own.amount} to $${target.amount}, and no missed bid fits between them.`);
-      take({ type: 'bid', seat: other(target.by), amount: target.amount - 1 });
+      infer(
+        { type: 'bid', seat: other(target.by), amount: target.amount - 1 },
+        { kind: 'missed-bid', why: `The ${target.by} said $${target.amount} over its own $${own.amount}; the studio took it as answering a bid of the ${other(target.by)}'s that was never heard, put in here at $${target.amount - 1}.` },
+      );
       missed += 1;
     }
     take({ type: 'bid', seat: target.by, amount: target.amount });
@@ -362,7 +419,14 @@ function playAuctionSnapshots(snapshots: AuctionSnapshot[], deck: AuctionDeck, e
     syncHigh({ by: result.winner, amount: result.price });
     if (s().phase !== 'bidding') settled.noneCouldPay += 1;
     else if (attempt({ type: 'close' })) settled.clock += 1;
-    else if (attempt({ type: 'pass', seat: other(result.winner) })) settled.gaveUp += 1;
+    else if (
+      infer(
+        { type: 'pass', seat: other(result.winner) },
+        { kind: 'gave-up', why: `The studio sold ${result.item} to the ${result.winner} before the rules' window ran out; the ${other(result.winner)} is put down as letting it go, which the record does not show.` },
+        false,
+      )
+    )
+      settled.gaveUp += 1;
     else {
       take({ type: 'next' });
       settled.table += 1;
@@ -426,5 +490,5 @@ function playAuctionSnapshots(snapshots: AuctionSnapshot[], deck: AuctionDeck, e
     }
   }
   if (snapshots.at(-1)!.phase === 'finished' && s().phase !== 'finished') throw fail('the studio finished the game and the rules did not.');
-  return { events: session.events() as Stamped<AuctionEvent>[], state: s(), settled, missed };
+  return { events: session.events() as Stamped<AuctionEvent>[], state: s(), settled, missed, inferred };
 }

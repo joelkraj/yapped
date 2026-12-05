@@ -50,7 +50,7 @@ for (const name of fs.readdirSync(root).sort()) {
   try {
     if (format === 'blind-auction') {
       const record = readAuctionRecord(entries, deck as AuctionDeck);
-      rows.push(`OK   ${where}: ${record.events.length} events, tries ${record.tries}, settled ${JSON.stringify(record.settled)}, missed bids ${record.missed}`);
+      rows.push(`OK   ${where}: ${record.events.length} events, tries ${record.tries}, settled ${JSON.stringify(record.settled)}, missed bids ${record.missed}, inferred moves ${Object.keys(record.inferred).length}`);
     } else {
       const record = readRankingRecord(entries, deck as RankingDeck);
       rows.push(`OK   ${where}: ${record.events.length} events`);
