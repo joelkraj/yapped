@@ -1,7 +1,11 @@
 /**
  * Replay the private cues over real recorded sessions (docs/studio/cue-eval.md).
  *
- *   YAPPED_PROJECTS=<a copy of the projects folder> npx tsx scripts/cue-eval.ts [--json out.json] [--min-lines 20]
+ *   YAPPED_PROJECTS=<a copy of the projects folder> npx tsx scripts/cue-eval.ts [--json out.json] [--min-lines 20] [--no-mic]
+ *
+ * --no-mic replays with the log signals alone. Without it the live mic's quiet time is stood in for by the
+ * same speech spans the 'over Joel' measure is graded on, so 'over Joel' is 0 by construction there: the
+ * --no-mic run is the measured one.
  *
  * Reads only: the live logs in <projects>/_live-logs, each session's deck (from its project folder, or
  * the repo's games/decks), and nothing else. Every session with a game and at least --min-lines lines of
@@ -22,6 +26,7 @@ const opt = (name: string) => {
   return at >= 0 ? args[at + 1] : undefined;
 };
 const minLines = Number(opt('--min-lines') ?? 20);
+const mic = !args.includes('--no-mic');
 const logsDir = path.join(projectsDir, '_live-logs');
 
 function deckFor(log: string, entries: LogEntry[]): Deck | null {
@@ -75,11 +80,11 @@ for (const file of fs.readdirSync(logsDir).filter((f) => f.endsWith('.jsonl')).s
   sessions.push({ log: file, deck: deck.id, format: deck.format, minutes: Math.round(((entries.at(-1)?.t ?? 0) / 60) * 10) / 10 });
   for (const preset of presets) {
     const brief = plainBrief({ deck, preset, cohost: 'gremlin', pictureExists: () => true, now: Date.parse('2026-12-04T12:00:00Z'), id: `eval-${preset}` });
-    byPreset[preset]!.push(replayCues(file, entries, deck, brief));
+    byPreset[preset]!.push(replayCues(file, entries, deck, brief, { mic }));
   }
   if (extra) {
     const made = extra.prepareChallenge(deck, 'directed', research!, { now: Date.parse('2026-12-04T12:00:00Z'), pictureExists: () => true, cohost: 'gremlin' });
-    prepared.push(replayCues(file, entries, deck, made.brief));
+    prepared.push(replayCues(file, entries, deck, made.brief, { mic }));
   }
 }
 

@@ -180,10 +180,17 @@ test('replayed over the real 27 November draft: every cue goes up in a gap, with
   }
 });
 
-test('the same replay without the microphone signal (log entries only) still never cues over Joel more than the ears lag allows', () => {
+test('without the microphone signal (log entries only) a cue still lands on Joel: the mic is what keeps it off, and the mic replay is 0 by construction', () => {
   const brief = plainBrief({ deck, preset: 'produced-challenge', cohost: 'gremlin', now: START, pictureExists: () => true, id: 'replay-nomic' });
   const withMic = replayCues('mic', log, deck, brief);
   const logOnly = replayCues('log-only', log, deck, brief, { mic: false });
-  assert.ok(logOnly.shown.filter((c) => c.overJoel).length >= withMic.shown.filter((c) => c.overJoel).length);
+  // The mic stand-in is built from the same speech spans overJoel is graded on, so this can only be 0:
+  // it checks the hold works, not that the live mic does (docs/studio/cue-eval.md, Method).
   assert.equal(withMic.shown.filter((c) => c.overJoel).length, 0);
+  // Measured, the log signals alone: on this session one cue goes up as Joel speaks ("Sell why you paid
+  // that" at 86.2 s). Pinned so that a change which makes the log-only path better or worse shows here
+  // and the numbers in cue-eval.md are rerun.
+  const over = logOnly.shown.filter((c) => c.overJoel);
+  assert.deepEqual(over.map((c) => c.text), ['Sell why you paid that']);
+  assert.ok(over.every((c) => c.lagSec <= 1), 'it went up on time: the log just had not heard him yet');
 });
