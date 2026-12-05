@@ -230,9 +230,22 @@ export function briefingsFor(brief: Pick<ProductionBrief, 'policy' | 'promise' |
   if (cohostLevel === 'outline') {
     cohost.push(`THIS RECORDING: ${sentence(premise)}`, `It opens on this: ${sentence(brief.opening)}`);
   } else if (mayKnowItems(cohostLevel)) {
-    cohost.push('THIS IS A PLANNED BIT, NOT A BLIND GAME.', sentence(premise));
-    if (positions.cohost) cohost.push(`Your position: ${sentence(positions.cohost)}`);
-    const motives = brief.opportunities.filter((o) => o.cohost).map((o) => `${triggerInWords(o.when, deck, 'cohost')}: ${sentence(o.cohost!)}`);
+    // A coached cohost may know the setup, never the lineup: a voice that knows what is coming is apt to
+    // say it before the reader. Whatever wrote these (the plain rules, a model, Joel), a sentence that
+    // names an item is left out.
+    const noItem = (text: string) =>
+      (text.match(/[^.!?\n]+[.!?]*/g) ?? [])
+        .map((part) => part.trim())
+        .filter((part) => part && !leaksIn(part, deck, 'blind').some((leak) => leak.kind === 'item'))
+        .join(' ');
+    cohost.push('THIS IS A PLANNED BIT, NOT A BLIND GAME.', noItem(sentence(premise)));
+    const position = positions.cohost ? noItem(sentence(positions.cohost)) : '';
+    if (position) cohost.push(`Your position: ${position}`);
+    const motives = brief.opportunities
+      .filter((o) => o.cohost && o.when.kind !== 'item')
+      .map((o) => ({ o, said: noItem(sentence(o.cohost!)) }))
+      .filter(({ said }) => said)
+      .map(({ o, said }) => `${triggerInWords(o.when, deck, 'cohost')}: ${said}`);
     if (motives.length) cohost.push(`Beats to look for, only if they really happen: ${motives.join(' ')}`);
     cohost.push('Never name an item before it is read. You can still change your mind, concede or get it wrong: answer what they actually say.');
   }

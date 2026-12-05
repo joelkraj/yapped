@@ -18,11 +18,12 @@ import { gatherResearch, trendOf, type Research, type ResearchOptions } from './
  * a deck rides one; then the formats that draw on the reference channels (a mystery draft and Who Am I at
  * the top, an auction that builds one thing next, a ranking and a top ten last); a deck not played lately
  * over one played yesterday; one that blocks a recording (no pictures) only when nothing else is left.
- * Different formats across the batch, and at most one mystery draft. Only formats that already work are
+ * Different formats across the batch, and at most one mystery draft, never one already recorded (its
+ * category came out at the end of that game, so neither Joel nor Gremlin could play it blind). Only formats that already work are
  * ever prepared: no new kind of game is invented here.
  *
- * Which style: directed (the produced challenge) by default, the recommended start; the best mystery draft
- * or Who Am I goes authentic (blind both ways: not knowing is the point); and a deck Gremlin has the most
+ * Which style: directed (the produced challenge) by default, the recommended start; every mystery draft
+ * and Who Am I goes authentic (blind both ways: not knowing is the point); and a deck Gremlin has the most
  * opinions about goes semi-scripted, where both know the setup and take positions.
  *
  * Every challenge's brief is saved (projects/_briefs) with its order committed, so the Live screen opens
@@ -67,6 +68,11 @@ export interface DeckPick {
   deck: Deck;
   score: number;
   blocked: boolean;
+  /**
+   * A mystery draft already recorded: its category was revealed at the end, Joel saw it and Gremlin's
+   * memory keeps it, so it can never be played blind again. Never put in a batch.
+   */
+  spent: boolean;
   reasons: string[];
 }
 
@@ -104,9 +110,15 @@ export function weighDecks(research: Research, now: number): DeckPick[] {
       // A deck Gremlin has real opinions on is worth more: a stake the viewer can take a side on.
       const stakes = readItems(deck, research).filter((r) => r.stake >= 6).length;
       score += Math.min(1.5, stakes * 0.3);
+      const spent = hidesCategory(deck) && plays.length > 0;
+      if (spent) {
+        // (Kept above a blocked deck in the list; chooseBatch never takes it either way.)
+        score -= 5;
+        reasons.push('its secret category is already known: played before');
+      }
       const blocked = deckChecks(deck, { pictureExists: research.pictureExists, writtenAt: research.deckWrittenAt[deck.id], now }).some((c) => c.severity === 'block');
       if (blocked) score -= 10;
-      return { deck, score: Math.round(score * 100) / 100, blocked, reasons };
+      return { deck, score: Math.round(score * 100) / 100, blocked, spent, reasons };
     })
     .sort((a, b) => b.score - a.score || a.deck.id.localeCompare(b.deck.id));
 }
@@ -119,19 +131,19 @@ export function chooseBatch(picks: DeckPick[], count: number, research: Research
   for (const pass of [1, 2]) {
     for (const pick of picks) {
       if (chosen.length >= count) break;
-      if (chosen.includes(pick)) continue;
+      if (chosen.includes(pick) || pick.spent) continue;
       const k = kind(pick.deck);
       // First pass: one of each kind; second: a second of a kind (never a second mystery), blocked last.
       if (pass === 1 && (perFormat.get(k) ?? 0) >= 1) continue;
       if (pass === 2 && ((perFormat.get(k) ?? 0) >= 2 || k === 'mystery')) continue;
-      if (pick.blocked && picks.filter((p) => !p.blocked && !chosen.includes(p)).length) continue;
+      if (pick.blocked && picks.filter((p) => !p.blocked && !p.spent && !chosen.includes(p)).length) continue;
       chosen.push(pick);
       perFormat.set(k, (perFormat.get(k) ?? 0) + 1);
     }
   }
   const styles = new Map<DeckPick, PreparedStyle>(chosen.map((pick) => [pick, 'directed']));
-  const authentic = chosen.find((pick) => kind(pick.deck) === 'mystery' || pick.deck.format === 'who-am-i');
-  if (authentic) styles.set(authentic, 'authentic');
+  // Every mystery draft and Who Am I is played blind both ways: not knowing is the game.
+  for (const pick of chosen) if (kind(pick.deck) === 'mystery' || pick.deck.format === 'who-am-i') styles.set(pick, 'authentic');
   const opinionated = chosen
     // Never a mystery draft: coached, Joel would know the secret category, and not knowing it is the game.
     .filter((pick) => styles.get(pick) === 'directed' && !hidesCategory(pick.deck) && (pick.deck.format === 'blind-auction' || pick.deck.format === 'blind-ranking'))

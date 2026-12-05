@@ -345,3 +345,62 @@ test('todayBatch makes one batch for two asks at once', async () => {
   assert.ok(emptyResearch().decks.length === 0);
   assert.ok(orderNames(mystery, (prepareChallenge(mystery, 'directed', research, { cohost: 'gremlin', now: NOW })).brief).length === dealCount(mystery));
 });
+
+test('a mystery draft already recorded is spent: never put in a batch, and its notes do not claim nobody knows', () => {
+  // mystery-b94d was played on 2026-11-27 (above): its category came out at the end, and Gremlin's memory keeps it.
+  const weighed = weighDecks(research, NOW);
+  const played = weighed.find((p) => p.deck.id === 'mystery-b94d')!;
+  assert.equal(played.spent, true);
+  assert.ok(played.reasons.some((r) => /already known/.test(r)));
+  const fresh = weighed.find((p) => hidesCategory(p.deck) && p.deck.id !== 'mystery-b94d');
+  if (fresh) assert.equal(fresh.spent, false);
+  for (const count of [3, 4, 5, 6]) {
+    const ids = chooseBatch(weighed, count, research).map((c) => c.deck.id);
+    assert.ok(!ids.includes('mystery-b94d'), `a batch of ${count} offers a spent mystery draft: ${ids.join()}`);
+  }
+  // Every mystery draft played: the batch has none, rather than a replay sold as blind.
+  const allPlayed = { ...research, past: [...research.past, ...weighed.filter((p) => hidesCategory(p.deck)).map((p) => ({ ...research.past[0]!, deckId: p.deck.id }))] };
+  for (const count of [3, 6]) assert.ok(chooseBatch(weighDecks(allPlayed, NOW), count, allPlayed).every((c) => !hidesCategory(c.deck)));
+  // Prepared anyway (by hand), its hooks no longer say neither knows.
+  const { challenge } = prepareChallenge(mystery, 'authentic', research, { cohost: 'gremlin', now: NOW, pictureExists: research.pictureExists });
+  assert.ok(!challenge.hooks.some((h) => /Neither of them knows/.test(h)));
+  const unplayed = prepareChallenge(mystery, 'authentic', { ...research, past: [] }, { cohost: 'gremlin', now: NOW, pictureExists: research.pictureExists }).challenge;
+  assert.ok(unplayed.hooks.some((h) => /Neither of them knows/.test(h)));
+});
+
+test('every mystery draft and Who Am I in a batch is played authentic (blind both ways), whatever ranks first', () => {
+  const unplayed = { ...research, past: [] };
+  const weighed = weighDecks(unplayed, NOW);
+  for (const count of [3, 4, 5, 6]) {
+    for (const { deck, style } of chooseBatch(weighed, count, unplayed)) {
+      if (hidesCategory(deck) || deck.format === 'who-am-i') assert.equal(style, 'authentic', `${deck.id} in a batch of ${count}`);
+    }
+  }
+});
+
+test('the model path: a coached cohost is never told an item, whatever the model wrote', async () => {
+  const { prepareWithModel } = await import('../src/production/prepared.js');
+  for (const deck of repoDecks.filter((d) => d.format === 'blind-auction' || d.format === 'blind-ranking')) {
+    const item = deck.items[deck.items.length - 1]!;
+    const writer = {
+      name: 'model fake',
+      write: async () =>
+        JSON.stringify({
+          promise: `A planned bit about ${item.name}.`,
+          opportunities: [
+            { when: { kind: 'disagreement' }, cue: 'Ask him why', cohost: `Push hard for ${item.name} when it comes up later. Stay stubborn.`, why: 'A side to take.' },
+            { when: { kind: 'item', itemId: item.id }, cohost: 'Jump on this one.', why: 'His favourite.' },
+          ],
+          positions: { cohost: `Always defend ${item.name}.` },
+        }),
+    };
+    const { brief } = await prepareWithModel(deck, 'semi-scripted', research, { cohost: 'gremlin', now: NOW, pictureExists: research.pictureExists }, writer);
+    assert.equal(brief.madeBy, 'model fake', deck.id);
+    assert.equal(brief.policy.knowledge.cohost === 'coached' || brief.policy.knowledge.cohost === 'scripted', true);
+    for (const one of deck.items) assert.ok(!brief.briefing.cohost.toLowerCase().includes(one.name.toLowerCase()), `${deck.id}: "${one.name}" in ${brief.briefing.cohost}`);
+    assert.ok(!leaksIn(brief.briefing.cohost, deck, 'blind').some((l) => l.id === item.id), `${deck.id}: ${brief.briefing.cohost}`);
+    // What names nothing is kept: the cohost still has its beat.
+    assert.match(brief.briefing.cohost, /Stay stubborn/, deck.id);
+  }
+  assert.equal(fetched, 0);
+});

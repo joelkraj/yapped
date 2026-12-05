@@ -239,14 +239,14 @@ const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const inline = (name: string | undefined) => (name && /^(?:A|An|The|Your|My)\s+[a-z]/.test(name) ? name.charAt(0).toLowerCase() + name.slice(1) : name);
 
 /** Hooks for the first seconds of the Short, best first. Judgement, written as questions a stranger answers in their head. */
-function hooksOf(deck: Deck, dealt: ItemRead[], order: { opener?: string; closer?: string }): string[] {
+function hooksOf(deck: Deck, dealt: ItemRead[], order: { opener?: string; closer?: string }, played: boolean): string[] {
   const name = (id?: string) => inline(id ? deck.items.find((i) => i.id === id)?.name : undefined);
   const best = [...dealt].sort((a, b) => b.stake - a.stake)[0];
   const top = best ? { ...best, name: inline(best.name)! } : undefined;
   switch (deck.format) {
     case 'blind-auction':
       return hidesCategory(deck)
-        ? ['Neither of them knows what they are drafting for.', `${cap(name(order.opener) ?? top?.name ?? 'This')} or ${name(order.closer) ?? 'that'}: which one would you bring?`, `Would you pay $${Math.ceil(deck.budget * 0.4)} for ${name(order.closer) ?? top?.name ?? 'it'}?`]
+        ? [...(played ? [] : ['Neither of them knows what they are drafting for.']), `${cap(name(order.opener) ?? top?.name ?? 'This')} or ${name(order.closer) ?? 'that'}: which one would you bring?`, `Would you pay $${Math.ceil(deck.budget * 0.4)} for ${name(order.closer) ?? top?.name ?? 'it'}?`]
         : [`Build ${deck.goal.replace(/^(?:the|a|an)\s+/i, 'the ')} with $${deck.budget}.`, `Is ${name(order.closer) ?? top?.name ?? 'it'} worth half the budget?`, `${cap(top?.name ?? 'This')}: must-have or waste of money?`];
     case 'blind-ranking':
       return [`Rank ${deck.topic} without knowing what comes next.`, `Where does ${name(order.closer) ?? top?.name ?? 'the last one'} go when only the bottom is left?`];
@@ -376,7 +376,7 @@ function layer(deck: Deck, style: PreparedStyle, research: Research, brief: Prod
     format: hidesCategory(deck) ? 'mystery-draft' : deck.format,
     title: shownTitle(deck),
     why,
-    hooks: hooksOf(deck, dealt, order),
+    hooks: hooksOf(deck, dealt, order, research.past.some((p) => p.deckId === deck.id)),
     style,
     preset: policy.preset,
     briefId: brief.id,
