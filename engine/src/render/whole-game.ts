@@ -1,7 +1,8 @@
 import type { Cut, Timeline } from '@yapped/shared';
 import { getLlm } from '../llm/llm.js';
-import { editStyle, planCuts, speechIn, type SessionEvent } from './autoedit.js';
+import { editStyle, planCuts, speechIn, splitGlued, type SessionEvent } from './autoedit.js';
 import { beatsFor, sessionUnits, type Moment, type Unit } from './moments.js';
+import { sessionWords } from './words.js';
 
 /**
  * The whole game as one Short.
@@ -680,7 +681,9 @@ async function playedBy(projectDir: string, timeline: Timeline, events: SessionE
   try {
     const { spoke, readerSpans } = await speechIn(projectDir, timeline, events);
     const style = editStyle();
-    return (beats) => planCuts(beats, spoke, readerSpans, timeline.durationSec, { style }).reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0);
+    // (With the words, as the edit cuts: a word is never cut out as silence.)
+    const words = splitGlued(await sessionWords(projectDir, timeline).catch(() => []));
+    return (beats) => planCuts(beats, spoke, readerSpans, timeline.durationSec, { style, words }).reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0);
   } catch {
     return null;
   }

@@ -233,7 +233,7 @@ export async function speechIn(projectDir: string, timeline: Timeline, events: S
  * from 21 to 27 Nov, the worst a second and a half). Beats now widen only up to where their neighbours,
  * as widened, begin and end, and the cuts are put in order and joined where they still touch.
  */
-export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>, readerSpans: Span[], durationSec: number, pace: { style?: EditStyle; earned?: Cut[]; words?: Timed[]; logged?: Span[] } = {}): Cut[] {
+export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>, readerSpans: Span[], durationSec: number, pace: { style?: EditStyle; earned?: Cut[]; words?: Timed[]; logged?: Span[]; /** Stretches left out: a sentence is never finished into one. */ out?: Span[] } = {}): Cut[] {
   const style = PACING[pace.style ?? 'tight'];
   // The session's own words (events/words.json), when there are any: they say where a line starts and
   // ends, and a stretch of sound with no word in it (a breath, a chair, the room) is nobody's line.
@@ -299,17 +299,22 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
     });
   }
   const earned = { spans: pace.earned ?? [], gap: style.earnedGap };
-  let cuts = cutsFromSpeech(beats, [...spoke.creator, ...spoke.cohost, ...readerSpans], whole || (style.longestGap !== LONGEST_GAP ? style.longestGap : false), earned);
+  // What is cut out as silence is where nobody's track is loud AND no word was transcribed. A word said
+  // under the loudness the tracks are read by is still a word: the f9340e whole game (5 Dec audit) kept
+  // "All right, I'll go" and dropped "five", the bid, and kept Gremlin's "Take" without "it.".
+  const heard = [...spoke.creator, ...spoke.cohost, ...readerSpans, ...words.map((word) => ({ startSec: word.startSec, endSec: word.endSec }))];
+  let cuts = cutsFromSpeech(beats, heard, whole || (style.longestGap !== LONGEST_GAP ? style.longestGap : false), earned);
   // A Short stops at three minutes: a whole conversation over that gives up its longer pauses first.
   for (const gap of [0.9, 0.7, 0.5, 0.35]) {
     if (!whole || cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0) <= 176) break;
-    cuts = cutsFromSpeech(beats, [...spoke.creator, ...spoke.cohost, ...readerSpans], gap, earned);
+    cuts = cutsFromSpeech(beats, heard, gap, earned);
   }
   // Beats the editor chose overlapping each other still make overlapping cuts: one stretch, said once.
   cuts = inOrder(cuts);
   if (!cuts.length) throw new Error('nobody says anything in those beats');
-  // No cut starts or ends in the middle of a word.
+  // No cut starts or ends in the middle of a word, or keeps part of a sentence and drops the rest.
   if (words.length) cuts = inOrder(wholeWords(cuts, words, durationSec));
+  if (words.length) cuts = inOrder(wholeWords(wholeSentences(cuts, sentencesOf(words, readerSpans), pace.out ?? [], durationSec), words, durationSec));
   // The hold must not run into whatever was said next, and stops before the next word, whoever says it.
   // The Jake Paul Short (19 Nov) was cut at the end of its beat in the middle of a breath; the hold looked
   // only for speech starting after that, and ran four seconds on to end inside "Ryan". Speech that
@@ -591,6 +596,104 @@ export function unwrittenLines(events: { t: number; type: string; text?: string;
 /** A word that closes a sentence. */
 const endsSentence = (word: Timed) => /[.?!]["')\]]*$/.test(word.text ?? '');
 
+/** One speaker's words this close together, with no stop between them, are one sentence (as sessionUnits joins them). */
+export const SENTENCE_JOIN_SEC = 0.9;
+/** A word cut off by the speaker ("th-") ends what they were saying. */
+const breaksOff = (word: Timed) => endsSentence(word) || /-$/.test(word.text ?? '');
+
+/**
+ * The session's sentences, each a run of one speaker's words in order. The reader shares the cohost's
+ * track: its words (inside `readerSpans`) are a speaker of their own, so a reader's line and a reply said
+ * straight after it are never one sentence.
+ */
+export function sentencesOf(words: Timed[], readerSpans: Span[] = []): Timed[][] {
+  const who = (word: Timed) => (word.speaker === 'cohost' && readerSpans.some((span) => (word.startSec + word.endSec) / 2 >= span.startSec && (word.startSec + word.endSec) / 2 <= span.endSec) ? 'producer' : (word.speaker ?? ''));
+  const by = new Map<string, Timed[]>();
+  for (const word of words) if (word.endSec > word.startSec) by.set(who(word), [...(by.get(who(word)) ?? []), word]);
+  const out: Timed[][] = [];
+  for (const list of by.values()) {
+    list.sort((a, b) => a.startSec - b.startSec);
+    let run: Timed[] = [];
+    for (const word of list) {
+      const last = run.at(-1);
+      if (last && (breaksOff(last) || word.startSec - last.endSec >= SENTENCE_JOIN_SEC)) {
+        out.push(run);
+        run = [];
+      }
+      run.push(word);
+    }
+    if (run.length) out.push(run);
+  }
+  return out.sort((a, b) => a[0]!.startSec - b[0]!.startSec);
+}
+
+/** Whether a word is heard in the cut: its middle is inside one. */
+const keptIn = (cuts: Cut[], word: Timed) => cuts.some((cut) => (word.startSec + word.endSec) / 2 >= cut.startSec && (word.startSec + word.endSec) / 2 <= cut.endSec);
+
+/** The sentences some of which a set of cuts keeps and some of which it drops. */
+export function splitSentences(cuts: Cut[], sentences: Timed[][]): Timed[][] {
+  return sentences.filter((sentence) => sentence.length > 1 && sentence.some((word) => keptIn(cuts, word)) && !sentence.every((word) => keptIn(cuts, word)));
+}
+
+/** A split sentence is finished when that takes at most this much more of it. */
+const FINISH_SENTENCE_SEC = 2.5;
+/** Or left out, when this little of it was kept. */
+const DROP_FRAGMENT_SEC = 3;
+
+/**
+ * Cuts that never keep part of a sentence and drop the rest (the 5 Dec cut audit: 103 sentences split
+ * across the 82 Shorts and whole games of the 19 sessions). A sentence split by a cut edge is finished
+ * (the rest of it put in) when that is short and does not reach into anything left out, or when most of
+ * it was kept; otherwise what was kept of it is taken out. A sentence still split after that is one that
+ * runs on for many seconds without a stop in the transcript: it is left as it is.
+ */
+export function wholeSentences(cutsIn: Cut[], sentences: Timed[][], out: Span[] = [], durationSec = Infinity): Cut[] {
+  let cuts = inOrder(cutsIn);
+  const all = sentences.flat();
+  const removed = new Set<Timed[]>();
+  const finished = new Set<Timed[]>();
+  for (let pass = 0; pass < 6; pass++) {
+    const split = splitSentences(cuts, sentences);
+    if (!split.length) break;
+    let changed = false;
+    for (const sentence of split) {
+      if (!splitSentences(cuts, [sentence]).length) continue;
+      const kept = sentence.filter((word) => keptIn(cuts, word));
+      const keptSec = kept.reduce((sum, word) => sum + (word.endSec - word.startSec), 0);
+      const allSec = sentence.reduce((sum, word) => sum + (word.endSec - word.startSec), 0);
+      // (Never from or to the middle of someone else's word said across its edge: the word is taken in.)
+      const across = (at: number) => all.find((word) => word.startSec < at - 0.02 && word.endSec > at + 0.02);
+      const from = sentence[0]!.startSec - 0.05;
+      const to = sentence.at(-1)!.endSec + 0.1;
+      const fill = { startSec: Math.max(0, Math.min(from, (across(from)?.startSec ?? Infinity) - 0.02)), endSec: Math.min(durationSec, Math.max(to, (across(to)?.endSec ?? -Infinity) + 0.02)) };
+      const missing = fill.endSec - fill.startSec - cuts.reduce((sum, cut) => sum + Math.max(0, Math.min(cut.endSec, fill.endSec) - Math.max(cut.startSec, fill.startSec)), 0);
+      const canFinish = !out.some((span) => span.startSec < fill.endSec && fill.startSec < span.endSec) && missing <= FINISH_SENTENCE_SEC;
+      const span = { startSec: kept[0]!.startSec - 0.03, endSec: kept.at(-1)!.endSec + 0.03 };
+      const total = cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0);
+      // (Never taking out a word of a sentence that was finished: that would split it again.)
+      const clashes = [...finished].some((other) => other !== sentence && other.some((word) => word.startSec < span.endSec + 0.05 && span.startSec - 0.05 < word.endSec));
+      const canDrop = span.endSec - span.startSec <= DROP_FRAGMENT_SEC && total - (span.endSec - span.startSec) > 1 && !clashes;
+      // (A sentence taken out once and split again by what another one put back is finished, so this ends.)
+      if (canFinish && (keptSec >= allSec / 2 || missing <= 1.2 || !canDrop || removed.has(sentence))) {
+        cuts = inOrder([...cuts, fill]);
+        finished.add(sentence);
+        changed = true;
+      } else if (canDrop && !removed.has(sentence)) {
+        cuts = cuts.flatMap((cut) => {
+          if (cut.endSec <= span.startSec || cut.startSec >= span.endSec) return [cut];
+          return [{ ...cut, endSec: span.startSec }, { ...cut, startSec: span.endSec }].filter((piece) => piece.endSec - piece.startSec >= 0.1);
+        });
+        removed.add(sentence);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+    // (Each pass's edges are put back outside words before the next looks at them.)
+    cuts = inOrder(wholeWords(cuts, all, durationSec));
+  }
+  return cuts;
+}
+
 /**
  * Where the line being said at `at` began: the first word of its sentence, no earlier than `floor`.
  * Null when no word is being said there (the sound before `at` is not a line).
@@ -768,7 +871,7 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   // The stretches a pause can earn its time in: just before and after a game result, and inside a mark.
   const results = events.filter((event) => event.type === 'sound' && ['sale', 'lock', 'win', 'reveal'].includes(event.name ?? '')).map((event) => ({ startSec: event.t - ANTICIPATION_SEC, endSec: event.t + REACTION_AFTER_RESULT_SEC }));
   const sessionSaid = splitGlued(await sessionWords(projectDir, timeline));
-  const planned = planCuts(opts.beats, spoke, readerSpans, timeline.durationSec, { style, earned: style === 'moment' ? [...results, ...editorial.marks] : [], words: sessionSaid, logged: unwrittenLines(events as never, sessionSaid, spoke) });
+  const planned = planCuts(opts.beats, spoke, readerSpans, timeline.durationSec, { style, earned: style === 'moment' ? [...results, ...editorial.marks] : [], words: sessionSaid, logged: unwrittenLines(events as never, sessionSaid, spoke), out });
   // A Short whose last word runs straight on into the next one has no room for a closing hold, and its end
   // is only as good as the transcript's timing of where one word gives way to the other: the d7678f whole
   // game (25 Nov) ended on "food." exactly where "Are" began, with the mic already rising. It ends where
