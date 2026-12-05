@@ -14,6 +14,74 @@ package's own `src/` files, and nothing else, not even a Node built-in.
     pnpm --filter @yapped/game-core import-check     # or: cd core && npx tsx harness/import-check.ts
     pnpm --filter @yapped/game-core harness          # two simulated people play a whole game of each
 
+## What is proven, and by which test
+
+Each line says what it was checked against. "Fixtures/replays" means test data or copies of real
+recordings, run offline; nothing here has been played by people on phones.
+
+| Claim | Test | Evidence |
+| --- | --- | --- |
+| **Decks.** Every deck in `games/decks` passes the core. Its format's own checks apply where the core has the rules (7 ranking and 7 auction decks), and each of those deals for 2 and for 8 seats. The shared shape check applies where it does not (who-am-i, top-ten, guess-number, scale-battle). A new studio format fails the test until it is listed or moved in. | `core/test/decks.test.ts` | tested with fixtures (the repository's 24 decks) |
+| **The deck format is versioned.** `DECK_SCHEMA = 1`, and a deck may say `schema`. A deck that leaves it out is version 1. A deck for a version the core does not know is refused (`schema`), and no game is dealt from it. | `core/test/decks.test.ts` | tested with fixtures |
+| **Seats.** Both formats play to the end with every seat count from 2 to 8, and refuse 1 and 9. A seat can hold a person or a bot, with a host, an unseated host, or no host. Seat and participant ids say nothing about who sits there. Over 140 random games, no command breaks the rules' invariants: money adds up, no item sits on two boards, a draft never goes past its slots, and no board holds an item not yet named. Every refused command changes nothing. The rules' code names no creator, cohost, Gremlin, Joel or bot. | `core/test/properties.test.ts`, `core/test/boundary.test.ts` | tested with fixtures (70 random games a format, 4,700 to 5,600 commands, about 3,000 of them refused) |
+| **Deterministic rules.** The same setup and the same commands at the same times give the same log, byte for byte. A log rebuilds the same state. A game rebuilt from its written-out log at a random point carries on exactly as the original, luck included (the hand-out coin). The same seed deals the same order, and different seeds deal different orders. The generator's numbers are pinned. | `core/test/properties.test.ts`, `core/test/replay.test.ts` | tested with fixtures |
+| **Real sessions replay through the core.** 13 of Joel's recorded auctions and drafts and 5 blind rankings replay move for move. Every board and budget the studio published is checked on the way, not only the last. Each record, written back as game events, reads back as version 1 to the same state. Two recordings do not replay, and the reason for each is pinned (see below). | `engine/test/core-replays.test.ts` (fixtures made by `engine/scripts/core-replays.ts` from a copy of `projects/`), `engine/test/ranking-core.test.ts`, `core/test/auction.test.ts` | tested with real recordings (offline) |
+| **Private and public views are separate.** At every step of the 140 random games, no public view and no other seat's view can tell any of these apart from a different one: <br>• items not yet put up<br>• a secret goal before the end<br>• another seat's sealed bid, or whether it was a bid or a pass<br>• another seat's sealed rank<br>The test changes the hidden thing in the authority's state and finds those views unchanged. It also scans them for the hidden item's words. A planted leak of each kind is caught. | `core/test/properties.test.ts`, `core/test/projections.test.ts` | tested with fixtures (about 15,000 hidden things checked) |
+| **The core's events carry what the edit needs.** A real session's editorial ledger is built from the core's versioned events and the public view alone, plus the spoken lines. It matches the ledger from the studio's snapshots entry for entry, and its times are the studio's to the millisecond: <br>• the $20 mystery draft of 2026-11-27: 8 choices, 2 claims, and a planted claim the purchase then contradicts, found as the same reversal<br>• the 2026-11-19 ranking: 10 placements<br>• every reveal, sale and hand-out<br>There is one bounded exception: a bid nobody can beat sells at the bid in the rules, and the studio shows the sale up to 4 s later. | `engine/test/core-evidence.test.ts` | tested with real recordings (offline) |
+| **The import check stays clean.** The game API and its harness load nothing outside `core/src`, not even a Node built-in, in a process with an empty environment. | `core/test/import-check.test.ts`, `core/test/boundary.test.ts` | tested with fixtures |
+
+### The recordings that replay, and the two that do not
+
+`engine/scripts/core-replays.ts <copy of projects>` replays every recorded auction and ranking it finds
+and prints one line each. Run on 2026-12-04 over a copy, it gave these results.
+
+**Replay move for move: 13 auctions and drafts.**
+
+- `2026-11-17-23-19-24-703ecf`
+- `2026-11-18-22-16-51-b6e509`
+- `2026-11-20-20-07-01-9b32f8`
+- `2026-11-21-04-29-10-b52951`
+- `2026-11-21-04-32-50-e01270`
+- `2026-11-21-06-18-50-8d258f`
+- `2026-11-21-06-24-47-76bd04`
+- `2026-11-24-21-09-53-9463bd`
+- `2026-11-25-03-13-11-41a022`
+- `2026-11-25-03-20-26-d7678f`
+- `2026-11-25-03-26-18-217a85`
+- `2026-11-27-19-39-08-f9340e`
+- `2026-11-27-19-46-20-6b90ef`
+
+They include bunker drafts, mystery drafts with a secret goal and a $0 opening, and a Bond draft.
+
+**Replay move for move: 5 rankings.**
+
+- `2026-11-17-16-52-12-731f3d`
+- `2026-11-17-23-15-30-ff9026`
+- `2026-11-19-02-44-39-13dad1`
+- `2026-11-19-03-30-29-b10a77`
+- `2026-11-19-03-35-00-424877`
+
+Short or partial sessions also replay as far as they go.
+
+**What these replays needed.**
+
+- **A missed bid, in three of them** (703ecf, 9b32f8, 8d258f). The high bidder (the cohost) said a number over its own bid, after Joel had spoken. The studio's board takes that number as the answer to a bid of Joel's that the ears missed (`blind-auction.ts`, "A number above its own"). The reader puts that missed bid in a dollar under and counts it. The rules never let a seat outbid itself.
+- **How each sale closed** is counted for every record:
+  - the clock
+  - the other seat giving up
+  - nobody could pay more
+  - the table closing early
+
+  No recording needed the table.
+- **The leftovers.** The order of leftovers handed out unseen, and the studio's coin between two level seats, were never recorded. The reader would try up to 24 orders and 16 seeds. Every recording replayed on the first.
+
+**Do not replay.**
+
+- **`2026-11-17-16-56-36-b5596f`** (bunker draft). At 21.9 s Joel said "I bid $1" over the cohost's $1. That is not a bid under any rules, and the cohost answered "I'll go two", over its own $1. The studio of that afternoon let it, and there is no room for a missed bid between $1 and $2. The rules refuse it. So has the studio since "Fix what the first two real games on spoken bids got wrong" (932a26a, the same day).
+- **`2026-11-17-15-41-53-cae512`** (ranking). The session stopped on its fourth item of five. The fifth item was never named, so its place in the order is unknown and is not made up. The other short ranking sessions are refused for the same reason.
+
+**Not tried.** The auction recordings of 2026-11-14 and 2026-11-15 logged snapshots without a `format`, in an older shape. The reader does not take them, and they were not tried.
+
 ## The package boundary
 
 `core/` is the workspace package `@yapped/game-core`. Its entry is `core/src/index.ts`.
@@ -109,6 +177,9 @@ names, deck ids and the studio's `creator` and `cohost` stay as they are.
     on the core. A blind ranking's snapshots are read back into the same events by playing their moves
     through the rules. The 2026-11-19 basketball ranking is pinned in `engine/test/ranking-core.test.ts`
     both ways: read as version 0, and its moves played today read as version 1, to the same boards.
+    An auction's snapshots are read the same way (`readAuctionRecord`), with the missed bids and the
+    unrecorded hand-out order and coin handled as described above; 18 real games are pinned in
+    `engine/test/core-replays.test.ts`.
   - A version this code does not know, a log cut short of its deal, or a board that does not follow from
     the moves is refused with the reason, never guessed at.
 - A new event version means: write the reader for it beside the old one, keep a recorded fixture of the
@@ -117,6 +188,12 @@ names, deck ids and the studio's `creator` and `cohost` stay as they are.
   every seeded deal already played, so it would need a new version too. The studio's own deals are made
   with Math.random as always and recorded as `source: 'shuffle'` with the order itself, so they replay
   from the record, not from a seed.
+- Decks are versioned the same way: `DECK_SCHEMA` (now 1), a deck's optional `schema`, and a deck of
+  an unknown version refused. A new deck format means a new check beside the old one, as for events.
+- A change in what a command does is not a new event version when every event still means what it
+  did. On 2026-12-04 the auction's end changed from handing every leftover out in one move to one
+  leftover a move (`next`), so each has its own time, as the studio's reader names them. The events are
+  the same types, and a log written the old way still replays to the same state.
 
 ## Migration order for the other formats
 
@@ -127,7 +204,7 @@ expectations.
 
 1. **Blind ranking.** Done: rules, adapter, record, replay of a real game.
 2. **Blind auction / draft.** The rules are in the core (open and sealed bids, budgets, the clock, the
-   draft, a secret goal), replayed against the 2026-11-27 $20 mystery draft. The studio's
+   draft, a secret goal), replayed against 13 recorded auctions and drafts. The studio's
    `blind-auction.ts` uses only the core's dealing so far; its bids, closes and hand-outs are still its
    own. Next: an auction table like `ranking-table.ts`, with the referee's hold for a spoken bid mapped
    onto the core's bounded hold. It is the biggest game file (about 5,800 lines), so this is the most
@@ -139,13 +216,34 @@ expectations.
    decision that arrives as a command (`guess`, `answer`), so the game still works with no model, a
    person judging by tapping yes or no.
 
+   Not done on 2026-12-04, after a look at whether it was cheap. It was not cheap enough to be worth
+   it yet:
+   - **The recordings cannot test the rules.** The 18 recorded Who Am I sessions hold question
+     counts, the cohost's "learned" answers, guesses and scores, but not the questions as moves. A
+     replay would re-add counters, and would prove little about the rules.
+   - **There are two different games.** The race (11-15/16) and the turns (11-21) differ in rounds,
+     whose go it is and when a round ends. Both would be needed.
+   - **Judging is the game.** Whether a guess or an answer counts is the referee model's call, and it
+     stays outside the core.
+   - **The studio files are large.** `who-am-i.ts` and `who-am-i-turns.ts` are about 4,400 lines, and
+     the studio may not change in this step.
+
+   What the friends app needs from it is a new privacy shape. Your own card is hidden from you and
+   shown to everyone else, so the public view is not "what anyone may see". That is the reason to do
+   it next, with its own property test in `core/test/properties.test.ts`.
+
 With each, the cohost's tool types for that game move behind the engine adapter, and the game's
 snapshots stay version 0 readable.
 
 ## What is not finished
 
 - Only blind ranking runs on the core in the studio. The auction runs on the core in tests and the
-  harnesses, not yet in a recording.
+  harnesses, and old auction recordings are read through it (`readAuctionRecord`), but a live auction
+  does not record game events yet.
+- The editing ledger still reads the studio's snapshots. `engine/test/core-evidence.test.ts` shows the
+  core's events would give the same ledger, but nothing in the edit reads them yet.
+- Who Am I, top ten, guess the number, scale battle and secret duel are not in the core: their decks
+  pass the shared shape check only.
 - The studio deals with Math.random, not a seed, so its games replay from their recorded order and
   moves, not by re-dealing from a seed. `GameOptions.dice` and `GameOptions.now` can be handed in (tests
   do), but nothing in the studio hands them in yet.

@@ -99,3 +99,12 @@ test('the harness plays a whole game of each in a fresh process with no credenti
   assert.match(run.stdout, /That's the auction\. The goal was: a weekend camping in the rain\./);
   assert.equal(run.stderr.trim(), '');
 });
+
+test('the rules know nobody: no creator, cohost, Gremlin or Joel in their code, only seats and participants they are handed', () => {
+  const sources = fs.readdirSync(path.join(coreDir, 'src'), { recursive: true }).map(String).filter((file) => file.endsWith('.ts'));
+  for (const file of sources) {
+    // (Comments say where a rule came from in the studio; code may not assume who sits where.)
+    const code = fs.readFileSync(path.join(coreDir, 'src', file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+    for (const name of [/creator/i, /cohost/i, /gremlin/i, /\bjoel\b/i, /\bbot\b/i]) assert.ok(!name.test(code), `src/${file} names ${name.source}`);
+  }
+});
