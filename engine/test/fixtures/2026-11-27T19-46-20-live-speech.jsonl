@@ -1,0 +1,497 @@
+{"t": 11.9, "type": "session", "persona": "gremlin", "deck": "mystery-b94d", "title": "Mystery $20 draft"}
+{"t": 12.5, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "intro", "itemNumber": 0, "itemCount": 8, "slots": 4, "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 20, "cohost": 20}, "lineups": {"creator": [], "cohost": []}, "lastResult": null}
+{"t": 13.6, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 1, "itemCount": 8, "slots": 4, "item": "A samurai sword", "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 20, "cohost": 20}, "lineups": {"creator": [], "cohost": []}, "lastResult": null}
+{"t": 16.1, "type": "cohost-start", "reply": 1, "latencyMs": 881}
+{"t": 18, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 1, "itemCount": 8, "slots": 4, "item": "A samurai sword", "highBid": {"by": "cohost", "amount": 2}, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 20, "cohost": 20}, "lineups": {"creator": [], "cohost": []}, "lastResult": null}
+{"t": 18.9, "type": "cohost-said", "text": "Is this a combat draft? I'll go two."}
+{"t": 20.5, "type": "ears-heard", "text": "Thank you.", "timing": {"audio": 1300, "quiet": 500, "behind": 400}}
+{"t": 20.5, "type": "you-text", "text": "Thank you."}
+{"t": 21.1, "type": "ears-hearing", "text": "Hi", "timing": {"audio": 900, "quiet": 0, "behind": 100}}
+{"t": 21.7, "type": "ears-hearing", "text": "You can have it.", "timing": {"audio": 1400, "quiet": 0, "behind": 200}}
+{"t": 22.3, "type": "ears-hearing", "text": "You can have it for two.", "timing": {"audio": 2000, "quiet": 0, "behind": 200}}
+{"t": 23, "type": "ears-hearing", "text": "You can have it for two. I don't want to say", "timing": {"audio": 2500, "quiet": 0, "behind": 400}}
+{"t": 23, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "sold", "itemNumber": 1, "itemCount": 8, "slots": 4, "item": "A samurai sword", "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 20, "cohost": 18}, "lineups": {"creator": [], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A samurai sword", "winner": "cohost", "price": 2}}
+{"t": 23.5, "type": "ears-hearing", "text": "You can have it for two. I don't want a samurai sword", "timing": {"audio": 3000, "quiet": 0, "behind": 400}}
+{"t": 24.4, "type": "ears-hearing", "text": "You can have it for two. I don't want a samurai sword", "timing": {"audio": 3200, "quiet": 200, "behind": 1100}}
+{"t": 24.4, "type": "ears-heard", "text": "You can have it for two. I don't want a samurai sword", "timing": {"audio": 3500, "quiet": 500, "behind": 800}}
+{"t": 24.4, "type": "you-text", "text": "You can have it for two. I don't want a samurai sword"}
+{"t": 24.8, "type": "you-start"}
+{"t": 24.8, "type": "you-text", "text": "You can have it for two. I don't want a samurai sword."}
+{"t": 24.8, "type": "you-stop"}
+{"t": 24.8, "type": "cohost-start", "reply": 2, "latencyMs": 1920}
+{"t": 26.6, "type": "cohost-said", "text": "Nice. I'll take it."}
+{"t": 30.9, "type": "ears-hearing", "text": "Yeah.", "timing": {"audio": 1400, "quiet": 200, "behind": 200}}
+{"t": 33.3, "type": "ears-hearing", "text": "All right.", "timing": {"audio": 3700, "quiet": 0, "behind": 200}}
+{"t": 33.8, "type": "ears-hearing", "text": "Alright, what's next?", "timing": {"audio": 4200, "quiet": 0, "behind": 200}}
+{"t": 34.5, "type": "ears-hearing", "text": "All right, what's next?", "timing": {"audio": 4600, "quiet": 200, "behind": 500}}
+{"t": 34.5, "type": "ears-heard", "text": "All right, what's next?", "timing": {"audio": 4900, "quiet": 500, "behind": 200}}
+{"t": 34.5, "type": "you-text", "text": "All right, what's next?"}
+{"t": 34.6, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 2, "itemCount": 8, "slots": 4, "item": "A bottle of wine", "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 20, "cohost": 18}, "lineups": {"creator": [], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A samurai sword", "winner": "cohost", "price": 2}}
+{"t": 34.9, "type": "you-start"}
+{"t": 34.9, "type": "you-text", "text": "All right, what's next?"}
+{"t": 35.6, "type": "you-stop"}
+{"t": 36.3, "type": "cohost-start", "reply": 3, "latencyMs": 255, "overTalk": true}
+{"t": 36.7, "type": "cohost-said", "text": "Let's see it."}
+{"t": 37.3, "type": "cohost-start", "reply": 4, "latencyMs": 599, "overTalk": true}
+{"t": 37.4, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 2, "itemCount": 8, "slots": 4, "item": "A bottle of wine", "highBid": {"by": "cohost", "amount": 3}, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 20, "cohost": 18}, "lineups": {"creator": [], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A samurai sword", "winner": "cohost", "price": 2}}
+{"t": 38.2, "type": "cohost-said", "text": "Three."}
+{"t": 39.3, "type": "ears-hearing", "text": "Four.", "timing": {"audio": 4500, "quiet": 200, "behind": 300}}
+{"t": 39.3, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 2, "itemCount": 8, "slots": 4, "item": "A bottle of wine", "highBid": {"by": "creator", "amount": 4}, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 20, "cohost": 18}, "lineups": {"creator": [], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A samurai sword", "winner": "cohost", "price": 2}}
+{"t": 39.8, "type": "ears-hearing", "text": "Four.", "timing": {"audio": 5000, "quiet": 200, "behind": 400}}
+{"t": 39.9, "type": "ears-heard", "text": "Four.", "timing": {"audio": 5300, "quiet": 500, "behind": 100}}
+{"t": 39.9, "type": "you-text", "text": "Four."}
+{"t": 40, "type": "you-start"}
+{"t": 40, "type": "you-text", "text": "four"}
+{"t": 40, "type": "you-stop"}
+{"t": 40, "type": "cohost-start", "reply": 5, "latencyMs": 1264, "overTalk": true}
+{"t": 40.1, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 2, "itemCount": 8, "slots": 4, "item": "A bottle of wine", "highBid": {"by": "cohost", "amount": 5}, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 20, "cohost": 18}, "lineups": {"creator": [], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A samurai sword", "winner": "cohost", "price": 2}}
+{"t": 41.1, "type": "cohost-said", "text": "Five."}
+{"t": 42, "type": "ears-hearing", "text": "7", "timing": {"audio": 800, "quiet": 200, "behind": 100}}
+{"t": 42, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 2, "itemCount": 8, "slots": 4, "item": "A bottle of wine", "highBid": {"by": "creator", "amount": 7}, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 20, "cohost": 18}, "lineups": {"creator": [], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A samurai sword", "winner": "cohost", "price": 2}}
+{"t": 42.5, "type": "ears-heard", "text": "seven", "timing": {"audio": 1100, "quiet": 500, "behind": 300}}
+{"t": 42.5, "type": "you-text", "text": "seven"}
+{"t": 42.8, "type": "you-start"}
+{"t": 42.8, "type": "you-text", "text": "seven"}
+{"t": 42.8, "type": "you-stop"}
+{"t": 42.8, "type": "cohost-start", "reply": 6, "latencyMs": 1214, "overTalk": true}
+{"t": 42.9, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "sold", "itemNumber": 2, "itemCount": 8, "slots": 4, "item": "A bottle of wine", "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 13, "cohost": 18}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A bottle of wine", "winner": "creator", "price": 7}}
+{"t": 43.7, "type": "cohost-said", "text": "Take it."}
+{"t": 45.6, "type": "ears-hearing", "text": "Okay, good.", "timing": {"audio": 2000, "quiet": 0, "behind": 200}}
+{"t": 46.2, "type": "ears-hearing", "text": "Okay, good.", "timing": {"audio": 2400, "quiet": 200, "behind": 400}}
+{"t": 46.7, "type": "you-start"}
+{"t": 46.7, "type": "you-text", "text": "Qué good."}
+{"t": 46.7, "type": "you-stop"}
+{"t": 48.3, "type": "cohost-start", "reply": 7, "latencyMs": 527}
+{"t": 48.4, "type": "ears-hearing", "text": "Okay, good.", "timing": {"audio": 4600, "quiet": 200, "behind": 400}}
+{"t": 48.4, "type": "ears-heard", "text": "Okay, good.", "timing": {"audio": 4900, "quiet": 500, "behind": 200}}
+{"t": 48.4, "type": "you-text", "text": "Okay, good."}
+{"t": 48.7, "type": "cohost-said", "text": "I don't really care for wine."}
+{"t": 52, "type": "cohost-start", "reply": 8, "latencyMs": 40}
+{"t": 53.9, "type": "cohost-said", "text": "What do you think this draft is?"}
+{"t": 54.6, "type": "ears-hearing", "text": "Okay.", "timing": {"audio": 3400, "quiet": 0, "behind": 200}}
+{"t": 55.5, "type": "ears-hearing", "text": "Okay.", "timing": {"audio": 4100, "quiet": 200, "behind": 400}}
+{"t": 55.6, "type": "ears-heard", "text": "Okay.", "timing": {"audio": 4400, "quiet": 500, "behind": 100}}
+{"t": 55.6, "type": "you-text", "text": "Okay."}
+{"t": 56.8, "type": "ears-hearing", "text": "Mmm, something.", "timing": {"audio": 900, "quiet": 0, "behind": 200}}
+{"t": 57.3, "type": "ears-hearing", "text": "Mmm, something to bring to-", "timing": {"audio": 1400, "quiet": 0, "behind": 300}}
+{"t": 57.9, "type": "ears-hearing", "text": "Mmm, something to bring to a party.", "timing": {"audio": 1900, "quiet": 0, "behind": 300}}
+{"t": 58.5, "type": "ears-hearing", "text": "Mmm, something to bring to a party or something like...", "timing": {"audio": 2400, "quiet": 0, "behind": 400}}
+{"t": 59, "type": "ears-hearing", "text": "Mmm, something to bring to a party or something like that.", "timing": {"audio": 2900, "quiet": 0, "behind": 400}}
+{"t": 59.5, "type": "you-start"}
+{"t": 59.5, "type": "you-text", "text": "to bring to a party or something like that."}
+{"t": 59.6, "type": "you-stop"}
+{"t": 59.6, "type": "cohost-start", "reply": 9, "latencyMs": 1093}
+{"t": 60.2, "type": "ears-hearing", "text": "Mmm, something to bring to a party or something like that.", "timing": {"audio": 3600, "quiet": 200, "behind": 1000}}
+{"t": 60.3, "type": "ears-heard", "text": "Mmm, something to bring to a party or something like that.", "timing": {"audio": 3900, "quiet": 500, "behind": 700}}
+{"t": 60.3, "type": "you-text", "text": "Mmm, something to bring to a party or something like that."}
+{"t": 62.5, "type": "cohost-said", "text": "Then why is there a samurai sword?"}
+{"t": 63.5, "type": "ears-hearing", "text": "You must", "timing": {"audio": 1400, "quiet": 0, "behind": 100}}
+{"t": 64, "type": "ears-hearing", "text": "You messed up", "timing": {"audio": 1900, "quiet": 0, "behind": 100}}
+{"t": 64.5, "type": "ears-hearing", "text": "You messed up maybe", "timing": {"audio": 2400, "quiet": 0, "behind": 200}}
+{"t": 65.1, "type": "ears-hearing", "text": "You messed up maybe non", "timing": {"audio": 2900, "quiet": 0, "behind": 200}}
+{"t": 65.5, "type": "ears-hearing", "text": "You messed up maybe non-", "timing": {"audio": 3400, "quiet": 0, "behind": 200}}
+{"t": 66.2, "type": "ears-hearing", "text": "You messed up maybe not maybe it's a fight", "timing": {"audio": 3900, "quiet": 0, "behind": 300}}
+{"t": 66.7, "type": "ears-hearing", "text": "You messed up maybe not maybe it's a fight maybe it's not", "timing": {"audio": 4400, "quiet": 0, "behind": 300}}
+{"t": 67.3, "type": "ears-hearing", "text": "You messed up maybe not maybe it's a fight maybe it's not a party", "timing": {"audio": 4900, "quiet": 0, "behind": 400}}
+{"t": 68.3, "type": "ears-hearing", "text": "You messed up maybe not maybe it's a fight maybe it's not a party but", "timing": {"audio": 5500, "quiet": 200, "behind": 800}}
+{"t": 68.9, "type": "ears-hearing", "text": "You messed up maybe not maybe it's a fight maybe it's not a party but it's 50 50", "timing": {"audio": 6400, "quiet": 0, "behind": 500}}
+{"t": 69.5, "type": "ears-hearing", "text": "You messed up maybe not maybe it's a fight maybe it's not a party but it's 5050 right now. Let's see", "timing": {"audio": 6900, "quiet": 0, "behind": 600}}
+{"t": 70.2, "type": "ears-hearing", "text": "You messed up maybe not maybe it's a fight maybe it's not a party but it's 5050 right now. Let's see what's next", "timing": {"audio": 7500, "quiet": 0, "behind": 800}}
+{"t": 70.9, "type": "you-start"}
+{"t": 70.9, "type": "you-text", "text": "You messed up maybe maybe it's a fight. Maybe it's not a party, but it's 50/50 right now. Let's see what's next."}
+{"t": 70.9, "type": "you-stop"}
+{"t": 70.9, "type": "cohost-start", "reply": 10, "latencyMs": 1585}
+{"t": 71.7, "type": "ears-hearing", "text": "You messed up maybe not maybe it's a fight maybe it's not a party, but it's 50 50 right now. Let's see what's next", "timing": {"audio": 7700, "quiet": 200, "behind": 2000}}
+{"t": 71.7, "type": "ears-heard", "text": "You messed up maybe not maybe it's a fight maybe it's not a party, but it's 50 50 right now. Let's see what's next", "timing": {"audio": 8000, "quiet": 500, "behind": 1800}}
+{"t": 71.7, "type": "you-text", "text": "You messed up maybe not maybe it's a fight maybe it's not a party, but it's 50 50 right now. Let's see what's next"}
+{"t": 74.1, "type": "cohost-said", "text": "I mean, it's possible. Let's see what we get."}
+{"t": 74.1, "type": "ears-heard", "text": "Thank you.", "timing": {"audio": 800, "quiet": 500, "behind": 300}}
+{"t": 74.7, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 3, "itemCount": 8, "slots": 4, "item": "A clean shirt", "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 13, "cohost": 18}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A bottle of wine", "winner": "creator", "price": 7}}
+{"t": 76.1, "type": "cohost-start", "reply": 11, "latencyMs": 572, "overTalk": true}
+{"t": 76.2, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 3, "itemCount": 8, "slots": 4, "item": "A clean shirt", "highBid": {"by": "cohost", "amount": 0}, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 13, "cohost": 18}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A bottle of wine", "winner": "creator", "price": 7}}
+{"t": 76.3, "type": "cohost-said", "text": "Zero."}
+{"t": 77, "type": "ears-hearing", "text": "Okay.", "timing": {"audio": 700, "quiet": 200, "behind": 100}}
+{"t": 77.4, "type": "ears-heard", "text": "", "timing": {"audio": 1000, "quiet": 500, "behind": 300}}
+{"t": 78.2, "type": "ears-hearing", "text": "$2", "timing": {"audio": 900, "quiet": 0, "behind": 100}}
+{"t": 78.6, "type": "ears-hearing", "text": "$2.", "timing": {"audio": 1300, "quiet": 200, "behind": 100}}
+{"t": 78.6, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 3, "itemCount": 8, "slots": 4, "item": "A clean shirt", "highBid": {"by": "creator", "amount": 2}, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 13, "cohost": 18}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A bottle of wine", "winner": "creator", "price": 7}}
+{"t": 78.7, "type": "ears-heard", "text": "$2.", "timing": {"audio": 1600, "quiet": 500, "behind": 0}}
+{"t": 78.7, "type": "you-text", "text": "$2."}
+{"t": 79.4, "type": "you-start"}
+{"t": 79.4, "type": "you-text", "text": "two dollars"}
+{"t": 79.4, "type": "you-stop"}
+{"t": 79.4, "type": "cohost-start", "reply": 12, "latencyMs": 1171, "overTalk": true}
+{"t": 79.5, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 3, "itemCount": 8, "slots": 4, "item": "A clean shirt", "highBid": {"by": "cohost", "amount": 3}, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 13, "cohost": 18}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A bottle of wine", "winner": "creator", "price": 7}}
+{"t": 80.2, "type": "cohost-said", "text": "Three."}
+{"t": 81, "type": "ears-hearing", "text": "Five", "timing": {"audio": 900, "quiet": 0, "behind": 100}}
+{"t": 81.5, "type": "ears-hearing", "text": "5", "timing": {"audio": 1300, "quiet": 200, "behind": 100}}
+{"t": 81.5, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 3, "itemCount": 8, "slots": 4, "item": "A clean shirt", "highBid": {"by": "creator", "amount": 5}, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 13, "cohost": 18}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A bottle of wine", "winner": "creator", "price": 7}}
+{"t": 82.5, "type": "you-start"}
+{"t": 82.5, "type": "you-text", "text": "5"}
+{"t": 82.5, "type": "you-stop"}
+{"t": 82.5, "type": "cohost-start", "reply": 13, "latencyMs": 33, "overTalk": true}
+{"t": 82.6, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 3, "itemCount": 8, "slots": 4, "item": "A clean shirt", "highBid": {"by": "cohost", "amount": 6}, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 13, "cohost": 18}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A bottle of wine", "winner": "creator", "price": 7}}
+{"t": 83.5, "type": "cohost-said", "text": "Six."}
+{"t": 84.5, "type": "ears-hearing", "text": "5 8", "timing": {"audio": 4300, "quiet": 0, "behind": 100}}
+{"t": 85.3, "type": "you-start"}
+{"t": 85.3, "type": "you-text", "text": "8"}
+{"t": 85.3, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 3, "itemCount": 8, "slots": 4, "item": "A clean shirt", "highBid": {"by": "creator", "amount": 8}, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 13, "cohost": 18}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A bottle of wine", "winner": "creator", "price": 7}}
+{"t": 85.5, "type": "you-stop"}
+{"t": 85.5, "type": "cohost-start", "reply": 14, "latencyMs": 719, "overTalk": true}
+{"t": 85.7, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "sold", "itemNumber": 3, "itemCount": 8, "slots": 4, "item": "A clean shirt", "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 5, "cohost": 18}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}, {"item": "A clean shirt", "price": 8}], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A clean shirt", "winner": "creator", "price": 8}}
+{"t": 87.6, "type": "ears-hearing", "text": "Five Eight Okay good", "timing": {"audio": 7300, "quiet": 0, "behind": 200}}
+{"t": 87.6, "type": "cohost-said", "text": "Take it."}
+{"t": 89.2, "type": "ears-hearing", "text": "Five. Eight. Okay, good.", "timing": {"audio": 8500, "quiet": 200, "behind": 700}}
+{"t": 89.3, "type": "ears-heard", "text": "Five. Eight. Okay, good.", "timing": {"audio": 8800, "quiet": 500, "behind": 400}}
+{"t": 89.3, "type": "you-text", "text": "Five. Eight. Okay, good."}
+{"t": 92, "type": "ears-heard", "text": "Thank you.", "timing": {"audio": 2600, "quiet": 500, "behind": 500}}
+{"t": 92, "type": "you-text", "text": "Thank you."}
+{"t": 96.5, "type": "ears-heard", "text": "you", "timing": {"audio": 900, "quiet": 500, "behind": 300}}
+{"t": 96.5, "type": "you-text", "text": "you"}
+{"t": 101.1, "type": "ears-hearing", "text": "you", "timing": {"audio": 2100, "quiet": 200, "behind": 300}}
+{"t": 101.5, "type": "ears-heard", "text": "you", "timing": {"audio": 2400, "quiet": 500, "behind": 400}}
+{"t": 101.5, "type": "you-text", "text": "you"}
+{"t": 103.1, "type": "ears-heard", "text": "Thank you.", "timing": {"audio": 900, "quiet": 500, "behind": 400}}
+{"t": 103.1, "type": "you-text", "text": "Thank you."}
+{"t": 104.7, "type": "ears-hearing", "text": "the", "timing": {"audio": 1900, "quiet": 0, "behind": 100}}
+{"t": 106.2, "type": "ears-hearing", "text": "Uh, hello? Are you there?", "timing": {"audio": 2900, "quiet": 200, "behind": 600}}
+{"t": 106.2, "type": "ears-heard", "text": "Uh, hello? Are you there?", "timing": {"audio": 3200, "quiet": 500, "behind": 400}}
+{"t": 106.2, "type": "you-text", "text": "Uh, hello? Are you there?"}
+{"t": 106.5, "type": "you-start"}
+{"t": 106.5, "type": "you-text", "text": "Hello, are you there?"}
+{"t": 106.5, "type": "you-stop"}
+{"t": 106.5, "type": "cohost-start", "reply": 15, "latencyMs": 1164}
+{"t": 108.1, "type": "cohost-said", "text": "Yeah, I'm here."}
+{"t": 109.1, "type": "ears-hearing", "text": "Oh boy", "timing": {"audio": 1400, "quiet": 0, "behind": 200}}
+{"t": 109.7, "type": "ears-hearing", "text": "Why is the", "timing": {"audio": 1900, "quiet": 0, "behind": 200}}
+{"t": 110.2, "type": "ears-hearing", "text": "Why is the game", "timing": {"audio": 2400, "quiet": 0, "behind": 200}}
+{"t": 110.6, "type": "ears-hearing", "text": "the", "timing": {"audio": 2900, "quiet": 0, "behind": 100}}
+{"t": 111.5, "type": "ears-hearing", "text": "Why is the game so slow?", "timing": {"audio": 3300, "quiet": 200, "behind": 600}}
+{"t": 111.5, "type": "ears-heard", "text": "Why is the game so slow?", "timing": {"audio": 3600, "quiet": 500, "behind": 300}}
+{"t": 111.5, "type": "you-text", "text": "Why is the game so slow?"}
+{"t": 111.8, "type": "you-start"}
+{"t": 111.8, "type": "you-text", "text": "Why is the game so slow?"}
+{"t": 111.8, "type": "you-stop"}
+{"t": 111.8, "type": "cohost-start", "reply": 16, "latencyMs": 1166}
+{"t": 114.2, "type": "cohost-said", "text": "No worries, we've got plenty of time."}
+{"t": 115.4, "type": "ears-hearing", "text": "What's the next", "timing": {"audio": 3500, "quiet": 0, "behind": 200}}
+{"t": 115.9, "type": "ears-hearing", "text": "What's the next item?", "timing": {"audio": 4000, "quiet": 0, "behind": 200}}
+{"t": 117, "type": "ears-hearing", "text": "What's the next item you're not making a bit", "timing": {"audio": 5000, "quiet": 0, "behind": 300}}
+{"t": 117.6, "type": "ears-hearing", "text": "What's the next item? You're not making a bid are you?", "timing": {"audio": 5500, "quiet": 0, "behind": 400}}
+{"t": 118.2, "type": "ears-hearing", "text": "What's the next item? You're not making a bid, are you? Can you pass?", "timing": {"audio": 6000, "quiet": 0, "behind": 500}}
+{"t": 118.8, "type": "ears-hearing", "text": "What's the next item you're not making a bid are you can you pass or bet", "timing": {"audio": 6500, "quiet": 0, "behind": 600}}
+{"t": 119.7, "type": "you-start"}
+{"t": 119.7, "type": "you-text", "text": "What's the next item? You're not making a bid, are you? Can you pass or bid bid?"}
+{"t": 119.8, "type": "you-stop"}
+{"t": 119.8, "type": "cohost-start", "reply": 17, "latencyMs": 1229}
+{"t": 119.9, "type": "ears-hearing", "text": "What's the next item you're not making a bid are you can you pass or bet bid", "timing": {"audio": 7100, "quiet": 200, "behind": 1100}}
+{"t": 121, "type": "ears-hearing", "text": "What's the next item you're not making a bid are you can you pass or bet bid", "timing": {"audio": 7600, "quiet": 200, "behind": 1700}}
+{"t": 121, "type": "ears-heard", "text": "What's the next item you're not making a bid are you can you pass or bet bid", "timing": {"audio": 7900, "quiet": 500, "behind": 1400}}
+{"t": 121, "type": "you-text", "text": "What's the next item you're not making a bid are you can you pass or bet bid"}
+{"t": 121.2, "type": "cohost-said", "text": "Let's keep going."}
+{"t": 121.8, "type": "cohost-start", "reply": 18, "latencyMs": 609}
+{"t": 122.8, "type": "ears-hearing", "text": "Okay, make a bid.", "timing": {"audio": 900, "quiet": 0, "behind": 200}}
+{"t": 123.1, "type": "ears-hearing", "text": "Okay, make a bid.", "timing": {"audio": 1100, "quiet": 200, "behind": 300}}
+{"t": 123.1, "type": "ears-heard", "text": "Okay, make a bid.", "timing": {"audio": 1400, "quiet": 500, "behind": 0}}
+{"t": 123.1, "type": "you-text", "text": "Okay, make a bid."}
+{"t": 123.5, "type": "cohost-said", "text": "I'm ready for the next one."}
+{"t": 124.6, "type": "ears-hearing", "text": "Okay.", "timing": {"audio": 1200, "quiet": 200, "behind": 100}}
+{"t": 124.7, "type": "ears-heard", "text": "Okay.", "timing": {"audio": 1500, "quiet": 500, "behind": 0}}
+{"t": 125.4, "type": "you-start"}
+{"t": 125.4, "type": "you-text", "text": "Okay."}
+{"t": 126.2, "type": "ears-heard", "text": "Thank you.", "timing": {"audio": 1000, "quiet": 500, "behind": 400}}
+{"t": 126.2, "type": "you-text", "text": "Thank you."}
+{"t": 127.9, "type": "you-stop"}
+{"t": 128.3, "type": "ears-hearing", "text": "The producer", "timing": {"audio": 2400, "quiet": 0, "behind": 200}}
+{"t": 128.9, "type": "ears-hearing", "text": "The producer is stuck.", "timing": {"audio": 2900, "quiet": 0, "behind": 200}}
+{"t": 129.5, "type": "ears-hearing", "text": "The producer is stuck.", "timing": {"audio": 3200, "quiet": 200, "behind": 500}}
+{"t": 129.9, "type": "you-start"}
+{"t": 129.9, "type": "you-text", "text": "The producer is stuck."}
+{"t": 129.9, "type": "you-stop"}
+{"t": 131.4, "type": "cohost-start", "reply": 19, "latencyMs": 62}
+{"t": 131.5, "type": "ears-hearing", "text": "The producer is stuck.", "timing": {"audio": 5200, "quiet": 200, "behind": 500}}
+{"t": 132.1, "type": "cohost-said", "text": "Yeah, let's just wait a second."}
+{"t": 132.7, "type": "ears-hearing", "text": "The producer is stuck.", "timing": {"audio": 6400, "quiet": 200, "behind": 600}}
+{"t": 132.8, "type": "ears-heard", "text": "The producer is stuck.", "timing": {"audio": 6700, "quiet": 500, "behind": 300}}
+{"t": 132.8, "type": "you-text", "text": "The producer is stuck."}
+{"t": 133.4, "type": "ears-hearing", "text": "Thank you.", "timing": {"audio": 500, "quiet": 200, "behind": 100}}
+{"t": 134, "type": "ears-heard", "text": "Thank you.", "timing": {"audio": 800, "quiet": 500, "behind": 400}}
+{"t": 137.8, "type": "ears-hearing", "text": "The", "timing": {"audio": 2800, "quiet": 0, "behind": 100}}
+{"t": 139.3, "type": "ears-heard", "text": "", "timing": {"audio": 4000, "quiet": 500, "behind": 400}}
+{"t": 139.9, "type": "ears-hearing", "text": "you", "timing": {"audio": 900, "quiet": 0, "behind": 100}}
+{"t": 142.2, "type": "ears-hearing", "text": "you", "timing": {"audio": 3000, "quiet": 200, "behind": 300}}
+{"t": 142.8, "type": "ears-hearing", "text": "you", "timing": {"audio": 3600, "quiet": 200, "behind": 300}}
+{"t": 143.2, "type": "ears-heard", "text": "you", "timing": {"audio": 3900, "quiet": 500, "behind": 400}}
+{"t": 143.2, "type": "you-text", "text": "you"}
+{"t": 145.6, "type": "ears-hearing", "text": "you", "timing": {"audio": 2500, "quiet": 200, "behind": 300}}
+{"t": 146, "type": "ears-heard", "text": "you", "timing": {"audio": 2800, "quiet": 500, "behind": 400}}
+{"t": 146, "type": "you-text", "text": "you"}
+{"t": 149.1, "type": "ears-heard", "text": "you", "timing": {"audio": 1900, "quiet": 500, "behind": 300}}
+{"t": 149.1, "type": "you-text", "text": "you"}
+{"t": 149.9, "type": "ears-heard", "text": "you", "timing": {"audio": 900, "quiet": 500, "behind": 200}}
+{"t": 149.9, "type": "you-text", "text": "you"}
+{"t": 153.1, "type": "ears-hearing", "text": "you", "timing": {"audio": 3200, "quiet": 200, "behind": 200}}
+{"t": 153.9, "type": "ears-hearing", "text": "you", "timing": {"audio": 4000, "quiet": 200, "behind": 200}}
+{"t": 154.2, "type": "ears-heard", "text": "", "timing": {"audio": 4300, "quiet": 500, "behind": 200}}
+{"t": 154.7, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 4, "itemCount": 8, "slots": 4, "item": "A fog machine", "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 5, "cohost": 18}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}, {"item": "A clean shirt", "price": 8}], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A clean shirt", "winner": "creator", "price": 8}}
+{"t": 155.6, "type": "ears-heard", "text": "you", "timing": {"audio": 1400, "quiet": 500, "behind": 200}}
+{"t": 155.6, "type": "you-text", "text": "you"}
+{"t": 158.4, "type": "ears-hearing", "text": "Okay.", "timing": {"audio": 2800, "quiet": 0, "behind": 100}}
+{"t": 158.8, "type": "ears-hearing", "text": "Um", "timing": {"audio": 3300, "quiet": 0, "behind": 100}}
+{"t": 159.4, "type": "ears-hearing", "text": "Um.", "timing": {"audio": 3700, "quiet": 200, "behind": 300}}
+{"t": 159.9, "type": "ears-hearing", "text": "Um, let's hear it out", "timing": {"audio": 4200, "quiet": 0, "behind": 200}}
+{"t": 160.6, "type": "ears-hearing", "text": "The zero dollars", "timing": {"audio": 4800, "quiet": 200, "behind": 300}}
+{"t": 161, "type": "ears-hearing", "text": "The zero dollars", "timing": {"audio": 5200, "quiet": 200, "behind": 300}}
+{"t": 161, "type": "ears-heard", "text": "The zero dollars", "timing": {"audio": 5500, "quiet": 500, "behind": 0}}
+{"t": 161, "type": "you-text", "text": "The zero dollars"}
+{"t": 161.2, "type": "you-start"}
+{"t": 161.2, "type": "you-text", "text": "$0"}
+{"t": 161.2, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 4, "itemCount": 8, "slots": 4, "item": "A fog machine", "highBid": {"by": "creator", "amount": 0}, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 5, "cohost": 18}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}, {"item": "A clean shirt", "price": 8}], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A clean shirt", "winner": "creator", "price": 8}}
+{"t": 161.8, "type": "you-stop"}
+{"t": 161.8, "type": "cohost-start", "reply": 20, "latencyMs": 661, "overTalk": true}
+{"t": 161.9, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "sold", "itemNumber": 4, "itemCount": 8, "slots": 4, "item": "A fog machine", "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 5, "cohost": 18}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}, {"item": "A clean shirt", "price": 8}, {"item": "A fog machine", "price": 0}], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A fog machine", "winner": "creator", "price": 0}}
+{"t": 162, "type": "ears-heard", "text": "you", "timing": {"audio": 800, "quiet": 500, "behind": 200}}
+{"t": 162, "type": "you-text", "text": "you"}
+{"t": 162.8, "type": "ears-hearing", "text": "Thank you.", "timing": {"audio": 500, "quiet": 200, "behind": 100}}
+{"t": 163.8, "type": "ears-hearing", "text": "What?", "timing": {"audio": 1500, "quiet": 0, "behind": 100}}
+{"t": 164, "type": "cohost-said", "text": "Take it."}
+{"t": 164.5, "type": "ears-hearing", "text": "What?", "timing": {"audio": 2100, "quiet": 200, "behind": 300}}
+{"t": 164.6, "type": "ears-heard", "text": "What?", "timing": {"audio": 2400, "quiet": 500, "behind": 0}}
+{"t": 164.6, "type": "cohost-start", "reply": 21, "latencyMs": 600}
+{"t": 165.4, "type": "cohost-said", "text": "One."}
+{"t": 167.5, "type": "cohost-start", "reply": 22, "latencyMs": 574}
+{"t": 169.3, "type": "cohost-said", "text": "Looks like you're adding some atmosphere."}
+{"t": 172.5, "type": "ears-hearing", "text": "I think it might", "timing": {"audio": 1900, "quiet": 0, "behind": 100}}
+{"t": 173.1, "type": "ears-hearing", "text": "I think it might be a party.", "timing": {"audio": 2400, "quiet": 0, "behind": 200}}
+{"t": 173.6, "type": "ears-hearing", "text": "I think it might be a party, so...", "timing": {"audio": 2900, "quiet": 0, "behind": 200}}
+{"t": 174.2, "type": "ears-hearing", "text": "I think it might be a party, so let's see.", "timing": {"audio": 3400, "quiet": 0, "behind": 300}}
+{"t": 175.7, "type": "ears-hearing", "text": "I think it might be a party, so let's see. Why in a clean shirt?", "timing": {"audio": 4900, "quiet": 0, "behind": 400}}
+{"t": 176.2, "type": "ears-hearing", "text": "I think it might be a party so let's see.", "timing": {"audio": 5400, "quiet": 0, "behind": 300}}
+{"t": 176.8, "type": "ears-hearing", "text": "I think it might be a party, so let's see. Why in a clean chair at a fog machine?", "timing": {"audio": 5900, "quiet": 0, "behind": 400}}
+{"t": 177.6, "type": "you-start"}
+{"t": 177.6, "type": "you-text", "text": "I think it might be a party, so let's see. Wine, a clean shirt, a fog machine."}
+{"t": 177.7, "type": "you-stop"}
+{"t": 177.7, "type": "cohost-start", "reply": 23, "latencyMs": 840}
+{"t": 179.7, "type": "ears-hearing", "text": "I think it might be a party, so let's see. Why in a clean shirt a fog machine?", "timing": {"audio": 8200, "quiet": 200, "behind": 1000}}
+{"t": 179.7, "type": "ears-heard", "text": "I think it might be a party, so let's see. Why in a clean shirt a fog machine?", "timing": {"audio": 8500, "quiet": 500, "behind": 700}}
+{"t": 179.7, "type": "you-text", "text": "I think it might be a party, so let's see. Why in a clean shirt a fog machine?"}
+{"t": 180, "type": "cohost-said", "text": "Whatever it is, I have the sword."}
+{"t": 181.8, "type": "ears-hearing", "text": "you", "timing": {"audio": 1400, "quiet": 0, "behind": 100}}
+{"t": 182.8, "type": "ears-hearing", "text": "The", "timing": {"audio": 2400, "quiet": 0, "behind": 100}}
+{"t": 183.3, "type": "ears-hearing", "text": "Music", "timing": {"audio": 2900, "quiet": 0, "behind": 100}}
+{"t": 184.2, "type": "ears-heard", "text": "", "timing": {"audio": 3700, "quiet": 500, "behind": 200}}
+{"t": 187.2, "type": "ears-hearing", "text": "you", "timing": {"audio": 1900, "quiet": 200, "behind": 200}}
+{"t": 187.3, "type": "cohost-start", "reply": 24, "latencyMs": 614}
+{"t": 187.5, "type": "ears-heard", "text": "you", "timing": {"audio": 2200, "quiet": 500, "behind": 200}}
+{"t": 187.5, "type": "you-text", "text": "you"}
+{"t": 187.9, "type": "cohost-said", "text": "What do you want a fog machine for?"}
+{"t": 188.2, "type": "ears-hearing", "text": "Thank you.", "timing": {"audio": 500, "quiet": 200, "behind": 100}}
+{"t": 188.6, "type": "ears-hearing", "text": "Thank you.", "timing": {"audio": 900, "quiet": 200, "behind": 100}}
+{"t": 189.1, "type": "ears-heard", "text": "Thank you.", "timing": {"audio": 1200, "quiet": 500, "behind": 300}}
+{"t": 194.5, "type": "ears-hearing", "text": "you", "timing": {"audio": 2400, "quiet": 200, "behind": 200}}
+{"t": 195.4, "type": "ears-hearing", "text": "God", "timing": {"audio": 3400, "quiet": 0, "behind": 100}}
+{"t": 196.5, "type": "ears-hearing", "text": "Uh, for a party.", "timing": {"audio": 4400, "quiet": 0, "behind": 200}}
+{"t": 196.9, "type": "ears-hearing", "text": "For a party I think it's", "timing": {"audio": 4900, "quiet": 0, "behind": 200}}
+{"t": 197.4, "type": "ears-hearing", "text": "the", "timing": {"audio": 5400, "quiet": 0, "behind": 100}}
+{"t": 198.9, "type": "ears-hearing", "text": "For a party, I think it's a party. What do you think it is?", "timing": {"audio": 6100, "quiet": 200, "behind": 900}}
+{"t": 198.9, "type": "you-start"}
+{"t": 198.9, "type": "you-text", "text": "for a party. I think it's a party. What do you think it is?"}
+{"t": 198.9, "type": "you-stop"}
+{"t": 198.9, "type": "cohost-start", "reply": 25, "latencyMs": 601}
+{"t": 199.8, "type": "ears-hearing", "text": "For a party, I think it's a party. What do you think it is?", "timing": {"audio": 6800, "quiet": 200, "behind": 1100}}
+{"t": 199.8, "type": "ears-heard", "text": "For a party, I think it's a party. What do you think it is?", "timing": {"audio": 7100, "quiet": 500, "behind": 800}}
+{"t": 199.8, "type": "you-text", "text": "For a party, I think it's a party. What do you think it is?"}
+{"t": 203.1, "type": "cohost-said", "text": "I guess my combat draft was probably wrong. Sounds like a party to me."}
+{"t": 204.1, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 5, "itemCount": 8, "slots": 4, "item": "Your childhood teddy bear", "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 5, "cohost": 18}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}, {"item": "A clean shirt", "price": 8}, {"item": "A fog machine", "price": 0}], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A fog machine", "winner": "creator", "price": 0}}
+{"t": 206.3, "type": "cohost-start", "reply": 26, "latencyMs": 267, "overTalk": true}
+{"t": 206.3, "type": "cohost-said", "text": "Two."}
+{"t": 206.4, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 5, "itemCount": 8, "slots": 4, "item": "Your childhood teddy bear", "highBid": {"by": "cohost", "amount": 2}, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 5, "cohost": 18}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}, {"item": "A clean shirt", "price": 8}, {"item": "A fog machine", "price": 0}], "cohost": [{"item": "A samurai sword", "price": 2}]}, "lastResult": {"item": "A fog machine", "winner": "creator", "price": 0}}
+{"t": 208.4, "type": "ears-hearing", "text": "Are you gonna", "timing": {"audio": 900, "quiet": 0, "behind": 100}}
+{"t": 209, "type": "ears-hearing", "text": "You can have it.", "timing": {"audio": 1500, "quiet": 0, "behind": 100}}
+{"t": 209.6, "type": "ears-hearing", "text": "You can have it. I let it go.", "timing": {"audio": 2000, "quiet": 0, "behind": 200}}
+{"t": 209.6, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "sold", "itemNumber": 5, "itemCount": 8, "slots": 4, "item": "Your childhood teddy bear", "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 5, "cohost": 16}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}, {"item": "A clean shirt", "price": 8}, {"item": "A fog machine", "price": 0}], "cohost": [{"item": "A samurai sword", "price": 2}, {"item": "Your childhood teddy bear", "price": 2}]}, "lastResult": {"item": "Your childhood teddy bear", "winner": "cohost", "price": 2}}
+{"t": 210.2, "type": "ears-hearing", "text": "You can have it. I let it go", "timing": {"audio": 2300, "quiet": 200, "behind": 500}}
+{"t": 210.6, "type": "you-start"}
+{"t": 210.6, "type": "you-text", "text": "You can have it. I let it go."}
+{"t": 210.6, "type": "you-stop"}
+{"t": 210.6, "type": "cohost-start", "reply": 27, "latencyMs": 1272}
+{"t": 210.8, "type": "ears-hearing", "text": "You can have it. I let it go.", "timing": {"audio": 2800, "quiet": 200, "behind": 600}}
+{"t": 211.4, "type": "cohost-said", "text": "Got it."}
+{"t": 212.5, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 6, "itemCount": 8, "slots": 4, "item": "A bunch of flowers", "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 5, "cohost": 16}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}, {"item": "A clean shirt", "price": 8}, {"item": "A fog machine", "price": 0}], "cohost": [{"item": "A samurai sword", "price": 2}, {"item": "Your childhood teddy bear", "price": 2}]}, "lastResult": {"item": "Your childhood teddy bear", "winner": "cohost", "price": 2}}
+{"t": 212.7, "type": "ears-hearing", "text": "You can have it. I let it go.", "timing": {"audio": 4700, "quiet": 200, "behind": 600}}
+{"t": 212.7, "type": "ears-heard", "text": "You can have it. I let it go.", "timing": {"audio": 5000, "quiet": 500, "behind": 300}}
+{"t": 212.7, "type": "you-text", "text": "You can have it. I let it go."}
+{"t": 216.9, "type": "ears-heard", "text": "Thank you.", "timing": {"audio": 1700, "quiet": 500, "behind": 300}}
+{"t": 216.9, "type": "you-text", "text": "Thank you."}
+{"t": 217.7, "type": "ears-hearing", "text": "Uh, f-", "timing": {"audio": 900, "quiet": 0, "behind": 100}}
+{"t": 218.7, "type": "ears-hearing", "text": "Uh, five.", "timing": {"audio": 1900, "quiet": 0, "behind": 100}}
+{"t": 219.2, "type": "ears-hearing", "text": "Five.", "timing": {"audio": 2300, "quiet": 200, "behind": 300}}
+{"t": 219.2, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 6, "itemCount": 8, "slots": 4, "item": "A bunch of flowers", "highBid": {"by": "creator", "amount": 5}, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 5, "cohost": 16}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}, {"item": "A clean shirt", "price": 8}, {"item": "A fog machine", "price": 0}], "cohost": [{"item": "A samurai sword", "price": 2}, {"item": "Your childhood teddy bear", "price": 2}]}, "lastResult": {"item": "Your childhood teddy bear", "winner": "cohost", "price": 2}}
+{"t": 219.5, "type": "you-start"}
+{"t": 219.5, "type": "you-text", "text": "haz"}
+{"t": 219.5, "type": "you-stop"}
+{"t": 219.5, "type": "cohost-start", "reply": 28, "latencyMs": 1177, "overTalk": true}
+{"t": 219.6, "type": "ears-heard", "text": "Five.", "timing": {"audio": 2600, "quiet": 500, "behind": 300}}
+{"t": 219.6, "type": "you-text", "text": "Five."}
+{"t": 220.3, "type": "cohost-said", "text": "One."}
+{"t": 220.4, "type": "ears-heard", "text": "you", "timing": {"audio": 800, "quiet": 500, "behind": 200}}
+{"t": 221.2, "type": "cohost-start", "reply": 29, "latencyMs": 937, "overTalk": true}
+{"t": 221.7, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 6, "itemCount": 8, "slots": 4, "item": "A bunch of flowers", "highBid": {"by": "cohost", "amount": 6}, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 5, "cohost": 16}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}, {"item": "A clean shirt", "price": 8}, {"item": "A fog machine", "price": 0}], "cohost": [{"item": "A samurai sword", "price": 2}, {"item": "Your childhood teddy bear", "price": 2}]}, "lastResult": {"item": "Your childhood teddy bear", "winner": "cohost", "price": 2}}
+{"t": 222.3, "type": "cohost-said", "text": "I'll go six."}
+{"t": 223.5, "type": "ears-hearing", "text": "Damnit", "timing": {"audio": 2800, "quiet": 0, "behind": 100}}
+{"t": 224, "type": "ears-hearing", "text": "Damn it.", "timing": {"audio": 3100, "quiet": 200, "behind": 300}}
+{"t": 224.4, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "sold", "itemNumber": 6, "itemCount": 8, "slots": 4, "item": "A bunch of flowers", "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 5, "cohost": 10}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}, {"item": "A clean shirt", "price": 8}, {"item": "A fog machine", "price": 0}], "cohost": [{"item": "A samurai sword", "price": 2}, {"item": "Your childhood teddy bear", "price": 2}, {"item": "A bunch of flowers", "price": 6}]}, "lastResult": {"item": "A bunch of flowers", "winner": "cohost", "price": 6}}
+{"t": 224.6, "type": "you-start"}
+{"t": 224.6, "type": "you-text", "text": "dammit"}
+{"t": 224.7, "type": "ears-hearing", "text": "Damn it.", "timing": {"audio": 3800, "quiet": 200, "behind": 300}}
+{"t": 225.3, "type": "ears-hearing", "text": "Damn it.", "timing": {"audio": 4400, "quiet": 200, "behind": 300}}
+{"t": 225.3, "type": "ears-heard", "text": "Damn it.", "timing": {"audio": 4700, "quiet": 500, "behind": 0}}
+{"t": 225.3, "type": "you-text", "text": "Damn it."}
+{"t": 226.5, "type": "ears-heard", "text": "Thank you.", "timing": {"audio": 800, "quiet": 500, "behind": 300}}
+{"t": 227.1, "type": "you-stop"}
+{"t": 228.3, "type": "ears-hearing", "text": "Thank you.", "timing": {"audio": 1600, "quiet": 0, "behind": 100}}
+{"t": 229.2, "type": "ears-heard", "text": "", "timing": {"audio": 2400, "quiet": 500, "behind": 200}}
+{"t": 230.4, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 7, "itemCount": 8, "slots": 4, "item": "A Lamborghini", "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 5, "cohost": 10}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}, {"item": "A clean shirt", "price": 8}, {"item": "A fog machine", "price": 0}], "cohost": [{"item": "A samurai sword", "price": 2}, {"item": "Your childhood teddy bear", "price": 2}, {"item": "A bunch of flowers", "price": 6}]}, "lastResult": {"item": "A bunch of flowers", "winner": "cohost", "price": 6}}
+{"t": 231.1, "type": "ears-hearing", "text": "All right.", "timing": {"audio": 800, "quiet": 200, "behind": 100}}
+{"t": 232.2, "type": "ears-hearing", "text": "Five", "timing": {"audio": 1900, "quiet": 0, "behind": 100}}
+{"t": 232.5, "type": "cohost-start", "reply": 30, "latencyMs": 323}
+{"t": 232.5, "type": "cohost-said", "text": "Oh, wow."}
+{"t": 232.7, "type": "ears-hearing", "text": "Five", "timing": {"audio": 2300, "quiet": 200, "behind": 200}}
+{"t": 233.1, "type": "ears-hearing", "text": "5", "timing": {"audio": 2800, "quiet": 0, "behind": 100}}
+{"t": 233.5, "type": "ears-hearing", "text": "Five", "timing": {"audio": 3100, "quiet": 200, "behind": 200}}
+{"t": 233.8, "type": "ears-heard", "text": "Five", "timing": {"audio": 3400, "quiet": 500, "behind": 200}}
+{"t": 233.8, "type": "you-text", "text": "Five"}
+{"t": 233.8, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "bidding", "itemNumber": 7, "itemCount": 8, "slots": 4, "item": "A Lamborghini", "highBid": {"by": "creator", "amount": 5}, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 5, "cohost": 10}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}, {"item": "A clean shirt", "price": 8}, {"item": "A fog machine", "price": 0}], "cohost": [{"item": "A samurai sword", "price": 2}, {"item": "Your childhood teddy bear", "price": 2}, {"item": "A bunch of flowers", "price": 6}]}, "lastResult": {"item": "A bunch of flowers", "winner": "cohost", "price": 6}}
+{"t": 234.5, "type": "cohost-start", "reply": 31, "latencyMs": 261, "overTalk": true}
+{"t": 234.6, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "sold", "itemNumber": 7, "itemCount": 8, "slots": 4, "item": "A Lamborghini", "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "budgets": {"creator": 0, "cohost": 10}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}, {"item": "A clean shirt", "price": 8}, {"item": "A fog machine", "price": 0}, {"item": "A Lamborghini", "price": 5}], "cohost": [{"item": "A samurai sword", "price": 2}, {"item": "Your childhood teddy bear", "price": 2}, {"item": "A bunch of flowers", "price": 6}]}, "lastResult": {"item": "A Lamborghini", "winner": "creator", "price": 5}}
+{"t": 235.3, "type": "cohost-said", "text": "You got it."}
+{"t": 236.3, "type": "ears-hearing", "text": "Thank you.", "timing": {"audio": 1900, "quiet": 200, "behind": 300}}
+{"t": 236.5, "type": "ears-hearing", "text": "No.", "timing": {"audio": 2400, "quiet": 0, "behind": 100}}
+{"t": 237.3, "type": "ears-hearing", "text": "Nice.", "timing": {"audio": 3000, "quiet": 200, "behind": 300}}
+{"t": 237.7, "type": "ears-hearing", "text": "Nice", "timing": {"audio": 3500, "quiet": 0, "behind": 100}}
+{"t": 237.9, "type": "you-start"}
+{"t": 237.9, "type": "you-text", "text": "nice"}
+{"t": 238.1, "type": "you-stop"}
+{"t": 239.3, "type": "ears-hearing", "text": "Nice.", "timing": {"audio": 5100, "quiet": 0, "behind": 100}}
+{"t": 239.5, "type": "cohost-start", "reply": 32, "latencyMs": 601}
+{"t": 239.5, "type": "cohost-said", "text": "Yeah."}
+{"t": 239.8, "type": "ears-hearing", "text": "Nice.", "timing": {"audio": 5400, "quiet": 200, "behind": 300}}
+{"t": 240.1, "type": "ears-hearing", "text": "Nice", "timing": {"audio": 5900, "quiet": 0, "behind": 100}}
+{"t": 240.6, "type": "ears-hearing", "text": "Nice", "timing": {"audio": 6300, "quiet": 200, "behind": 200}}
+{"t": 245.8, "type": "ears-hearing", "text": "Nice.", "timing": {"audio": 11400, "quiet": 200, "behind": 300}}
+{"t": 245.8, "type": "ears-heard", "text": "Nice.", "timing": {"audio": 11700, "quiet": 500, "behind": 0}}
+{"t": 245.8, "type": "you-text", "text": "Nice."}
+{"t": 247.6, "type": "ears-hearing", "text": "All right.", "timing": {"audio": 900, "quiet": 0, "behind": 100}}
+{"t": 247.8, "type": "cohost-start", "reply": 33, "latencyMs": 39}
+{"t": 249.1, "type": "cohost-said", "text": "You're out of money."}
+{"t": 250.8, "type": "ears-hearing", "text": "All right, let's see", "timing": {"audio": 4000, "quiet": 0, "behind": 200}}
+{"t": 251.3, "type": "ears-hearing", "text": "All right, let's see what's the last", "timing": {"audio": 4500, "quiet": 0, "behind": 300}}
+{"t": 251.9, "type": "ears-hearing", "text": "All right, let's see what's the last item", "timing": {"audio": 5000, "quiet": 0, "behind": 300}}
+{"t": 252.3, "type": "ears-hearing", "text": "Alright, let's see what's the last item.", "timing": {"audio": 5500, "quiet": 0, "behind": 300}}
+{"t": 252.9, "type": "ears-hearing", "text": "Alright, let's see what's the last item. What are we?", "timing": {"audio": 6000, "quiet": 0, "behind": 400}}
+{"t": 253.4, "type": "ears-hearing", "text": "Alright, let's see what's the last item. What are we waiting on?", "timing": {"audio": 6500, "quiet": 0, "behind": 400}}
+{"t": 254.2, "type": "you-start"}
+{"t": 254.2, "type": "you-text", "text": "All right, let's see what's the last item. What are we What are we waiting on?"}
+{"t": 254.2, "type": "you-stop"}
+{"t": 254.4, "type": "ears-hearing", "text": "All right, let's see what's the last item what do we wait what are we waiting on?", "timing": {"audio": 6800, "quiet": 200, "behind": 1100}}
+{"t": 254.5, "type": "ears-heard", "text": "All right, let's see what's the last item what do we wait what are we waiting on?", "timing": {"audio": 7100, "quiet": 500, "behind": 800}}
+{"t": 254.5, "type": "you-text", "text": "All right, let's see what's the last item what do we wait what are we waiting on?"}
+{"t": 255.1, "type": "cohost-start", "reply": 34, "latencyMs": 600}
+{"t": 255.7, "type": "cohost-said", "text": "Let's just wait a second."}
+{"t": 258.4, "type": "ears-hearing", "text": "Okay.", "timing": {"audio": 1400, "quiet": 0, "behind": 100}}
+{"t": 259.4, "type": "ears-heard", "text": "", "timing": {"audio": 2300, "quiet": 500, "behind": 200}}
+{"t": 260.6, "type": "ears-heard", "text": "you", "timing": {"audio": 1200, "quiet": 500, "behind": 200}}
+{"t": 260.6, "type": "you-text", "text": "you"}
+{"t": 261.4, "type": "ears-hearing", "text": "Thank you.", "timing": {"audio": 900, "quiet": 0, "behind": 100}}
+{"t": 262.9, "type": "ears-hearing", "text": "you", "timing": {"audio": 2300, "quiet": 200, "behind": 200}}
+{"t": 263.2, "type": "ears-hearing", "text": "you", "timing": {"audio": 2600, "quiet": 200, "behind": 200}}
+{"t": 266.4, "type": "ears-heard", "text": "you", "timing": {"audio": 5800, "quiet": 500, "behind": 200}}
+{"t": 266.4, "type": "you-text", "text": "you"}
+{"t": 270.8, "type": "ears-hearing", "text": "you", "timing": {"audio": 4400, "quiet": 200, "behind": 200}}
+{"t": 271.1, "type": "ears-heard", "text": "you", "timing": {"audio": 4700, "quiet": 500, "behind": 200}}
+{"t": 271.1, "type": "you-text", "text": "you"}
+{"t": 275.6, "type": "ears-hearing", "text": "you", "timing": {"audio": 2000, "quiet": 200, "behind": 200}}
+{"t": 275.9, "type": "ears-heard", "text": "you", "timing": {"audio": 2300, "quiet": 500, "behind": 200}}
+{"t": 275.9, "type": "you-text", "text": "you"}
+{"t": 277.1, "type": "ears-heard", "text": "you", "timing": {"audio": 1100, "quiet": 500, "behind": 200}}
+{"t": 277.1, "type": "you-text", "text": "you"}
+{"t": 278.4, "type": "ears-heard", "text": "Thank you.", "timing": {"audio": 1100, "quiet": 500, "behind": 300}}
+{"t": 278.4, "type": "you-text", "text": "Thank you."}
+{"t": 280.4, "type": "ears-hearing", "text": "Okay.", "timing": {"audio": 2000, "quiet": 200, "behind": 300}}
+{"t": 281.8, "type": "ears-heard", "text": "", "timing": {"audio": 3400, "quiet": 500, "behind": 200}}
+{"t": 295.2, "type": "ears-hearing", "text": "Thank you.", "timing": {"audio": 700, "quiet": 200, "behind": 100}}
+{"t": 296.4, "type": "ears-hearing", "text": "you", "timing": {"audio": 1800, "quiet": 200, "behind": 200}}
+{"t": 296.7, "type": "ears-heard", "text": "you", "timing": {"audio": 2100, "quiet": 500, "behind": 200}}
+{"t": 296.7, "type": "you-text", "text": "you"}
+{"t": 299.1, "type": "ears-hearing", "text": "you", "timing": {"audio": 2200, "quiet": 200, "behind": 200}}
+{"t": 300.6, "type": "ears-heard", "text": "", "timing": {"audio": 3700, "quiet": 500, "behind": 200}}
+{"t": 305.6, "type": "ears-hearing", "text": "you", "timing": {"audio": 5000, "quiet": 200, "behind": 200}}
+{"t": 306, "type": "ears-hearing", "text": "you", "timing": {"audio": 5400, "quiet": 200, "behind": 200}}
+{"t": 306.9, "type": "ears-hearing", "text": "Alright", "timing": {"audio": 6400, "quiet": 0, "behind": 100}}
+{"t": 307.4, "type": "ears-hearing", "text": "Alright so", "timing": {"audio": 6900, "quiet": 0, "behind": 100}}
+{"t": 308, "type": "ears-hearing", "text": "Alright so I guess we're", "timing": {"audio": 7400, "quiet": 0, "behind": 200}}
+{"t": 308.5, "type": "ears-hearing", "text": "All right, so I guess we're never gonna", "timing": {"audio": 7900, "quiet": 0, "behind": 200}}
+{"t": 309.3, "type": "ears-hearing", "text": "All right, so I guess we're never gonna", "timing": {"audio": 8400, "quiet": 200, "behind": 500}}
+{"t": 309.3, "type": "ears-heard", "text": "All right, so I guess we're never gonna", "timing": {"audio": 8700, "quiet": 500, "behind": 300}}
+{"t": 309.3, "type": "you-text", "text": "All right, so I guess we're never gonna"}
+{"t": 310.2, "type": "you-start"}
+{"t": 310.2, "type": "you-text", "text": "So, I guess we're never going to"}
+{"t": 310.2, "type": "you-stop"}
+{"t": 310.2, "type": "cohost-start", "reply": 35, "latencyMs": 867}
+{"t": 311.2, "type": "ears-hearing", "text": "whenever", "timing": {"audio": 1000, "quiet": 200, "behind": 100}}
+{"t": 311.7, "type": "ears-heard", "text": "where we never", "timing": {"audio": 1300, "quiet": 500, "behind": 300}}
+{"t": 311.7, "type": "you-text", "text": "where we never"}
+{"t": 311.8, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "sold", "itemNumber": 8, "itemCount": 8, "slots": 4, "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "ending": "handing", "budgets": {"creator": 0, "cohost": 10}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}, {"item": "A clean shirt", "price": 8}, {"item": "A fog machine", "price": 0}, {"item": "A Lamborghini", "price": 5}], "cohost": [{"item": "A samurai sword", "price": 2}, {"item": "Your childhood teddy bear", "price": 2}, {"item": "A bunch of flowers", "price": 6}]}, "lastResult": {"item": "A Lamborghini", "winner": "creator", "price": 5}}
+{"t": 313, "type": "cohost-said", "text": "We're gonna get it, just hang on."}
+{"t": 313.5, "type": "ears-hearing", "text": "Bye.", "timing": {"audio": 900, "quiet": 0, "behind": 100}}
+{"t": 314.1, "type": "ears-hearing", "text": "Okay.", "timing": {"audio": 1500, "quiet": 200, "behind": 100}}
+{"t": 314.8, "type": "you-start"}
+{"t": 314.8, "type": "you-text", "text": "Okay."}
+{"t": 315, "type": "ears-hearing", "text": "okay", "timing": {"audio": 2300, "quiet": 200, "behind": 200}}
+{"t": 315, "type": "ears-heard", "text": "okay", "timing": {"audio": 2600, "quiet": 500, "behind": 0}}
+{"t": 316.1, "type": "ears-hearing", "text": "I'm not here.", "timing": {"audio": 900, "quiet": 0, "behind": 200}}
+{"t": 317.1, "type": "ears-hearing", "text": "What is going on?", "timing": {"audio": 1900, "quiet": 0, "behind": 200}}
+{"t": 317.7, "type": "ears-hearing", "text": "What is going on with the produce", "timing": {"audio": 2400, "quiet": 0, "behind": 200}}
+{"t": 318.2, "type": "ears-hearing", "text": "What is going on with the producer I can't", "timing": {"audio": 2900, "quiet": 0, "behind": 300}}
+{"t": 318.8, "type": "ears-hearing", "text": "What is going on with the producer I can't wait here", "timing": {"audio": 3400, "quiet": 0, "behind": 300}}
+{"t": 319.2, "type": "you-stop"}
+{"t": 319.8, "type": "ears-hearing", "text": "What is going on with the producer I can't wait here all day", "timing": {"audio": 4000, "quiet": 200, "behind": 700}}
+{"t": 320.2, "type": "ears-hearing", "text": "What is going on with the producer I can't wait here all day I might have to", "timing": {"audio": 4700, "quiet": 0, "behind": 400}}
+{"t": 320.8, "type": "ears-hearing", "text": "What is going on with the producer I can't wait here all day I might have to end the game", "timing": {"audio": 5200, "quiet": 0, "behind": 500}}
+{"t": 321.5, "type": "you-start"}
+{"t": 321.5, "type": "you-text", "text": "What is going on with the producer? I can't wait here all day. I might have to end the game."}
+{"t": 321.5, "type": "you-stop"}
+{"t": 321.5, "type": "cohost-start", "reply": 36, "latencyMs": 1283}
+{"t": 321.8, "type": "ears-hearing", "text": "What is going on with the producer I can't wait here all day I might have to end the game", "timing": {"audio": 5700, "quiet": 200, "behind": 1000}}
+{"t": 321.8, "type": "ears-heard", "text": "What is going on with the producer I can't wait here all day I might have to end the game", "timing": {"audio": 6000, "quiet": 500, "behind": 800}}
+{"t": 321.8, "type": "you-text", "text": "What is going on with the producer I can't wait here all day I might have to end the game"}
+{"t": 323.6, "type": "ears-hearing", "text": "Okay.", "timing": {"audio": 500, "quiet": 200, "behind": 100}}
+{"t": 324.1, "type": "ears-heard", "text": "Thank you.", "timing": {"audio": 800, "quiet": 500, "behind": 300}}
+{"t": 324.2, "type": "cohost-said", "text": "I know, let's just hold on for a second."}
+{"t": 327.7, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "sold", "itemNumber": 8, "itemCount": 8, "slots": 4, "item": "A pet tiger", "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "handOut": true, "ending": "handing", "budgets": {"creator": 0, "cohost": 10}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}, {"item": "A clean shirt", "price": 8}, {"item": "A fog machine", "price": 0}, {"item": "A Lamborghini", "price": 5}], "cohost": [{"item": "A samurai sword", "price": 2}, {"item": "Your childhood teddy bear", "price": 2}, {"item": "A bunch of flowers", "price": 6}, {"item": "A pet tiger", "price": 0}]}, "lastResult": {"item": "A pet tiger", "winner": "cohost", "price": 0}}
+{"t": 329.2, "type": "ears-heard", "text": "Thank you.", "timing": {"audio": 800, "quiet": 500, "behind": 300}}
+{"t": 330.5, "type": "cohost-start", "reply": 37, "latencyMs": 3453, "overTalk": true}
+{"t": 330.6, "type": "ears-hearing", "text": "Thank you.", "timing": {"audio": 500, "quiet": 200, "behind": 100}}
+{"t": 330.7, "type": "ears-heard", "text": "Thank you.", "timing": {"audio": 800, "quiet": 500, "behind": 0}}
+{"t": 332, "type": "ears-hearing", "text": "Thank you.", "timing": {"audio": 900, "quiet": 200, "behind": 100}}
+{"t": 332.2, "type": "cohost-said", "text": "Holy crap, bruh."}
+{"t": 332.4, "type": "ears-heard", "text": "", "timing": {"audio": 1200, "quiet": 500, "behind": 200}}
+{"t": 344, "type": "ears-hearing", "text": "Okay.", "timing": {"audio": 900, "quiet": 0, "behind": 100}}
+{"t": 344.4, "type": "game", "format": "blind-auction", "title": "Mystery $20 draft", "style": "draft", "phase": "finished", "itemNumber": 8, "itemCount": 8, "slots": 4, "highBid": null, "category": "things to bring to meet your partner's parents", "secret": true, "chooser": null, "ending": "reveal", "budgets": {"creator": 0, "cohost": 10}, "lineups": {"creator": [{"item": "A bottle of wine", "price": 7}, {"item": "A clean shirt", "price": 8}, {"item": "A fog machine", "price": 0}, {"item": "A Lamborghini", "price": 5}], "cohost": [{"item": "A samurai sword", "price": 2}, {"item": "Your childhood teddy bear", "price": 2}, {"item": "A bunch of flowers", "price": 6}, {"item": "A pet tiger", "price": 0}]}, "lastResult": {"item": "A pet tiger", "winner": "cohost", "price": 0}}
+{"t": 345.3, "type": "ears-heard", "text": "", "timing": {"audio": 2100, "quiet": 500, "behind": 200}}
+{"t": 347.7, "type": "ears-heard", "text": "Thank you.", "timing": {"audio": 1200, "quiet": 500, "behind": 300}}
+{"t": 347.7, "type": "you-text", "text": "Thank you."}
+{"t": 348, "type": "cohost-start", "reply": 38, "latencyMs": 253}
+{"t": 348.1, "type": "ears-hearing", "text": "Okay.", "timing": {"audio": 600, "quiet": 200, "behind": 100}}
+{"t": 349.6, "type": "cohost-said", "text": "The fog machine is just awful."}
+{"t": 353.7, "type": "ears-hearing", "text": "Yeah, this is-", "timing": {"audio": 6100, "quiet": 0, "behind": 200}}
+{"t": 354.3, "type": "ears-hearing", "text": "Yeah, this is pretty bad.", "timing": {"audio": 6700, "quiet": 0, "behind": 200}}
+{"t": 354.8, "type": "ears-hearing", "text": "Yeah, this is pretty bad", "timing": {"audio": 7000, "quiet": 200, "behind": 500}}
+{"t": 355.1, "type": "you-start"}
+{"t": 355.1, "type": "you-text", "text": "Yeah, this is pretty bad."}
+{"t": 355.1, "type": "ears-hearing", "text": "Yeah, this is pretty bad.", "timing": {"audio": 7500, "quiet": 0, "behind": 200}}
+{"t": 355.4, "type": "you-stop"}
+{"t": 355.8, "type": "ears-hearing", "text": "Yeah, this is pretty bad", "timing": {"audio": 7900, "quiet": 200, "behind": 500}}
+{"t": 356.4, "type": "ears-hearing", "text": "Yeah, this is pretty bad.", "timing": {"audio": 8300, "quiet": 200, "behind": 500}}
+{"t": 356.7, "type": "ears-hearing", "text": "kostjamrh Oh yeah, this is pretty bad", "timing": {"audio": 8800, "quiet": 0, "behind": 0}}
+{"t": 356.7, "type": "cohost-start", "reply": 39, "latencyMs": 603}

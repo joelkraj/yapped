@@ -48,6 +48,12 @@ export interface DirectionDeps {
   game(): Game | null;
   /** How long nobody has been talking, in ms. */
   quietFor(): number;
+  /**
+   * How long the creator's microphone has been without a voice, in ms (Set.micQuietFor): the one live
+   * signal that they have started a line, a second before the ears have a word of it. Left out, the
+   * log's own speech entries are all there is.
+   */
+  creatorQuietFor?(): number;
   /** Context for the cohost, through the conductor: a named aside, replaced by the next of its name. */
   aside(text: string, name: string): void;
   /** Stop the cohost's reply now playing, as if the creator had cut it off where it stands. */
@@ -74,6 +80,23 @@ export const CUE_WORDS = { least: 3, most: 7 } as const;
 export const OCCASIONAL_QUIET_MS = 60_000;
 /** A line of the creator's invites a listening cohost for this long. */
 const INVITE_HOLDS_MS = 20_000;
+/**
+ * A cue waits for a breath: it goes up only once the creator has been quiet this long (cue-eval.md: on
+ * 37 recorded sessions, 8 of 55 produced cues went up in the middle of one of Joel's lines, most of them
+ * at a sale or the end, exactly when he was reacting to it). One he asked for goes up at once.
+ */
+export const CUE_AFTER_BREATH_MS = 700;
+/** A you-start never closed by a you-stop (a dropped message) stops counting as talking after this long. */
+const TALK_OPEN_AT_MOST_MS = 15_000;
+/** A partial reading of the ears means they are still mid-line for this long after it. */
+const HEARING_HOLDS_MS = 1200;
+/**
+ * A cue not up within this long of the moment it is about is dropped: by then the moment has passed
+ * (cue-eval.md: the ones that waited longer went up 6 to 12 s late, after the talk had moved on).
+ */
+export const CUE_FRESH_MS = 6000;
+/** A cue that had to wait for a breath still gets this long on the monitor (never more than its own life). */
+const CUE_UP_AT_LEAST_MS = 6000;
 /** A mark pressed longer ago than this (or in the future) is taken as pressed now. */
 const MARK_CLOCK_SLACK_MS = 10 * 60_000;
 const REWORD = 'You reword one private cue for the creator of a live show, shown on their monitor while they perform. Keep its meaning and its direction. Three to seven plain words, no quotes, and never the name of anything in the game. Reply with the cue and nothing else.';
@@ -205,6 +228,18 @@ export function createDirection(deps: DirectionDeps): Direction {
   /** When the creator last said something, and what; when the cohost last spoke. */
   let theirLine: { text: string; at: number } | null = null;
   let itSpokeAt = 0;
+  /** The creator's speech as the log shows it: the studio's you-start/you-stop and the ears' readings. */
+  let talkOpenAt: number | null = null;
+  let hearingAt = -Infinity;
+  let lastSoundAt = -Infinity;
+  /** Whether the creator is mid-line, or has not yet had a breath after one. */
+  const creatorTalking = () => {
+    const t = now();
+    if (deps.creatorQuietFor && deps.creatorQuietFor() < CUE_AFTER_BREATH_MS) return true;
+    if (talkOpenAt !== null && t - talkOpenAt < TALK_OPEN_AT_MOST_MS) return true;
+    if (t - hearingAt < HEARING_HOLDS_MS) return true;
+    return t - lastSoundAt < CUE_AFTER_BREATH_MS;
+  };
   /** The reply now arriving is one nobody may hear. */
   let dropping: number | null = null;
   /** The reply now going out is one that was muted while it waited. */
@@ -294,10 +329,18 @@ export function createDirection(deps: DirectionDeps): Direction {
     }
     if (p.action.kind !== 'cue') return;
     const cue = p.action.cue;
-    // One at a time, and not too often, unless the creator asked for this one.
-    if (!cue.requested && (showing || now() - lastShownAt < policy!.cues.minIntervalMs)) return;
+    // One at a time, and not too often, unless the creator asked for this one; and never over a line of
+    // theirs: it waits for a breath (its proposal still expires, so a moment that passes is dropped).
+    if (!cue.requested && now() - cue.createdAt > CUE_FRESH_MS) {
+      pending = null;
+      return outcome(p, 'dropped', 'its moment passed before there was room for it');
+    }
+    if (!cue.requested && (showing || now() - lastShownAt < policy!.cues.minIntervalMs || creatorTalking())) return;
     pending = null;
     if (showing) clearCue('the creator asked for another');
+    // A cue that waited for the breath is still given time to be read, within its own life.
+    const life = policy!.cues.expireMs;
+    if (cue.expiresAt - now() < Math.min(CUE_UP_AT_LEAST_MS, life)) cue.expiresAt = now() + Math.min(CUE_UP_AT_LEAST_MS, life);
     showing = cue;
     lastShownAt = now();
     deps.send({ type: 'direction', cue });
@@ -438,6 +481,13 @@ export function createDirection(deps: DirectionDeps): Direction {
     observe(entry) {
       if (closed || typeof entry.type !== 'string' || OWN.has(entry.type) || entry.from === 'creator' && entry.type !== 'text') return;
       if (entry.type === 'you-text' || entry.type === 'text') theirLine = { text: String(entry.text ?? ''), at: now() };
+      if (entry.type === 'you-start') talkOpenAt = now();
+      if (entry.type === 'you-stop' || entry.type === 'you-text' || entry.type === 'ears-heard') {
+        talkOpenAt = null;
+        hearingAt = -Infinity;
+        lastSoundAt = now();
+      }
+      if (entry.type === 'ears-hearing' && String(entry.text ?? '').trim()) hearingAt = lastSoundAt = now();
       if (entry.type === 'cohost-said' && String(entry.text ?? '').trim()) itSpokeAt = now();
       // (The ledger is kept for a production only: an ordinary session's recording stays as it was.)
       let added: LedgerEntry[] = [];

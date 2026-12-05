@@ -185,7 +185,7 @@ test('one cue at a time: the next waits for the first to go and for the interval
     await run.pass(minIntervalMs - expireMs - 2000);
     // (Its own life ran out while it waited: a cue is not shown late.)
     assert.equal(run.cues().filter((e) => e.cue).length, shown);
-    assert.ok(run.outcomes().some((e) => e.outcome === 'dropped' && /expired/.test(String(e.why))));
+    assert.ok(run.outcomes().some((e) => e.outcome === 'dropped' && /expired|moment passed/.test(String(e.why))));
   } finally {
     await run.direction.close();
   }

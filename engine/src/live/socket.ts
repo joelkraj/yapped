@@ -2806,6 +2806,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       aside: (text, name) => (set.aside ? set.aside(text, name) : set.inform?.(text)),
       cutCohost: () => stopReplyNow(),
       // (The quick model rewords a planned cue only when asked to: the planned words are fine as they are.)
+      creatorQuietFor: () => set.micQuietFor?.() ?? Infinity,
       ...(production && env('YAPPED_DIRECTOR_REWORD') === 'on' ? { think: (system: string, user: string) => parts.think(system, user) } : {}),
       ...(parts.createDirector ? { createDirector: parts.createDirector } : {}),
       ...(showStory ? { story: showStory, saveStory: (story: ShowStory) => saveShowStory(story), creatorName } : {}),

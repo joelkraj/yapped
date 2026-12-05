@@ -129,11 +129,12 @@ function plainPlan(deck: Deck): Pick<ProductionBrief, 'promise' | 'rule' | 'open
   }
 }
 
-/** Cues for the technical side and the pace only, for a competition where both go in blind (policy.cueScope). */
-const PACING: Opportunity[] = [
-  { id: 'quiet', when: { kind: 'quiet', ms: 20_000 }, cue: 'Move on when you are ready', why: 'A long quiet stretch loses viewers.' },
-  { id: 'finish', when: { kind: 'phase', phase: 'finished' }, cue: 'Land the ending cleanly', why: 'A clean ending makes the whole game usable.' },
-];
+/**
+ * Cues for the technical side only, for a competition where both go in blind (policy.cueScope). There
+ * is no cue about a quiet stretch: pace is the edit's job, and "move on when you are ready" after twenty
+ * seconds of quiet was a nudge to hurry (cue-eval.md). The ending is the one moment worth a word.
+ */
+const PACING: Opportunity[] = [{ id: 'finish', when: { kind: 'phase', phase: 'finished' }, cue: 'Land the ending cleanly', why: 'A clean ending makes the whole game usable.' }];
 
 const ROMAN: Record<string, string> = { ii: 'two', iii: 'three', iv: 'four', v: 'five', vi: 'six', vii: 'seven', viii: 'eight', ix: 'nine', x: 'ten' };
 const DIGITS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
