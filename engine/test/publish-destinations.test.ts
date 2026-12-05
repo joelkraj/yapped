@@ -167,6 +167,15 @@ test('each profile schedules at its own times; cancelling one destination leaves
   assert.equal(after.find((i) => i.plan.profileId === 'gaming')!.state, 'cancelled');
   assert.equal(after.find((i) => i.plan.profileId === 'main')!.state, 'remotely-scheduled');
   assert.equal(fake.jobs.find((j) => j.externalId === `sess-a/e3#${main.plan.id}`)!.state, 'scheduled');
+
+  // Sent to gaming again, then cancelled from gaming's own schedule (by profile, as the studio's schedule row does): main's stays.
+  await approve({ sessionId: 'sess-a', editId: 'e3', captions: words('sess-a/e3'), profileId: 'gaming', platforms: ['youtube'] }, fake.fetch);
+  assert.equal((await itemsFor('sess-a/e3')).filter((i) => i.plan.profileId === 'gaming' && i.state === 'remotely-scheduled').length, 1);
+  await cancelScheduled('sess-a/e3', fake.fetch, { profileId: 'gaming' });
+  const later = await itemsFor('sess-a/e3');
+  assert.ok(later.filter((i) => i.plan.profileId === 'gaming').every((i) => i.state === 'cancelled'));
+  assert.equal(later.find((i) => i.plan.profileId === 'main')!.state, 'remotely-scheduled');
+  assert.equal(fake.jobs.find((j) => j.externalId === `sess-a/e3#${main.plan.id}`)!.state, 'scheduled');
 });
 
 test("a failed destination is tried again on its own, and never while the same account has the video another way", async () => {

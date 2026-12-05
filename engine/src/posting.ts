@@ -953,10 +953,11 @@ export async function approveSegment(req: SegmentRequest, doFetch: Fetch = fetch
  * holds is cancelled there, and only its word counts: a cancel that raced the post going out ends as
  * posted, and one it never confirmed stays visibly unconfirmed. The records are kept either way.
  */
-export async function cancelScheduled(key: string, doFetch: Fetch = fetch, only: { destinationId?: string; id?: string } = {}): Promise<void> {
+export async function cancelScheduled(key: string, doFetch: Fetch = fetch, only: { destinationId?: string; id?: string; profileId?: string } = {}): Promise<void> {
   const pub = await publishing();
   // One destination's post can be taken back on its own: another account's post of the same video is left alone.
-  const mine = (await pub.outbox.list()).items.filter((i) => i.plan.key === key && (!only.id || i.plan.id === only.id) && (!only.destinationId || destinationKey(targetOfItem(i)) === only.destinationId));
+  // A profile's schedule cancels only what goes out through that profile, never another profile's account.
+  const mine = (await pub.outbox.list()).items.filter((i) => i.plan.key === key && (!only.id || i.plan.id === only.id) && (!only.destinationId || destinationKey(targetOfItem(i)) === only.destinationId) && (!only.profileId || i.plan.profileId === only.profileId));
   if (!mine.length) throw new UserError('That post is not on the schedule.', 404);
   const waiting = mine.filter((i) => ['ready', 'draft', 'remotely-scheduled', 'blocked'].includes(i.state));
   if (!waiting.length) throw new UserError(mine.some((i) => i.state === 'published') ? 'That one has already gone out.' : 'That one is not waiting to go out.');

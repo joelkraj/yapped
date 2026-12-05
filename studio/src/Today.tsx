@@ -289,7 +289,7 @@ export function TodaySheet({
                           {post.title}
                         </span>
                       </div>
-                      <button className="pill" onClick={() => void act('/api/posts/cancel', { key: post.key })}>
+                      <button className="pill" onClick={() => void act('/api/posts/cancel', { key: post.key, profileId: c.id })}>
                         Cancel
                       </button>
                     </div>

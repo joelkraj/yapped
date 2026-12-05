@@ -222,7 +222,8 @@ export function startEngine(port: number): Promise<Engine> {
       // The schedule: what is waiting to go out, whether the posting times are good ones, and taking a post back.
       if (req.method === 'GET' && url.pathname === '/api/schedule') return sendJson(res, 200, await schedule());
       if (req.method === 'POST' && url.pathname === '/api/posts/cancel') {
-        await cancelScheduled(String((await readJson<{ key?: string }>(req)).key ?? ''));
+        const body = await readJson<{ key?: string; profileId?: string }>(req);
+        await cancelScheduled(String(body.key ?? ''), fetch, typeof body.profileId === 'string' && body.profileId ? { profileId: body.profileId } : {});
         return sendJson(res, 200, { ok: true });
       }
       if (req.method === 'POST' && url.pathname === '/api/posts/skip') return sendJson(res, 200, await skip(await readJson<{ sessionId: string; editId: string; why?: string; duplicate?: boolean }>(req)));
