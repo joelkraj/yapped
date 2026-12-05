@@ -109,6 +109,61 @@ export async function earlierLines(dir: string, title: string, options: { except
   return sessions;
 }
 
+/**
+ * The words of everyday talk. A run made only of these and small words ("I don't know", "oh come on",
+ * "I feel like") is how anyone talks, and is never rested across decks: the creator decided its opinions
+ * are hedged the way people hedge them (2026-11-25). A habit has a word of its own in it: "says the
+ * guy", "who wants that", "saving my money".
+ */
+const EVERYDAY = new Set(['oh', 'come', 'yeah', 'yes', 'okay', 'ok', 'wait', 'well', 'eh', 'um', 'uh', 'hm', 'huh', 'know', "don't", 'think', 'feel', 'like', 'mean', 'guess', 'really', 'actually', 'right', 'sure', 'god', 'gonna', "i'll", "i've", "i'd", 'one', 'go', 'there', 'here', 'now', 'see', 'look', 'good', 'bad', 'nice', 'fine', 'maybe', 'all', 'how', 'why', 'want']);
+const everyday = (run: string) => run.split(' ').every((word) => SMALL.has(word) || EVERYDAY.has(word));
+
+/** How many recent sessions, on any deck, are read for what it has worn out lately (see recentLines). */
+export const RECENT_SESSIONS = 12;
+
+/**
+ * Its lines in its latest sessions on any deck, newest last: up to `most` sessions that have lines of
+ * its own, read from the newest log back. Who Am I is left out (its questions are built alike on
+ * purpose), and so is a log that says it is another persona's. A run said in two of these is rested
+ * (see wornAcross) and comes back once it has not been said for that many sessions: a signature line
+ * after a rest, not every game. (Persona proposal 1 of research/gremlin-review.md, approved 2026-12-05:
+ * "Says the guy who..." in 3 of 8 auctions, "Who wants that?", "I'm saving my money" in 7 sessions.)
+ */
+export async function recentLines(dir: string, options: { except?: string; persona?: string; most?: number } = {}): Promise<string[][]> {
+  let files: string[];
+  try {
+    files = (await fsp.readdir(dir)).filter((file) => /^\d{4}-\d\d-\d\dT.*\.jsonl$/.test(file) && file !== options.except).sort().reverse();
+  } catch {
+    return [];
+  }
+  const sessions: string[][] = [];
+  for (const file of files) {
+    if (sessions.length >= (options.most ?? RECENT_SESSIONS)) break;
+    const raw = await fsp.readFile(path.join(dir, file), 'utf8').catch(() => '');
+    if (!raw.includes('"type":"cohost-said"') || /"format":"who-am-i/.test(raw)) continue;
+    let whose = '';
+    const lines: string[] = [];
+    for (const row of raw.split('\n')) {
+      const said = row.includes('"type":"cohost-said"');
+      if (!said && !row.includes('"type":"session"')) continue;
+      try {
+        const entry = JSON.parse(row) as { type?: string; text?: string; persona?: string };
+        if (entry.type === 'session' && entry.persona) whose = entry.persona;
+        else if (said && entry.text?.trim()) lines.push(entry.text.trim());
+      } catch {
+        // A line cut short as the session ended.
+      }
+    }
+    if (lines.length && (!whose || !options.persona || whose === options.persona)) sessions.push(lines);
+  }
+  return sessions.reverse();
+}
+
+/** The runs said in two or more of its recent sessions on any deck, leaving out what is plain on this deck and everyday talk. */
+export function wornAcross(sessions: string[][], plain: (run: string) => boolean = () => false): Set<string> {
+  return wornIn(sessions, (run) => plain(run) || everyday(run));
+}
+
 /** How many of its lines go by before it is told again that it has said one of these before. */
 const TOLD_EVERY_LINES = 8;
 /**
@@ -117,17 +172,27 @@ const TOLD_EVERY_LINES = 8;
  */
 export const SAID_BEFORE = 'Part of your last line was what you said about this in earlier games, nearly word for word, and they have heard it. Keep what you think of the thing: from here, say it from another side, in words you have not used.';
 
-/** Says which of the cohost's finished lines lean on a run it wore out in earlier sessions, and when it is to be told so. */
-export function createWorn(runs: ReadonlySet<string>) {
+/** The same, for a run worn out across its recent games on other decks: not "about this", which it was not. */
+export const SAID_LATELY = 'Part of your last line is something you have said in your last few games, nearly word for word, and they have heard it. Keep what you think: from here, say it in words you have not used lately.';
+
+/**
+ * Says which of the cohost's finished lines lean on a run it wore out in earlier sessions, and when it is
+ * to be told so. `lately` are the runs worn out across decks only (see wornAcross): their note says so.
+ */
+export function createWorn(runs: ReadonlySet<string>, lately: ReadonlySet<string> = new Set()) {
   let since = TOLD_EVERY_LINES; // lines finished since it was last told
   return {
     /** A finished line: the worn run it leans on, when it is to be told about it now; else null. */
     said(line: string): string | null {
       since += 1;
-      if (!runs.size || since < TOLD_EVERY_LINES) return null;
-      const found = [...runsOfThree(line)].find((run) => runs.has(run)) ?? null;
+      if ((!runs.size && !lately.size) || since < TOLD_EVERY_LINES) return null;
+      const found = [...runsOfThree(line)].find((run) => runs.has(run) || lately.has(run)) ?? null;
       if (found) since = 0;
       return found;
+    },
+    /** What it is told about a run said() found. */
+    note(run: string): string {
+      return runs.has(run) || !lately.has(run) ? SAID_BEFORE : SAID_LATELY;
     },
   };
 }

@@ -2,11 +2,13 @@ import type { RawData, WebSocket } from 'ws';
 import type { LiveCommand, LiveEvent, Persona } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
 import { env } from '../env.js';
-import { chatWord, forgetRetired, getPersona, recitable, retireExample, shownAtStart, slipIn, slipNote, STAND_IN_SWEARS } from '../cohost/persona.js';
+import { chatWord, forgetRetired, recitable, retireExample, shownAtStart, slipIn, slipNote, STAND_IN_SWEARS } from '../cohost/persona.js';
 import { AI_TEASED, caughtAt, caughtCue, createColdShoulder, isDig, reversalAllowed, shotNote, teasedAsAI, type Caught, type Shot } from '../cohost/dig.js';
 import { createBoasts, isBoast, VERDICT_GIVEN } from '../cohost/chemistry.js';
 import { AFTER_A_GAME_MS, bitReady, calledGame, createInitiative, mayStartItself, STAY_ON_IT, waitsOnThem, type Thread } from '../cohost/initiative.js';
-import { createWorn, earlierLines, plainOnDeck, recited, RECITED, SAID_BEFORE, saidAgain, SPENT, wornIn } from '../cohost/worn.js';
+import { createWorn, earlierLines, plainOnDeck, recentLines, recited, RECITED, saidAgain, SPENT, wornAcross, wornIn } from '../cohost/worn.js';
+import { personaForSession, type RevisionFeatures } from '../cohost/revision.js';
+import { pauseBeforeReply } from '../cohost/timing.js';
 import { checkClaim, checkedNote, keptTrends, type Trend } from '../trends.js';
 import { createLaughs, HEARD_JUDGE, JOKE_HEARD, LAUGH_CHANCE, LAUGH_KEEPS_MS, loadLaughs, verdictOf } from '../cohost/laughs.js';
 import { UserError } from '../http-util.js';
@@ -927,6 +929,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   const isTest = url.searchParams.get('memory') === 'off';
   const cutsItself = () => !isTest || env('YAPPED_PRODUCE_TESTS') === '1';
   let personaUsed: Persona | null = null;
+  /** Which version of the persona this session runs, and what that version does differently (see cohost/revision.ts). */
+  let personaVersion = 'v1';
+  let personaFeatures: RevisionFeatures = {};
   // The creator has let the cohost see them (see SEES): when it last was shown a still, and how many.
   let sees = false;
   let sawAt = 0;
@@ -1220,9 +1225,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         // cohost/worn.ts). The run is in the log, and not in what it is told.
         const stale = worn?.said(cohostSaid) ?? null;
         if (stale) {
-          log({ type: 'trace', what: `it said "${stale}" as it has in earlier sessions on this deck: told to find new words` });
-          if (chainVoice) cohost?.note(SAID_BEFORE, false, 0, true);
-          else quietly(SAID_BEFORE, 'worn');
+          log({ type: 'trace', what: `it said "${stale}" as it has in earlier sessions: told to find new words` });
+          if (chainVoice) cohost?.note(worn!.note(stale), false, 0, true);
+          else quietly(worn!.note(stale), 'worn');
         }
         // And one of the example lines it was shown for this session, said back (see recited in
         // cohost/worn.ts; second judging of 2026-11-25, rank 1). It is told so without the line, and the
@@ -1652,7 +1657,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   };
   let shotReversed = false; // a shot has had the reversal in this session
   let sureRoasted = 0; // sure shots answered with the roast this session (see reversalAllowed)
-  const heldUntil = () => Math.max(readerUntil + READER_TAIL_MS, beatUntil);
+  let pauseUntil = 0; // a reply that opens reluctant or hesitant is held until then (see cohost/timing.ts)
+  const heldUntil = () => Math.max(readerUntil + READER_TAIL_MS, beatUntil, pauseUntil);
   const direction = { depth: 0 };
   const spokenOnly = (delta: string) => withoutDirections(delta, direction);
   /** A suspiciously quick natural reply waits only before its first delivery, never between PCM chunks. */
@@ -2564,8 +2570,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
 
   try {
     if (sessionsOpen > MAX_SESSIONS_AT_ONCE) throw new UserError('Too many live sessions are open at once. End one and try again.');
-    const persona = await getPersona(url.searchParams.get('persona') ?? '');
+    // The persona at the version chosen (YAPPED_PERSONA_VERSION, or ?personaVersion= for a test), with the show's language.
+    const chosen = await personaForSession(url.searchParams.get('persona') ?? '', { version: url.searchParams.get('personaVersion'), channel: url.searchParams.get('channel') ?? undefined });
+    const persona = chosen.persona;
     personaUsed = persona;
+    personaVersion = chosen.version;
+    personaFeatures = chosen.features;
     slang = createSlangCount(persona);
     const deckId = url.searchParams.get('deck');
     let setup = (url.searchParams.get('setup') ?? '').slice(0, 4000).trim() || DEFAULT_SETUP;
@@ -2801,12 +2811,16 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       if (deckUsed.format !== 'who-am-i') {
         const deck = deckUsed as Deck & { topic?: string; noun?: string; category?: string };
         const named = [deck.title, deck.topic ?? '', deck.noun ?? '', deck.category ?? '', ...deck.items.flatMap((item) => [item.name, item.blurb ?? '', ...(item.aliases ?? [])])];
-        void earlierLines(path.dirname(logFile), deck.title, { except: path.basename(logFile), persona: persona.id })
-          .then((sessions) => {
-            const runs = wornIn(sessions, plainOnDeck(named));
-            worn = createWorn(runs);
-            wornRuns = runs;
-            log({ type: 'trace', what: `${runs.size} runs of three words that it has said in two or more of its ${sessions.length} earlier sessions on this deck are known` });
+        const where = { except: path.basename(logFile), persona: persona.id };
+        // (A version that rests its lines across decks also reads its latest sessions on any deck: see recentLines.)
+        void Promise.all([earlierLines(path.dirname(logFile), deck.title, where), personaFeatures.wornAcrossDecks ? recentLines(path.dirname(logFile), where) : Promise.resolve([])])
+          .then(([sessions, recent]) => {
+            const plain = plainOnDeck(named);
+            const runs = wornIn(sessions, plain);
+            const lately = new Set([...wornAcross(recent, plain)].filter((run) => !runs.has(run)));
+            worn = createWorn(runs, lately);
+            wornRuns = new Set([...runs, ...lately]);
+            log({ type: 'trace', what: `${runs.size} runs of three words that it has said in two or more of its ${sessions.length} earlier sessions on this deck are known${personaFeatures.wornAcrossDecks ? `, and ${lately.size} more from two or more of its ${recent.length} latest sessions on any deck` : ''}` });
           })
           .catch(() => undefined);
       }
@@ -2971,7 +2985,7 @@ ${storyTold}`;
     // Who is who in this log, for whoever reads it as a dialogue later (scripts/game-log.ts).
     log({ type: 'names', creator: creatorName, cohost: persona.name });
     // Whose session this is and on which deck, for whoever reads the logs of earlier sessions (see cohost/worn.ts).
-    log({ type: 'session', persona: persona.id, ...(deckUsed ? { deck: deckUsed.id, title: deckUsed.title } : {}) });
+    log({ type: 'session', persona: persona.id, personaVersion, ...(chosen.language ? { language: chosen.language } : {}), ...(deckUsed ? { deck: deckUsed.id, title: deckUsed.title } : {}) });
     // This week's topics, as the planner last left them on file: something it can bring up itself.
     // (Nothing is looked up from a session.)
     void keptTrends().then((found) => (topics = found.slice()), () => undefined);
@@ -3114,6 +3128,13 @@ ${storyTold}`;
           // does not: a bid or rank is already a complete turn and must stay immediate.
           if (event.type === 'cohost-start') {
             const gameMove = event.overTalk === true || !!lastOwnMove || game?.expectsCohostMove?.() === true;
+            // A hesitation or a reluctant concession may wait a moment, when this version keeps
+            // expressive timing; never a move, nor while one is open on the board (see cohost/timing.ts).
+            const pause = pauseBeforeReply({ hintMs: event.pauseMs, on: personaFeatures.expressiveTiming === true, gameMove, phase: (game?.state() as { phase?: string } | undefined)?.phase, quietMs: micLoudAt ? Date.now() - micLoudAt : Infinity });
+            if (pause) {
+              pauseUntil = Date.now() + pause;
+              log({ type: 'trace', what: `its reply opens reluctant or hesitant: held ${pause} ms` });
+            }
             afterReader(() => send(event), { latencyMs: event.latencyMs, gameMove });
           } else if (event.type === 'cohost-text' || event.type === 'cohost-done') afterReader(() => send(event));
           else send(event);
@@ -3509,7 +3530,7 @@ ${storyTold}`;
         recording.attach(project.dir, command.startedAtEpochMs, connectionId);
         // Which show this session belongs to, so everything made from it lands on the right channel.
         void getChannel(url.searchParams.get('channel') ?? undefined)
-          .then((channel) => writeSessionInfo(project.dir, { channel: channel.id, ...(isTest ? { test: true } : {}), persona: personaUsed?.id ?? channel.persona, creator: creatorUsed || channel.creator }))
+          .then((channel) => writeSessionInfo(project.dir, { channel: channel.id, ...(isTest ? { test: true } : {}), persona: personaUsed?.id ?? channel.persona, ...(personaUsed ? { personaVersion } : {}), creator: creatorUsed || channel.creator }))
           .catch(() => undefined);
         if (deckUsed) void fs.promises.writeFile(path.join(project.dir, 'deck', `${deckUsed.id}.json`), JSON.stringify(deckUsed, null, 2)).catch(() => undefined);
         if (production) void production.record(project.dir, command.startedAtEpochMs).catch(() => undefined);

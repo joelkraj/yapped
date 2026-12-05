@@ -5,6 +5,7 @@ import { LIVE_SAMPLE_RATE, type Persona } from '@yapped/shared';
 import { LAUGH_EVERY_MS } from '../cohost/laughs.js';
 import { MURMUR_LINES } from '../cohost/murmurs.js';
 import { buildSystemPrompt, rehearsal, STAND_IN_SWEARS } from '../cohost/persona.js';
+import { openingPauseMs } from '../cohost/timing.js';
 import { runsOfThree } from '../cohost/worn.js';
 import { projectsDir } from '../config.js';
 import { env } from '../env.js';
@@ -1333,7 +1334,10 @@ export function openChainCohost(writer: ChainWriter, persona: Persona, showSetup
           mine.startedAt = Date.now();
           sounded = mine;
           handlers.onTrace?.(`chain: first sound ${Date.now() - began} ms after it was asked, first word at ${wroteAt - began} ms, first sentence at ${sentenceAt - began} ms (${writer})`);
-          handlers.onEvent({ type: 'cohost-start', reply: mine.id, latencyMs: askedAt === null ? null : Date.now() - askedAt, ...(overTalk ? { overTalk: true } : {}) });
+          // (Its first sentence is known before its sound: how long it may be held, a hesitation or a
+          // reluctant concession, goes with the start, for a session that keeps expressive timing. See cohost/timing.ts.)
+          const pauseMs = overTalk ? 0 : openingPauseMs(clean);
+          handlers.onEvent({ type: 'cohost-start', reply: mine.id, latencyMs: askedAt === null ? null : Date.now() - askedAt, ...(overTalk ? { overTalk: true } : {}), ...(pauseMs ? { pauseMs } : {}) });
           waitingSince = null;
         }
         // Its words go out as its voice starts: the caption, the game and the record all read them.

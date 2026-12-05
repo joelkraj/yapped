@@ -29,6 +29,11 @@ export interface Channel {
   autopost?: { on: boolean; perDay: number };
   /** The kinds of game this show plays ("who-am-i"). Empty or missing means any. */
   formats?: string[];
+  /**
+   * How the cohost may talk on this show: "clean" (no swearing at all, not even stand-ins: a family
+   * profile) or "soft" (stand-in swears at most). Missing: the persona's own. See cohost/revision.ts.
+   */
+  language?: 'clean' | 'soft';
   posting: {
     /** The Upload-Post profile this channel's accounts are connected to. */
     profile?: string;
@@ -50,6 +55,7 @@ function fromEnv(): Channel {
     persona: env('YAPPED_PERSONA') ?? 'gremlin',
     creator: env('YAPPED_CREATOR') ?? 'Me',
     shortsPerSession: Number(env('YAPPED_SHORTS_PER_SESSION')) || 4,
+    ...(env('YAPPED_LANGUAGE') === 'clean' || env('YAPPED_LANGUAGE') === 'soft' ? { language: env('YAPPED_LANGUAGE') as 'clean' | 'soft' } : {}),
     posting: {
       profile: env('UPLOAD_POST_PROFILE'),
       platforms: list(env('YAPPED_POST_PLATFORMS'), 'tiktok,youtube,instagram,facebook').map((p) => p.toLowerCase()),
@@ -82,6 +88,12 @@ export async function listChannels(): Promise<Channel[]> {
 const TIME = /^([01]?\d|2[0-3]):[0-5]\d$/;
 const clean = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
 
+/** The language a channel is saved with: what was sent, else what it had. Anything but "clean" or "soft" is none. */
+const languageSet = (input: Partial<Channel>, existing?: Channel) => {
+  const value = 'language' in input ? input.language : existing?.language;
+  return value === 'clean' || value === 'soft' ? value : undefined;
+};
+
 /** Create a channel or change one. The id is made from the name the first time and never changes after. */
 export async function saveChannel(input: Partial<Channel> & { posting?: Partial<Channel['posting']> }, personas: string[]): Promise<Channel> {
   const name = clean(input.name, 40);
@@ -107,6 +119,8 @@ export async function saveChannel(input: Partial<Channel> & { posting?: Partial<
       perDay: Math.min(10, Math.max(1, Math.round(Number(input.autopost?.perDay ?? existing?.autopost?.perDay) || 3))),
     },
     formats: (input.formats ?? existing?.formats ?? []).map((f) => clean(f, 40)).filter(Boolean),
+    // (Sent empty, it goes back to the persona's own.)
+    ...(languageSet(input, existing) ? { language: languageSet(input, existing)! } : {}),
     posting: {
       profile: clean(input.posting?.profile, 80) || undefined,
       platforms,
@@ -149,6 +163,8 @@ export interface SessionInfo {
   /** Recorded by an automated test, not by the creator: never cut by itself, and never posted by autopilot. */
   test?: boolean;
   persona?: string;
+  /** Which version of the persona it ran ("v1", "v2"): see cohost/revision.ts. Missing on sessions from before 2026-12-05 (v1). */
+  personaVersion?: string;
   creator?: string;
 }
 
