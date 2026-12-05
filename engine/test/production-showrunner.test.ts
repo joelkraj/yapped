@@ -126,9 +126,13 @@ test('why now: "format works" is kept apart from "topic is current", and old top
   assert.equal(stale.trendsAt, research.trendsAt, 'when the stale topics were looked up is kept');
   const staleWhy = prep(stale, later);
   assert.deepEqual(topicLines(staleWhy).map((w) => w.text), [`Topic not known to be current: the topics on file are stale (looked up ${research.trendsAt!.slice(0, 10)}, 10 days ago), so none is used.`]);
-  assert.match(prepareChallenge(deckById('marvel-team'), 'directed', stale, { cohost: 'gremlin', now: later }).challenge.why[0]!.text, /^Format works/, 'a stale topic is not the lead reason');
-  // No topics at all, and a deck that rides none of this week's.
-  assert.match(topicLines(prep({ ...research, trends: [], trendsAt: null }))[0]!.text, /no topics on file/);
+  // The Today card shows only the lead reason, so stale topics are said there: first, ahead of the format proof.
+  const staleAuction = prepareChallenge(deckById('marvel-team'), 'directed', stale, { cohost: 'gremlin', now: later }).challenge.why;
+  assert.match(staleAuction[0]!.text, /^Topic not known to be current: the topics on file are stale/, 'a stale topic is said in the lead reason');
+  assert.match(staleAuction[1]!.text, /^Format works/);
+  // No topics at all leads too; a deck that rides none of this week's (fresh) topics stands on the format first.
+  const none = prep({ ...research, trends: [], trendsAt: null });
+  assert.match(none[0]!.text, /^Topic not known to be current: no topics on file/);
   const evergreen = repoDecks.find((d) => d.format === 'blind-ranking' && !trendOf(d, research.trends))!;
   assert.match(topicLines(prepareChallenge(evergreen, 'directed', research, { cohost: 'gremlin', now: NOW }).challenge.why)[0]!.text, /^Topic is not one of this week's \(looked up today\)/);
 });

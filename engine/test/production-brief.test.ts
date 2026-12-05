@@ -12,7 +12,7 @@ import type { AuctionDeck, Deck, ProductionBrief } from '@yapped/shared';
  * that names an item, the hidden category or an answer, whoever wrote it.
  */
 process.env.YAPPED_PROJECTS = fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-brief-'));
-const { decksDir } = await import('../src/game/decks.js');
+const { deckChecks, decksDir } = await import('../src/game/decks.js');
 const { applyEdit, briefsDir, creatorView, cueFits, goalAsSaid, listBriefs, loadBrief, makeBrief, plainBrief, saveBrief, sayable } = await import('../src/production/brief.js');
 const { leaksIn, publicPhrases } = await import('../src/production/knowledge.js');
 const { PRESET_IDS } = await import('../src/production/policy.js');
@@ -299,6 +299,19 @@ test('a produced auction\'s premise is said in one breath, and only a premise th
   assert.equal(goalAsSaid('the GTA protagonist lineup that would win a heist against the other lineup'), 'the GTA protagonist lineup that would win a heist');
   assert.equal(goalAsSaid("the 007 production that would make the best Bond movie, beating the other lineup's"), 'the 007 production that would make the best Bond movie');
   assert.equal(goalAsSaid('the pizza people would actually want to eat'), 'the pizza people would actually want to eat');
+  // Where beating or going over the other lineup is the goal's own verb, the goal is said whole: never "the squad that".
+  for (const goal of ['the Premier League side that would beat the other lineup', 'the squad that beats the other team', 'the crew that would win over the other side', 'the team you would pick over the other player']) {
+    assert.equal(goalAsSaid(goal), goal, goal);
+  }
+  // A comma tail goes; a cut that would leave the clause hanging does not.
+  assert.equal(goalAsSaid('the band that would sell out a stadium, over the other lineup'), 'the band that would sell out a stadium');
+  assert.equal(goalAsSaid('the crew that would win a heist versus the other team'), 'the crew that would win a heist');
+  assert.equal(goalAsSaid('the side you would bet on against the other side'), 'the side you would bet on');
+  assert.equal(goalAsSaid('the five you would want to face against the other lineup'), 'the five you would want to face');
+  // Every screen weighs the premise the same way: the deck's own checks (HQ, Learning) agree with the brief's.
+  for (const deck of decks.filter((d): d is AuctionDeck => d.format === 'blind-auction')) {
+    assert.ok(!deckChecks(deck, { pictureExists: allPictured }).some((c) => c.code === 'long-premise'), deck.id);
+  }
   for (const deck of decks.filter((d): d is AuctionDeck => d.format === 'blind-auction')) {
     for (const preset of ['produced-challenge', 'blind-challenge', 'planned-entertainment']) {
       const brief = plainBrief({ deck, preset, cohost: 'gremlin', now: NOW, pictureExists: allPictured });

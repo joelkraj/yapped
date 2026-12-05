@@ -344,9 +344,12 @@ export function whyNow(deck: Deck, research: Research, now: number): PreparedCha
     topic = { text: `Topic may have passed: rides "${trend.topic}", but the topics on file were looked up ${age === null ? 'at an unknown time' : ago(age)}. Check people still talk about it.`, ...where };
     topicFirst = true;
   } else if (!research.trends.length && at) {
+    // Said first: the Today card shows only the lead reason, and old topics must never pass for this week's.
     topic = { text: `Topic not known to be current: the topics on file are stale (looked up ${at.slice(0, 10)}, ${ago(age!)}), so none is used.`, ...where };
+    topicFirst = true;
   } else if (!research.trends.length) {
     topic = { text: 'Topic not known to be current: no topics on file for this week.', source: 'projects/_plan/trends.json' };
+    topicFirst = true;
   } else {
     topic = { text: `Topic is not one of this week's (looked up ${age === null ? 'recently' : ago(age)}): it stands on the format.`, ...where };
   }

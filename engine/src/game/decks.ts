@@ -184,6 +184,32 @@ export interface DeckCheckOptions {
 /** Facts looked up for a deck are trusted over the models' own memory; after this long they may be out of date. */
 export const FACTS_KEEP_MS = 14 * 24 * 3600_000;
 
+/** Most words a premise may take: past this, a viewer has not got it in one breath. */
+const PREMISE_WORDS = 12;
+/** Words a clause cannot end on: a goal cut there has lost its verb or its object. */
+const DANGLING = /\b(?:that|which|who|whose|would|could|should|will|can|might|must|to|and|or|the|a|an|is|are|be|you|they|it)$/i;
+
+/**
+ * What an auction's lineup is for, as a viewer hears it. A deck's goal often ends "against the other
+ * lineup" or ", beating the other lineup's" (the deck writer's own example reads that way), and that tail
+ * tells a viewer nothing they cannot see: every auction holds two lineups up against each other. The
+ * reference channels put the whole game on screen in a few words ("Muted $20 Draft"), so the tail goes and
+ * what is left is the premise. Only a tail that hangs off a finished clause goes: "against"/"versus" the
+ * other lineup, or ", beating" it after a comma. Where beating or going over the other lineup is the goal's
+ * own verb ("the side that would beat the other lineup"), nothing goes, and a cut that would leave a clause
+ * hanging ("... that would") keeps the goal whole. A goal that is long without the tail is still long.
+ */
+export function goalAsSaid(goal: string): string {
+  const whole = goal.trim();
+  const said = whole.replace(/(?:\s*,\s*(?:beating|over)|,?\s+(?:against|versus|vs\.?))\s+(?:the\s+)?other\s+(?:lineup|team|player|side)(?:['’]s)?\s*[.!]?$/i, '').trim().replace(/[,;]$/, '');
+  return said && said !== whole && !DANGLING.test(said) ? said : whole;
+}
+
+/** The premise a viewer has to get in a breath: what the lineup is for (auction), the ranking, the card. */
+export function premiseOf(deck: Deck): string {
+  return deck.format === 'blind-auction' ? goalAsSaid(deck.goal) : deck.format === 'blind-ranking' ? deck.topic : deck.format === 'top-ten' ? '' : deck.noun;
+}
+
 /**
  * What is wrong with a deck before it is recorded. 'block' stops a produced recording until fixed; 'warn'
  * is worth fixing; 'info' is worth knowing. The plain check() above still guards every deck that is
@@ -305,8 +331,9 @@ export function deckChecks(deck: Deck, opts: DeckCheckOptions = {}): DeckCheck[]
   if (deck.format === 'blind-ranking' && !/\b(?:best|worst|most|least|top|bottom|favou?rite|greatest|biggest|smallest|strongest|weakest|overrated|underrated|first|last|\w+est)\b/i.test(deck.topic)) {
     add('warn', 'unclear-ranking', `"${deck.topic}" does not say which way the ranks go: say "best to worst" or what number one means.`);
   }
-  const premise = deck.format === 'blind-auction' ? deck.goal : deck.format === 'blind-ranking' ? deck.topic : deck.format === 'top-ten' ? '' : deck.noun;
-  if (premise && premise.split(/\s+/).length > 12) add('warn', 'long-premise', `"${premise}" takes too long to say: a viewer should get the premise in one breath.`);
+  // Weighed as it is said (premiseOf): an auction's "against the other lineup" tail never is.
+  const premise = premiseOf(deck);
+  if (premise && premise.split(/\s+/).filter(Boolean).length > PREMISE_WORDS) add('warn', 'long-premise', `"${premise}" takes too long to say: a viewer should get the premise in one breath.`);
 
   // Facts looked up when the deck was written go stale.
   const hasFacts = ('news' in deck && !!deck.news) || items.some((item) => item.facts?.length);

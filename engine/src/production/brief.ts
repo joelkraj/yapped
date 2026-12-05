@@ -3,7 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { AuctionDeck, Deck, DeckCheck, KnowledgeLevel, Opportunity, OpportunityTrigger, OrderProvenance, ProductionBrief, ProductionPolicy } from '@yapped/shared';
 import { projectsDir } from '../config.js';
-import { deckChecks, hasPicture, redactChecks, showsPictures } from '../game/decks.js';
+import { deckChecks, goalAsSaid, hasPicture, redactChecks, showsPictures } from '../game/decks.js';
 import { UserError } from '../http-util.js';
 import { describeLeak, hidesCategory, leaksIn, mayKnowItems, shownTitle, withinKnowledge } from './knowledge.js';
 import { dealOrder, dealtItems, diceFrom, wholeOrder } from './order.js';
@@ -39,32 +39,11 @@ export const cueFits = (text: string) => {
 
 const money = (n: number) => `$${n}`;
 
-/** Most words a premise may take: past this, a viewer has not got it in one breath (as the deck checks, game/decks.ts). */
-const PREMISE_WORDS = 12;
-const wordCount = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
-
-/**
- * What an auction's lineup is for, as a viewer hears it. A deck's goal often ends "against the other
- * lineup" or ", beating the other lineup's" (the deck writer's own example reads that way), and that tail
- * tells a viewer nothing they cannot see: every auction holds two lineups up against each other. The
- * reference channels put the whole game on screen in a few words ("Muted $20 Draft"), so the tail goes and
- * what is left is the premise. A goal that is long without it is still long.
- */
-export function goalAsSaid(goal: string): string {
-  const said = goal
-    .trim()
-    .replace(/[,;]?\s*(?:beats?|beating|against|over|versus|vs\.?)\s+(?:the\s+)?other\s+(?:lineup|team|player|side)(?:['’]s)?\s*[.!]?$/i, '')
-    .trim();
-  return said || goal.trim();
-}
+// What a premise is weighed as, and how an auction's goal is said: game/decks.ts, so every screen's checks agree.
+export { goalAsSaid, premiseOf } from '../game/decks.js';
 
 /** "$20 draft" or "$20 auction": the game, said the way the reference channels title it. */
 const gameName = (deck: AuctionDeck) => `${money(deck.budget)} ${deck.style === 'draft' ? 'draft' : 'auction'}`;
-
-/** The premise the producer weighs for one breath: what the lineup is for (auction), the ranking, the card. */
-export function premiseOf(deck: Deck): string {
-  return deck.format === 'blind-auction' ? goalAsSaid(deck.goal) : deck.format === 'blind-ranking' ? deck.topic : deck.format === 'top-ten' ? '' : deck.noun;
-}
 
 /** The format's premise in plain words: what a viewer is promised, the rule, how it opens and ends, and what could be worth a cue. */
 function plainPlan(deck: Deck): Pick<ProductionBrief, 'promise' | 'rule' | 'opening' | 'ending' | 'fallback' | 'theme'> & { opportunities: Opportunity[] } {
@@ -323,12 +302,7 @@ function startingOrder(policy: ProductionPolicy, deck: Deck, id: string, picture
  * a top ten's is its lists' entries.
  */
 export function briefChecks(deck: Deck, order: OrderProvenance, opts: { writtenAt?: number; pictureExists?: (rel: string) => boolean; now?: number; whoStyle?: 'turns' | 'together' } = {}): DeckCheck[] {
-  const checks = deckChecks(deck, { ...(order.ids.length ? { dealt: deck.format === 'top-ten' ? dealtItems(deck, order.ids) : order.ids } : {}), ...opts });
-  // The premise is weighed as the brief says it (premiseOf): an auction's "against the other lineup" tail
-  // is never said, so it no longer earns every produced auction a note. A premise long without it still
-  // gets one, about the words that are said.
-  const said = premiseOf(deck);
-  return checks.flatMap((c) => (c.code !== 'long-premise' ? [c] : wordCount(said) > PREMISE_WORDS ? [{ ...c, message: `"${said}" takes too long to say: a viewer should get the premise in one breath.` }] : []));
+  return deckChecks(deck, { ...(order.ids.length ? { dealt: deck.format === 'top-ten' ? dealtItems(deck, order.ids) : order.ids } : {}), ...opts });
 }
 
 /** A brief by the plain rules alone: no model, nothing leaves the machine, and the same deck and preset always give the same plan. */
