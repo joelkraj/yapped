@@ -3,9 +3,9 @@ import path from 'node:path';
 import { listChannels, type Channel } from './channels.js';
 import { projectsDir } from './config.js';
 import { env } from './env.js';
-import { cancelScheduled, listPosts, viewsByPlatform, type Platform, type Post } from './posting.js';
+import { cancelScheduled, listPosts, viewsByPlatform, type Platform, type Post, type PostDestination } from './posting.js';
 import { defaultTimezone } from './publish/profiles.js';
-import { wallClock } from './publish/slots.js';
+import { localLabel, wallClock } from './publish/slots.js';
 
 /**
  * What is going out and when, and whether the times are good ones.
@@ -147,6 +147,34 @@ export interface ChannelSchedule {
   results: SlotResult[];
 }
 
+/**
+ * What is waiting to go out on one channel's own accounts. A Short can go to accounts of several profiles
+ * (one video on two YouTube accounts): each waiting destination is listed under the profile it goes out
+ * through, at its own time, never under the session's channel at another profile's time. A post with no
+ * waiting destination (an old record carried over, or one the provider holds) is the session's channel's.
+ */
+export function scheduledFor(channelId: string, posts: Post[], now: number, timezone: string): ChannelSchedule['scheduled'] {
+  const waiting = (states: string[], of: PostDestination[]) => of.filter((d) => states.includes(d.state)).map((d) => d.platform as Platform);
+  const out: ChannelSchedule['scheduled'] = [];
+  for (const post of posts) {
+    const live = (post.destinations ?? []).filter((d) => [...LOCAL, ...REMOTE].includes(d.state));
+    const base = { key: post.key, title: post.title, auto: !!post.auto, episode: !!post.episode };
+    if (!live.length) {
+      if ((post.channel ?? 'main') !== channelId || post.status !== 'scheduled' || !post.at || Date.parse(post.at) <= now - 3_600_000) continue;
+      // An old record carried over has no per-platform state: what Upload-Post said is all there is.
+      const remote = post.destinations ? [] : post.platforms;
+      out.push({ ...base, at: post.at, ...(post.localTime ? { localTime: post.localTime } : {}), platforms: post.platforms, local: [], remote });
+      continue;
+    }
+    const mine = live.filter((d) => d.profileId === channelId);
+    const at = mine.map((d) => d.scheduledAt).filter((t): t is string => !!t).sort()[0] ?? post.at;
+    if (!mine.length || !at || Date.parse(at) <= now - 3_600_000) continue;
+    const localTime = at === post.at && post.localTime ? post.localTime : localLabel(Date.parse(at), timezone);
+    out.push({ ...base, at, localTime, platforms: [...new Set(mine.map((d) => d.platform as Platform))], local: waiting(LOCAL, mine), remote: waiting(REMOTE, mine) });
+  }
+  return out.sort((a, b) => a.at.localeCompare(b.at));
+}
+
 export async function schedule(doFetch: typeof fetch = fetch): Promise<{ channels: ChannelSchedule[] }> {
   const [channels, posting] = await Promise.all([listChannels(), listPosts(doFetch)]);
   return {
@@ -155,7 +183,6 @@ export async function schedule(doFetch: typeof fetch = fetch): Promise<{ channel
         const mine = posting.posts.filter((post) => (post.channel ?? 'main') === channel.id);
         const timezone = posting.channels.find((c) => c.id === channel.id)?.timezone ?? defaultTimezone(env('YAPPED_TIMEZONE'));
         const best = await bestTimes(channel, doFetch, Date.now(), timezone).catch(() => [] as BestTimes[]);
-        const where = (post: Post, states: string[]) => (post.destinations ?? []).filter((d) => states.includes(d.state)).map((d) => d.platform as Platform);
         const suggested = suggestTimes(best, Math.max(1, channel.posting.times.length || 3));
         const same = suggested.length === channel.posting.times.length && suggested.every((t) => channel.posting.times.map((time) => time.padStart(5, '0')).includes(t));
         return {
@@ -165,14 +192,7 @@ export async function schedule(doFetch: typeof fetch = fetch): Promise<{ channel
           suggested: same ? [] : suggested,
           basedOn: best.filter((t) => t.byHour.length === 24).map((t) => t.platform),
           timezone,
-          scheduled: mine
-            .filter((post) => post.at && Date.parse(post.at) > Date.now() - 3_600_000 && (post.status === 'scheduled' || where(post, [...LOCAL, ...REMOTE]).length))
-            .sort((a, b) => a.at!.localeCompare(b.at!))
-            .map((post) => {
-              // An old record carried over has no per-platform state: what Upload-Post said is all there is.
-              const remote = post.destinations ? where(post, REMOTE) : post.platforms;
-              return { key: post.key, title: post.title, at: post.at!, ...(post.localTime ? { localTime: post.localTime } : {}), platforms: post.platforms, local: where(post, LOCAL), remote, auto: !!post.auto, episode: !!post.episode };
-            }),
+          scheduled: scheduledFor(channel.id, posting.posts, Date.now(), timezone),
           missed: mine
             .filter((post) => post.destinations?.some((d) => d.reason === 'missed-schedule'))
             .map((post) => ({ key: post.key, title: post.title, at: post.at ?? post.updatedAt, platforms: post.destinations!.filter((d) => d.reason === 'missed-schedule').map((d) => d.platform as Platform) })),

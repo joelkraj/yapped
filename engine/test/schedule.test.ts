@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Post } from '../src/posting.js';
-import { busyAt, slotResults, suggestTimes, type BestTimes } from '../src/schedule.js';
+import { busyAt, scheduledFor, slotResults, suggestTimes, type BestTimes } from '../src/schedule.js';
 
 // Followers online by hour, as TikTok reported it for a real account: busiest mid-morning, quietest early evening.
 const online = [353, 389, 389, 442, 433, 479, 462, 483, 527, 513, 519, 489, 496, 438, 316, 264, 210, 198, 158, 168, 243, 356, 370, 353];
@@ -41,4 +41,37 @@ test('views are averaged by the time of day a post went out, per platform, leavi
     { time: '17:00', platform: 'youtube', posts: 1, averageViews: 300 },
     { time: '20:00', platform: 'tiktok', posts: 1, averageViews: 50 },
   ]);
+});
+
+test('one Short sent to two profiles\' YouTube accounts is listed under each profile at its own time, not twice under the session\'s', () => {
+  const now = Date.parse('2026-12-05T22:00:00.000Z');
+  const post = {
+    key: 's1/e1',
+    channel: 'main',
+    sessionId: 's1',
+    editId: 'e1',
+    title: 'Every item',
+    status: 'scheduled',
+    platforms: ['youtube'],
+    // The projection's post time is the newest approval's: here the Clips one, at Clips' 18:00.
+    at: '2026-12-05T23:00:00.000Z',
+    localTime: '2026-12-05 18:00',
+    updatedAt: '2026-12-05T21:00:00.000Z',
+    destinations: [
+      { id: 'a', platform: 'youtube', profileId: 'main', destinationId: 'main.youtube', state: 'remotely-scheduled', scheduledAt: '2026-12-06T02:00:00.000Z' },
+      { id: 'b', platform: 'youtube', profileId: 'clips', destinationId: 'clips.youtube', state: 'remotely-scheduled', scheduledAt: '2026-12-05T23:00:00.000Z' },
+      { id: 'c', platform: 'youtube', profileId: 'clips', destinationId: 'clips.youtube', state: 'cancelled', scheduledAt: '2026-12-05T23:00:00.000Z' },
+    ],
+  } as unknown as Post;
+  const tz = 'America/New_York';
+  assert.deepEqual(scheduledFor('main', [post], now, tz), [{ key: 's1/e1', title: 'Every item', auto: false, episode: false, at: '2026-12-06T02:00:00.000Z', localTime: '2026-12-05 21:00', platforms: ['youtube'], local: [], remote: ['youtube'] }]);
+  assert.deepEqual(scheduledFor('clips', [post], now, tz), [{ key: 's1/e1', title: 'Every item', auto: false, episode: false, at: '2026-12-05T23:00:00.000Z', localTime: '2026-12-05 18:00', platforms: ['youtube'], local: [], remote: ['youtube'] }]);
+  assert.deepEqual(scheduledFor('alias', [post], now, tz), []);
+  // Once Clips' post is taken back, only Main's is waiting.
+  const takenBack = { ...post, destinations: post.destinations!.filter((d) => d.profileId === 'main') } as Post;
+  assert.deepEqual(scheduledFor('clips', [takenBack], now, tz), []);
+  // An old record with no per-destination state stays the session's channel's, as Upload-Post said.
+  const old = { ...post, destinations: undefined } as Post;
+  assert.deepEqual(scheduledFor('main', [old], now, tz).map((s) => [s.at, s.remote]), [['2026-12-05T23:00:00.000Z', ['youtube']]]);
+  assert.deepEqual(scheduledFor('clips', [old], now, tz), []);
 });
