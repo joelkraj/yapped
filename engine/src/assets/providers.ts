@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,7 +14,7 @@ import { pictureFile } from './paths.js';
  *   (cohost/paint.ts: GPT Image 2.5 Sunburst through fal at quality "high", 1024 x 1024, with FAL_KEY; or
  *   gemini-3-pro-image with only a Gemini key). One paid image per item. The repo does not record that
  *   model's price: check the provider's price page before switching it on. At most
- *   YAPPED_PICTURES_GENERATE_MAX pictures a run (10 when unset).
+ *   YAPPED_PICTURES_GENERATE_MAX pictures a run (10 when unset or blank).
  * - `YAPPED_PICTURES_WEB=on`: search Wikipedia, Fandom and Wikimedia Commons and download candidates,
  *   then have a Gemini vision model pick one (game/pictures.ts findPicture): free downloads plus one small
  *   vision call per item. Downloading from the internet needs Joel's explicit approval, which is why
@@ -26,7 +27,7 @@ export interface PictureProvider {
   switchName: string;
   /** What one picture costs, in words, for the report. */
   cost: string;
-  /** Find or make a picture for the item and save it as `<deck>/<item>.jpg`; its path, or null. */
+  /** Find or make a picture for the item and save it under `<deck>/` (never over a file already there); its path, or null. */
   find(item: GameItem, deck: Deck): Promise<string | null>;
 }
 
@@ -45,6 +46,28 @@ export function providerSwitches(env: NodeJS.ProcessEnv = process.env): { genera
 export function generatePrompt(item: GameItem, deck: Deck): string {
   const kind = 'noun' in deck && deck.noun ? ` (a ${deck.noun})` : '';
   return `One clear, instantly recognisable picture of ${item.name}${kind}${item.blurb ? `: ${item.blurb}` : ''}. The subject fills most of a square frame, seen whole from one clear angle, on a plain light background. Bright, simple and bold, readable at a glance on a phone. No words, letters, logos or numbers anywhere in the picture.`;
+}
+
+/** How many pictures one run may paint: YAPPED_PICTURES_GENERATE_MAX, or 10 when it is unset or blank. */
+export function generateLimit(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.YAPPED_PICTURES_GENERATE_MAX?.trim();
+  if (!raw) return 10;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 10;
+}
+
+/**
+ * Where a painted picture for the item goes: `<deck>/<item>.jpg`, or `<deck>/<item>-2.jpg` and so on when
+ * a file is already there (one step one left unused, say because it is listed in rejected.json), so a file
+ * on disk is never painted over. Null when no free name is found.
+ */
+export function freePicturePath(deckId: string, itemId: string, taken: (rel: string) => boolean = (rel) => fs.existsSync(pictureFile(rel) ?? '')): string | null {
+  for (let n = 1; n <= 20; n++) {
+    const rel = `${deckId}/${n === 1 ? itemId : `${itemId}-${n}`}.jpg`;
+    if (!pictureFile(rel)) return null;
+    if (!taken(rel)) return rel;
+  }
+  return null;
 }
 
 /**
@@ -66,7 +89,7 @@ export function switchedOnProviders(env: NodeJS.ProcessEnv = process.env): Pictu
     });
   }
   if (switches.generate) {
-    let left = Math.max(0, Number(env.YAPPED_PICTURES_GENERATE_MAX ?? 10) || 0);
+    let left = generateLimit(env);
     out.push({
       id: 'generate',
       switchName: PROVIDER_SWITCHES.generate,
@@ -75,10 +98,10 @@ export function switchedOnProviders(env: NodeJS.ProcessEnv = process.env): Pictu
         if (left <= 0) return null;
         left--;
         const [{ paint }, { ffmpeg }] = await Promise.all([import('../cohost/paint.js'), import('../ffmpeg.js')]);
+        const rel = freePicturePath(deck.id, item.id);
+        const out = rel && pictureFile(rel);
+        if (!rel || !out) return null;
         const image = await paint(generatePrompt(item, deck), [], 'square');
-        const rel = `${deck.id}/${item.id}.jpg`;
-        const out = pictureFile(rel);
-        if (!out) return null;
         const src = path.join(os.tmpdir(), `yapped-painted-${process.pid}-${item.id}.png`);
         await fsp.writeFile(src, image);
         try {

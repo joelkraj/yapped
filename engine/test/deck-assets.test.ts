@@ -9,10 +9,11 @@ import { cardAss, cardSpec, deckColours, fitName, renderCard } from '../src/asse
 import { iconFor } from '../src/assets/icons.js';
 import { matchFile, plainName } from '../src/assets/match.js';
 import { fallbackPicture, isFallbackPicture, validPicture } from '../src/assets/paths.js';
-import { providerSwitches, switchedOnProviders, type PictureProvider } from '../src/assets/providers.js';
+import { freePicturePath, generateLimit, providerSwitches, switchedOnProviders, type PictureProvider } from '../src/assets/providers.js';
 import { applyPlan, planDeck, planFromDisk, pictureState, withFallbackPictures } from '../src/assets/resolve.js';
-import { deckChecks, getDeck, redactChecks } from '../src/game/decks.js';
-import { picturePath } from '../src/game/pictures.js';
+import { deckChecks, getDeck, hasPicture, redactChecks } from '../src/game/decks.js';
+import { addPictures, forgetCards, picturePath } from '../src/game/pictures.js';
+import { seededOrder } from '../src/production/order.js';
 
 /**
  * Deck pictures resolved on this computer: a picture file already here, else a fallback name card made
@@ -226,4 +227,66 @@ test('the repo decks that were refused for pictures now record, with name cards 
   const bunker = await getDeck('draft-bunker');
   assert.equal(bunker.items.find((it) => it.id === 'a-hot-tub')?.picture, 'draft-bunker/a-hot-tub.jpg');
   assert.ok(isFallbackPicture(bunker.items.find((it) => it.id === 'a-guy-who-knows-karate')?.picture));
+});
+
+test('a produced order still deals real pictures ahead of name cards, as it did before cards existed', async () => {
+  // Cards stand in where a deck has none; they must not push a real picture out of the deal.
+  const real = (rel: string) => !rel.includes('/_fallback/');
+  for (const id of ['draft-the-next-james-bond-c192', 'scale-food', 'rank-superpowers']) {
+    const deck = await getDeck(id);
+    assert.ok(deck.items.some((it) => isFallbackPicture(it.picture)), `${id} shows at least one card`);
+    const pictured = deck.items.filter((it) => it.picture && !isFallbackPicture(it.picture)).map((it) => it.id);
+    for (let i = 0; i < 40; i++) {
+      const order = seededOrder(deck, `s${i}`);
+      const dealt = deckChecks(deck, { dealt: order.ids }).find((c) => c.code === 'fallback-picture');
+      assert.equal(dealt, undefined, `${id} seed s${i} deals a name card while ${pictured.length} real pictures exist`);
+    }
+  }
+  const card = item('b', 'Water filter', { picture: 'bunker/_fallback/b.jpg' });
+  assert.equal(hasPicture(card, () => true), false, 'a name card is not a real picture');
+  assert.equal(hasPicture(item('a', 'Generator', { picture: 'bunker/a.jpg' }), () => true), true);
+});
+
+test('a deck requiring real pictures lists its carded items as missing in the brief, as the checks block them', async () => {
+  const items = [item('a', 'Generator', { picture: 'bunker/a.jpg' }), item('b', 'Water filter', { picture: 'bunker/_fallback/b.jpg' })];
+  const exists = (rel: string) => rel === 'bunker/a.jpg' || rel === 'bunker/_fallback/b.jpg';
+  const strict = { ...auction(items, { itemsPerGame: 2 }), picturesRequired: true } as Deck;
+  assert.ok(deckChecks(strict, { pictureExists: exists, dealt: ['a', 'b'] }).some((c) => c.severity === 'block' && c.code === 'missing-picture'));
+  assert.deepEqual(strict.items.filter((it) => !hasPicture(it, exists)).map((it) => it.id), ['b']);
+});
+
+test('addPictures never saves a card, searches an item never searched, and makes cards with no Gemini key', async () => {
+  // forgetCards: what the deck file says comes back; a card never stays.
+  const deck = auction([item('a', 'Generator', { picture: 'bunker/_fallback/a.jpg' }), item('b', 'Water filter', { picture: 'bunker/_fallback/b.jpg' }), item('c', 'Radio', { picture: 'bunker/c.jpg' }), item('d', 'Rope', { picture: 'bunker/_fallback/d.jpg' })]);
+  forgetCards(deck, [{ id: 'a' }, { id: 'b', picture: '' }, { id: 'c', picture: 'bunker/c.jpg' }]);
+  assert.deepEqual(deck.items.map((it) => it.picture), [undefined, '', 'bunker/c.jpg', undefined], 'never searched stays unsearched, tried stays tried, no file means never searched');
+  assert.ok(!('picture' in deck.items[0]!), 'the field is gone, so the search takes it (picture === undefined)');
+  // With no Gemini key there is no search, but the local name cards are still made (a fake maker here).
+  const keys = { GEMINI_API_KEY: process.env.GEMINI_API_KEY, GOOGLE_API_KEY: process.env.GOOGLE_API_KEY };
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.GOOGLE_API_KEY;
+  try {
+    const made: string[] = [];
+    const fresh = auction([item('x', 'Ladder', { picture: 'not-a-deck-here-zz/_fallback/x.jpg' })], { id: 'not-a-deck-here-zz' });
+    const found = await addPictures(fresh, { cards: async (d) => void made.push(d.id) });
+    assert.equal(found, 0);
+    assert.deepEqual(made, ['not-a-deck-here-zz']);
+    assert.ok(!('picture' in fresh.items[0]!), 'the card it was loaded with is not kept');
+    assert.ok(!fs.existsSync(path.join(path.dirname(picturePath('not-a-deck-here-zz/x.jpg')!), '..', '..', 'not-a-deck-here-zz.json')), 'no deck file written');
+  } finally {
+    for (const [k, v] of Object.entries(keys)) if (v !== undefined) process.env[k] = v;
+  }
+});
+
+test('the image provider never paints over a file already there, and a blank run limit means the default', () => {
+  const taken = new Set(['dream-pizza/olives.jpg']);
+  assert.equal(freePicturePath('dream-pizza', 'olives', (rel) => taken.has(rel)), 'dream-pizza/olives-2.jpg');
+  assert.equal(freePicturePath('dream-pizza', 'hot-honey', (rel) => taken.has(rel)), 'dream-pizza/hot-honey.jpg');
+  assert.equal(freePicturePath('dream-pizza', 'olives', () => true), null);
+  assert.equal(generateLimit({}), 10);
+  assert.equal(generateLimit({ YAPPED_PICTURES_GENERATE_MAX: '' }), 10);
+  assert.equal(generateLimit({ YAPPED_PICTURES_GENERATE_MAX: '  ' }), 10);
+  assert.equal(generateLimit({ YAPPED_PICTURES_GENERATE_MAX: '3' }), 3);
+  assert.equal(generateLimit({ YAPPED_PICTURES_GENERATE_MAX: '0' }), 0);
+  assert.equal(generateLimit({ YAPPED_PICTURES_GENERATE_MAX: 'lots' }), 10);
 });

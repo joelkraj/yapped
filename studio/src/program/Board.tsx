@@ -3,7 +3,7 @@ import type { PublicBoard } from '@yapped/shared';
 
 type Slot = PublicBoard['sides'][number]['items'][number];
 
-/** "A guy who knows karate" -> "GK": what a tile shows when there is no picture to show. */
+/** "Garlic knots" -> "GK", "A guy who knows karate" -> "GW": what a tile shows when there is no picture to show. */
 export function initials(name: string | undefined): string {
   const words = (name ?? '').replace(/^(?:a|an|the|your|my)\s+/i, '').split(/[\s-]+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
   return words

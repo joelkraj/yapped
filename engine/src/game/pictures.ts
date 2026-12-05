@@ -276,20 +276,60 @@ export async function findPicture(item: GameItem, deck: Deck, where: { wiki: str
 }
 
 /**
- * Give every item in the deck a picture it does not have yet, and save the deck. Items already tried and
- * left without one are not tried again unless `retry` is set. Returns how many have pictures now.
+ * Take back the fallback name cards a loaded deck shows (getDeck fills them in), so they are never saved
+ * into the deck file. Each carded item gets back what its deck file says: no picture field (never
+ * searched, so it is searched now) or "" (searched, nothing good). `saved` is the deck file's items, or
+ * null when there is no file yet, in which case the item counts as never searched.
  */
-export async function addPictures(deck: Deck, opts: { retry?: boolean; redo?: boolean; log?: (line: string) => void } = {}): Promise<number> {
+export function forgetCards(deck: Deck, saved: { id: string; picture?: string }[] | null): void {
+  const was = new Map((saved ?? []).map((item) => [item.id, item]));
+  for (const item of deck.items) {
+    if (!isFallbackPicture(item.picture)) continue;
+    const before = was.get(item.id)?.picture;
+    if (before === undefined || isFallbackPicture(before)) delete item.picture;
+    else item.picture = before;
+  }
+}
+
+/** The items the deck file lists, or null when there is no file or it cannot be read. */
+async function savedItems(id: string): Promise<{ id: string; picture?: string }[] | null> {
+  try {
+    const items = (JSON.parse(await fsp.readFile(path.join(decksDir, `${id}.json`), 'utf8')) as { items?: unknown }).items;
+    return Array.isArray(items) ? (items as { id: string; picture?: string }[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+type CardMaker = (deck: Deck) => Promise<unknown>;
+const makeCards: CardMaker = (deck) => import('../assets/resolve.js').then(({ makeFallbackCards }) => makeFallbackCards(deck));
+
+/**
+ * Give every item in the deck a picture it does not have yet, and save the deck. Items already tried and
+ * left without one are not tried again unless `retry` is set. Every item still without a picture then
+ * gets a name card made on this computer, also when there is no Gemini key to search with (`cards` is
+ * for tests). Returns how many have real pictures now.
+ */
+export async function addPictures(deck: Deck, opts: { retry?: boolean; redo?: boolean; log?: (line: string) => void; cards?: CardMaker } = {}): Promise<number> {
   if (opts.redo) for (const item of deck.items) delete item.picture;
-  // A fallback name card a loaded deck shows is not a picture that was found: look again, and never save it.
-  for (const item of deck.items) if (isFallbackPicture(item.picture)) item.picture = '';
+  // A fallback name card a loaded deck shows is not a picture that was found: never save it, and search
+  // for a real one exactly as the deck file says to.
+  if (deck.items.some((item) => isFallbackPicture(item.picture))) forgetCards(deck, await savedItems(deck.id));
   if (!pictured(deck)) return 0;
+  const real = () => deck.items.filter((item) => item.picture && fs.existsSync(picturePath(item.picture) ?? '')).length;
+  const cards = async () => {
+    await (opts.cards ?? makeCards)(deck).catch((err: Error) => opts.log?.(`  name cards not made: ${err.message.split('\n')[0]}`));
+  };
   if (!geminiKey()) {
-    opts.log?.('No GEMINI_API_KEY or GOOGLE_API_KEY, so pictures cannot be checked. Skipped.');
-    return 0;
+    opts.log?.('No GEMINI_API_KEY or GOOGLE_API_KEY, so pictures cannot be checked. Skipped; name cards made instead.');
+    await cards();
+    return real();
   }
   const todo = deck.items.filter((item) => (opts.retry ? !item.picture : item.picture === undefined) || (item.picture && !fs.existsSync(picturePath(item.picture) ?? '')));
-  if (!todo.length) return deck.items.filter((item) => item.picture).length;
+  if (!todo.length) {
+    await cards();
+    return real();
+  }
   const where = await plan(deck, todo);
   // The wiki is remembered with the deck, so a later run that gets a vaguer answer does not lose it.
   const kept = deck as Deck & { pictureWiki?: string | null };
@@ -310,8 +350,6 @@ export async function addPictures(deck: Deck, opts: { retry?: boolean; redo?: bo
   await Promise.all([worker(), worker(), worker()]);
   await fsp.writeFile(path.join(decksDir, `${deck.id}.json`), `${JSON.stringify(deck, null, 2)}\n`);
   // A name card, made on this computer, for every item the search left without a picture.
-  await import('../assets/resolve.js')
-    .then(({ makeFallbackCards }) => makeFallbackCards(deck))
-    .catch((err: Error) => opts.log?.(`  name cards not made: ${err.message.split('\n')[0]}`));
+  await cards();
   return deck.items.filter((item) => item.picture).length;
 }

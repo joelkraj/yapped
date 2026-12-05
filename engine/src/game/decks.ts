@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Deck, DeckCheck, DeckSummary, GameItem } from '@yapped/shared';
-import { pictureFile as assetFile } from '../assets/paths.js';
+import { pictureFile as assetFile, isFallbackPicture } from '../assets/paths.js';
 import { pictureState, withFallbackPictures } from '../assets/resolve.js';
 import { bearsMark, categoryMarks, thingMarks } from '../cohost/memory.js';
 import { repoRoot } from '../config.js';
@@ -121,9 +121,14 @@ export function dealCount(deck: Deck, whoStyle: 'turns' | 'together' = process.e
 /** Where an item's picture is kept, or null for a path that is not one of ours (a real picture or a fallback card: assets/paths.ts). */
 const pictureFile = (rel: string): string | null => assetFile(rel, path.join(decksDir, 'pictures'));
 
-/** Whether an item has a picture a viewer will see: one was found, and the file is still there. */
+/**
+ * Whether an item has a real picture: one was found, and the file is still there. A fallback name card
+ * (`<deck>/_fallback/<item>.jpg`, which getDeck fills in for an item with none) does not count, so a
+ * produced order still deals real pictures first (production/order.ts) and the brief still lists an item
+ * showing a card as missing its picture. The deck checks tell a card from nothing (pictureState).
+ */
 export function hasPicture(item: GameItem, exists: (rel: string) => boolean = (rel) => !!pictureFile(rel) && fs.existsSync(pictureFile(rel)!)): boolean {
-  return !!item.picture && exists(item.picture);
+  return !!item.picture && !isFallbackPicture(item.picture) && exists(item.picture);
 }
 
 const ARTICLE = /^(?:a|an|the|your|my)\s+/;
