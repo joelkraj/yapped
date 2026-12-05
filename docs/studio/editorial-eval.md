@@ -138,7 +138,7 @@ The whole-game rules cut reactions that the references would keep:
 
 ### Caption accuracy
 
-- **Studio Shorts burn no speech captions** (`studio.ts:248`, unless `YAPPED_CAPTIONS=on`). That matches the references.
+- **Studio Shorts burned no speech captions** in this round (`studio.ts:248`, unless `YAPPED_CAPTIONS=on`), as the references do. Since 2026-12-05 they burn them by default (`studioCaptions`); `YAPPED_CAPTIONS=off` takes them away.
 - **Speaker Shorts and episodes caption every line.**
   - Against `words.json`, caption words match at 97–100% in every session, with median timing 0.00 s. The misses are digits against words ("ten"/"10") or producer lines.
   - This checks alignment only, since the captions come from the same Whisper words. Whether Whisper heard correctly needs Joel's ears, for example "Venom machine" in `37c146` and "a bit 3" for "I bid 3" in `b5596f`.
@@ -622,3 +622,85 @@ Lengths in seconds, loudness integrated LUFS / true peak dBTP, all measured. "WG
 - **Model run** (§7, about $2–3): needed for picks, titles, and any Short for the 7 sessions without a rule.
 
 **Judgement (awaiting Joel's review).** On the numbers, loudness is now uniform and Studio Who Am I can be followed with the sound off. The faults left are mostly at the edges of a cut: endings that run into the next word or fall into digital silence, and results whose line the plan dropped. The studio matte is the largest visible fault. Nothing above says any video is funny or holds a viewer.
+
+## 12. Long-form episodes as edits
+
+Added 5 Dec 2026. Joel: "Retain raw recordings, but make public long-form episodes properly edited rather than automatically preserving technical dead time and housekeeping." §11's episodes were uncut (20–56% silence) and three missed −14 LUFS.
+
+**Code** (`1e6e482`, `59ce2b1`; rules in `engine/src/episode-edit.ts`).
+- The public `episode.mp4` is an edit. Every silence of 1.2 s or more is tightened to 0.45 s after the last word and 0.35 s before the next. Silences are cut down, never removed whole.
+- Housekeeping is taken out as whole lines. It counts only when a creator line of 12 words or fewer is all housekeeping (mic checks, waiting on the app or the producer, glitch or bug talk, the pace and the edit, the game called broken). The cohost's housekeeping answer goes with it.
+- What the creator left out or flagged as a bad take is now cut out of the middle, widened to whole lines. Before, it stopped the episode being made.
+- A restarted game (an `intro` after play had moved on) is taken out. Nothing in the dataset restarts.
+- Some things are never cut:
+  - a word (every word heard is protected, including fragments);
+  - a sound that is not a word (mic or cohost track ≥12 dB over the room between words);
+  - a result (sale, lock, solve, reader line, game sound, from 0.2 s before to 1 s after).
+- A housekeeping run is kept when:
+  - the cohost answers it in words that are not housekeeping ("I know, just…"), or
+  - a result falls inside it, or
+  - someone talks over it.
+- The edit starts and ends on speech.
+- The episode and an uncut render come from one composite in one ffmpeg run:
+  - The uncut render is `episode.uncut.mp4`: from just before the first word to just after the last, nothing removed, never offered for posting.
+  - The raw tracks stay in `tracks/`.
+  - The picture is cut by `select` on the 1/30 s grid. The sound is cut by `atrim` per piece, with a 20 ms fade at every join.
+  - Captions and the score for the edit are rebuilt from the words it keeps, on its own clock.
+  - `aselect` passes every frame in the local ffmpeg 8.0.1 (even with `e=0`), so it is not used.
+- `episode/episode.edit.json` holds:
+  - every piece kept;
+  - every stretch removed, with its reason and what it was;
+  - seconds per reason, which add up to the recording;
+  - camera-off spans on both clocks;
+  - both loudness results.
+
+  `episode.json` gains `edit` (these sums) and `cameraOff`.
+- **Camera off.** The camera is looked at once a second over the uncut stretch. A run of 5 or more looks that are black (spread < 10), or unchanged by < 0.3 YDIF at one brightness, is a span. The 0.3 threshold is measured: 7506d8's card is under 0.3 in 190 of 190 looks, real rooms in 2–3 of 132–467. The `< 1` threshold `publish/camera.ts` uses for Shorts would have flagged 5 spans of 6b90ef's dark, still room.
+  - A partial span puts a warning in `episode.json` worded so it does not hold the session's Shorts, plus `cameraOff` spans.
+  - Segment videos write `segment.edit.json` with the same spans.
+  - `posting.ts` now holds an episode or segment with any such span from autopilot (`publish/camera.ts longCameraOff`).
+
+**Rendered** on `1e6e482` (13dad1 again on `59ce2b1`), from fresh copies of the real sessions (`scratchpad/p3ep/projects`). All keys unset, `YAPPED_STT=local`, $0, nothing posted. Outputs are in `evidence/editorial/<id>/p3-episode/`:
+- edit, uncut and thumbnail;
+- `ebur128` and `silencedetect` (−45 dB, ≥0.5 s) for both;
+- contact sheets, first/last 3 s strips;
+- the edit JSON;
+- `episode.analysis.txt`, with a click check at every join.
+
+**Measured** (s; loudness integrated LUFS / true peak dBTP of the edited file; "silence" is total/longest silencedetect seconds in edit vs uncut):
+
+| Session | Recording | Uncut | Edited | Cut % of uncut | Taken out (s) | Loudness | Silence edit vs uncut |
+|---|---|---|---|---|---|---|---|
+| 7506d8 | 192.4 | 192.4 | 175.2 | 9% | dead air 17.2 | −14.2 / −1.3 | 42.4/1.7 vs 60.4/3.5 |
+| f77276 | 521.9 | 521.5 | 436.3 | 16% | dead air 83.0, start 2.6 | −14.4 / −1.4 | 67.7/1.4 vs 151.9/3.3 |
+| fc1d12 | 439.1 | 438.9 | 355.3 | 19% | dead air 82.9 | −14.2 / −1.9 | 66.7/1.4 vs 154.4/6.0 |
+| e1f767 | 214.4 | 211.3 | 148.0 | 30% | dead air 63.4 | −14.4 / −1.8 | 39.1/1.6 vs 101.4/5.1 |
+| cae512 | 115.8 | 105.3 | 84.7 | 20% | dead air 20.6 | −14.0 / −1.9 | 10.2/1.8 vs 29.5/3.6 |
+| 37c146 | 133.2 | 130.4 | 85.4 | 35% | dead air 41.2, empty opening | −14.3 / −1.8 | 31.0/2.6 vs 73.8/6.4 |
+| 731f3d | 254.2 | 250.7 | 194.7 | 22% | dead air 33.4, set talk at end 25.6 | −14.5 / −1.3 | 35.1/2.2 vs 77.8/3.4 |
+| b5596f | 421.0 | 418.4 | 366.1 | 13% | dead air 52.1 | −14.4 / −1.9 | 68.1/2.1 vs 121.1/3.6 |
+| b7c11c | 174.8 | 168.6 | 142.5 | 15% | dead air 25.3 | −14.2 / −1.9 | 28.4/1.5 vs 54.4/2.6 |
+| b6e509 | 468.4 | 465.0 | 393.5 | 15% | dead air 71.6 | −14.3 / −1.9 | 68.3/1.9 vs 142.2/6.5 |
+| 13dad1 | 338.5 | 337.0 | 298.8 | 11% | dead air 32.4, mic check 5.3 | −14.0 / −1.8 | — |
+| ecd0db | 130.3 | 127.2 | 86.4 | 32% | housekeeping 21.0 (the pace lecture), dead air 12.1, set talk at end 7.7 | −14.4 / −2.1 | 12.7/1.3 vs 29.1/2.6 |
+| 5718f1 | 150.7 | 146.5 | 120.0 | 18% | dead air 26.5 | −14.2 / −1.7 | 20.9/1.5 vs 43.6/3.1 |
+| 424877 | 102.2 | 99.3 | 87.8 | 12% | dead air 11.4 | −14.3 / −2.1 | 9.2/1.6 vs 19.2/3.0 |
+| 0130bf | 359.7 | 348.0 | 256.7 | 26% | dead air 69.0, set talk at end 32.7 | −14.3 / −1.3 | 33.7/2.3 vs 105.3/6.6 |
+| 41a022 | 414.0 | 413.4 | 368.6 | 11% | dead air 44.1 | −14.0 / −2.2 | 29.2/2.9 vs 71.3/3.0 |
+| d7678f | 317.5 | 314.1 | 257.1 | 18% | dead air 57.0 | −13.8 / −1.4 | 26.4/2.3 vs 78.2/4.4 |
+| f9340e | 341.5 | 322.1 | 247.4 | 23% | dead air 59.1, mic check 8.0, set talk at end 7.6 | −14.0 / −1.2 | 38.4/1.6 vs 97.4/5.4 |
+| 6b90ef | 356.2 | 342.6 | 169.5 | 51% | dead air 117.9, waiting on the producer 55.2 (three runs) | −13.9 / −1.5 | (the clipped mic never falls under −45 dB) |
+
+- **Loudness.** Every edited episode is −13.8 to −14.5 LUFS with true peak −1.2 to −2.2 dBTP, and every uncut render is −13.6 to −14.5. §11's 6b90ef −15.9, 41a022 −15.0 and d7678f −15.0 are now −13.9, −14.0 and −13.8: `72ed467`'s oversampled limiter and slope-corrected gain step, re-measured here with ebur128. No deviation over 0.5 LU remains.
+- **Joins.** 0 clicks at 570 of 571 joins by the check in `episode.analysis.txt`. The exception is 41a022 at 34.13 s in the edit: a single step of 0.0105 (about −40 dBFS) in a −67 dBFS room, 0.08 ms after the join. The fade there should leave it near zero, so it is most likely AAC ringing at the fade's start. Inaudible? Needs Joel's ears.
+- **Words.** On the plans for all 19, no dead-air removal overlaps a word heard (after zero-length words were given a duration). Picture and sound lengths match (e.g. 424877: 2635 frames = 87.833 s, sound 87.82 s).
+- **Camera off.** 7506d8 is flagged for the whole episode, as before. No other session has a span at 1 look/s with the 0.3 threshold.
+- **Seen** (contact sheets 424877, 6b90ef; first 3 s of 13dad1): captions follow the kept words.
+  - 13dad1's first render opened on 0.5 s of Joel looking down, then a jump past the mic check. Fixed in `59ce2b1` and re-rendered; it now opens on Gremlin's line.
+  - Still left in 6b90ef: "Hello. Are you there?", "Why is the game so slow?" and "gonna get it, just hang on." are housekeeping the rule does not catch (not all-housekeeping by its words, or not the creator's).
+
+**Needs Joel.** Nobody has watched or listened to these.
+- Whether the tightened pauses (0.8 s left where there were 2–4 s waits for Gremlin) feel real or rushed. Edit length is now 49–91% of the uncut. 6b90ef halves, mostly the producer stalling.
+- Whether any silent face reaction he wanted was in a removed silence: only sound is protected, not picture.
+- The 41a022 join at 34.1 s.
+- Whether the housekeeping rule should be stricter or looser.
