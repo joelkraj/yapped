@@ -12,7 +12,7 @@
  * - fixed 8/5: the game's own windows (8 s of quiet after a bid of the cohost's, 5 s after theirs);
  * - fixed 5/5: YAPPED_CLOSE_AFTER_ITS_BID_MS=5000, the switch shipped in 85e976b;
  * - flat 4: 4 s after any bid, the naive short close, to show what adaptive buys;
- * - adaptive: YAPPED_CLOSE_ADAPTIVE=on (close-window.ts: liveTalk and quietNeeded, the real functions, fed
+ * - adaptive: the live default since 2026-12-05, YAPPED_CLOSE_ADAPTIVE blank or on (close-window.ts: liveTalk and quietNeeded, the real functions, fed
  *   as near the live game's inputs as the recording allows: see below).
  *
  * What it models, and how roughly:
@@ -277,6 +277,17 @@ export function causeOf(lot: Lot, lines: Line[]): 'his word' | 'its word' | 'at 
   return 'clock';
 }
 
+/**
+ * The same rule over the same lot with nobody ending it: the talk after the real sale is left out and the
+ * room stays quiet from there, so the rule sells at its own window. What that window costs in dead air
+ * where nothing ends a lot but the clock, and so what one rule saves on another (the last line of the output).
+ */
+export function playOpen(rule: Rule, lot: Lot, lines: Line[]): Outcome | null {
+  if (lot.sold === null) return null;
+  const sold = lot.sold;
+  return playLot(rule, { ...lot, sold: null }, lines.filter((line) => line.b < sold), sold + 40);
+}
+
 export function replayProject(dir: string) {
   const events = fs
     .readFileSync(path.join(dir, 'events', 'session.jsonl'), 'utf8')
@@ -287,7 +298,13 @@ export function replayProject(dir: string) {
   const readerSpans = events.filter((e) => e.type === 'reader-line').map((e) => [e.t as number, (e.t as number) + ((e.durationSec as number) ?? 2)] as [number, number]);
   const lines = linesOf(words, readerSpans);
   const end = Math.max(...events.map((e) => (e.t as number) ?? 0));
-  return lotsOf(events).map((lot) => ({ lot, cause: causeOf(lot, lines), silences: silencesOf(lot, lines, end), outcomes: Object.fromEntries(RULES.map((rule) => [rule.name, playLot(rule, lot, lines, end)])) as Record<string, Outcome> }));
+  return lotsOf(events).map((lot) => ({
+    lot,
+    cause: causeOf(lot, lines),
+    silences: silencesOf(lot, lines, end),
+    outcomes: Object.fromEntries(RULES.map((rule) => [rule.name, playLot(rule, lot, lines, end)])) as Record<string, Outcome>,
+    open: Object.fromEntries(RULES.map((rule) => [rule.name, playOpen(rule, lot, lines)])) as Record<string, Outcome | null>,
+  }));
 }
 
 function main() {
@@ -305,8 +322,16 @@ function main() {
   const causes: Record<string, number> = {};
   const allSilences: (Silence & { project: string; item: string })[] = [];
   const totals = Object.fromEntries(RULES.map((rule) => [rule.name, { lots: 0, soldBeforeReal: 0, cutBid: 0, cutTalk: 0, clean: 0, soonerBy: [] as number[], needles: 0 }]));
+  /** Per lot nobody ends: seconds the adaptive close sells before fixed 8/5, where neither cuts a bid or talk. */
+  const saved: { s: number; by: Bid['by']; cause: string }[] = [];
+  let openCut = 0;
   for (const dir of projects) {
-    for (const { lot, cause, silences, outcomes } of replayProject(dir)) {
+    for (const { lot, cause, silences, outcomes, open } of replayProject(dir)) {
+      const [was, now] = [open['fixed 8/5'], open.adaptive];
+      if (was && now) {
+        if (now.cutBid || now.cutTalk) openCut++;
+        else if (was.at !== null && now.at !== null && !was.cutBid && !was.cutTalk) saved.push({ s: Math.round((was.at - now.at) * 10) / 10, by: lot.bids.at(-1)!.by, cause });
+      }
       for (const one of silences) allSilences.push({ project: path.basename(dir), item: lot.item, ...one });
       const last = lot.bids.at(-1)!;
       causes[cause] = (causes[cause] ?? 0) + 1;
@@ -346,6 +371,14 @@ function main() {
     const over = allSilences.filter((one) => (rule.name === 'adaptive' ? one.ms >= quietNeeded(one.live as Live, ADAPTIVE_DEFAULTS) : one.ms / 1000 >= rule.window({ by: one.by, bidAt: 0, now: 0, creator: null, cohost: null, overlapAt: 0 })));
     console.log(`${rule.name.padEnd(10)} window shorter than ${over.length} of them (${over.filter((one) => one.next.bid).length} before a bid)`);
   }
+  // Time saved: each lot played again with nobody ending it (the talk after its real sale left out).
+  const sum = (list: { s: number }[]) => list.reduce((total, one) => total + one.s, 0);
+  const med = (list: { s: number }[]) => (list.length ? [...list].sort((a, b) => a.s - b.s)[Math.floor(list.length / 2)]!.s.toFixed(1) : '-');
+  const clock = saved.filter((one) => one.cause === 'clock');
+  console.log(
+    `adaptive against fixed 8/5 with nobody ending the lot: ${saved.length} lots comparable, adaptive cut a bid or talk in ${openCut}; sooner by ${sum(saved).toFixed(1)} s in all (median ${med(saved)} s; ` +
+      `${med(saved.filter((one) => one.by === 'cohost'))} s on the cohost's bid, ${med(saved.filter((one) => one.by === 'creator'))} s on his); in the ${clock.length} lots the clock ended: ${sum(clock).toFixed(1)} s (median ${med(clock)} s)`,
+  );
   if (args.includes('--silences')) for (const one of allSilences.sort((a, b) => b.ms - a.ms)) console.log(JSON.stringify(one));
   const json = flag('--json');
   if (json) fs.writeFileSync(json, JSON.stringify({ totals, rows, silences: allSilences }, null, 1));

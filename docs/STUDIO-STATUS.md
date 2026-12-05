@@ -26,7 +26,7 @@ Everything is on branch `personal-studio`. It is not merged to `main`. Nothing h
      - The engine never starts a stream itself.
    - **Show limits:** `YAPPED_SHOW_MAX_HOURS` (6), `YAPPED_SHOW_IDLE_MINUTES` (20) and `YAPPED_SHOW_MAX_USD` (40, the live voice cost across a show).
    - **Budgets:** `YAPPED_BUDGET_<KIND>_DAY` and `_MONTH` for the live voice, models, paid transcription, images and the reader (defaults $25/$300, $10/$100, $5/$30, $5/$40, $3/$20; `off` for none), warned at 80%. A spent budget never stops a recording: the cohost sits out, the producer uses plain rules, editing waits with the reason.
-   - **Auction close:** `YAPPED_CLOSE_AFTER_ITS_BID_MS` and `YAPPED_CLOSE_AFTER_MS`. Left blank, nothing changes: Gremlin's bid sells after 8 s and his line keeps you company at 5 s. A shorter close is opt-in. `YAPPED_CLOSE_ADAPTIVE=on` closes on the talk instead: about 4 s of quiet (3–5 s) when nothing is going on, longer while you two are talking; Gremlin's own bid never gets the short close. Off until you have tried it.
+   - **Auction close:** left blank, the adaptive close (the default since 5 Dec): a lot sells after about 4 s of quiet when nothing is going on, and 6 s while you two are still on it. Gremlin's own bid always gets the 6 s. Nothing sells while either of you talks, while a bid of yours is still being written down, or while the referee is checking one. `YAPPED_CLOSE_ADAPTIVE=off` brings back the old close: 8 s after Gremlin's bid, 5 s after yours (`YAPPED_CLOSE_AFTER_ITS_BID_MS` and `YAPPED_CLOSE_AFTER_MS` change those, and setting either keeps the old close).
    - **Production:**
      - `YAPPED_BRIEF_MODEL`, the model that writes a brief (default `anthropic/claude-sonnet-5.5`; with no model, plain rules write it);
      - `YAPPED_DIRECTOR_REWORD=on`, if the quick model should reword cues;
@@ -720,11 +720,21 @@ plain name card with a simple icon is made on this computer and kept in
 
 Report: `research/gremlin-review.md`.
 
-- **Adaptive close** (`YAPPED_CLOSE_ADAPTIVE=on`, off by default): a standing bid sells after about 4 s of
-  quiet (3–5 s), longer while the two are talking; Gremlin's own bid never gets the short close. Replayed
-  over 87 lots of Joel's auctions it lost none of his late bids, and was quicker where nothing was going
-  on. The shipped 5 s after-its-bid switch would have sold over his "$1" after a 5.1 s pause. (**tested
-  with real recordings, offline**; how it feels is **awaiting Joel's performance review**)
+- **Adaptive close** (on by default since 5 Dec, at Joel's request; `YAPPED_CLOSE_ADAPTIVE=off` for the
+  fixed 8 s / 5 s): a standing bid sells after about 4 s of quiet (3–5 s), 6 s while the two are still on
+  it; Gremlin's own bid never gets the short close. Replayed over 87 lots of Joel's auctions it lost none of
+  his late bids, and was quicker where nothing was going on: played with nobody ending a lot, it sold
+  245 s sooner than the fixed close over 85 lots (median 4 s a lot; 76 s over the 23 lots the clock
+  ended). The shipped 5 s after-its-bid switch would have sold over his "$1" after a 5.1 s pause.
+  (**tested with real recordings, offline**; how it feels is **awaiting Joel's performance review**)
+  - What the gavel never does, each with a test in `engine/test/close-guarantees.test.ts` (**tested with
+    fixtures**): sell over a bid being said or still being written down, over a reply of Gremlin's being
+    made, while either of them talks, or while the referee has a ruling to give. Since 5 Dec the
+    referee's hold lasts the whole of its check (a line heard late in the hold had its second try cut
+    short before), the one-minute backstop waits for Gremlin's voice to end, and a bid of Gremlin's Joel
+    cannot beat waits for his breath instead of selling over him at 6 s. The backstops still sell over
+    talk that never stops (a lot open 70 s with no breath, a voice heard 20 s straight, a bid he cannot
+    beat after 15 s), so a noisy room cannot hang a game.
 - **Gremlin's personality**, from the recordings: catchphrases, repetition, exposition and pace talk, reply
   length, gaps, interruptions, opinions and competitiveness. Behaviour fixes that keep who Gremlin is
   were made (worn lines, pace talk as a slip); persona changes were **not** made. Six persona proposals
@@ -759,7 +769,7 @@ application itself was not built.
 1. Approve or decline the model-picked evaluation (about $3.50).
 2. Watch the six videos in `evidence/editorial/README.md`, then decide: endings that run into speech,
    closers that are now cut, whole-game length (156–171 s), the caption policy, the uncut episodes.
-3. Whether to try `YAPPED_CLOSE_ADAPTIVE=on`, and whether it becomes the default.
+3. How the adaptive close (now the default) feels in the room; `YAPPED_CLOSE_ADAPTIVE=off` goes back.
 4. The six Gremlin persona proposals in `research/gremlin-review.md`.
 5. Budget defaults (`.env.example`).
 6. Whether `deck-writer.ts` may download pictures from the web.

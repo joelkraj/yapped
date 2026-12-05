@@ -63,6 +63,8 @@ const ANSWER_AFTER_QUICK = 2500;
 const ANSWER_HOLD = 3500;
 /** A bid wins after this long whatever is being said. Only a backstop, so a game cannot hang on one item. */
 const SOLD_AT_LATEST = 60_000;
+/** A bid of the cohost's nobody can beat sells at a breath from 6 s on; this is when it sells whatever is going on (a room that is never quiet). */
+const UNBEATABLE_AT_LATEST = 15_000;
 /** After a sale, the next item waits at least this long... */
 const NEXT_ITEM_AFTER = 3000;
 /** ...and then for this much unbroken silence. While they are still going at each other, it waits. */
@@ -1308,7 +1310,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   /** The lot about to sell, for the board: its last stretch of count, or a sale held for the ears or the referee. */
   let lotClosing: Closing | null = null;
   /** A line of theirs with the referee, on a set that can tell no answer from a no: the sale waits for it (see askReferee). */
-  let refereeOn: { check: number; item: number } | null = null;
+  let refereeOn: { check: number; item: number; at: number } | null = null;
   /** When an unknown ruling left a possible bid of theirs open: the count before a sale starts again from here. */
   let keptOpenAt = 0;
   /** A call of theirs to end the bidding on their own standing bid, waiting for the cohost to have its say (see tick). */
@@ -4324,7 +4326,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     const item = index;
     const stale = () => check !== judging || item !== index || phase !== 'bidding' || !current;
     const ruled = set.judgeBidOutcome;
-    if (ruled) refereeOn = { check, item };
+    if (ruled) refereeOn = { check, item, at: Date.now() };
     const done = () => {
       if (refereeOn?.check === check) refereeOn = null;
     };
@@ -4399,7 +4401,13 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       micQuietMs: set.micQuietFor?.() ?? Infinity,
       micIsTheRoom: quietByEars(now),
       wordsAgoMs: now - realWordsAt,
+      voicesSounding: voiceOn(now),
     });
+  }
+
+  /** Whether the cohost's or the reader's voice is sounding, or a reply of the cohost's is being made (see Set.voicesSounding, and sounding where the set cannot say). */
+  function voiceOn(now: number): boolean {
+    return set.voicesSounding ? set.voicesSounding() : sounding(now);
   }
 
   /**
@@ -4409,7 +4417,9 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
    */
   function closeNow(now: number): boolean {
     if (!highBid) return false;
-    const step = closeStep(lotClosing, { now, lot: lastMoveAt, by: highBid.by, held: holdOn(now), timings: closeTimes });
+    const held = holdOn(now);
+    const pending = refereeOn && refereeOn.check === judging && refereeOn.item === index ? refereeOn.at : undefined;
+    const step = closeStep(lotClosing, { now, lot: lastMoveAt, by: highBid.by, held, timings: closeTimes, voice: held === 'speech' && voiceOn(now), ...(pending ? { refereeSince: pending } : {}) });
     const changed = !sameClosing(closingOf(lotClosing), closingOf(step.closing));
     lotClosing = step.closing;
     if (step.sell) return true;
@@ -5526,7 +5536,9 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       const saleDue =
         !!highBid &&
         (unbeatable && highBid.by === 'cohost'
-          ? (idle >= 1200 * pace && sinceMove >= 2500) || sinceMove >= 6000
+          ? // (The backstop at 6 s waits for a breath: a sale is never made over a voice, and an unbeatable bid is
+            // only ever sold over one after UNBEATABLE_AT_LATEST.)
+            (idle >= 1200 * pace && sinceMove >= 2500) || (sinceMove >= 6000 && (quiet >= 300 || sinceMove >= UNBEATABLE_AT_LATEST))
           : // (A bid of the cohost's that the creator may still be thinking about waits longer: the lean comes first.
             // One they have asked for time on waits for their next line, or the backstop: see timeAskedOn.)
             (closeIdle >= windowMs * pace && !(highBid.by === 'cohost' && timeAskedOn === lastMoveAt)) ||

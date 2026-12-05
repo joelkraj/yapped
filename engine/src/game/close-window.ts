@@ -42,20 +42,15 @@ export function closeTimings(given: CloseWindow = {}): CloseTimings {
 }
 
 /**
- * The window a live session closes on, from the env: left alone it is the game's own (8 s for a bid of
- * the cohost's the creator may be weighing, 5 s for any other). A shorter one is a change to how the
- * game feels, and so a switch Joel turns on (YAPPED_CLOSE_AFTER_ITS_BID_MS, YAPPED_CLOSE_AFTER_MS), not a
- * default: the replays of 2026-11-27 sat 8 to 9.5 s after his last sound, but "Gremlin never rushes the
- * creator" is his rule, and a quicker sale is his call to hear first.
+ * The window a live session closes on, from the env: left alone it is the adaptive close (see
+ * adaptiveFrom), which Joel asked for on 2026-12-05 after the replay of his auctions lost none of his late
+ * bids under it. YAPPED_CLOSE_ADAPTIVE=off gives the game's own fixed windows (8 s for a bid of the
+ * cohost's the creator may be weighing, 5 s for any other), and YAPPED_CLOSE_AFTER_ITS_BID_MS and
+ * YAPPED_CLOSE_AFTER_MS change those. "Gremlin never rushes the creator" is still the rule: the adaptive
+ * close never gives a bid of the cohost's less than 6 s of quiet.
  */
 export function closeWindowFrom(get: (key: string) => string | undefined): CloseWindow {
-  const ms = (key: string) => {
-    const raw = get(key)?.trim();
-    if (!raw) return undefined;
-    const value = Number(raw);
-    // (A window too short to say a number in is a typo, not a setting: it is left out.)
-    return Number.isFinite(value) && value >= 1000 && value <= 60_000 ? Math.round(value) : undefined;
-  };
+  const ms = (key: string) => fixedWindowFrom(get, key);
   const window: CloseWindow = {};
   const afterItsBidMs = ms('YAPPED_CLOSE_AFTER_ITS_BID_MS');
   const afterMs = ms('YAPPED_CLOSE_AFTER_MS');
@@ -66,8 +61,16 @@ export function closeWindowFrom(get: (key: string) => string | undefined): Close
   return window;
 }
 
+/** A fixed window set in the env, in ms, or undefined. (A window too short to say a number in is a typo, not a setting: it is left out.) */
+function fixedWindowFrom(get: (key: string) => string | undefined, key: string): number | undefined {
+  const raw = get(key)?.trim();
+  if (!raw) return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 1000 && value <= 60_000 ? Math.round(value) : undefined;
+}
+
 /**
- * The adaptive close (YAPPED_CLOSE_ADAPTIVE=on, off unless switched on): a standing bid sells after
+ * The adaptive close (on unless YAPPED_CLOSE_ADAPTIVE=off, see adaptiveFrom): a standing bid sells after
  * `quietMs` of real quiet when nothing is going on, and after `liveMs` while the talk about it is still
  * live (see liveTalk). Quiet is the same quiet the fixed windows count (nobody's voice, no reply of the
  * cohost's being made or played, no reader), so a window never runs while anyone talks: it only decides
@@ -146,12 +149,21 @@ export function quietNeeded(live: Live, adaptive: AdaptiveClose): number {
 }
 
 /**
- * The adaptive close from the env: YAPPED_CLOSE_ADAPTIVE=on turns it on (4 s of quiet, 6 s while the
- * talk is live); YAPPED_CLOSE_QUIET_MS (3000 to 5000) and YAPPED_CLOSE_LIVE_MS (the quiet to 8000) tune
- * it. Off, or anything else, leaves the fixed windows alone.
+ * The adaptive close from the env. It is how live sessions close since 2026-12-05 (Joel asked for it in
+ * the sessions he records tests with, and every recorded session is opened through this): 4 s of quiet,
+ * 6 s while the talk is live. YAPPED_CLOSE_QUIET_MS (3000 to 5000) and YAPPED_CLOSE_LIVE_MS (the quiet
+ * to 8000) tune it.
+ *
+ * YAPPED_CLOSE_ADAPTIVE=off is the way back to the fixed close (8 s after the cohost's bid, 5 s after
+ * theirs). A fixed window set by hand (YAPPED_CLOSE_AFTER_ITS_BID_MS, YAPPED_CLOSE_AFTER_MS) with the
+ * switch left blank is kept as the fixed close it was set as: it was someone's choice, and is not
+ * quietly replaced. YAPPED_CLOSE_ADAPTIVE=on turns it on whatever else is set.
  */
 export function adaptiveFrom(get: (key: string) => string | undefined): AdaptiveClose | undefined {
-  if (get('YAPPED_CLOSE_ADAPTIVE')?.trim().toLowerCase() !== 'on') return undefined;
+  const switched = get('YAPPED_CLOSE_ADAPTIVE')?.trim().toLowerCase() ?? '';
+  if (switched === 'off' || switched === 'fixed') return undefined;
+  const fixedByHand = ['YAPPED_CLOSE_AFTER_ITS_BID_MS', 'YAPPED_CLOSE_AFTER_MS'].some((key) => fixedWindowFrom(get, key) !== undefined);
+  if (switched !== 'on' && fixedByHand) return undefined;
   const ms = (key: string, low: number, high: number, fallback: number) => {
     const raw = get(key)?.trim();
     const value = raw ? Number(raw) : NaN;
@@ -191,6 +203,11 @@ export interface Listening {
   micIsTheRoom: boolean;
   /** How long since words of theirs (not a noise) were last written down. */
   wordsAgoMs: number;
+  /**
+   * The cohost's or the reader's voice is sounding, or a reply of the cohost's is being made (which may
+   * carry a bid of its own): Set.voicesSounding. Missing is false.
+   */
+  voicesSounding?: boolean;
 }
 
 /** A voice the voice service has heard for this long is a room it cannot tell from talk (as EARS_TRUSTED_MS in blind-auction.ts). */
@@ -204,7 +221,24 @@ export function holdFor(o: Listening): Hold {
   if (o.refereePending) return 'referee';
   if (o.earsBusy && !o.earsAreTheRoom) return 'ears';
   if ((o.talkingMs > 0 && o.talkingMs < TALK_TRUSTED_MS) || (o.micQuietMs < MIC_QUIET_MS && !o.micIsTheRoom) || o.wordsAgoMs < IN_FLOW_MS) return 'speech';
+  // (The cohost talking, or making a reply that may raise: the gavel never comes down over its voice. A
+  // sale due from the quiet never meets this, since quiet means no voice; the backstops can.)
+  if (o.voicesSounding) return 'speech';
   return null;
+}
+
+/**
+ * How long the referee may hold a sale: as long as the check now with it runs (450 ms for the line to
+ * settle, then two tries of 4 s at most, see askReferee and referee.ts: maxGraceMs covers it), and never
+ * past twice maxGraceMs from when the sale came due, so a lot cannot hang on checks that keep coming.
+ * A check begun before the sale came due is covered by dueAt + maxGraceMs, as before; one begun during a
+ * listening hold after it (a line written down in the last moments) gets its whole time too, where the
+ * old limit cut its second try short.
+ */
+export function refereeUntil(dueAt: number, refereeSince: number | undefined, maxGraceMs: number): number {
+  const latest = dueAt + maxGraceMs;
+  if (!refereeSince) return latest;
+  return Math.min(dueAt + 2 * maxGraceMs, Math.max(latest, refereeSince + maxGraceMs));
 }
 
 /** A lot that is closing: the bid it is closing on (`lot`), when its sale came due (0 while it is still counting down), and what holds it. */
@@ -222,16 +256,24 @@ export interface Closing {
 
 /**
  * The step taken each tick once a sale has come due: sell now, or hold it, and until when. A listening
- * hold lasts listenGraceMs from when it began; a referee hold as long as the check runs; neither past
- * maxGraceMs from when the sale came due.
+ * hold lasts listenGraceMs from when it began, and one for a voice of the set's (`voice`) as long as it
+ * sounds; neither past maxGraceMs from when the sale came due. A referee hold lasts as long as the check
+ * runs (see refereeUntil, with `refereeSince` when the check now pending began).
  */
-export function closeStep(prev: Closing | null, o: { now: number; lot: number; by: Player; held: Hold; timings: CloseTimings }): { closing: Closing; sell: boolean } {
+export function closeStep(prev: Closing | null, o: { now: number; lot: number; by: Player; held: Hold; timings: CloseTimings; voice?: boolean; refereeSince?: number }): { closing: Closing; sell: boolean } {
   const same = prev && prev.lot === o.lot && prev.by === o.by && prev.dueAt > 0;
   const dueAt = same ? prev.dueAt : o.now;
   const latest = dueAt + o.timings.maxGraceMs;
   const listening = o.held === 'ears' || o.held === 'speech';
   const listenSince = listening ? (same && prev.listenSince ? prev.listenSince : o.now) : 0;
-  const until = o.held === 'referee' ? latest : listening ? Math.min(latest, listenSince + o.timings.listenGraceMs) : o.now;
+  const until =
+    o.held === 'referee'
+      ? refereeUntil(dueAt, o.refereeSince, o.timings.maxGraceMs)
+      : listening
+        ? o.held === 'speech' && o.voice
+          ? latest
+          : Math.min(latest, listenSince + o.timings.listenGraceMs)
+        : o.now;
   const sell = !o.held || o.now >= until;
   return { closing: { lot: o.lot, by: o.by, until: sell ? o.now : until, held: sell ? null : o.held, dueAt, listenSince }, sell };
 }

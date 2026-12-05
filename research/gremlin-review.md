@@ -113,6 +113,15 @@ In the lot replay with the needle added, adaptive sold before the real sale in 2
 
 Keep 8 s / 5 s as the default until he has played with `YAPPED_CLOSE_ADAPTIVE=on`.
 
+**Update 2026-12-05:** Joel asked for the adaptive close in the sessions he records tests with. Since
+every live session's close is read in one place (`closeWindowFrom`, from the env), it is now the default
+for all of them, and `YAPPED_CLOSE_ADAPTIVE=off` is the way back to 8 s / 5 s. A fixed window already set
+by hand (`YAPPED_CLOSE_AFTER_ITS_BID_MS`, `YAPPED_CLOSE_AFTER_MS`) with the switch blank keeps the fixed
+close. Rerun of the replay the same day: 17 sessions, 87 lots, adaptive lost no late bid (0 of 87), and,
+each lot played again with nobody ending it, sold 245.1 s sooner than fixed 8/5 over 85 comparable lots
+(median 4.0 s a lot, 4.0 s on Gremlin's bid, 1.0 s on his; 76.0 s over the 23 lots the clock ended).
+`close-replay.ts` prints this as its last line.
+
 - The evidence says the adaptive close loses none of his late bids, and it is quicker wherever nothing is going on. **Tested with real recordings (offline).**
 - Whether 4 s feels right with him in the room, and whether the needle at 3 s after Gremlin's bid feels like company or like nagging, are his to hear. **Awaiting Joel's performance review.**
 - The replay also says the shipped `YAPPED_CLOSE_AFTER_ITS_BID_MS=5000` switch is the riskier way to be quicker: it would have sold over his "$1" after a 5.1 s weigh.

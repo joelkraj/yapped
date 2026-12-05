@@ -5,10 +5,10 @@ import { ADAPTIVE_DEFAULTS, closeWindowFrom, liveTalk, needleAfter, quietNeeded,
 import { createGame, type GameOptions, type Set } from '../src/game/game.js';
 
 /**
- * The adaptive auction close (YAPPED_CLOSE_ADAPTIVE=on): a standing bid sells after a short quiet when
- * nothing is going on, and waits longer while the talk about it is live (their turn to answer the
- * cohost's bid, a question in the air, them thinking out loud, the two talking over each other). Off
- * unless switched on: the fixed windows are unchanged (auction-close.test.ts pins those).
+ * The adaptive auction close (on unless YAPPED_CLOSE_ADAPTIVE=off, since 2026-12-05): a standing bid sells
+ * after a short quiet when nothing is going on, and waits longer while the talk about it is live (their
+ * turn to answer the cohost's bid, a question in the air, them thinking out loud, the two talking over
+ * each other). Switched off, the fixed windows are unchanged (auction-close.test.ts pins those).
  */
 
 const START = Date.parse('2026-12-04T12:00:00Z');
@@ -111,10 +111,15 @@ async function sixStands(t: TestContext, options: GameOptions = ADAPTIVE, extra:
 
 // The switch.
 
-test('the adaptive close is off unless switched on, and its numbers stay inside 3-5 s of quiet and 8 s live', () => {
+test('the adaptive close is on unless switched off (2026-12-05), and its numbers stay inside 3-5 s of quiet and 8 s live', () => {
   const from = (vars: Record<string, string>) => closeWindowFrom((key) => vars[key]);
-  assert.deepEqual(from({}), {}, "left alone: the game's own 8 s and 5 s");
-  assert.deepEqual(from({ YAPPED_CLOSE_ADAPTIVE: 'off' }), {});
+  assert.deepEqual(from({}), { adaptive: { quietMs: 4000, liveMs: 6000 } }, 'left alone: the adaptive close');
+  assert.deepEqual(from({ YAPPED_CLOSE_ADAPTIVE: '' }), { adaptive: { quietMs: 4000, liveMs: 6000 } });
+  // The one setting that brings back the fixed 8 s / 5 s close.
+  assert.deepEqual(from({ YAPPED_CLOSE_ADAPTIVE: 'off' }), {}, "switched off: the game's own 8 s and 5 s");
+  assert.deepEqual(from({ YAPPED_CLOSE_ADAPTIVE: ' OFF ' }), {});
+  // A fixed window set by hand with the switch blank stays the fixed close it was; "on" puts the adaptive one beside it.
+  assert.deepEqual(from({ YAPPED_CLOSE_AFTER_ITS_BID_MS: '5000' }), { afterItsBidMs: 5000 });
   assert.deepEqual(from({ YAPPED_CLOSE_ADAPTIVE: 'on' }), { adaptive: { quietMs: 4000, liveMs: 6000 } });
   assert.deepEqual(from({ YAPPED_CLOSE_ADAPTIVE: ' ON ', YAPPED_CLOSE_QUIET_MS: '3000', YAPPED_CLOSE_LIVE_MS: '7000' }), { adaptive: { quietMs: 3000, liveMs: 7000 } });
   // (A quiet outside 3-5 s, or a live window under the quiet or past 8 s, is a typo: the default is kept.)

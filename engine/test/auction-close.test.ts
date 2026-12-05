@@ -275,7 +275,7 @@ test('no sale while the ears are writing down a line of theirs, and none held lo
   assert.equal(quick.sales(), 1);
 });
 
-test('a line with the referee holds the sale, never longer than maxGraceMs, however the holds take turns', async (t) => {
+test('a line with the referee holds the sale for as long as its check runs, never past twice maxGraceMs, however the holds take turns', async (t) => {
   // A referee that never answers (the real one gives up after 4 s, twice: see referee.ts).
   const never = () => new Promise<Judgement<number>>(() => undefined);
   const tb = await sixStands(t, LIVE, { judgeBidOutcome: never });
@@ -284,7 +284,7 @@ test('a line with the referee holds the sale, never longer than maxGraceMs, howe
   const due = tb.quietFrom + 5000;
   const held: (string | null | undefined)[] = [];
   let soldAt = 0;
-  for (let at = due - 300; at < due + 12_000 && !soldAt; at += 1500) {
+  for (let at = due - 300; at < due + 21_000 && !soldAt; at += 1500) {
     await tb.until(at);
     held.push(tb.state().closing?.held);
     tb.hears();
@@ -301,7 +301,8 @@ test('a line with the referee holds the sale, never longer than maxGraceMs, howe
   assert.ok(held.includes('referee'), `held for the referee: ${held}`);
   assert.equal(tb.sales(), 1);
   assert.equal(tb.state().lastResult?.winner, 'cohost');
-  assert.ok(Math.abs(soldAt - (due + 9000)) <= 200, `sold ${soldAt - due} ms past the window`);
+  // (Each line starts a check of its own, so the referee holds on; the limit is twice maxGraceMs.)
+  assert.ok(Math.abs(soldAt - (due + 18_000)) <= 200, `sold ${soldAt - due} ms past the window`);
   t.mock.timers.reset();
 
   // Measured on its own: held from the moment it came due until maxGraceMs past it, then sold.
@@ -596,12 +597,19 @@ test('his "Sold." with the ears still on a line holds the sale for the listening
   assert.equal(tb.state().lastResult?.winner, 'creator');
 });
 
-test("a live session closes on the game's own 8 s unless a shorter window is switched on, and a typo is not a window", () => {
+test("a live session closes adaptively unless switched off; then on the game's own 8 s unless a shorter window is set, and a typo is not a window", () => {
   const from = (vars: Record<string, string>) => closeWindowFrom((key) => vars[key]);
-  assert.deepEqual(from({}), {}, "left alone: the game's own timings");
+  const ADAPTIVE_ON = { adaptive: { quietMs: 4000, liveMs: 6000 } };
+  assert.deepEqual(from({}), ADAPTIVE_ON, 'left alone: the adaptive close (2026-12-05)');
+  assert.deepEqual(from({ YAPPED_CLOSE_ADAPTIVE: 'off' }), {}, "switched off: the game's own timings");
+  // (A fixed window set by hand, with the switch blank, is kept as the fixed close it was set as.)
   assert.deepEqual(from({ YAPPED_CLOSE_AFTER_ITS_BID_MS: '5000' }), { afterItsBidMs: 5000 });
   assert.deepEqual(from({ YAPPED_CLOSE_AFTER_ITS_BID_MS: ' 6000 ', YAPPED_CLOSE_AFTER_MS: '4000' }), { afterItsBidMs: 6000, afterMs: 4000 });
-  for (const typo of ['5', 'five', '-5000', '600000', '']) assert.deepEqual(from({ YAPPED_CLOSE_AFTER_ITS_BID_MS: typo }), {}, typo);
+  // (A typo is not a window: it neither changes the fixed close nor turns the adaptive one off.)
+  for (const typo of ['5', 'five', '-5000', '600000', '']) {
+    assert.deepEqual(from({ YAPPED_CLOSE_AFTER_ITS_BID_MS: typo }), ADAPTIVE_ON, typo);
+    assert.deepEqual(from({ YAPPED_CLOSE_ADAPTIVE: 'off', YAPPED_CLOSE_AFTER_ITS_BID_MS: typo }), {}, typo);
+  }
 });
 
 test('the line that keeps him company while he weighs its bid still comes before the sale, at 8 s and at 5 s', async (t) => {
