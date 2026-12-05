@@ -5,6 +5,7 @@ import type { Caption, Cut, EditDecision, Player, Shot, SoundCue } from '@yapped
 import { ffmpeg } from '../ffmpeg.js';
 import { picturePath } from '../game/pictures.js';
 import { POP_SEC } from './autoedit.js';
+import { boardGeometry, boardRow, ROW_TEXT, settleBoards } from './board.js';
 import { graphFromFile } from '../editing/graph.js';
 import { writeAvatarFrames } from './avatar.js';
 import { assTime, audioSegment, captionsOnOutputClock, finishLoudness, fitText, fittedAss, MIX_AUDIO, shortMix, textWidth, type RenderOptions } from './render.js';
@@ -47,21 +48,6 @@ const BUILD = { size: 330, y: 1376, creatorX: 102, cohostX: 648, pop: 640, popSe
 /** Persistent game state lives below the faces and above the Shorts controls. */
 const GAME_BOARD = { top: 1110, bottom: 1715, pictureY: 1390, picture: 82 };
 
-/** One board slot's shared text/image geometry. Six to ten slots use a compact second row. */
-export function boardSlotLayout(player: Player, index: number, count: number): { x: number; y: number; labelY: number; size: number } {
-  const total = Math.max(1, Math.min(10, count));
-  const compact = total > 5;
-  const row = compact ? Math.floor(index / 5) : 0;
-  const column = compact ? index % 5 : index;
-  const columns = compact ? Math.min(5, total - row * 5) : total;
-  const size = compact ? 58 : GAME_BOARD.picture;
-  const width = 450;
-  const start = player === 'creator' ? 42 : 588;
-  const x = start + (columns <= 1 ? (width - size) / 2 : (column * (width - size)) / (columns - 1));
-  const y = compact ? 1350 + row * 135 : GAME_BOARD.pictureY;
-  return { x, y, labelY: y + size + (compact ? 24 : 30), size };
-}
-
 // ASS colours are blue-green-red.
 const WHITE = '&HFFFFFF&';
 const COLOUR = { creator: '&HFFD03F&', cohost: '&H1F8AFF&', producer: '&H3FD2FF&', yes: '&H4BE03B&', no: '&H303BFF&', title: '&H3FD2FF&' };
@@ -81,6 +67,24 @@ export function onOutput(atSec: number, cuts: Cut[]): number | null {
 /** "between(t,a,b)+between(t,c,d)": true during any of these stretches of the finished video. */
 export function during(spans: { startSec: number; endSec: number }[]): string {
   return spans.length ? spans.map((span) => `between(t,${span.startSec.toFixed(3)},${span.endSec.toFixed(3)})`).join('+') : '0';
+}
+
+/**
+ * A caption word as it is drawn: Latin letters, digits and their punctuation only, or nothing if none of it is a word:
+ * not a separator from the reply's text ("•", 5718f1), not a reply in another script (cae512's Gremlin
+ * said "不客气。" live, and the Short burned it; the captions are English).
+ */
+export function captionWord(text: string): string {
+  const latin = text.replace(/[^\p{Script=Latin}\p{N}\p{P}\p{Sc}\s'’-]/gu, '').replace(/[•·●▪◦]/g, '').trim();
+  return /[\p{Script=Latin}\p{N}]/u.test(latin) ? latin : '';
+}
+
+/** A caption with only its words: each word as `captionWord` draws it, and none at all if nothing is left. */
+export function cleanCaption<T extends Caption>(cap: T): T | null {
+  const words = cap.words?.map((word) => ({ ...word, text: captionWord(word.text) })).filter((word) => word.text);
+  const text = cap.text.split(/\s+/).map(captionWord).filter(Boolean).join(' ');
+  if (!text && !words?.length) return null;
+  return { ...cap, text, ...(cap.words ? { words } : {}) };
 }
 
 function captionText(cap: Caption, names: { creator: string; cohost: string }): string {
@@ -151,15 +155,6 @@ export function boardTitleFit(title: string, progress: string) {
   const one = fitText(title, { width, size: 43, minSize: 28 });
   if (one.scaleX === 100) return one;
   return fitText(title, { width, size: 30, minSize: 22, maxLines: 2 });
-}
-
-/** How wide a board slot's name may be: the distance to the next slot's middle, less a gap. */
-export function boardSlotWidth(count: number): number {
-  const total = Math.max(1, Math.min(10, count));
-  const compact = total > 5;
-  const columns = compact ? 5 : total;
-  const size = compact ? 58 : GAME_BOARD.picture;
-  return columns <= 1 ? 440 : Math.max(size, (450 - size) / (columns - 1) - 8);
 }
 
 export function buildAss(edit: EditDecision, shots: Shot[], den = false, opts: { captionY?: number } = {}): string {
@@ -241,18 +236,17 @@ export function buildAss(edit: EditDecision, shots: Shot[], den = false, opts: {
   }
 
   const captionY = opts.captionY ?? (hasBoard ? CAPTION_Y_WITH_BOARD : CAPTION_Y);
-  for (const cap of stackCaptions(captionsOnOutputClock(edit.captions, edit.cuts))) add(cap.startSec, cap.endSec, 'Cap', `{${captionPlace(cap.row, captionY)}${pop}}${captionText(cap, names)}`);
+  const shown = edit.captions.map(cleanCaption).filter((cap): cap is Caption => cap !== null);
+  for (const cap of stackCaptions(captionsOnOutputClock(shown, edit.cuts))) add(cap.startSec, cap.endSec, 'Cap', `{${captionPlace(cap.row, captionY)}${pop}}${captionText(cap, names)}`);
 
   // A fixed, format-aware board: the camera can cut underneath it without making the viewer rebuild state.
   const short = (text: string, limit = 18) => {
     const clean = text.replace(/[{}\\]/g, '').trim();
     return clean.length <= limit ? clean : `${clean.slice(0, limit - 1).trimEnd()}…`;
   };
-  const boardCounts: Record<Player, number> = {
-    creator: Math.max(1, ...(edit.boards ?? []).map((board) => board.sides.creator.slots.length)),
-    cohost: Math.max(1, ...(edit.boards ?? []).map((board) => board.sides.cohost.slots.length)),
-  };
-  for (const board of captionsOnOutputClock(edit.boards ?? [], edit.cuts)) {
+  const settled = settleBoards(edit.boards ?? []);
+  const geometry = boardGeometry(settled);
+  for (const board of captionsOnOutputClock(settled, edit.cuts)) {
     add(board.startSec, board.endSec, 'BoardTitle', `{\\pos(${W / 2},${GAME_BOARD.top + 34})}${fittedAss(boardTitleFit(board.title.toUpperCase(), board.progress ? short(board.progress.toUpperCase(), 20) : ''))}`);
     if (board.progress) add(board.startSec, board.endSec, 'BoardSmall', `{\\an9\\pos(1035,${GAME_BOARD.top + 32})}${short(board.progress.toUpperCase(), 20)}`);
     if (board.center) {
@@ -271,14 +265,11 @@ export function buildAss(edit: EditDecision, shots: Shot[], den = false, opts: {
       // (With the builds painted, the picture is the lineup: no row of names under it.)
       if (edit.builds?.length) continue;
       side.slots.slice(0, 10).forEach((slot, i) => {
-        const layout = boardSlotLayout(player, i, boardCounts[player]);
-        const sx = layout.x + layout.size / 2;
-        const compact = layout.size < GAME_BOARD.picture;
-        // Each name fits its own column: two lines, smaller, squeezed, and cut short only as a last resort.
-        const font = compact ? 16 : 24;
-        const fit = fitText(slot.label === 'OPEN' ? 'OPEN' : slot.label.toUpperCase(), { width: boardSlotWidth(boardCounts[player]), size: font, minSize: compact ? 11 : 14, maxLines: 2 });
-        const meta = slot.meta ? `{\\fs${Math.min(font + 1, fit.size + 3)}\\c${COLOUR[player]}}${short(slot.meta.toUpperCase(), compact ? 6 : 9)}\\N` : '';
-        add(board.startSec, board.endSec, slot.label === 'OPEN' ? 'BoardOpen' : 'BoardSlot', `{\\pos(${sx},${layout.labelY})}${meta}{\\c${WHITE}}${fittedAss(fit)}`);
+        const row = boardRow(player, i, geometry[player]);
+        // Each name has the rest of its row: smaller, then squeezed, and cut short only as a last resort.
+        const fit = fitText(slot.label === 'OPEN' ? 'OPEN' : slot.label.toUpperCase(), { width: row.labelW, size: row.size, minSize: row.minSize, maxLines: 1, minScaleX: 70 });
+        if (slot.meta) add(board.startSec, board.endSec, 'BoardSlot', `{\\an4\\pos(${row.metaX},${row.middleY})\\fs${Math.min(ROW_TEXT.meta, fit.size)}\\c${COLOUR[player]}}${short(slot.meta.toUpperCase(), 9)}`);
+        add(board.startSec, board.endSec, slot.label === 'OPEN' ? 'BoardOpen' : 'BoardSlot', `{\\an4\\pos(${row.labelX},${row.middleY})\\c${WHITE}}${fittedAss(fit)}`);
       });
     }
     if (board.footer) add(board.startSec, board.endSec, 'BoardFooter', `{\\pos(${W / 2},${GAME_BOARD.bottom - 38})}${short(board.footer.toUpperCase(), 44)}`);
@@ -523,10 +514,10 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
     if (!file || !fs.existsSync(file) || edit.builds?.length) continue;
     inputs.push('-loop', '1', '-framerate', String(FPS), '-t', total.toFixed(3), '-i', file);
     const input = next++;
-    const count = Math.max(1, ...(edit.boards ?? []).map((board) => board.sides[player].slots.slice(0, 10).length));
-    const layout = boardSlotLayout(player, index, count);
-    const inner = layout.size - 8;
-    graph.push(`[${input}:v]format=rgba,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${layout.size}:${layout.size}:4:4:white[bp${input}]`);
+    const layout = boardRow(player, index, boardGeometry(edit.boards ?? [])[player]).picture;
+    if (!layout) continue;
+    const inner = layout.size - 6;
+    graph.push(`[${input}:v]format=rgba,scale=${inner}:${inner}:force_original_aspect_ratio=increase,crop=${inner}:${inner},pad=${layout.size}:${layout.size}:3:3:white[bp${input}]`);
     overlay(`bp${input}`, `x=${layout.x.toFixed(1)}:y=${layout.y}`, during(captionsOnOutputClock(spans, edit.cuts)));
   }
   // A build-off: each player's build on their side of the board, changing as they win things, and coming

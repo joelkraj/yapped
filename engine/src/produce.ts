@@ -87,7 +87,7 @@ export interface Production {
   error?: string;
   shorts: ProducedShort[];
   /** The full-length video of the whole game, if it could be made. */
-  episode?: { title: string; durationSec: number; kind?: 'episode' };
+  episode?: { title: string; durationSec: number; kind?: 'episode'; /** What a person should know before posting it (the camera was off, say). */ warnings?: string[] };
   /** What the language models cost for this session's edit. Voice and transcription are not counted yet. */
   spend: Tally;
   /** Stages taken as they were from an earlier run instead of being done again. */
@@ -125,7 +125,7 @@ const MIN_SESSION_SEC = 45;
  * The versions of the code each stage runs. Change one when a change to that code should make finished
  * work be done again; leave it when old results are still good.
  */
-export const STAGE_VERSIONS = { select: '1', edit: '3', render: '2', episode: '1', segment: '1' } as const;
+export const STAGE_VERSIONS = { select: '1', edit: '3', render: '2', episode: '2', segment: '1' } as const;
 
 const fileOf = (sessionId: string) => path.join(projectsDir, sessionId, 'produce.json');
 
@@ -639,7 +639,7 @@ async function episodeStage(
   if (done) {
     reused.push(id);
     const episode = await described().catch(() => null);
-    if (episode) production.episode = { title: episode.title, durationSec: episode.durationSec, kind: 'episode' };
+    if (episode) production.episode = { title: episode.title, durationSec: episode.durationSec, kind: 'episode', ...(episode.warnings?.length ? { warnings: episode.warnings } : {}) };
     return;
   }
   if (named('episode') && fs.existsSync(path.join(projectDir, 'episode', 'episode.mp4'))) {
@@ -649,7 +649,7 @@ async function episodeStage(
     await stages.begin(id, { kind: 'episode', inputs, config, contentKind: 'episode' });
     await stages.failed(id, 'a post names the episode as it is, so it was not made again over it', 'held');
     const episode = await described().catch(() => null);
-    if (episode) production.episode = { title: episode.title, durationSec: episode.durationSec, kind: 'episode' };
+    if (episode) production.episode = { title: episode.title, durationSec: episode.durationSec, kind: 'episode', ...(episode.warnings?.length ? { warnings: episode.warnings } : {}) };
     return;
   }
   await at('Making the full episode');
@@ -658,7 +658,7 @@ async function episodeStage(
     const episode = await spending.run(production.spend, () => steps.episode(sessionId, log));
     const outputs = await Promise.all(['episode.mp4', 'episode.json'].map((name) => path.join(projectDir, 'episode', name)).filter((file) => fs.existsSync(file)).map((file) => outputOf(projectDir, file)));
     await stages.done(id, outputs);
-    production.episode = { title: episode.title, durationSec: episode.durationSec, kind: 'episode' };
+    production.episode = { title: episode.title, durationSec: episode.durationSec, kind: 'episode', ...(episode.warnings?.length ? { warnings: episode.warnings } : {}) };
   } catch (err) {
     await stages.failed(id, err);
     log(`No full episode: ${errorOf(err)}`);

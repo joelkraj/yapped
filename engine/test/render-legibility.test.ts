@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import type { EditDecision } from '@yapped/shared';
 import type { SessionEvent } from '../src/render/autoedit.js';
 import { finishChain, fitText, SHORT_AUDIO, SHORT_LIMITER, shortMix, textWidth } from '../src/render/render.js';
-import { boardSlotWidth, boardTitleFit, buildAss } from '../src/render/speaker.js';
+import { boardGeometry, boardRow } from '../src/render/board.js';
+import { boardTitleFit, buildAss } from '../src/render/speaker.js';
 import { mysteryList, whoAmICards, whoAmIReveals } from '../src/render/studio.js';
 
 const names = { creator: 'Joel', cohost: 'Gremlin' };
@@ -58,7 +59,7 @@ test('a caption that overlaps the next by a moment is ended, not stacked', () =>
   assert.equal(caps[0]!.end, caps[1]!.start);
 });
 
-test('ranking slot names fit their own column, wrapped or smaller, and keep their words', () => {
+test('ranking slot names fit their own row, at least 34 px, and keep their words', () => {
   const labels = ['Time travel', 'Super strength', 'Flying', 'Invisibility', 'Teleportation'];
   const ass = buildAss(
     edit({
@@ -76,16 +77,22 @@ test('ranking slot names fit their own column, wrapped or smaller, and keep thei
     }),
     [],
   );
-  const width = boardSlotWidth(labels.length);
-  const slots = dialogues(ass, 'BoardSlot');
+  const geometry = boardGeometry([{ sides: { creator: { slots: labels.map((label, i) => ({ label, meta: `#${i + 1}` })) }, cohost: { slots: labels.map((label) => ({ label })) } } }] as unknown as NonNullable<EditDecision['boards']>);
+  // The names (white); the ranks before them are drawn on their own.
+  const slots = dialogues(ass, 'BoardSlot').filter((slot) => slot.text.includes('&HFFFFFF&'));
   assert.equal(slots.length, 10);
   for (const slot of slots) {
+    const x = Number(/\\pos\((\d+)/.exec(slot.text)![1]);
+    const player = x >= 540 ? 'cohost' : 'creator';
+    const width = boardRow(player, 0, geometry[player]).labelW;
     // The name is the last override block's text: its size and squeeze, then its lines.
     const name = slot.text.slice(slot.text.lastIndexOf('{'));
     const size = Number(/\\fs(\d+)/.exec(name)![1]);
+    assert.ok(size >= 34, `${name} at ${size} px`);
     const squeeze = Number(/\\fscx(\d+)/.exec(name)?.[1] ?? 100) / 100;
     const lines = name.replace(/^\{[^}]*\}/, '').split('\\N');
-    for (const line of lines) assert.ok(textWidth(line, size) * squeeze <= width + 0.5, `"${line}" is ${textWidth(line, size) * squeeze}px in a ${width}px column`);
+    for (const line of lines) assert.ok(x + textWidth(line, size) * squeeze <= (player === 'cohost' ? 1040 : 520) + 0.5, `"${line}" runs past its half`);
+    assert.ok(textWidth(lines[0]!, size) * squeeze <= width + 0.5);
     assert.ok(!name.includes('…'), `cut short: ${name}`);
   }
   const all = slots.map((slot) => slot.text.replace(/\{[^}]*\}/g, '').replace(/\\N/g, ' ')).join('|');

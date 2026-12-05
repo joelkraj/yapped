@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { GameItem } from '@yapped/shared';
 import { cutsFromSpeech, gameBoardsFor, type SessionEvent, withCohostLines } from '../src/render/autoedit.js';
-import { boardSlotLayout, buildAss } from '../src/render/speaker.js';
+import { boardRow } from '../src/render/board.js';
+import { buildAss } from '../src/render/speaker.js';
 import type { Word } from '../src/render/words.js';
 
 const names = { creator: 'Joel', cohost: 'Gremlin' };
@@ -82,13 +83,17 @@ test('a producer reveal survives as speech even before either player answers', (
   assert.deepEqual(cuts, [{ startSec: 1.42, endSec: 2.54 }]);
 });
 
-test('large boards use two stable rows instead of dropping ranks six through ten', () => {
-  const first = boardSlotLayout('creator', 0, 10);
-  const sixth = boardSlotLayout('creator', 5, 10);
-  const tenth = boardSlotLayout('creator', 9, 10);
-  assert.ok(sixth.y > first.y);
-  assert.ok(tenth.x > sixth.x);
-  assert.equal(first.size, sixth.size);
+test('large boards use two stable columns of five instead of dropping ranks six through ten', () => {
+  const geometry = { count: 10, pictures: true, footer: false, gutter: 50 };
+  const first = boardRow('creator', 0, geometry);
+  const fifth = boardRow('creator', 4, geometry);
+  const sixth = boardRow('creator', 5, geometry);
+  const tenth = boardRow('creator', 9, geometry);
+  assert.ok(fifth.middleY > first.middleY);
+  assert.equal(sixth.middleY, first.middleY);
+  assert.equal(tenth.middleY, fifth.middleY);
+  assert.ok(sixth.metaX > first.metaX);
+  assert.equal(first.picture!.size, sixth.picture!.size);
 });
 
 test('a sealed rank is a padlock on the cohost\'s side of the board until the creator\'s rank is in', () => {

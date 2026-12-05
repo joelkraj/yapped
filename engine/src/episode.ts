@@ -12,6 +12,9 @@ import { getLlm } from './llm/llm.js';
 import { withCohostLines, type SessionEvent } from './render/autoedit.js';
 import { posesIn, writeAvatarFrames } from './render/avatar.js';
 import { finishLoudness, MIX_AUDIO } from './render/render.js';
+import { sessionUnits, type Unit } from './render/moments.js';
+import { captionWord } from './render/speaker.js';
+import { OFF_GAME, shortSpan } from './render/whole-game.js';
 import { sessionWords, type Word } from './render/words.js';
 import { SESSION } from './shorts.js';
 
@@ -45,6 +48,84 @@ export interface Episode {
   kind?: 'episode';
   /** Packaging the writer produced that the evidence did not back, and what replaced it. */
   packaging?: PackagingCheck[];
+  /** What is wrong with it that a person should know before posting it (the camera was off, say). */
+  warnings?: string[];
+}
+
+/** One look at the camera: when (seconds into what was looked at), how spread its brightness is (10th to 90th percentile), and how much it changed since the look before. */
+export interface CameraLook {
+  t: number;
+  low: number;
+  high: number;
+  dif: number;
+}
+
+/** A picture with less spread than this is black or one flat colour: a lens cap, a blank wall, a camera still starting. */
+const FLAT_SPREAD = 40;
+/** The most of an episode's opening that is trimmed for an empty picture. */
+const MOST_EMPTY_OPENING_SEC = 15;
+
+/**
+ * Where the camera's picture starts, in seconds from the start of the looks: the first look that is not flat,
+ * if the looks before it are (37c146 opened on 1.2 s of black and 3 s of blank wall; b7c11c on 1 s of black).
+ * Zero if the first look already shows something, and never more than MOST_EMPTY_OPENING_SEC.
+ */
+export function emptyOpeningSec(looks: CameraLook[], most = MOST_EMPTY_OPENING_SEC): number {
+  const shown = looks.find((look) => look.high - look.low >= FLAT_SPREAD);
+  if (!shown) return 0;
+  return Math.min(most, Math.max(0, shown.t));
+}
+
+/**
+ * The camera recorded only a still picture the whole time: the "camera off" card 7506d8 was packaged with
+ * for all 192 s. Its looks are seconds apart; a real room changes between them (37c146: 4 to 53), the card
+ * does not (0 to 0.15).
+ */
+export function cameraWasOff(looks: CameraLook[]): boolean {
+  if (looks.length < 5) return false;
+  return looks.slice(1).every((look) => look.dif < 1);
+}
+
+async function lookAtCamera(file: string, fromSec: number, forSec: number, keyframesOnly: boolean): Promise<CameraLook[]> {
+  const args = [
+    ...(keyframesOnly ? ['-skip_frame', 'nokey'] : []),
+    '-ss', fromSec.toFixed(3), '-t', forSec.toFixed(3), '-i', file, '-an',
+    '-vf', `${keyframesOnly ? '' : 'fps=4,'}scale=160:-2,signalstats,metadata=print:file=-`, '-f', 'null', '-',
+  ];
+  try {
+    const { stdout } = await ffmpeg(args);
+    const looks: CameraLook[] = [];
+    for (const block of stdout.toString().split(/(?=frame:)/)) {
+      const t = Number(/pts_time:([\d.]+)/.exec(block)?.[1]);
+      const low = Number(/YLOW=([\d.]+)/.exec(block)?.[1]);
+      const high = Number(/YHIGH=([\d.]+)/.exec(block)?.[1]);
+      const dif = Number(/YDIF=([\d.]+)/.exec(block)?.[1]);
+      if ([t, low, high, dif].every(Number.isFinite)) looks.push({ t, low, high, dif });
+    }
+    return looks;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Where the episode ends: the game's end and its closing exchange, as the whole game's Short ends
+ * (`shortSpan`), and then the talk after it for as long as it is about the game. It stops at the first
+ * line about the set (`OFF_GAME`: f9340e ended on Joel's "It's kind of sluggish", ecd0db on talk about the
+ * app). With no game record, or no such line, the end is left where it was.
+ */
+export function gameEndSec(units: Unit[], events: SessionEvent[], endSec: number, holdSec = 1.5): number {
+  const span = shortSpan(units, events);
+  if (!span) return endSec;
+  const kept = span.coda ?? span.last;
+  const gameOver = units[kept]!.endSec;
+  const offGame = units.findIndex((unit, i) => i > kept && unit.startSec >= gameOver && unit.speaker !== 'producer' && OFF_GAME.test(unit.text));
+  if (offGame < 0) return endSec;
+  // The last line said before the talk turned to the set, and a moment after it (not into the next word).
+  const before = units.filter((unit) => unit.endSec <= units[offGame]!.startSec + 0.01 && unit.startSec >= 0);
+  const lastSaid = Math.max(gameOver, ...before.map((unit) => unit.endSec));
+  const end = Math.min(lastSaid + holdSec, units[offGame]!.startSec - 0.1);
+  return Math.min(endSec, Math.max(lastSaid, end));
 }
 
 /**
@@ -114,7 +195,9 @@ export function chaptersFor(events: GameEvent[], startSec: number, endSec: numbe
     const unit = byRound ? (event.round ?? 0) : Number.isFinite(lot) ? lot : 0;
     if (!unit || unit <= last) continue;
     last = unit;
-    const title = byRound ? `Round ${unit}` : event.item?.trim() ? event.item.trim().replace(/^./, (c) => c.toUpperCase()).slice(0, 60) : `Item ${unit}`;
+    // (The game's end counts on as a lot with nothing on the block: 7506d8's last chapter was "Item 11".)
+    const title = byRound ? `Round ${unit}` : event.item?.trim() ? event.item.trim().replace(/^./, (c) => c.toUpperCase()).slice(0, 60) : event.phase === 'finished' ? 'The result' : null;
+    if (!title) continue;
     const atSec = event.t - startSec;
     if (atSec - chapters.at(-1)!.atSec < 10) {
       // Too close to the one before: this one takes over that chapter, unless it is the opening.
@@ -168,6 +251,9 @@ export function captionLines(words: Word[], maxWords = 7, maxChars = 42): Line[]
   // The record of a cohost reply made of two sentences can have them joined with no space ("door.One
   // dollar?"), and a word taken from it carries that: the space goes back in.
   words = words.map((word) => (GLUED.test(word.text) ? { ...word, text: unglue(word.text) } : word));
+  // Nothing that is not a word: a separator from the reply's text ("•", 5718f1), or a reply in another
+  // script (cae512's Gremlin said "不客气。" live; the captions are English).
+  words = words.map((word) => ({ ...word, text: captionWord(word.text) })).filter((word) => word.text);
   for (const lane of [words.filter((word) => !isReader(word)), words.filter(isReader)]) {
     let last: Line | undefined;
     for (const word of lane) {
@@ -344,7 +430,27 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
     const at = whole.inside.map((one) => `${clock(one.startSec)}-${clock(one.endSec)}`).join(', ');
     throw new LeftOutError(`The creator left out ${at}, in the middle of the game; a full episode in one piece would show it, so none is made.`);
   }
-  const { startSec, endSec } = whole.span;
+  let { startSec, endSec } = whole.span;
+  const warnings: string[] = [];
+  // Whatever the camera showed: nothing but a still card the whole time, or an empty picture at the start.
+  const camFile = path.join(projectDir, cam.file);
+  if (cameraWasOff(await lookAtCamera(camFile, 0, timeline.durationSec, true))) {
+    const note = 'The camera was off for the whole session: the episode shows the "camera off" picture throughout, and so does its thumbnail.';
+    warnings.push(note);
+    log(note);
+  } else {
+    const empty = emptyOpeningSec(await lookAtCamera(camFile, startSec, MOST_EMPTY_OPENING_SEC + 1, false));
+    if (empty > 0.2) {
+      log(`The camera shows nothing for the first ${empty.toFixed(1)} s, which is trimmed off`);
+      startSec += empty;
+    }
+  }
+  // The end: the game's end and its closing exchange, before the talk turns to the set.
+  const gameEnd = gameEndSec((await sessionUnits(projectDir, timeline)).units, events as SessionEvent[], endSec);
+  if (gameEnd < endSec - 0.5 && gameEnd > startSec + 10) {
+    log(`The talk after the game turns to the set at ${clock(gameEnd)}; the episode ends there`);
+    endSec = gameEnd;
+  }
   const words = allWords.filter((word) => word.startSec >= startSec && word.endSec <= endSec);
   if (!words.length) throw new UserError('Nobody says anything in what is left of this session.');
   const durationSec = endSec - startSec;
@@ -439,7 +545,7 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
     { cwd: out },
   ).catch(() => undefined);
 
-  const episode: Episode = { kind: 'episode', title: written.title, description: written.description, chapters, durationSec, thumbnailText: written.thumbnail, madeAt: new Date().toISOString(), ...(written.checks.length ? { packaging: written.checks } : {}) };
+  const episode: Episode = { kind: 'episode', title: written.title, description: written.description, chapters, durationSec, thumbnailText: written.thumbnail, madeAt: new Date().toISOString(), ...(written.checks.length ? { packaging: written.checks } : {}), ...(warnings.length ? { warnings } : {}) };
   await fsp.writeFile(path.join(out, 'episode.json'), JSON.stringify(episode, null, 2));
   return episode;
 }
