@@ -60,6 +60,16 @@ const words = (text: string, from: number, speaker: 'creator' | 'cohost', durati
   return parts.map((word, i) => ({ text: word, startSec: Math.round((from + i * step) * 1000) / 1000, endSec: Math.round((from + i * step + step * 0.9) * 1000) / 1000, speaker }));
 };
 
+/**
+ * When the show went on: the time its session id names (the engine names a session by its local start
+ * time), or a fixed morning for an id that names none. Today and the learning view only count a show that
+ * has begun.
+ */
+export function showBegunAt(sessionId: string): number {
+  const m = /^(\d{4})-(\d\d)-(\d\d)-(\d\d)-(\d\d)-(\d\d)-/.exec(sessionId);
+  return m ? new Date(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +m[6]!).getTime() : Date.parse('2026-12-04T10:00:00.000Z');
+}
+
 /** Write a long show's project into `projectsDir/<sessionId>`, and its rundown into `projectsDir/_shows/<showId>`. */
 export async function makeLongShow(projectsDir: string, opts: { sessionId: string; showId: string; segments: ShowSegmentPlan[]; media?: boolean }): Promise<LongShow> {
   const dir = path.join(projectsDir, opts.sessionId);
@@ -95,6 +105,7 @@ export async function makeLongShow(projectsDir: string, opts: { sessionId: strin
     at = end;
   }
   const durationSec = at;
+  const begunAt = showBegunAt(opts.sessionId);
   // Sorted, as compose writes them.
   lines.sort((a, b) => (JSON.parse(a) as Line).t - (JSON.parse(b) as Line).t);
   await fsp.writeFile(path.join(dir, 'events', 'session.jsonl'), `${lines.join('\n')}\n`);
@@ -115,13 +126,18 @@ export async function makeLongShow(projectsDir: string, opts: { sessionId: strin
     await fsp.writeFile(path.join(dir, 'tracks', 'creator-mic.wav'), 'mic');
     await fsp.writeFile(path.join(dir, 'tracks', 'cohost-voice.wav'), 'voice');
   }
-  await fsp.writeFile(path.join(dir, 'timeline.json'), JSON.stringify({ version: 1, sessionId: opts.sessionId, createdAt: '2026-12-04T10:00:00.000Z', durationSec, tracks, events: 'events/session.jsonl' }, null, 2));
+  await fsp.writeFile(path.join(dir, 'timeline.json'), JSON.stringify({ version: 1, sessionId: opts.sessionId, createdAt: new Date(begunAt).toISOString(), durationSec, tracks, events: 'events/session.jsonl' }, null, 2));
   const showDir = path.join(projectsDir, '_shows', opts.showId);
   await fsp.mkdir(showDir, { recursive: true });
   await fsp.writeFile(
     path.join(showDir, 'show.json'),
     JSON.stringify({
       v: 1,
+      // Made a quarter of an hour before it went on, and ended when the recording did, as a real show is.
+      createdAt: begunAt - 15 * 60_000,
+      begunAt,
+      endedAt: begunAt + Math.round(durationSec * 1000),
+      rehearsal: false,
       rundown: { v: 1, showId: opts.showId, title: 'Sunday long show', segments: opts.segments.map((s) => ({ id: s.id, kind: s.kind, title: s.title, participation: s.participation ?? 'active', scene: s.kind })) },
       progress: Object.fromEntries(opts.segments.map((s) => [s.id, { status: 'done' }])),
     }),

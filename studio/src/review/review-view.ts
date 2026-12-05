@@ -125,6 +125,25 @@ export function nudge(bounds: Span, which: 'start' | 'end', by: number, duration
   return { startSec: bounds.startSec, endSec: r2(Math.max(Math.min(durationSec, bounds.endSec + by), bounds.startSec + 0.5)) };
 }
 
+/** The shortest clip a boundary taken from the player may leave; the engine's own floor is higher still. */
+export const SHORTEST_SET_SEC = 1;
+
+/**
+ * Taking one boundary from where the recording player is: the new boundaries, or why it cannot be taken
+ * (so the button says so instead of quietly moving the other boundary). A start past the end, an end
+ * before the start, or a clip under a second would be a cut nobody meant.
+ */
+export function setFromPlayhead(bounds: Span, spans: Span[], which: 'start' | 'end', at: number | null): { bounds: Span } | { why: string } {
+  if (at === null) return { why: 'Play or seek the recording to take a time from it' };
+  const t = r2(at);
+  const next = which === 'start' ? { startSec: t, endSec: bounds.endSec } : { startSec: bounds.startSec, endSec: t };
+  if (Math.abs((which === 'start' ? bounds.startSec : bounds.endSec) - t) < 0.05) return { why: `The ${which} is already there` };
+  if (which === 'start' && t >= bounds.endSec) return { why: `The playhead is after the end (${clock(bounds.endSec, true)})` };
+  if (which === 'end' && t <= bounds.startSec) return { why: `The playhead is before the start (${clock(bounds.startSec, true)})` };
+  if (lengthWith(spans, next) < SHORTEST_SET_SEC) return { why: `That leaves under ${SHORTEST_SET_SEC} s` };
+  return { bounds: next };
+}
+
 /**
  * What one batch approval sends from the Review tab: the same items the Publishing tab sends, for the
  * clips whose current revision can be approved, to the destinations Joel ticked that its Publishing card

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ApprovalResult, ReviewCard } from '@yapped/shared';
 import { engineFetch } from '../engine';
 import { resultLine } from '../publish-view';
-import { clipBounds, clock, currentRevision, lengthWith, nudge, reviewChoices, startingWords, STATE_WORD, steadyLink, type Captions, type ClipView, type ShowSummary, type ShowView, type Span } from './review-view';
+import { clipBounds, clock, currentRevision, lengthWith, nudge, reviewChoices, setFromPlayhead, startingWords, STATE_WORD, steadyLink, type Captions, type ClipView, type ShowSummary, type ShowView, type Span } from './review-view';
 import './review.css';
 
 /**
@@ -371,6 +371,7 @@ function ClipDetail({
         <SourceBar clip={clip} bounds={bounds} at={at} />
         {(['start', 'end'] as const).map((which) => {
           const value = which === 'start' ? bounds.startSec : bounds.endSec;
+          const taken = setFromPlayhead(bounds, now.spans, which, at);
           return (
             <div className="review-bound" key={which}>
               <span className="label">{which === 'start' ? 'Start' : 'End'}</span>
@@ -380,12 +381,18 @@ function ClipDetail({
                   {by > 0 ? `+${by}` : by} s
                 </button>
               ))}
-              <button className="chip" disabled={at === null} onClick={() => at !== null && setBounds(which === 'start' ? { startSec: Math.min(at, bounds.endSec - 0.5), endSec: bounds.endSec } : { startSec: bounds.startSec, endSec: Math.max(at, bounds.startSec + 0.5) })} title="Take the time the recording player is at">
-                Set to {at !== null ? clock(at, true) : 'the player'}
+              <button
+                className="chip"
+                disabled={'why' in taken}
+                onClick={() => 'bounds' in taken && setBounds(taken.bounds)}
+                title={'why' in taken ? taken.why : `Move the ${which} from ${clock(value, true)} to where the recording player is`}
+              >
+                Set {which} to playhead{at !== null ? ` ${clock(at, true)}` : ''}
               </button>
               <button className="chip" onClick={() => seek(which === 'start' ? value - 3 : value - 4)} title={which === 'start' ? 'Play from 3 s before the start' : 'Play the last 4 s up to the end'}>
                 Hear it
               </button>
+              {'why' in taken && at !== null && <span className="why">{taken.why}</span>}
             </div>
           );
         })}

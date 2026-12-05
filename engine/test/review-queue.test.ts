@@ -38,7 +38,7 @@ const { onVideoClock } = await import('../src/editing/long-segments.js');
 const { posesIn } = await import('../src/render/avatar.js');
 const { withBounds, boundsProblem, readClip } = await import('../src/review/clips.js');
 const { showView, listShows, reviewMediaLink, signedAt } = await import('../src/review/view.js');
-const { reviewChoices, clipBounds, nudge, lengthWith, steadyLink } = await import('../../studio/src/review/review-view.js');
+const { reviewChoices, clipBounds, nudge, lengthWith, setFromPlayhead, steadyLink } = await import('../../studio/src/review/review-view.js');
 type WindowInput = import('../src/editing/long-select.js').WindowInput;
 type WindowProposal = import('../src/editing/long-select.js').WindowProposal;
 type Steps = NonNullable<Parameters<typeof produce>[1]>['steps'];
@@ -181,6 +181,19 @@ test('new boundaries: kept as stretches inside them, the inner cuts as they were
   assert.deepEqual(nudge({ startSec: 10, endSec: 20 }, 'start', -15, 100), { startSec: 0, endSec: 20 });
   assert.deepEqual(nudge({ startSec: 10, endSec: 20 }, 'start', 30, 100), { startSec: 19.5, endSec: 20 });
   assert.deepEqual(nudge({ startSec: 10, endSec: 20 }, 'end', 500, 100), { startSec: 10, endSec: 100 });
+  // Taking a boundary from the player says what it will do, and refuses a cut nobody meant rather than
+  // quietly moving the other boundary.
+  const b = { startSec: 581, endSec: 600 };
+  assert.deepEqual(setFromPlayhead(b, [b], 'start', 590.2), { bounds: { startSec: 590.2, endSec: 600 } });
+  assert.deepEqual(setFromPlayhead(b, [b], 'end', 590.2), { bounds: { startSec: 581, endSec: 590.2 } });
+  assert.match((setFromPlayhead(b, [b], 'start', 605) as { why: string }).why, /after the end \(10:00\.0\)/);
+  assert.match((setFromPlayhead(b, [b], 'end', 570) as { why: string }).why, /before the start \(9:41\.0\)/);
+  assert.match((setFromPlayhead(b, [b], 'start', 599.5) as { why: string }).why, /under 1 s/);
+  assert.match((setFromPlayhead(b, [b], 'end', 581.4) as { why: string }).why, /under 1 s/);
+  assert.match((setFromPlayhead(b, [b], 'end', 600) as { why: string }).why, /already there/);
+  assert.match((setFromPlayhead(b, [b], 'end', null) as { why: string }).why, /Play or seek/);
+  // The length counts the producer's inner cuts: 18.5 s between the boundaries, but 0.9 s of it kept.
+  assert.match((setFromPlayhead({ startSec: 10, endSec: 30 }, [{ startSec: 10, endSec: 12 }, { startSec: 29.6, endSec: 30 }], 'start', 11.5) as { why: string }).why, /under 1 s/);
 });
 
 test('a show in the review: its segments, chapters and clips, each Short playable, the segment videos by signed link, the source footage around a clip', async () => {
