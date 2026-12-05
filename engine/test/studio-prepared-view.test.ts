@@ -62,3 +62,12 @@ test('empty note sections are left out, and each kept one has its heading', () =
   const sections = noteSections({ plan: { conflicts: [], talkingPoints: ['One'], callbacks: [], clipBets: [] }, hooks: ['Hook'] } as never);
   assert.deepEqual(sections.map((s) => s.title), ['Talking points', 'Hooks for the Short']);
 });
+
+test('opening the Live screen only reads: the Production panel never asks for today\'s batch by the path that makes one, and stays folded until Joel chooses', () => {
+  const source = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'studio', 'src', 'production', 'PrepPanel.tsx'), 'utf8');
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  assert.doesNotMatch(code, /batches\/today|PREPARE_TODAY_PATH|prepareTodayBatch/, 'GET .../batches/today makes a batch and its briefs');
+  assert.match(code, /findTodayBatch\(/, 'today\'s batch is found by the plain reads');
+  // Folded unless a preset or a brief is chosen: a prepared challenge on offer does not open it.
+  assert.match(code, /<details className="panel prep" open=\{produced\}>/);
+});

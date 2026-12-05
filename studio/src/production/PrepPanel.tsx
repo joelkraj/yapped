@@ -3,6 +3,7 @@ import type { DeckCheck, PreflightReport, ProductionBrief } from '@yapped/shared
 import { engineFetch } from '../engine';
 import type { DevicesSeen } from './devices';
 import { takePrepared } from '../learning/prepared';
+import { findTodayBatch, localDay } from '../today/view';
 import { applyProductionChoice, changedFields, setStartBlock, startBlockReason } from './prep';
 import { challengeForDeck, choiceOf, noteSections, whyLine, type ShownBatch, type ShownChallenge } from './prepared-view';
 
@@ -68,8 +69,12 @@ export function PrepPanel(props: { idle: boolean; deckId: string; personaId: str
 
   useEffect(() => {
     void call<Preset[]>('/api/production/presets').then(setPresets, () => setPresets([]));
-    // (Made by the plain rules if there is none yet: opening this never costs a model call.)
-    void call<ShownBatch>('/api/production/batches/today').then(setToday, () => setToday(null));
+    // Today's batch only if the producer has already made one: opening the Live screen reads and never
+    // writes (GET .../batches/today would make a batch and its briefs; that waits for a press on Today).
+    void findTodayBatch(engineFetch, localDay()).then(
+      (found) => setToday(found.kind === 'batch' ? ({ ...found.batch, view: 'creator' } as ShownBatch) : null),
+      () => setToday(null),
+    );
   }, []);
   // A different game: its own briefs and checks, and nothing chosen for the last one carried over.
   useEffect(() => {
@@ -149,7 +154,7 @@ export function PrepPanel(props: { idle: boolean; deckId: string; personaId: str
   const needsCommit = brief && brief.policy.reveal === 'curated' && !brief.order.committedAt;
 
   return (
-    <details className="panel prep" open={produced || !!offered}>
+    <details className="panel prep" open={produced}>
       <summary>Production {produced ? `· ${presets.find((p) => p.id === preset)?.name ?? preset}${briefId ? ' · brief' : ''}` : offered ? '· prepared for today' : '· none (plays as before)'}</summary>
       {offered && offered.briefId !== briefId && (
         <div className="prep-offer">
