@@ -14,6 +14,7 @@ import { handleProduction } from './production/routes.js';
 import { handlePublishing } from './publish/routes.js';
 import { handleLearning } from './learning/routes.js';
 import { handleShow } from './show/routes.js';
+import { handleReview, sendReviewMedia } from './review/routes.js';
 import { listenForProgram } from './show/program-server.js';
 import { listDecks } from './game/decks.js';
 import { writeDeck, type DeckRequest } from './game/deck-writer.js';
@@ -99,6 +100,7 @@ export function startEngine(port: number): Promise<Engine> {
         if (!file) return sendJson(res, 403, { error: refused ?? 'This video link is wrong or out of date. Reload the list.' });
         return await sendMedia(req, res, file);
       }
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/review-media/')) return await sendReviewMedia(req, res, url, guard);
 
       // Only the studio may use the engine. The studio's own files are public; the token is open to its page;
       // everything else under /api also needs the token.
@@ -255,6 +257,7 @@ export function startEngine(port: number): Promise<Engine> {
       if (await handlePublishing(req, res, url, guard)) return;
       if (await handleLearning(req, res, url, guard)) return;
       if (await handleShow(req, res, url, guard)) return;
+      if (await handleReview(req, res, url, guard)) return;
 
       if (url.pathname.startsWith('/api/')) return sendJson(res, 404, { error: 'not found' });
       if (req.method === 'GET') return serveStatic(url.pathname, res);
