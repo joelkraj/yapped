@@ -121,10 +121,14 @@ test('37c146: a black and blank-wall opening is trimmed; a picture from the star
 });
 
 test('7506d8: a camera that showed one still card the whole session is said to have been off', () => {
-  const still = Array.from({ length: 30 }, (_, i) => ({ t: i * 6, low: 38, high: 53, dif: i % 3 === 0 ? 0 : 0.14 }));
+  // 7506d8's keyframes, 3.7 s apart: the one after the first faded in (2.39), the other 51 unchanged, the brightness steady.
+  const still = Array.from({ length: 53 }, (_, i) => ({ t: i * 3.66, low: 38, high: 53, dif: i === 1 ? 2.39 : 0, avg: i === 0 ? 40 : 44.2 }));
   assert.equal(cameraWasOff(still), true);
-  const room = still.map((look, i) => ({ ...look, dif: i % 4 === 0 ? 0.5 : 10 }));
+  const room = still.map((look, i) => ({ ...look, dif: i % 4 === 0 ? 0.5 : 10, avg: 44 + (i % 5) }));
   assert.equal(cameraWasOff(room), false);
+  // A dark, still room whose looks rarely change much is still a room: its brightness moves.
+  const dark = still.map((look, i) => ({ ...look, avg: 30 + (i % 7) * 0.7 }));
+  assert.equal(cameraWasOff(dark), false);
 });
 
 test('f9340e: the episode ends with the game and its closing exchange, before the talk turns to the set', () => {

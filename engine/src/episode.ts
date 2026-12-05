@@ -58,6 +58,8 @@ export interface CameraLook {
   low: number;
   high: number;
   dif: number;
+  /** Mean brightness. */
+  avg?: number;
   /** How much of the picture is edges (the mean of an edge-detected frame, 0 to 255). */
   edges?: number;
 }
@@ -87,12 +89,18 @@ export function emptyOpeningSec(looks: CameraLook[], most = MOST_EMPTY_OPENING_S
 
 /**
  * The camera recorded only a still picture the whole time: the "camera off" card 7506d8 was packaged with
- * for all 192 s. Its looks are seconds apart; a real room changes between them (37c146: 4 to 53), the card
- * does not (0 to 0.15).
+ * for all 192 s. Its looks are its keyframes, seconds apart: at least nine in ten of the card's are unchanged
+ * from the one before (51 of 52; the one after the first faded in) and its mean brightness does not move
+ * at all, where a real room, even a dark and still one, changes in most (6b90ef: 86 of 93 changed; its
+ * brightness moved 4.7, b6e509's 9.9).
  */
 export function cameraWasOff(looks: CameraLook[]): boolean {
-  if (looks.length < 5) return false;
-  return looks.slice(1).every((look) => look.dif < 1);
+  const after = looks.slice(1);
+  if (after.length < 5) return false;
+  const still = after.filter((look) => look.dif < 1).length / after.length;
+  const avgs = after.map((look) => look.avg).filter((avg): avg is number => avg !== undefined);
+  const steady = !avgs.length || Math.max(...avgs) - Math.min(...avgs) < 1;
+  return still >= 0.9 && steady;
 }
 
 async function lookAtCamera(file: string, fromSec: number, forSec: number, keyframesOnly: boolean): Promise<CameraLook[]> {
@@ -109,7 +117,8 @@ async function lookAtCamera(file: string, fromSec: number, forSec: number, keyfr
       const low = Number(/YLOW=([\d.]+)/.exec(block)?.[1]);
       const high = Number(/YHIGH=([\d.]+)/.exec(block)?.[1]);
       const dif = Number(/YDIF=([\d.]+)/.exec(block)?.[1]);
-      if ([t, low, high, dif].every(Number.isFinite)) looks.push({ t, low, high, dif });
+      const avg = Number(/YAVG=([\d.]+)/.exec(block)?.[1]);
+      if ([t, low, high, dif].every(Number.isFinite)) looks.push({ t, low, high, dif, ...(Number.isFinite(avg) ? { avg } : {}) });
     }
     if (keyframesOnly) return looks;
     // And the edges in each, from a second pass over the same frames.
