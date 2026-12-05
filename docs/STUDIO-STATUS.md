@@ -13,7 +13,7 @@ Evidence labels used throughout:
 
 ## Start here: setup and first use
 
-Everything is on branch `personal-studio`. It is not merged to `main`. Nothing has met a real device or provider yet; the M0–M7 sections below say exactly what was tested how.
+Everything is on branch `personal-studio`. It is not merged to `main`. Nothing has met a real device or provider yet; the M0–M7 sections and "Phase 2" at the end say exactly what was tested how. Phase 2 (production quality, the showrunner, Today, review, gameplay, operations) is summarised in "Phase 2" below.
 
 ### Setup, once
 
@@ -26,10 +26,12 @@ Everything is on branch `personal-studio`. It is not merged to `main`. Nothing h
      - The engine never starts a stream itself.
    - **Show limits:** `YAPPED_SHOW_MAX_HOURS` (6), `YAPPED_SHOW_IDLE_MINUTES` (20) and `YAPPED_SHOW_MAX_USD` (40, the live voice cost across a show).
    - **Budgets:** `YAPPED_BUDGET_<KIND>_DAY` and `_MONTH` for the live voice, models, paid transcription, images and the reader (defaults $25/$300, $10/$100, $5/$30, $5/$40, $3/$20; `off` for none), warned at 80%. A spent budget never stops a recording: the cohost sits out, the producer uses plain rules, editing waits with the reason.
-   - **Auction close:** `YAPPED_CLOSE_AFTER_ITS_BID_MS` and `YAPPED_CLOSE_AFTER_MS`. Left blank, nothing changes: Gremlin's bid sells after 8 s and his line keeps you company at 5 s. A shorter close is opt-in.
+   - **Auction close:** `YAPPED_CLOSE_AFTER_ITS_BID_MS` and `YAPPED_CLOSE_AFTER_MS`. Left blank, nothing changes: Gremlin's bid sells after 8 s and his line keeps you company at 5 s. A shorter close is opt-in. `YAPPED_CLOSE_ADAPTIVE=on` closes on the talk instead: about 4 s of quiet (3–5 s) when nothing is going on, longer while you two are talking; Gremlin's own bid never gets the short close. Off until you have tried it.
    - **Production:**
      - `YAPPED_BRIEF_MODEL`, the model that writes a brief (default `anthropic/claude-sonnet-5.5`; with no model, plain rules write it);
-     - `YAPPED_DIRECTOR_REWORD=on`, if the quick model should reword cues.
+     - `YAPPED_DIRECTOR_REWORD=on`, if the quick model should reword cues;
+     - `YAPPED_SHOWRUNNER_MODEL=on`, if "Make a new batch" may use a model to prepare challenges (blank: plain rules, free).
+   - **Review tab:** `YAPPED_REVIEW_FACES` and `YAPPED_REVIEW_PAINT`, the two paid switches for a trim. Blank: a trim is rebuilt for free.
    - **Editing:**
      - `YAPPED_EDIT_STYLE` (`tight` or `moment`);
      - `YAPPED_LONG*`, the window-at-a-time editing of long recordings. Set `YAPPED_LONG=off` for the old way.
@@ -49,12 +51,12 @@ Everything is on branch `personal-studio`. It is not merged to `main`. Nothing h
 ### First use (the Today screen walks through it)
 
 1. **Check the set:** preflight shows camera, mic, voice, disk, profile and deck checks, each problem with its fix.
-2. **Record one produced challenge.**
-   - Open Production above Start and choose a deck and the produced-challenge preset.
+2. **Record one prepared challenge.**
+   - Today's "Prepared for today" lists a batch of challenges: why each is worth doing now, the hooks, its assets, the style (authentic, directed or semi-scripted) and the private plan. "Record this" opens the studio with its deck, preset and brief already chosen. (Or open Production above Start and choose a deck and preset by hand.)
    - Read the brief, then Start and play as usual.
    - Use the controls: cue, mute direction or Gremlin, participation, hold, Mark, Bad take, Leave-out.
-   - Two decks are refused for missing pictures: dream-pizza and the GTA 6 missions ranking.
-3. **Review the cuts.** The edit honours your marks and leave-outs, and titles claim only what the cut keeps.
+   - Items with no picture get a plain name card (`games/decks/pictures/<deck>/_fallback/`), and the deck check says so; `YAPPED_FALLBACK_PICTURES=off` refuses such decks instead.
+3. **Review the cuts** in the Review tab: segments, suggested Shorts and long videos, each clip's boundaries against its source, and destinations. Trims make a new revision; the old one is kept and can be restored. The edit honours your marks and leave-outs, and titles claim only what the cut keeps.
 4. **Approve a post** in the Publish tab. Nothing posts by itself, and autopilot stays as you left it.
 5. **Look back in the Learning tab.** It will read "nothing to learn from yet" until real posts have numbers.
 
@@ -597,3 +599,168 @@ The exit-evidence runs and their reviews found product defects. Each fix below h
 - If cohost-done is ever skipped for a reason other than a crash, the last reply could be logged as cut by a crash. Not every error path in `socket.ts` was checked. (**implemented**)
 - Claims are checked against the mutes in `session.jsonl`. A session whose mutes were only in `editorial.json` would need them passed in. (**implemented**)
 - Each look-only discovery run leaves a throwaway copy of the records in the system temp folder (`yapped-discover-*`). (**implemented**)
+
+## Phase 2: production quality, the showrunner and operations (5 Dec 2026)
+
+The brief of 4 Dec moved from building features to production quality, entertainment quality and
+readiness. The branch is still `personal-studio`, not merged to `main`. On `8e7427c`: typecheck clean,
+62 core and 1462 engine tests pass (1524 of 1524), and the studio build succeeds.
+
+**What "tested" means here.** Three different things were done, and they are not interchangeable:
+
+- **Fixtures/replays:** unit and replay tests on made-up or recorded data.
+- **Real recordings, offline:** Joel's own sessions, copied to a scratch folder and re-edited or replayed
+  with every model and voice key removed (local Whisper for transcription, $0 spent).
+- **Providers and hardware:** nothing in phase 2 called a paid provider, a camera, a mic, OBS, Restream or
+  Upload-Post. **None of phase 2 is tested with actual providers/devices.**
+
+Nobody has watched or listened to any of the rendered videos. Every statement about them comes from frames,
+spectrograms and measurements. Whether anything is funny or holds a viewer is **awaiting Joel's
+performance review**.
+
+### 1. Editorial evaluation: old cutter against new, on 19 real recordings
+
+Full report: `docs/studio/editorial-eval.md` (§1–9 the comparison, §10 after the fixes, §11 the final
+set). The videos to watch are in `evidence/editorial/` (git-ignored, on this machine only), listed in
+`evidence/editorial/README.md`.
+
+- **Dataset:** 19 sessions covering every recorded format: the $20 mystery and bunker drafts, blind
+  rankings, Who Am I in all three versions, guess the number, scale battle, top 10, and the first lineup
+  auction. Gemini, chain-sonnet and chain-haiku cohosts; desktop and phone. (**tested with real
+  recordings, offline**)
+- **Same picks, old against new:** the new cutter was a modest net improvement. Nothing plays twice, more
+  endings finish their line, captions match what was heard. It also had regressions: dropped result
+  sounds, endings mid-word, an empty opening. These were fixed (below).
+- **Fixes made from it** (each with a regression test that fails on the old code, an adversarial review,
+  and a repair of the review's real findings):
+  - `dde92af`, `69da329`: result sounds play (3/3 where it was 1/3; 6/7 where it was 1/7; 5/5 where it was
+    1/5), no cut edge inside a word, the closing hold stops before the next word, and lines the
+    transcript missed but the log recorded stay in.
+  - `0b90142`, `111ee26`, `54ace1a`: two speakers' captions never share a spot, board names fit their
+    column, studio Who Am I shows the right round's cards, stamps, the score after the solve and its
+    yes/no sounds, the mystery board fills the desk with Final Reveal off the faces, and every Short and
+    episode is brought to −14 LUFS under a −1 dBTP limit.
+  - `0af8382`, `49d3113`, `02f4a74`: a whole game starts on the first item, ends on the exchange after its
+    result, plays inside 175 s, and keeps one id (no more `-again` duplicates).
+  - `5df1664`, `8b3e583`: the title check reads a result just after a cut and questions correctly, so true
+    titles are no longer replaced; episode fallbacks read better.
+  - `1bf8ab6`, `8e7427c`: Gremlin's captions follow his voice, not the log (his records were one sentence
+    behind on 25 Nov), run-together sentences are split, and a reader line naming the item keeps its
+    caption.
+- **Final set:** all 19 sessions rendered again on `8e7427c`, so every video has every fix (§11). Every
+  Short measures −14.0 to −14.5 LUFS with true peaks at or under −1.0 dBTP. (**tested with real
+  recordings, offline**)
+- **Still wrong in the final set** (§11 has the per-session table):
+  - three whole games end on running speech (d7678f, 13dad1, b5596f);
+  - result sounds are missing where the plan drops the deciding line (f9340e, 41a022, d7678f, 13dad1,
+    b6e509);
+  - about 15 Shorts end in 1.5–3 s of near-silence;
+  - the studio cut-out loses Joel in e1f767 and ghosts him in b5596f;
+  - several boards use 10–20 px text, and studio boards leave the bottom of the frame empty;
+  - three episodes sit 1–1.9 LU under −14 (6b90ef's loudness record is unexplained);
+  - with no model, 7 of 19 sessions get no Short at all.
+- **Model-picked evaluation, not run:** about $1.90–2.90 for the 19 sessions (about 165 calls on
+  `anthropic/claude-sonnet-5.5`), budget $3.50. **Needs Joel's approval.**
+
+### 2. The showrunner (creative producer)
+
+`engine/src/production/research.ts`, `prepared.ts`, `showrunner.ts`, `batch-routes.ts`; the
+PreparedBatch / PreparedChallenge contract in `shared/src/production.ts`.
+
+- "Make a new batch" prepares a day's challenges from the formats that have worked and this week's topics.
+  Each challenge has: why it is worth doing now (format proof kept apart from topic proof, stale trends
+  flagged), hooks, its assets and their state (ready, fixable, fallback, missing), the style (authentic,
+  directed or semi-scripted), the private plan (conflicts, talking points, callbacks, clip bets), and two
+  briefings, one for Joel and one for Gremlin, that tell each only what they should know. The full deck
+  stays with the producer; nothing forces an outcome or writes a reaction. With no model it uses plain
+  rules for free; `YAPPED_SHOWRUNNER_MODEL=on` lets a model help. (**tested with fixtures/replays**)
+- **Private cues**, replayed on 37 of Joel's sessions (177.5 minutes): `docs/studio/cue-eval.md`. With the
+  mic signal, cues that land while Joel is talking go from 8 to 0 in produced challenges, and likely
+  distractions from 9 to 1. The log signals alone do not achieve this; the 0 depends on the live mic
+  signal, which has not been checked on his device. (**tested with real recordings, offline**; the mic
+  gating is **implemented** only)
+- No new mystery deck exists, so batches offer no mystery draft yet.
+
+### 3. Today as the headquarters
+
+`engine/src/hq/*`, `studio/src/today/*`. Today shows the daily plan, the prepared batch with its hooks and
+assets, inventory, editing progress, approvals waiting, the schedule, the five profiles' status, upcoming
+show rundowns, and spending against the budgets. "Record this" opens the studio with the deck, preset and
+brief chosen. Opening Today reads and never writes.
+
+- Today and Publishing count the same review queue (one definition, broken down by kind). On a copy of the
+  real projects both read 127; a later copy, 143. (**tested with real recordings, offline**)
+- A repeat `/api/hq` call reads 54 small files instead of 931. Timings on this loaded machine varied:
+  0.4–6.4 s warm, against 20–42 s for the old code; the first call after the engine starts can still take
+  over 15 s. (**tested with real recordings, offline**)
+- Publishing no longer offers a session's raw, uncut preview for approval (`b5724ee`).
+
+### 4. The review queue
+
+`engine/src/review/*`, `studio/src/review/*`. The Review tab shows a recording's segments and chapters, the
+suggested Shorts and long videos, each clip's boundaries over the source footage, its destinations, and a
+batch approval that sends the same items Publishing does.
+
+- Trims build a new revision behind the render lease; every earlier revision is kept and can be gone back
+  to; a failed one can be retried. The trim buttons say which boundary they move. (**tested with
+  fixtures/replays**)
+- Not yet: approving a segment video; review revisions also show as cards in Publishing.
+
+### 5. Deck pictures
+
+`engine/src/assets/*`. A missing picture is resolved from the deck's own sources first; failing that, a
+plain name card with a simple icon is made on this computer and kept in
+`games/decks/pictures/<deck>/_fallback/`, never written into the deck. Producer briefs count such items as
+"fallback". `YAPPED_FALLBACK_PICTURES=off` refuses those decks instead. (**tested with fixtures/replays**)
+
+- `deck-writer.ts` downloads pictures from the web whenever a Gemini key is set. **Joel's call** whether it
+  should.
+
+### 6. Gameplay: the auction close and Gremlin
+
+Report: `research/gremlin-review.md`.
+
+- **Adaptive close** (`YAPPED_CLOSE_ADAPTIVE=on`, off by default): a standing bid sells after about 4 s of
+  quiet (3–5 s), longer while the two are talking; Gremlin's own bid never gets the short close. Replayed
+  over 87 lots of Joel's auctions it lost none of his late bids, and was quicker where nothing was going
+  on. The shipped 5 s after-its-bid switch would have sold over his "$1" after a 5.1 s pause. (**tested
+  with real recordings, offline**; how it feels is **awaiting Joel's performance review**)
+- **Gremlin's personality**, from the recordings: catchphrases, repetition, exposition and pace talk, reply
+  length, gaps, interruptions, opinions and competitiveness. Behaviour fixes that keep who Gremlin is
+  were made (worn lines, pace talk as a slip); persona changes were **not** made. Six persona proposals
+  wait for Joel (§"Persona proposals" in the report).
+
+### 7. Operations
+
+- **First-use checklist:** `docs/studio/first-use-checklist.md`. 15 steps in three parts: free and local
+  (setup check, ffmpeg, local transcription, disk, camera and mic, OBS, budgets), free but reaching a
+  service read-only (the five Upload-Post profiles, Restream), then small counted spending (model keys,
+  reader voice, Gemini realtime, the chain voices, the first produced recording).
+  `pnpm --filter @yapped/engine check-setup` reports where you stand without spending anything.
+- **Budgets** (`engine/src/budget/budget.ts`): a day and month limit per kind (voice, models,
+  transcription, images, reader), warnings at 80%, Upload-Post posts warned only. A spent budget never
+  stops a recording: Gremlin says a short line and sits out, the producer uses plain rules, edits wait with
+  the reason, reader lines not yet made are shown. (**tested with fixtures/replays**)
+  - Limits: a voice connection can open for about 100 ms over a spent budget; an edit stopped by a budget
+    does not retry by itself; Gemini vision checks are not counted.
+- Nothing publishes, broadcasts, changes billing or turns on autopilot without Joel.
+
+### 8. What stays reusable for the friends app
+
+Report: `docs/friends-extraction.md`. `@yapped/game-core` holds the seats, deterministic rules,
+private/public separation, game events and deck schemas (now versioned). Tests prove determinism, hidden
+information and seat handling, and replay 13 recorded auctions and 5 rankings move for move; the ledger is
+built from core events. (**tested with fixtures/replays** and **real recordings, offline**) Not yet: the
+studio's own auction does not run on the core, and nothing reads the `inferred` marks. The commercial
+application itself was not built.
+
+### Decisions waiting for Joel
+
+1. Approve or decline the model-picked evaluation (about $3.50).
+2. Watch the six videos in `evidence/editorial/README.md`, then decide: endings that run into speech,
+   closers that are now cut, whole-game length (156–171 s), the caption policy, the uncut episodes.
+3. Whether to try `YAPPED_CLOSE_ADAPTIVE=on`, and whether it becomes the default.
+4. The six Gremlin persona proposals in `research/gremlin-review.md`.
+5. Budget defaults (`.env.example`).
+6. Whether `deck-writer.ts` may download pictures from the web.
+7. Whether full episodes and hand-cut edits belong in Publishing's approval list.
