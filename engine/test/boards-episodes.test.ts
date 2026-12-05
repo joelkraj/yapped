@@ -149,3 +149,15 @@ test('studio boards use the lower frame: bunker builds end near the Shorts contr
   assert.ok(GAME.buildY + GAME.build >= 1650 && GAME.buildY + GAME.build <= 1700, `builds end at ${GAME.buildY + GAME.build}`);
   assert.ok(WHO.scoreSize >= 64);
 });
+
+test('b7c11c: a number heard in pieces is captioned whole', () => {
+  const words: Word[] = [
+    { text: 'over', startSec: 1, endSec: 1.2, speaker: 'creator' },
+    { text: '200', startSec: 1.2, endSec: 1.5, speaker: 'creator' },
+    { text: ',000?', startSec: 1.5, endSec: 1.8, speaker: 'creator' },
+    { text: '2', startSec: 3, endSec: 3.2, speaker: 'creator' },
+    { text: ',500', startSec: 3.2, endSec: 3.4, speaker: 'creator' },
+    { text: ',000?', startSec: 3.4, endSec: 3.7, speaker: 'creator' },
+  ];
+  assert.deepEqual(captionLines(words).map((line) => line.text), ['over 200,000?', '2,500,000?']);
+});

@@ -254,6 +254,14 @@ export function captionLines(words: Word[], maxWords = 7, maxChars = 42): Line[]
   // Nothing that is not a word: a separator from the reply's text ("•", 5718f1), or a reply in another
   // script (cae512's Gremlin said "不客气。" live; the captions are English).
   words = words.map((word) => ({ ...word, text: captionWord(word.text) })).filter((word) => word.text);
+  // A number heard in pieces is one word again: "200" ",000?" was drawn "200 ,000?" and, at a line's
+  // start, ",000?" alone (b7c11c).
+  words = words.reduce<Word[]>((out, word) => {
+    const before = out.at(-1);
+    if (before && before.speaker === word.speaker && /\d$/.test(before.text) && /^,\d{3}/.test(word.text)) out[out.length - 1] = { ...before, text: before.text + word.text, endSec: word.endSec };
+    else out.push(word);
+    return out;
+  }, []);
   for (const lane of [words.filter((word) => !isReader(word)), words.filter(isReader)]) {
     let last: Line | undefined;
     for (const word of lane) {
