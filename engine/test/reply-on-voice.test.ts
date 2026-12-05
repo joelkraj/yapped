@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cohostLines, oneCaptionAtATime, planCuts, splitGlued, unglue, type SessionEvent } from '../src/render/autoedit.js';
+import { closingDip, cohostLines, oneCaptionAtATime, planCuts, splitGlued, unglue, type SessionEvent } from '../src/render/autoedit.js';
 import type { Word } from '../src/render/words.js';
 
 // What the voice track was heard saying (events/words.json), one word per [text, start, end].
@@ -36,8 +36,9 @@ test("a reply's words are captioned where the voice says them, not over the time
   assert.equal(so.map((word) => word.text).join(' '), "So I'm not sweating it.");
   assert.equal(so[0]!.startSec, 383.24);
   assert.equal(between(words, 376.5, 383.2), 'Honest answer, Joel: my food lasts ten years, and your generator dies when the fuel runs out.');
-  // The end of the reply before, which plays at the start of this one's time, is shown once, as heard.
-  assert.equal(between(words, 373, 376.5), "Okay, the reader's asking, who built it better?");
+  // The end of the reply before, which plays at the start of this one's time, is shown once, in its
+  // record's spelling (it is that reply's record's last sentence).
+  assert.equal(between(words, 373, 376.5), "Okay, the reader's asking who built it better.");
   assert.equal(between(words, 363, 370), "Sure, Joel, but you just said you'd hunt my food too.");
   // The record's last sentence was said at the start of the next reply, and is captioned there only.
   assert.equal(between(words, 384.8, 399), 'Who do you think wins?');
@@ -69,7 +70,7 @@ test('sentences run together are split: in the record, in a caption, and in a wo
   );
   const { words } = cohostLines(heardWords, [reply(3, 16.826, 2.88, 'He drops anyone before the door.One dollar?'), reply(4, 21.897, 3.761, 'You said')]);
   assert.equal(between(words, 16, 20), 'He drops anyone before the door.');
-  assert.equal(between(words, 21, 22.5), 'One dollar');
+  assert.equal(between(words, 21, 22.5), 'One dollar?');
   const [door, one] = splitGlued(said('cohost', ['door.One', 19.0, 20.0]));
   assert.deepEqual([door!.text, one!.text], ['door.', 'One']);
   assert.ok(Math.abs(door!.endSec - 19.625) < 1e-9 && one!.startSec === door!.endSec && one!.endSec === 20);
@@ -98,4 +99,64 @@ test("the reader's line that names the item keeps its caption over the cohost ta
   const other = oneCaptionAtATime([...said('producer', ['The', 12.73, 13.0], ['rest', 13.0, 13.3], ['go.', 13.3, 13.6]), ...gremlin].sort((a, b) => a.startSec - b.startSec), ['Time travel']);
   assert.deepEqual(other.filter((word) => word.speaker === 'producer'), []);
   assert.equal(other.length, gremlin.length);
+});
+
+// The d7678f karate guy (25 Nov) at the bid: reply 6's record ends on "I'll go seven.", which is heard
+// from 33.17 s, the moment reply 6's time ends; reply 7's record, "He's guarding my door.", is heard 4 s
+// after its own time, in reply 8's.
+const heardKarate = said(
+  'cohost',
+  ['huh?', 30.53, 30.87], ["That's", 31.09, 31.33], ['not', 31.33, 31.49], ['even', 31.49, 31.67], ['a', 31.67, 31.89], ['real', 31.89, 32.13], ['number', 32.13, 32.59], ['Joel.', 32.59, 32.91],
+  ["I'll", 33.17, 33.53], ['go', 33.53, 33.83], ['Seven', 34.17, 34.67],
+  ["he's", 37.44, 37.72], ['guarding', 37.72, 37.94], ['my', 37.94, 38.24], ['door.', 38.3, 38.6],
+);
+const recordsKarate = [
+  reply(6, 29.095, 4.08, "Huh? That's not even a real number, Joel.I'll go seven."),
+  reply(7, 33.178, 1.68, "He's guarding my door."),
+  reply(8, 37.355, 3.04, "Nobody's getting past.I paid too much, didn't I?"),
+];
+
+test("a record's last sentence heard just after its reply's time is captioned where it is heard: the bid stays", () => {
+  const { words } = cohostLines(heardKarate, recordsKarate, [{ startSec: 30.5, endSec: 34.7 }, { startSec: 37.4, endSec: 38.6 }]);
+  assert.equal(between(words, 33, 35), "I'll go seven.");
+  assert.equal(words.find((word) => word.text === 'seven.')!.startSec, 34.17);
+  assert.equal(between(words, 35, 39), "He's guarding my door.");
+  assert.equal(words.find((word) => word.text === "He's")!.startSec, 37.44);
+  // A lone common word in the next reply's time is not taken for the record's: "my" here is the next one's.
+  const lone = cohostLines(said('cohost', ['Ten', 10.0, 10.3], ['cans.', 10.3, 10.7], ['Wait', 12.2, 12.4], ['my', 12.4, 12.6], ['turn.', 12.6, 12.9]), [reply(1, 9.9, 1.0, 'Ten cans. Beat my'), reply(2, 12.1, 1.0, 'Wait my turn.')]);
+  assert.equal(between(lone.words, 12, 13), 'Wait my turn.');
+  // Words the next reply's own record has, in its own time, stay its own: 41a022 reply 44's record ends
+  // "...is just a dead signal" and reply 45 says "I'm not bidding on a dead signal." (25 Nov).
+  const signal = cohostLines(
+    said('cohost', ['Wi-Fi', 276.7, 277.1], ['with', 277.1, 277.3], ['nobody', 277.3, 277.7], ['online?', 277.7, 278.1], ["I'm", 280.1, 280.3], ['not', 280.3, 280.6], ['bidding', 280.6, 280.8], ['on', 280.8, 281.0], ['a', 281.0, 281.2], ['dead', 281.2, 281.5], ['signal.', 281.5, 281.9]),
+    [reply(44, 275.171, 2.908, 'Okay. Wi-Fi with nobody online is just a dead signal'), reply(45, 278.188, 4.08, "I'm not bidding on a dead signal.")],
+  );
+  assert.equal(between(signal.words, 280, 283), "I'm not bidding on a dead signal.");
+  // The rest of the breath the record's words are heard in comes with them, misheard or not (14 Nov 7506d8).
+  const bow = cohostLines(said('cohost', ['watch', 7.7, 8.2], ['me.', 8.2, 8.7], ["Bo's", 10.6, 10.9], ['a', 10.9, 11.0], ['hobby.', 11.0, 11.5], ['Five,', 11.9, 12.2], ['Joel.', 12.2, 12.5]), [reply(1, 6.456, 1.9, "Watch me.Bow's a hobby."), reply(2, 10.4, 2.0, 'Five, Joel.')]);
+  assert.equal(between(bow.words, 6, 13), "Watch me. Bow's a hobby. Five, Joel.");
+  assert.equal(bow.words.find((word) => word.text === "Bow's")!.startSec, 10.6);
+});
+
+test('with no voice track to check, the rest of a record and an opening the transcription missed are still captioned', () => {
+  // e1f767 (16 Nov): "Next round." heard only as "Next", the reader saying "Round two." over its end.
+  const next = cohostLines(said('cohost', ['Next', 62.1, 62.45]), [reply(10, 61.9, 1.1, 'Next round.')]);
+  assert.equal(between(next.words, 60, 64), 'Next round.');
+  const round = next.words.find((word) => word.text === 'round.')!;
+  assert.ok(round.startSec >= 62.4 && round.endSec <= 63.1, JSON.stringify(round));
+  // 37c146 (17 Nov): heard from "free", 0.07 s after the reply was logged.
+  const gave = cohostLines(said('cohost', ['free', 82.87, 83.1], ['security.', 83.1, 83.6]), [reply(5, 82.8, 1.2, 'You gave away free security.')]);
+  assert.equal(between(gave.words, 80, 85), 'You gave away free security.');
+  assert.ok(gave.words.every((word, i, all) => i === 0 || word.startSec >= all[i - 1]!.startSec));
+});
+
+test("a Short's closing cut that ends where the next word is written ends in the quiet before it", () => {
+  // 41a022: "...runs out." ends at 382.92 s, and the cut was held to 383.22 s, 0.02 s before "So" as written.
+  const words = said('cohost', ['runs', 382.32, 382.6], ['out.', 382.6, 382.92], ['So', 383.24, 383.54]);
+  assert.deepEqual(closingDip(words, 383.22), [382.92, 383.24]);
+  // A cut that ends clear of the next word is left where it is.
+  assert.equal(closingDip(words, 382.95), null);
+  // A last word that runs straight on into the next is looked at just around the end, as before.
+  const dip = closingDip(said('creator', ['food.', 10.0, 10.5], ['Are', 10.5, 10.7]), 10.5);
+  assert.ok(Math.abs(dip![0] - 10.42) < 1e-9 && Math.abs(dip![1] - 10.52) < 1e-9);
 });
