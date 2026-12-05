@@ -202,6 +202,13 @@ export function Lab() {
                     {seconds(entry.stats.avgFirstTokenMs)} to first word · {Math.round(entry.stats.avgWords)} words per reply
                     {entry.stats.bannedHits.length > 0 && <> · banned: {entry.stats.bannedHits.join(', ')}</>}
                     {reveal && entry.stats.costUsd !== null && <> · ${entry.stats.costUsd.toFixed(4)}</>}
+                    {reveal && !!entry.stats.unpricedTurns && (
+                      <>
+                        {' '}
+                        {entry.stats.costUsd === null ? '· ' : '+ '}
+                        {entry.stats.unpricedTurns} {entry.stats.unpricedTurns === 1 ? 'reply' : 'replies'} of unknown cost
+                      </>
+                    )}
                   </p>
                   <fieldset disabled={!!reveal}>
                     <div className="funny" role="group" aria-label={`How funny was ${entry.label}`}>

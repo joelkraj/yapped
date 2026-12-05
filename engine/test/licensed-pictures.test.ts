@@ -198,3 +198,57 @@ test('with downloads off, a deck\'s picture search fetches nothing even with a G
   assert.match(logged.join('\n'), /YAPPED_PICTURE_DOWNLOAD=licensed/);
   assert.ok(!('picture' in d.items[0]!), 'the item is not marked as searched');
 });
+
+test('a budget that runs out partway, or a check that gets no answer, leaves those items unsearched for next time', async (t) => {
+  const { PictureUnchecked } = await import('../src/game/pictures.js');
+  const budget = await import('../src/budget/budget.js');
+  budget.setBudgetRoot(fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-licensed-budget-')));
+  const decks = fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-licensed-decks-'));
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    throw new Error('no network in tests');
+  }) as typeof fetch;
+  const had = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = 'stand-in-not-a-key';
+  process.env.YAPPED_PICTURE_DOWNLOAD = 'licensed';
+  process.env.YAPPED_BUDGET_MODELS_DAY = '1';
+  t.after(() => {
+    globalThis.fetch = real;
+    budget.setBudgetRoot(null);
+    if (had === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = had;
+    delete process.env.YAPPED_PICTURE_DOWNLOAD;
+    delete process.env.YAPPED_BUDGET_MODELS_DAY;
+  });
+  const d = deck(['a', 'b', 'c', 'd', 'e', 'f'].map((id) => item(id, id.toUpperCase())), 'partway-deck');
+  const asked: string[] = [];
+  const logged: string[] = [];
+  await addPictures(d, {
+    decks,
+    cards: async () => undefined,
+    log: (l) => logged.push(l),
+    // The first check to finish uses up the day's model budget; the second gets no answer from the vision model.
+    find: async (it) => {
+      asked.push(it.id);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      budget.noteSpend('models', 1, 'picture check');
+      if (it.id === 'b') throw new PictureUnchecked('the vision check got no answer');
+      return null;
+    },
+  });
+  assert.deepEqual(asked, ['a', 'b', 'c'], 'three run side by side; none starts once the budget is spent');
+  const saved = JSON.parse(fs.readFileSync(path.join(decks, 'partway-deck.json'), 'utf8')) as Deck;
+  assert.deepEqual(
+    saved.items.map((i) => [i.id, 'picture' in i ? i.picture : 'unsearched']),
+    [
+      ['a', ''],
+      ['b', 'unsearched'],
+      ['c', ''],
+      ['d', 'unsearched'],
+      ['e', 'unsearched'],
+      ['f', 'unsearched'],
+    ],
+  );
+  assert.match(logged.join('\n'), /stopped before the end/);
+  assert.match(logged.join('\n'), /1 item could not be checked and will be tried again/);
+});

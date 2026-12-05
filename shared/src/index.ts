@@ -322,7 +322,10 @@ export interface LabEntryStats {
   avgTotalMs: number;
   avgWords: number;
   bannedHits: string[];
+  /** What the priced replies cost; null when none was priced. Not the whole cost when unpricedTurns > 0. */
   costUsd: number | null;
+  /** Replies whose cost the service did not report: not in costUsd. Missing in runs kept before 2026-12. */
+  unpricedTurns?: number;
   error?: string;
 }
 

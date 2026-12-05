@@ -40,6 +40,12 @@ export function picturePath(rel: string): string | null {
 
 type Part = { text: string } | { inlineData: { mimeType: string; data: string } };
 
+/**
+ * The vision check could not be made: no answer from the model (the model budget is spent, the call failed
+ * or timed out). Not the same as "none of these": the item is left unsearched, so a later run tries it again.
+ */
+export class PictureUnchecked extends Error {}
+
 /** One call to the vision model. Counted under the model budget, and not made once that is spent (budget/budget.ts). */
 async function gemini(parts: Part[], maxTokens = 60, json = false): Promise<string | null> {
   const key = geminiKey();
@@ -92,8 +98,11 @@ function describe(item: GameItem, deck: Deck): string {
   return `"${item.name}" (${kind}${item.blurb ? `: ${item.blurb}` : ''})`;
 }
 
-/** Ask the vision model which card a viewer would recognise: its index, or -1 for none. */
-async function pickCard(cards: Buffer[], item: GameItem, deck: Deck): Promise<number> {
+/**
+ * Ask the vision model which card a viewer would recognise: its index, or -1 for none. Throws
+ * PictureUnchecked when the model gave no answer at all, so nothing is recorded as checked.
+ */
+export async function pickCard(cards: Buffer[], item: GameItem, deck: Deck): Promise<number> {
   const parts: Part[] = [
     {
       text: [
@@ -107,6 +116,7 @@ async function pickCard(cards: Buffer[], item: GameItem, deck: Deck): Promise<nu
     ...cards.map((card) => ({ inlineData: { mimeType: 'image/jpeg', data: card.toString('base64') } })),
   ];
   const said = await gemini(parts, 2000, true);
+  if (said === null) throw new PictureUnchecked('the vision check got no answer');
   let pick = -1;
   try {
     pick = Number((JSON.parse(said ?? '{}') as { pick?: unknown }).pick);
@@ -119,7 +129,8 @@ async function pickCard(cards: Buffer[], item: GameItem, deck: Deck): Promise<nu
 /**
  * Find, check and save an openly licensed picture for one item, with its provenance (assets/licensed.ts).
  * Returns its path under the pictures folder, or null when downloads are off, there is no vision model to
- * check with, or nothing allowed is good enough: a name card is better than the wrong face.
+ * check with, or nothing allowed is good enough: a name card is better than the wrong face. Throws
+ * (PictureUnchecked, or a failed search) when the item could not be checked: try it again later.
  */
 export async function findPicture(item: GameItem, deck: Deck): Promise<string | null> {
   if (pictureDownloadMode() !== 'licensed' || !geminiKey()) return null;
@@ -154,15 +165,21 @@ async function savedItems(id: string): Promise<{ id: string; picture?: string }[
 }
 
 type CardMaker = (deck: Deck) => Promise<unknown>;
+type Finder = (item: GameItem, deck: Deck) => Promise<string | null>;
 const makeCards: CardMaker = (deck) => import('../assets/resolve.js').then(({ makeFallbackCards }) => makeFallbackCards(deck));
 
 /**
  * Give every item in the deck a picture it does not have yet, and save the deck. Items already tried and
  * left without one are not tried again unless `retry` is set. Every item still without a picture then
- * gets a name card made on this computer, also when there is no Gemini key to search with (`cards` is
- * for tests). Returns how many have real pictures now.
+ * gets a name card made on this computer, also when there is no Gemini key to search with. An item that
+ * could not be checked (the model budget ran out partway, a vision call or a search failed) is left
+ * unsearched, never marked "tried, nothing good", so the next run tries it again. `cards`, `find` and
+ * `decks` (the folder the deck file is saved in) are for tests. Returns how many have real pictures now.
  */
-export async function addPictures(deck: Deck, opts: { retry?: boolean; redo?: boolean; log?: (line: string) => void; cards?: CardMaker } = {}): Promise<number> {
+export async function addPictures(
+  deck: Deck,
+  opts: { retry?: boolean; redo?: boolean; log?: (line: string) => void; cards?: CardMaker; find?: Finder; decks?: string } = {},
+): Promise<number> {
   if (opts.redo) for (const item of deck.items) delete item.picture;
   // A fallback name card a loaded deck shows is not a picture that was found: never save it, and search
   // for a real one exactly as the deck file says to.
@@ -197,17 +214,35 @@ export async function addPictures(deck: Deck, opts: { retry?: boolean; redo?: bo
   }
   opts.log?.(`${deck.id}: looking for openly licensed pictures on Wikimedia Commons and Openverse`);
 
+  const find = opts.find ?? findPicture;
   let next = 0;
+  let stopped: string | null = null;
+  let unchecked = 0;
   const worker = async () => {
-    while (next < todo.length) {
+    while (next < todo.length && !stopped) {
+      // The budget can run out partway through a deck: stop there and leave the rest for a later run.
+      const spentNow = budgetBlock('models');
+      if (spentNow) {
+        stopped = spentNow;
+        break;
+      }
       const item = todo[next++]!;
-      // An empty string records "tried, nothing good", so a deck is not searched again on every start.
-      item.picture = (await findPicture(item, deck).catch(() => null)) ?? '';
-      opts.log?.(`  ${item.picture ? 'found' : 'none '} ${item.name}`);
+      try {
+        // An empty string records "tried, nothing good", so a deck is not searched again on every start.
+        item.picture = (await find(item, deck)) ?? '';
+        opts.log?.(`  ${item.picture ? 'found' : 'none '} ${item.name}`);
+      } catch (err) {
+        // Not checked, so not "tried": the item is searched again next run.
+        delete item.picture;
+        unchecked += 1;
+        opts.log?.(`  later ${item.name}: ${err instanceof Error ? (err.message.split('\n')[0] ?? '') : String(err)}`);
+      }
     }
   };
   await Promise.all([worker(), worker(), worker()]);
-  await fsp.writeFile(path.join(decksDir, `${deck.id}.json`), `${JSON.stringify(deck, null, 2)}\n`);
+  if (stopped) opts.log?.(`${deck.id}: stopped before the end; the rest are searched next time. ${stopped}`);
+  if (unchecked) opts.log?.(`${deck.id}: ${unchecked} item${unchecked === 1 ? '' : 's'} could not be checked and will be tried again next time.`);
+  await fsp.writeFile(path.join(opts.decks ?? decksDir, `${deck.id}.json`), `${JSON.stringify(deck, null, 2)}\n`);
   // A name card, made on this computer, for every item the search left without a picture.
   await cards();
   return deck.items.filter((item) => item.picture).length;

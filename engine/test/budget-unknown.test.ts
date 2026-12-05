@@ -137,3 +137,88 @@ test('the Gemini searches are counted, and not made once the model budget is spe
   assert.equal(await lookUp('basketball', 'a game'), null);
   assert.equal(calls.length, 2, 'nothing reached Gemini once the budget was spent');
 });
+
+const tinyDeck = { id: 'bunker', format: 'blind-auction', title: 'Bunker', noun: 'thing', items: [], itemsPerGame: 1 } as never;
+
+test('the Gemini picture check is counted, and refused unchecked (never "none") once the model budget is spent', async (t) => {
+  fresh(t, { GEMINI_API_KEY: 'stand-in-not-a-key' });
+  const calls = standInFetch(t, () => Response.json({ candidates: [{ content: { parts: [{ text: '{"pick":0,"why":"clear"}' }] } }], usageMetadata: { promptTokenCount: 300, candidatesTokenCount: 10 } }));
+  const { pickCard, PictureUnchecked } = await import('../src/game/pictures.js');
+  assert.equal(await pickCard([Buffer.from('card')], { id: 'ladder', name: 'Ladder' }, tinyDeck), 0);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(
+    ledger().map((e) => [e.usd, e.units]),
+    [[null, 310]],
+  );
+  assert.match(ledger()[0]!.what, /^picture check/);
+  process.env.YAPPED_BUDGET_MODELS_DAY = '0';
+  t.after(() => delete process.env.YAPPED_BUDGET_MODELS_DAY);
+  await assert.rejects(pickCard([Buffer.from('card')], { id: 'ladder', name: 'Ladder' }, tinyDeck), PictureUnchecked);
+  assert.equal(calls.length, 1, 'nothing reached Gemini once the budget was spent');
+});
+
+test('the quick judge on the real service is counted, and not asked once the model budget is spent', async (t) => {
+  fresh(t);
+  const calls = standInFetch(t, () => Response.json({ candidates: [{ content: { parts: [{ text: 'yes' }] } }], usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 1 } }));
+  const { thinkOutcome } = await import('../src/game/think.js');
+  // No doFetch: the real-service path, with the global fetch a stand-in and no slower model to fall back on.
+  const said = await thinkOutcome('judge', 'is it?', 4000, { geminiKey: 'stand-in-not-a-key', llm: null });
+  assert.equal(said.kind, 'yes');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(
+    ledger().map((e) => [e.usd, e.what]),
+    [[null, 'quick judge (gemini, 41 tokens)']],
+  );
+  process.env.YAPPED_BUDGET_MODELS_DAY = '0';
+  t.after(() => delete process.env.YAPPED_BUDGET_MODELS_DAY);
+  const refused = await thinkOutcome('judge', 'is it?', 4000, { geminiKey: 'stand-in-not-a-key', llm: null });
+  assert.equal(refused.kind, 'unknown');
+  assert.equal(calls.length, 1, 'nothing reached Gemini once the budget was spent');
+});
+
+test('a day of unpriced model calls has its own cap outside a live session, so a runaway still stops', async (t) => {
+  fresh(t, { YAPPED_BUDGET_MODELS_UNKNOWN_CALLS_DAY: '5' });
+  const { liveSessions } = await import('../src/live/open.js');
+  for (let i = 0; i < 3; i++) budget.noteSpend('models', null, 'unpriced');
+  assert.equal(budget.spendStatus('models').level, 'ok');
+  budget.noteSpend('models', null, 'unpriced');
+  assert.equal(budget.budgetBlock('models'), null);
+  assert.equal(budget.spendStatus('models').level, 'warn', 'four of five is the warning share');
+  assert.match(budget.spendStatus('models').detail, /4 of 5 calls of unknown cost allowed today \(YAPPED_BUDGET_MODELS_UNKNOWN_CALLS_DAY\)/);
+  budget.noteSpend('models', null, 'unpriced');
+  assert.match(budget.budgetBlock('models')!, /Today's limit of 5 model calls of unknown cost is used up \(5 made/);
+  assert.throws(() => budget.checkModels(), budget.BudgetSpent);
+  assert.equal(budget.spendingHealth().state, 'down');
+  // A live session's referee and judges keep answering.
+  liveSessions.open = 1;
+  t.after(() => {
+    liveSessions.open = 0;
+  });
+  assert.doesNotThrow(() => budget.checkModels());
+  liveSessions.open = 0;
+  // "off" removes the cap; blank keeps the default of 1000.
+  process.env.YAPPED_BUDGET_MODELS_UNKNOWN_CALLS_DAY = 'off';
+  assert.equal(budget.budgetBlock('models'), null);
+  delete process.env.YAPPED_BUDGET_MODELS_UNKNOWN_CALLS_DAY;
+  assert.equal(budget.unknownCallsCap(), 1000);
+  // The other kinds and the dollar limits are untouched by it.
+  assert.equal(budget.spendStatus('images').level, 'ok');
+});
+
+test('the persona lab counts replies of unknown cost apart, never folded into a partial dollar sum', async () => {
+  const { playScenario } = await import('../src/lab/lab.js');
+  let n = 0;
+  const llm = {
+    name: 'stand-in',
+    async complete() {
+      n += 1;
+      return { text: '[happy] fine', firstTokenMs: 10, totalMs: 20, costUsd: n === 2 ? null : 0.001 };
+    },
+  };
+  const { getPersona } = await import('../src/cohost/persona.js');
+  const persona = await getPersona('gremlin');
+  const scenario = { id: 's', title: 'S', whatItTests: '', setup: 'a game', creatorLines: ['one', 'two', 'three'] };
+  const entry = await playScenario(llm, persona, 'some/model', scenario);
+  assert.equal(entry.stats.costUsd, 0.002);
+  assert.equal(entry.stats.unpricedTurns, 1);
+});

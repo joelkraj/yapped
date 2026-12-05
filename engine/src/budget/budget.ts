@@ -31,8 +31,11 @@ import { liveSessions } from '../live/open.js';
  *
  * A call whose cost is not known (a service that does not report it and has no price here: Gemini's text
  * and vision calls, a model the price table does not list) is kept as a call of UNKNOWN cost, never as $0.
- * Every figure shown then says so ("$1.20 + 3 calls of unknown cost"), and the limits are checked against
- * what is known: the real spend is higher by those calls.
+ * Every figure shown then says so ("$1.20 + 3 calls of unknown cost"), and the dollar limits are checked
+ * against what is known: the real spend is higher by those calls. So that a runaway of unpriced calls is
+ * still stopped, the model budget also has a daily count of them (unknownCallsCap): once it is reached,
+ * model calls wait like a spent budget. It does not apply while a live session is open, where the referee
+ * and judges must keep answering.
  */
 
 export type SpendKind = 'voice' | 'models' | 'transcription' | 'images' | 'reader' | 'posts';
@@ -91,6 +94,22 @@ function limit(kind: SpendKind, period: 'day' | 'month'): number | null {
   if (/^(off|none)$/i.test(raw)) return null;
   const value = Number(raw);
   return Number.isFinite(value) && value >= 0 ? value : KINDS[kind][period];
+}
+
+/** The env key for the daily count of model calls of unknown cost. */
+export const UNKNOWN_CALLS_KEY = 'YAPPED_BUDGET_MODELS_UNKNOWN_CALLS_DAY';
+
+/**
+ * How many model calls of unknown cost may be made in a day outside a live session
+ * (YAPPED_BUDGET_MODELS_UNKNOWN_CALLS_DAY, 1000; "off" for no limit, 0 for none at all). Well above a day's
+ * deck pictures and searches (a 40-item deck is about 40 checks), so it only stops a loop.
+ */
+export function unknownCallsCap(): number | null {
+  const raw = env(UNKNOWN_CALLS_KEY);
+  if (raw === undefined) return 1000;
+  if (/^(off|none)$/i.test(raw)) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : 1000;
 }
 
 /** The share of a budget at which the creator is warned (0.8 unless YAPPED_BUDGET_WARN_AT says). */
@@ -298,6 +317,8 @@ export interface SpendStatus {
   period: 'day' | 'month' | null;
   detail: string;
   whenSpent: string;
+  /** Set when the day's count of model calls of unknown cost decided the level (unknownCallsCap). */
+  unknownCap?: number;
 }
 
 export const amount = (unit: 'usd' | 'uploads', n: number) => (unit === 'usd' ? `$${n.toFixed(2)}` : `${Math.round(n)} upload${Math.round(n) === 1 ? '' : 's'}`);
@@ -327,9 +348,23 @@ export function spendStatus(kind: SpendKind, now = Date.now(), extra = 0): Spend
       period ??= p;
     }
   }
+  // The day's count of unpriced model calls, outside a live session: the dollar limits cannot see them.
+  let unknownCap: number | undefined;
+  const callCap = kind === 'models' && liveSessions.open === 0 ? unknownCallsCap() : null;
+  if (callCap !== null && level !== 'over') {
+    if (spent.unknown.day >= callCap) {
+      level = 'over';
+      period = 'day';
+      unknownCap = callCap;
+    } else if (level === 'ok' && callCap > 0 && spent.unknown.day >= callCap * share) {
+      level = 'warn';
+      period = 'day';
+      unknownCap = callCap;
+    }
+  }
   const part = (p: 'day' | 'month') => `${amountKnown(info.unit, spent[p], spent.unknown[p])} ${p === 'day' ? 'today' : 'this month'}${limits[p] === null ? '' : ` of ${amount(info.unit, limits[p]!)}`}`;
   const detail = `${info.label}: ${part('day')}, ${part('month')}.${spent.unknown.month > 0 ? ` ${UNKNOWN_NOTE}` : ''}`;
-  return { kind, label: info.label, unit: info.unit, spent, limits, level, period, detail, whenSpent: info.whenSpent };
+  return { kind, label: info.label, unit: info.unit, spent, limits, level, period, detail: `${detail}${unknownCap !== undefined ? ` ${spent.unknown.day} of ${unknownCap} calls of unknown cost allowed today (${UNKNOWN_CALLS_KEY}).` : ''}`, whenSpent: info.whenSpent, ...(unknownCap !== undefined ? { unknownCap } : {}) };
 }
 
 /** The env key that sets a kind's limit for a period, for the fix the creator is shown. */
@@ -338,6 +373,9 @@ export const limitKey = (kind: SpendKind, period: 'day' | 'month') => `YAPPED_BU
 /** A sentence for a spent budget: what was spent, what happens now, and how to change it. */
 export function spentSentence(status: SpendStatus): string {
   const p = status.period ?? 'day';
+  if (status.unknownCap !== undefined && status.level === 'over') {
+    return `Today's limit of ${status.unknownCap} model calls of unknown cost is used up (${status.spent.unknown.day} made; they have no price, so the dollar budget cannot count them), so ${status.whenSpent}. It resets at midnight, or raise ${UNKNOWN_CALLS_KEY} in .env (Gemini's calls can be priced with YAPPED_PRICE_GEMINI_IN_PER_M and _OUT_PER_M).`;
+  }
   const cap = status.limits[p];
   if (cap === 0) return `The ${status.label.toLowerCase()} budget ${p === 'day' ? 'for today' : 'for this month'} is set to nothing (${limitKey(status.kind, p)}=0), so ${status.whenSpent}. Set a figure or "off" in .env to allow it.`;
   return `The ${status.label.toLowerCase()} budget ${p === 'day' ? 'for today' : 'for this month'} is spent (${amountKnown(status.unit, status.spent[p], status.spent.unknown[p])}${cap === null ? '' : ` of ${amount(status.unit, cap)}`}), so ${status.whenSpent}. It resets ${p === 'day' ? 'at midnight' : 'on the 1st'}, or raise ${limitKey(status.kind, p)} in .env.`;

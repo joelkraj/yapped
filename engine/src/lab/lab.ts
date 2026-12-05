@@ -37,11 +37,12 @@ export async function listScenarios(): Promise<Scenario[]> {
 const wordCount = (text: string) => text.split(/\s+/).filter(Boolean).length;
 const average = (values: number[]) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0);
 
-/** Play one scenario with one persona and model: the creator's lines are scripted, the replies are live. */
-async function playScenario(llm: LlmProvider, persona: Persona, model: string, scenario: Scenario): Promise<Omit<LabEntry, 'label'>> {
+/** Play one scenario with one persona and model: the creator's lines are scripted, the replies are live. Exported for tests. */
+export async function playScenario(llm: LlmProvider, persona: Persona, model: string, scenario: Scenario): Promise<Omit<LabEntry, 'label'>> {
   const messages: ChatMessage[] = [{ role: 'system', content: buildSystemPrompt(persona, scenario.setup) }];
   const turns: LabTurn[] = [];
   let cost: number | null = null;
+  let unpriced = 0;
   let error: string | undefined;
 
   for (const creator of scenario.creatorLines) {
@@ -51,7 +52,9 @@ async function playScenario(llm: LlmProvider, persona: Persona, model: string, s
       messages.push({ role: 'assistant', content: result.text });
       const { emotion, text } = parseReply(result.text, persona);
       turns.push({ creator, emotion, text, firstTokenMs: result.firstTokenMs, totalMs: result.totalMs });
+      // A reply with no price is counted apart, so a partial sum is never shown as the whole cost.
       if (result.costUsd !== null) cost = (cost ?? 0) + result.costUsd;
+      else unpriced += 1;
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
       break;
@@ -67,6 +70,7 @@ async function playScenario(llm: LlmProvider, persona: Persona, model: string, s
       avgWords: average(turns.map((t) => wordCount(t.text))),
       bannedHits: persona.bannedPhrases.filter((phrase) => spoken.includes(phrase.toLowerCase())),
       costUsd: cost,
+      unpricedTurns: unpriced,
       error,
     },
   };
@@ -157,7 +161,8 @@ export async function leaderboard(): Promise<LeaderboardRow[]> {
       t.pushed += score.pushedBack ? 1 : 0;
       t.inChar += score.inCharacter ? 1 : 0;
       t.firstMs += entry.stats.avgFirstTokenMs;
-      if (entry.stats.costUsd !== null) {
+      // Only fully priced runs go into the average: a part-priced one would pull it down.
+      if (entry.stats.costUsd !== null && !entry.stats.unpricedTurns) {
         t.cost += entry.stats.costUsd;
         t.costed += 1;
       }
