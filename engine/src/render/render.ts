@@ -113,11 +113,42 @@ export function loudnessGain(integrated: number, target = LOUDNESS_TARGET): numb
   return Math.max(-20, Math.min(20, target - integrated));
 }
 
-/** The finishing chain: the fixed gain, then the look-ahead limiter, with its ceiling lowered by `lowerDb` if a first encode still went over. */
+/**
+ * The finishing chain: the fixed gain, then the look-ahead limiter, with its ceiling lowered by `lowerDb` if a
+ * first encode still went over. The limiter runs at four times the sample rate (`OVERSAMPLE`), so it also
+ * catches the peaks between samples. At 48 kHz it did not: on the clipped mic of the 6b90ef episode a
+ * -2 dBFS limit came out at +0.6 dBTP, the ceiling was lowered to make up, every dB lowered took about a
+ * unit of loudness with it, and the episode was left at -15.9 LUFS with +6.7 dB of gain on the record
+ * (measured 2026-12-05 on the mix rebuilt from the copy).
+ */
 export function finishChain(gainDb: number, lowerDb = 0): string {
   const limiter = lowerDb > 0 ? SHORT_LIMITER.replace(/limit=([\d.]+)/, (_, limit: string) => `limit=${(Number(limit) * 10 ** (-lowerDb / 20)).toFixed(3)}`) : SHORT_LIMITER;
-  return `volume=${gainDb.toFixed(2)}dB,${limiter}`;
+  return `volume=${gainDb.toFixed(2)}dB,aresample=${OVERSAMPLE},${limiter},aresample=48000`;
 }
+
+/** The rate the limiter works at: four times 48 kHz. */
+export const OVERSAMPLE = 192000;
+
+/**
+ * The next gain to try, from what the gains tried so far (at one limiter ceiling) gave. On a mix whose
+ * loud parts are already at the limiter (a hard-clipped mic: 41a022's peaks at 0 dBFS, -12 LUFS on its own),
+ * a dB more gain comes out as a third of a unit louder or less, and stepping the gain by the shortfall
+ * alone stopped four tries later a unit short (41a022 and d7678f at -15.0). So the step is the shortfall over
+ * how much louder the last step actually made it (never counted as less than a tenth), up to 30 dB in all.
+ */
+export function nextLoudnessGain(tried: { gain: number; integrated: number }[], target = LOUDNESS_TARGET): number {
+  const last = tried.at(-1);
+  if (!last) return 0;
+  const short = target - last.integrated;
+  const before = tried.at(-2);
+  let slope = 1;
+  if (before && Math.abs(last.gain - before.gain) > 0.05) slope = (last.integrated - before.integrated) / (last.gain - before.gain);
+  slope = Math.max(0.1, Math.min(1, slope));
+  return Math.max(-20, Math.min(MOST_GAIN_DB, last.gain + short / slope));
+}
+
+/** The most gain the finishing pass will put on: past this a mix is too quiet to be anything but noise. */
+const MOST_GAIN_DB = 30;
 
 /**
  * The second pass over a rendered mix: measure it, bring it to the target loudness with one gain, limit it,
@@ -132,14 +163,21 @@ export async function finishLoudness(mixFile: string, outFile: string, opts: { c
   let gain = loudnessGain(before.integrated, target);
   let lower = 0;
   let after: Loudness = before;
-  for (let attempt = 0; attempt < 4; attempt++) {
+  // The gains tried at the present ceiling, and what each came out at.
+  let tried: { gain: number; integrated: number }[] = [];
+  for (let attempt = 0; attempt < 8; attempt++) {
     await ffmpeg(['-i', mixFile, '-map', '0:v:0', '-map', '0:a:0', '-c:v', 'copy', '-af', finishChain(gain, lower), ...(opts.audio ?? SHORT_AUDIO), '-ar', '48000', '-movflags', '+faststart', outFile], { cwd: opts.cwd });
     after = await measureLoudness(outFile);
     const over = after.truePeak > TRUE_PEAK_CEILING;
     const off = before.integrated > -60 && Math.abs(after.integrated - target) > 0.5;
     if (!over && !off) break;
-    if (over) lower += after.truePeak - TRUE_PEAK_CEILING + 0.3;
-    else gain = Math.max(-20, Math.min(20, gain + (target - after.integrated)));
+    if (over) {
+      lower += after.truePeak - TRUE_PEAK_CEILING + 0.3;
+      tried = [];
+    } else {
+      tried.push({ gain, integrated: after.integrated });
+      gain = nextLoudnessGain(tried, target);
+    }
   }
   // The ceiling wins over the target: a last make with the limiter lower still, if it was over.
   if (after.truePeak > TRUE_PEAK_CEILING) {

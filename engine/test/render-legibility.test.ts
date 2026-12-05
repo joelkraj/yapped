@@ -151,7 +151,7 @@ test('every Short ends in a limiter under -1 dBFS that only takes peaks off, aft
   assert.match(SHORT_LIMITER, /level=0/);
   // The mix itself is unlimited (float samples); the finishing pass sets one gain, then limits.
   assert.match(shortMix(['[ca]', '[x]']), /amix=inputs=2:duration=first:normalize=0\[aout\]$/);
-  assert.match(finishChain(3), /^volume=3\.00dB,alimiter=.*level=0/);
+  assert.match(finishChain(3), /^volume=3\.00dB,aresample=192000,alimiter=.*level=0.*,aresample=48000$/);
   // 192k AAC put back up to 1.9 dB over the limiter on clipped speech.
   assert.ok(Number.parseInt(SHORT_AUDIO[SHORT_AUDIO.indexOf('-b:a') + 1]!, 10) >= 256);
 });
