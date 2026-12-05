@@ -359,7 +359,7 @@ export function spendingHealth(now = Date.now()): HealthState {
   const all = SPEND_KINDS.map((kind) => spendStatus(kind, now));
   const over = all.filter((s) => s.level === 'over');
   const warn = all.filter((s) => s.level === 'warn');
-  if (over.length) return { component: 'spending', state: 'down', detail: over.map(spentSentence).join(' '), at: now };
+  if (over.length) return { component: 'spending', state: 'down', detail: [...over.map(spentSentence), ...(warn.length ? [`Near a budget too. ${warn.map((s) => s.detail).join(' ')}`] : [])].join(' '), at: now };
   if (warn.length) return { component: 'spending', state: 'degraded', detail: `Near a budget. ${warn.map((s) => s.detail).join(' ')}`, at: now };
   const today = all.filter((s) => s.unit === 'usd' && s.spent.day >= 0.005).map((s) => `${s.label.toLowerCase()} ${amount('usd', s.spent.day)}`);
   return { component: 'spending', state: 'ok', detail: today.length ? `Within budgets. Today: ${today.join(', ')}.` : 'Within budgets. Nothing paid for yet today.', at: now };

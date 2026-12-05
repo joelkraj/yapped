@@ -210,6 +210,9 @@ test('health has one spending line: fine with today\'s figures, degraded near a 
   line = budget.spendingHealth();
   assert.equal(line.state, 'down');
   assert.match(line.detail, /editing waits/);
+  // What is only near its budget is still said beside what is spent.
+  budget.noteSpend('reader', 2.5, 'test');
+  assert.match(budget.spendingHealth().detail, /editing waits.*Near a budget too\. Reader voice: \$2\.50 today of \$3\.00/);
 });
 
 test('the preflight never fails a recording over money: it warns and says what will be different', (t) => {
@@ -335,4 +338,51 @@ test('a hung-up voice is not counted after it was closed, even on a service bill
   assert.equal(total.sessionSec, 60);
   assert.equal(total.spokeSec, 0);
   assert.deepEqual(total.cost, { usd: 0.08, from: 'minutes' });
+});
+
+test('a live session whose voice budget is already spent keeps going: the cohost is closed, the creator told, and nothing ends', async (t) => {
+  const dir = fresh(t, { YAPPED_BUDGET_VOICE_DAY: '1' });
+  fs.mkdirSync(path.join(dir, '_live-logs'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '_live-logs', 'usage.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), model: 'gemini', cost: { usd: 1.5 } })}\n`);
+  const { EventEmitter } = await import('node:events');
+  const { handleLiveSocket } = await import('../src/live/socket.js');
+  const lease = await import('../src/live/open.js');
+  lease.resetStudioLease();
+  class Studio extends EventEmitter {
+    readonly OPEN = 1;
+    readyState = 1;
+    received: string[] = [];
+    send(data: unknown) {
+      if (typeof data === 'string') this.received.push(data);
+    }
+    close() {
+      if (this.readyState === 3) return;
+      this.readyState = 3;
+      this.emit('close');
+    }
+    told = () => this.received.map((d) => JSON.parse(d) as { type: string; health?: HealthState; message?: string });
+  }
+  const studio = new Studio();
+  t.after(() => studio.close());
+  let closed = 0;
+  const notes: string[] = [];
+  const parts = {
+    openCohost: () => ({ appendAudio: () => undefined, sendText: () => undefined, note: (text: string) => void notes.push(text), remember: () => undefined, interject: () => undefined, creatorTalkingFor: () => 0, interrupted: () => undefined, floorBusy: () => false, quietSince: () => 0, close: () => void (closed += 1) }),
+    createReader: () => ({ voice: 'test', prepare: async (lines: string[]) => ({ ready: lines.length, of: lines.length, failed: null }), get: () => null }),
+    openEars: async () => null,
+    think: async () => null,
+    thinkWell: async () => null,
+    judgeBid: async () => null,
+  };
+  await handleLiveSocket(studio as unknown as import('ws').WebSocket, new URL('ws://localhost/live?persona=gremlin&memory=off&name=Joel&model=gemini'), parts as never);
+  for (const deadline = Date.now() + 9000; !closed; await new Promise((r) => setTimeout(r, 50))) if (Date.now() > deadline) throw new Error('the cohost was never retired');
+  const told = studio.told();
+  const spending = told.find((e) => e.type === 'health' && e.health?.component === 'spending');
+  assert.match(spending!.health!.detail, /live voice budget for today is spent \(\$1\.50 of \$1\.00\)/);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.ok(studio.told().some((e) => e.type === 'health' && e.health?.component === 'voice' && e.health.state === 'down'), 'the creator is told the cohost is sitting out');
+  // It had said nothing in this connection, so it leaves without a sign-off line, and nothing ends.
+  assert.ok(!notes.some((n) => n.includes('voice time for today is used up')));
+  assert.equal(studio.readyState, 1, 'the live connection, and the recording with it, carries on');
+  assert.ok(!told.some((e) => e.type === 'error'), 'no error was sent');
 });
