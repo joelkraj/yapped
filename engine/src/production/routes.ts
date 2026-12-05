@@ -18,6 +18,7 @@ import { mayKnowItems } from './knowledge.js';
 import { commitOrder } from './order.js';
 import { preflight, type PreflightDeps, type PreflightInput } from './preflight.js';
 import { PRESET_IDS, PRESET_LABELS, PRESETS } from './policy.js';
+import { batchRoutes, defaultBatchDeps, type BatchRouteDeps } from './batch-routes.js';
 import { spendingPreflight } from '../budget/budget.js';
 
 /**
@@ -38,6 +39,8 @@ export interface ProductionRouteDeps {
   cohostFor: (profileId?: string) => Promise<string>;
   preflight: PreflightDeps;
   now?: () => number;
+  /** The showrunner's daily batches (batch-routes.ts); left out, those routes are not served. */
+  batches?: BatchRouteDeps;
 }
 
 const MAX_LIVE = 2; // live/socket.ts MAX_SESSIONS_AT_ONCE
@@ -48,6 +51,7 @@ export function defaultRouteDeps(): ProductionRouteDeps {
     getDeck,
     deckWrittenAt,
     writer: () => modelBriefWriter(),
+    batches: defaultBatchDeps(async () => (await listChannels())[0]?.persona ?? 'gremlin'),
     async cohostFor(profileId) {
       const channels = await listChannels();
       const channel = profileId ? channels.find((c) => c.id === profileId) : channels[0];
@@ -94,9 +98,11 @@ async function shown(brief: ProductionBrief, url: URL, deps: ProductionRouteDeps
 
 /** The routes, over the given parts: the engine's real ones by default, stand-ins in a test. */
 export function productionRoutes(deps: ProductionRouteDeps) {
+  const batches = deps.batches ? batchRoutes(deps.batches) : null;
   return async function handle(req: http.IncomingMessage, res: http.ServerResponse, url: URL, guard: Pick<Guard, 'tooMany'>): Promise<boolean> {
     const { pathname } = url;
     if (!pathname.startsWith('/api/production/')) return false;
+    if (batches && (await batches(req, res, url, guard))) return true;
     const now = () => deps.now?.() ?? Date.now();
 
     if (req.method === 'GET' && pathname === '/api/production/presets') {

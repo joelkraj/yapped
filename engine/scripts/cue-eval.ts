@@ -51,6 +51,7 @@ const presets: PresetId[] = ['blind-challenge', 'produced-challenge', 'planned-e
 const byPreset: Record<string, CueReplay[]> = Object.fromEntries(presets.map((p) => [p, []]));
 const sessions: { log: string; deck: string; format: string; minutes: number }[] = [];
 const extra = process.env.CUE_EVAL_PREPARED === 'off' ? null : await import('../src/production/prepared.js').catch(() => null);
+const research = extra ? await (await import('../src/production/research.js')).gatherResearch({ now: Date.parse('2026-12-04T12:00:00Z') }) : null;
 const prepared: CueReplay[] = [];
 
 for (const file of fs.readdirSync(logsDir).filter((f) => f.endsWith('.jsonl')).sort()) {
@@ -77,7 +78,7 @@ for (const file of fs.readdirSync(logsDir).filter((f) => f.endsWith('.jsonl')).s
     byPreset[preset]!.push(replayCues(file, entries, deck, brief));
   }
   if (extra) {
-    const made = extra.prepareChallenge(deck, 'directed', extra.emptyResearch(), { now: Date.parse('2026-12-04T12:00:00Z'), pictureExists: () => true, cohost: 'gremlin' });
+    const made = extra.prepareChallenge(deck, 'directed', research!, { now: Date.parse('2026-12-04T12:00:00Z'), pictureExists: () => true, cohost: 'gremlin' });
     prepared.push(replayCues(file, entries, deck, made.brief));
   }
 }

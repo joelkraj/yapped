@@ -1,0 +1,292 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import type { Deck, PreparedBatch } from '@yapped/shared';
+import { bearsMark, thingMarks } from '../cohost/memory.js';
+import { projectsDir, repoRoot } from '../config.js';
+import { check, hasPicture } from '../game/decks.js';
+import { keptTrends, STALE_AFTER_MS, type Trend } from '../trends.js';
+
+/**
+ * What the producer knows before it prepares anything, gathered from this computer alone.
+ *
+ * - This week's topics as the planner last looked them up (trends.ts, projects/_plan/trends.json). Nothing
+ *   is looked up here: a fresh search is a paid call, made only when Joel has turned the producer's model
+ *   on (showrunner.ts), and otherwise what is on file is used until it is a week old.
+ * - The research notes on what is drawing views elsewhere (research/themes.md).
+ * - The decks in games/decks, whole: the producer sees every item.
+ * - Past games: which deck each session played, how it ended (each side's lineup or board, from the
+ *   session's events), and what the producer made of it afterwards (produce.json's Shorts).
+ * - Gremlin's own standing: his takes and what he always falls for or cannot stand (personas/<id>.json),
+ *   how much he wanted each thing he has met (projects/_memory/<id>.character.json), and the running bits
+ *   and moments his memory keeps (projects/_memory/<id>.table.jsonl).
+ *
+ * Reading only. A source that is missing or unreadable is reported as unavailable, never guessed at.
+ */
+
+export interface PastGame {
+  sessionId: string;
+  deckId: string;
+  format: string;
+  /** When it was recorded (from the session id). */
+  at: string;
+  /** What each ended with: an auction's lineup (with prices), a ranking's board from the top. */
+  creator: { item: string; price?: number }[];
+  cohost: { item: string; price?: number }[];
+  /** The Shorts the producer cut from it, best first. */
+  shorts: { title: string; rank?: number; score?: number }[];
+  /** How long it ran, in minutes, when the events say. */
+  minutes?: number;
+}
+
+export interface ThemeRow {
+  views: string;
+  theme: string;
+  format: string;
+  channel: string;
+}
+
+export interface PersonaStanding {
+  takes: { topic: string; stance: string; conviction: number }[];
+  loves: string[];
+  hates: string[];
+}
+
+export interface Research {
+  at: string;
+  trends: Trend[];
+  trendsAt: string | null;
+  themes: ThemeRow[];
+  decks: Deck[];
+  /** When each deck's file was written (epoch ms), for stale facts. */
+  deckWrittenAt: Record<string, number>;
+  past: PastGame[];
+  /** How much Gremlin wanted each thing he has met, by its plain name ("samurai sword"). */
+  wants: Record<string, { want: number; why: string }>;
+  /** Running bits and remembered moments, newest first. */
+  bits: { kind: string; text: string; at: string }[];
+  persona: PersonaStanding | null;
+  pictureExists: (rel: string) => boolean;
+  sources: PreparedBatch['sources'];
+}
+
+/** Research with nothing in it: the plain rules still prepare a deck from the deck alone. */
+export function emptyResearch(now = Date.now()): Research {
+  return { at: new Date(now).toISOString(), trends: [], trendsAt: null, themes: [], decks: [], deckWrittenAt: {}, past: [], wants: {}, bits: [], persona: null, pictureExists: () => true, sources: [] };
+}
+
+/** A thing's plain name, as the character file keeps it: lower case, no leading article. */
+export const plainName = (name: string) => name.toLowerCase().replace(/^(?:a|an|the|your|my)\s+/, '').replace(/[^a-z0-9' -]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+const SESSION_ID = /^(\d{4})-(\d\d)-(\d\d)-(\d\d)-(\d\d)-(\d\d)-[0-9a-f]{6}$/;
+
+/** The research notes' tables: "| 10M | theme | format |" rows, each under the channel heading it sits in. */
+export function parseThemes(text: string): ThemeRow[] {
+  const rows: ThemeRow[] = [];
+  let channel = '';
+  for (const line of text.split('\n')) {
+    const heading = line.match(/^##\s+(.+)/);
+    if (heading) {
+      channel = heading[1]!.replace(/\s*\(.*$/, '').replace(/:.*$/, '').trim();
+      continue;
+    }
+    const cells = line.split('|').map((c) => c.trim());
+    if (cells.length < 5) continue;
+    const [, views, theme, format] = cells;
+    if (!views || !theme || !format || !/^\d[\d.]*\s*[KM]\b/.test(views)) continue;
+    rows.push({ views, theme: theme.replace(/\s+/g, ' '), format: format.toLowerCase(), channel });
+  }
+  return rows;
+}
+
+/** The last bytes of a file, for the final board of a long event log without reading all of it. */
+async function tail(file: string, bytes: number): Promise<string> {
+  const handle = await fsp.open(file, 'r');
+  try {
+    const { size } = await handle.stat();
+    const length = Math.min(size, bytes);
+    const buffer = Buffer.alloc(length);
+    await handle.read(buffer, 0, length, size - length);
+    return buffer.toString('utf8');
+  } finally {
+    await handle.close();
+  }
+}
+
+/** One recorded session's game, from its folder; null when it played none the producer can read. */
+async function pastGame(dir: string, sessionId: string): Promise<PastGame | null> {
+  const id = sessionId.match(SESSION_ID);
+  if (!id) return null;
+  const deckFiles = (await fsp.readdir(path.join(dir, 'deck')).catch(() => [] as string[])).filter((f) => f.endsWith('.json'));
+  if (!deckFiles.length) return null;
+  const deckId = deckFiles[0]!.slice(0, -5);
+  let board: Record<string, unknown> | null = null;
+  let lastT: number | undefined;
+  const events = path.join(dir, 'events', 'session.jsonl');
+  if (fs.existsSync(events)) {
+    const text = await tail(events, 400_000).catch(() => '');
+    for (const line of text.split('\n').reverse()) {
+      if (!line.startsWith('{')) continue;
+      try {
+        const entry = JSON.parse(line) as Record<string, unknown>;
+        if (lastT === undefined && typeof entry.t === 'number') lastT = entry.t;
+        if (entry.type === 'game') {
+          board = entry;
+          break;
+        }
+      } catch {
+        // (A line cut by the tail.)
+      }
+    }
+  }
+  const sides = { creator: [] as PastGame['creator'], cohost: [] as PastGame['cohost'] };
+  if (board?.format === 'blind-auction') {
+    const lineups = (board.lineups ?? {}) as Record<string, { item: string; price: number }[]>;
+    for (const who of ['creator', 'cohost'] as const) sides[who] = (lineups[who] ?? []).map((row) => ({ item: row.item, price: row.price }));
+  } else if (board?.format === 'blind-ranking') {
+    const boards = (board.boards ?? {}) as Record<string, (string | null)[]>;
+    for (const who of ['creator', 'cohost'] as const) sides[who] = (boards[who] ?? []).filter((name): name is string => !!name).map((item) => ({ item }));
+  }
+  const produce = JSON.parse(await fsp.readFile(path.join(dir, 'produce.json'), 'utf8').catch(() => '{}')) as { shorts?: { title?: string; rank?: number; score?: number }[] };
+  const shorts = (produce.shorts ?? [])
+    .filter((s) => typeof s.title === 'string' && s.title.trim())
+    .map((s) => ({ title: s.title!.trim(), ...(typeof s.rank === 'number' ? { rank: s.rank } : {}), ...(typeof s.score === 'number' ? { score: s.score } : {}) }))
+    .sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99));
+  const [, y, mo, d, h, mi, s] = id;
+  return {
+    sessionId,
+    deckId,
+    format: String(board?.format ?? ''),
+    at: `${y}-${mo}-${d}T${h}:${mi}:${s}Z`,
+    ...sides,
+    shorts,
+    ...(lastT !== undefined ? { minutes: Math.round((lastT / 60) * 10) / 10 } : {}),
+  };
+}
+
+export interface ResearchOptions {
+  projects?: string;
+  repo?: string;
+  persona?: string;
+  now?: number;
+  /** This week's topics: what is on file by default (no search). The showrunner passes a refresh when Joel has the model on. */
+  trends?: (now: number) => Promise<{ at: string; trends: Trend[] } | null>;
+  pictureExists?: (rel: string) => boolean;
+}
+
+/** Gather everything the producer reads, from this computer. Never throws for a missing source: it says so in `sources`. */
+export async function gatherResearch(opts: ResearchOptions = {}): Promise<Research> {
+  const now = opts.now ?? Date.now();
+  const projects = opts.projects ?? projectsDir;
+  const repo = opts.repo ?? repoRoot;
+  const persona = opts.persona ?? 'gremlin';
+  const out = emptyResearch(now);
+  const decksFolder = path.join(repo, 'games', 'decks');
+  out.pictureExists = opts.pictureExists ?? ((rel) => fs.existsSync(path.join(decksFolder, 'pictures', ...rel.split('/'))));
+  const source = (name: string, state: 'used' | 'unavailable' | 'stale', detail: string) => out.sources.push({ name, state, detail });
+
+  // This week's topics.
+  try {
+    const found = opts.trends ? await opts.trends(now) : { at: '', trends: await keptTrends(now) };
+    const onFile = opts.trends ? null : JSON.parse(await fsp.readFile(path.join(projects, '_plan', 'trends.json'), 'utf8').catch(() => 'null')) as { at?: string } | null;
+    const at = found?.at || onFile?.at || null;
+    if (found?.trends.length) {
+      out.trends = found.trends;
+      out.trendsAt = at;
+      source('This week\'s topics', 'used', `${found.trends.length} topics looked up ${at ? at.slice(0, 10) : 'recently'} (projects/_plan/trends.json).`);
+    } else if (at && now - Date.parse(at) >= STALE_AFTER_MS) {
+      source('This week\'s topics', 'stale', `The topics on file were looked up ${at.slice(0, 10)}, more than a week ago, so none is used. Turn the producer's model on to look again.`);
+    } else source('This week\'s topics', 'unavailable', 'No topics on file. Turn the producer\'s model on to look them up.');
+  } catch (err) {
+    source('This week\'s topics', 'unavailable', `Could not be read: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  // The research notes.
+  const themesFile = path.join(repo, 'research', 'themes.md');
+  const themesText = await fsp.readFile(themesFile, 'utf8').catch(() => '');
+  if (themesText) {
+    out.themes = parseThemes(themesText);
+    const read = themesText.match(/Read on (\d{4}-\d\d-\d\d)/)?.[1];
+    source('Research notes', 'used', `${out.themes.length} themes with view counts from research/themes.md${read ? ` (read ${read})` : ''}, and research/what-works.md.`);
+  } else source('Research notes', 'unavailable', 'research/themes.md is missing.');
+
+  // The decks, whole.
+  for (const file of (await fsp.readdir(decksFolder).catch(() => [] as string[])).filter((f) => f.endsWith('.json'))) {
+    try {
+      const full = path.join(decksFolder, file);
+      const deck = check(JSON.parse(await fsp.readFile(full, 'utf8')) as Deck, file);
+      out.decks.push(deck);
+      out.deckWrittenAt[deck.id] = (await fsp.stat(full)).mtimeMs;
+    } catch {
+      // (A deck that does not load is not offered; the deck list says why elsewhere.)
+    }
+  }
+  source('Decks', out.decks.length ? 'used' : 'unavailable', `${out.decks.length} decks in games/decks.`);
+
+  // Past games.
+  const sessions = (await fsp.readdir(projects).catch(() => [] as string[])).filter((d) => SESSION_ID.test(d));
+  for (const sessionId of sessions) {
+    const game = await pastGame(path.join(projects, sessionId), sessionId).catch(() => null);
+    if (game) out.past.push(game);
+  }
+  out.past.sort((a, b) => b.at.localeCompare(a.at));
+  source('Past games', out.past.length ? 'used' : 'unavailable', out.past.length ? `${out.past.length} recorded games, the latest ${out.past[0]!.at.slice(0, 10)}; ${out.past.filter((p) => p.shorts.length).length} with Shorts cut from them. No post has measured views yet unless the Learning tab says so.` : 'No recorded game found.');
+
+  // Gremlin's standing and memory.
+  try {
+    const raw = JSON.parse(await fsp.readFile(path.join(repo, 'personas', `${persona}.json`), 'utf8')) as { takes?: PersonaStanding['takes']; always?: { loves?: string[]; hates?: string[] } };
+    out.persona = { takes: raw.takes ?? [], loves: raw.always?.loves ?? [], hates: raw.always?.hates ?? [] };
+    source('Gremlin\'s standing opinions', 'used', `${out.persona.takes.length} takes, ${out.persona.loves.length} loves and ${out.persona.hates.length} hates (personas/${persona}.json).`);
+  } catch {
+    source('Gremlin\'s standing opinions', 'unavailable', `personas/${persona}.json could not be read.`);
+  }
+  try {
+    const character = JSON.parse(await fsp.readFile(path.join(projects, '_memory', `${persona}.character.json`), 'utf8')) as { wants?: Record<string, { want?: number; why?: string }> };
+    for (const [name, want] of Object.entries(character.wants ?? {})) if (typeof want.want === 'number') out.wants[plainName(name)] = { want: want.want, why: String(want.why ?? '') };
+    source('What Gremlin wanted before', 'used', `${Object.keys(out.wants).length} things he has rated (projects/_memory/${persona}.character.json).`);
+  } catch {
+    source('What Gremlin wanted before', 'unavailable', 'No character file yet.');
+  }
+  try {
+    const rows = (await fsp.readFile(path.join(projects, '_memory', `${persona}.table.jsonl`), 'utf8'))
+      .split('\n')
+      .flatMap((line) => {
+        try {
+          const row = JSON.parse(line) as { kind?: string; text?: string; at?: string };
+          return row.text && row.kind ? [{ kind: row.kind, text: row.text, at: row.at ?? '' }] : [];
+        } catch {
+          return [];
+        }
+      });
+    out.bits = rows.filter((row) => row.kind === 'running-bit' || row.kind === 'happened').sort((a, b) => b.at.localeCompare(a.at));
+    source('Running bits', 'used', `${out.bits.filter((b) => b.kind === 'running-bit').length} running bits and ${out.bits.filter((b) => b.kind === 'happened').length} remembered moments.`);
+  } catch {
+    source('Running bits', 'unavailable', 'No memory table yet.');
+  }
+  return out;
+}
+
+/** Whether a text is about this thing: its whole name, or a distinctive word of it. */
+export function mentions(text: string, name: string): boolean {
+  const plain = plainName(name);
+  if (plain.length >= 3 && text.toLowerCase().includes(plain)) return true;
+  const marks = thingMarks(name);
+  return marks.length > 0 && bearsMark(text, marks);
+}
+
+/** The topic a deck rides, if any: its title, goal or items name the topic or several of its names. */
+export function trendOf(deck: Deck, trends: Trend[]): Trend | null {
+  const about = [deck.title, 'goal' in deck ? deck.goal : '', 'topic' in deck ? deck.topic : '', 'news' in deck ? (deck.news ?? '') : ''].join(' ');
+  let best: { trend: Trend; hits: number } | null = null;
+  for (const trend of trends) {
+    const topicWords = thingMarks(trend.topic).filter((mark) => mark[0]!.length >= 4);
+    const named = topicWords.length > 0 && topicWords.filter((mark) => bearsMark(about, [mark])).length >= Math.min(2, topicWords.length);
+    const hits = trend.things.filter((thing) => deck.items.some((item) => plainName(item.name) === plainName(thing)) || mentions(about, thing)).length;
+    const score = (named ? 3 : 0) + hits;
+    if (score >= 3 && (!best || score > best.hits)) best = { trend, hits: score };
+  }
+  return best?.trend ?? null;
+}
+
+/** Whether an item has its picture, by this research's view of the disk. */
+export const pictured = (research: Pick<Research, 'pictureExists'>, item: Deck['items'][number]) => hasPicture(item, research.pictureExists);

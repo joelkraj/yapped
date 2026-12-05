@@ -1,0 +1,341 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import type { Deck, PreparedBatch, PreparedStyle } from '@yapped/shared';
+
+/**
+ * The producer as showrunner: research from this computer, prepared challenges inside the formats that
+ * already exist, the daily batch and its routes. Every test runs on a temporary projects folder, the
+ * repo's own decks and persona, and fakes for the model; fetch is replaced by one that fails the test,
+ * so nothing here can leave the machine.
+ */
+const projects = fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-showrunner-'));
+process.env.YAPPED_PROJECTS = projects;
+delete process.env.YAPPED_SHOWRUNNER_MODEL;
+let fetched = 0;
+globalThis.fetch = (async () => {
+  fetched += 1;
+  throw new Error('no network in a test');
+}) as typeof fetch;
+
+const { gatherResearch, emptyResearch, parseThemes, plainName } = await import('../src/production/research.js');
+const { prepareChallenge, creatorChallenge, textsOf, STYLE_PRESET, readItems, curatedOrder, orderNames } = await import('../src/production/prepared.js');
+const { makeBatch, todayBatch, dayOf, weighDecks, chooseBatch, listBatches, batchesDir } = await import('../src/production/showrunner.js');
+const { batchRoutes } = await import('../src/production/batch-routes.js');
+const { leaksIn, mayKnowItems, hidesCategory } = await import('../src/production/knowledge.js');
+const { loadBrief } = await import('../src/production/brief.js');
+const { dealCount, deckChecks, decksDir, getDeck } = await import('../src/game/decks.js');
+const { createDirector } = await import('../src/production/director.js');
+const { PRESETS } = await import('../src/production/policy.js');
+
+const NOW = Date.parse('2026-12-04T15:00:00Z');
+const STYLES: PreparedStyle[] = ['authentic', 'directed', 'semi-scripted'];
+const repoDecks = fs.readdirSync(decksDir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(decksDir, f), 'utf8')) as Deck);
+const deckById = (id: string) => repoDecks.find((d) => d.id === id)!;
+
+/** A recorded session folder, as the studio writes one: its deck, its events ending on the final board, and produce.json. */
+function session(id: string, deck: Deck, board: Record<string, unknown>, shorts: { title: string; rank: number; score: number }[] = []) {
+  const dir = path.join(projects, id);
+  fs.mkdirSync(path.join(dir, 'deck'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'events'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'deck', `${deck.id}.json`), JSON.stringify(deck));
+  fs.writeFileSync(path.join(dir, 'events', 'session.jsonl'), [{ t: 1, type: 'you-text', text: 'hi' }, { t: 200, type: 'game', ...board }, { t: 240, type: 'you-text', text: 'done' }].map((e) => JSON.stringify(e)).join('\n') + '\n');
+  fs.writeFileSync(path.join(dir, 'produce.json'), JSON.stringify({ status: 'done', shorts }));
+}
+
+// What this computer would have: one past mystery draft, Gremlin's memory, and topics on file.
+const mystery = deckById('mystery-b94d');
+session('2026-11-27-19-46-20-6b90ef', mystery, {
+  format: 'blind-auction',
+  phase: 'finished',
+  lineups: { creator: [{ item: 'A clean shirt', price: 8 }, { item: 'A bottle of wine', price: 7 }], cohost: [{ item: 'A samurai sword', price: 2 }, { item: 'Your childhood teddy bear', price: 2 }] },
+}, [{ title: 'Is a samurai sword a good gift to meet the in-laws???', rank: 1, score: 6 }]);
+fs.mkdirSync(path.join(projects, '_memory'), { recursive: true });
+fs.writeFileSync(path.join(projects, '_memory', 'gremlin.character.json'), JSON.stringify({ wants: { 'clean shirt': { want: 1, why: 'Ironed and boring' }, 'your childhood teddy bear': { want: 8, why: 'Missing an eye is the original' }, 'samurai sword': { want: 7, why: 'Four hundred years old' } } }));
+fs.writeFileSync(path.join(projects, '_memory', 'gremlin.table.jsonl'), [
+  { id: 'a', kind: 'running-bit', text: 'Joel overpaid $14 for the pizza guy in the auction, and you tease him about paying that much.', at: '2026-11-21T00:00:00Z' },
+  { id: 'b', kind: 'running-bit', text: 'You keep pointing out that you still had the samurai sword whatever the theme was.', at: '2026-11-27T00:00:00Z' },
+].map((r) => JSON.stringify(r)).join('\n'));
+fs.mkdirSync(path.join(projects, '_plan'), { recursive: true });
+fs.writeFileSync(path.join(projects, '_plan', 'trends.json'), JSON.stringify({ at: new Date(NOW - 3_600_000).toISOString(), trends: [{ topic: 'GTA 6 is out', what: 'Grand Theft Auto VI came out this week.', argued: 'Whether it beats GTA V.', things: ['Grand Theft Auto VI', 'Grand Theft Auto V', 'Jason', 'Lucia', 'Vice City', 'Leonida'] }] }));
+
+const research = await gatherResearch({ now: NOW });
+
+test('research reads this computer only: decks, past games, Gremlin\'s standing and memory, the notes and the topics on file', () => {
+  assert.equal(fetched, 0, 'nothing was looked up');
+  const by = Object.fromEntries(research.sources.map((s) => [s.name, s.state]));
+  assert.equal(by["This week's topics"], 'used');
+  assert.equal(by['Research notes'], 'used');
+  assert.equal(by['Past games'], 'used');
+  assert.equal(by["Gremlin's standing opinions"], 'used');
+  assert.ok(research.decks.length >= 20);
+  const past = research.past.find((p) => p.deckId === 'mystery-b94d')!;
+  assert.deepEqual(past.creator.map((r) => r.item), ['A clean shirt', 'A bottle of wine']);
+  assert.equal(past.shorts[0]!.title, 'Is a samurai sword a good gift to meet the in-laws???');
+  assert.equal(research.wants['clean shirt']!.want, 1);
+  assert.ok(research.persona!.takes.some((t) => /Scarlet Witch/.test(t.topic)));
+  assert.ok(research.themes.some((row) => /mystery/.test(row.format) && row.views === '10M'));
+  assert.equal(plainName('Your childhood teddy bear'), 'childhood teddy bear');
+});
+
+test('topics more than a week old are reported stale and not used; none at all is reported unavailable', async () => {
+  const stale = await gatherResearch({ now: NOW + 10 * 86_400_000 });
+  assert.equal(stale.trends.length, 0);
+  assert.equal(stale.sources.find((s) => s.name === "This week's topics")!.state, 'stale');
+  assert.equal(fetched, 0);
+  assert.ok(parseThemes('## Chan\n| Views | Theme | Format |\n|---|---|---|\n| 1.2M | Food | mystery draft |').length === 1);
+});
+
+test('every repo deck can be prepared in every style: an order committed before recording, checks run, cues that fit', () => {
+  for (const deck of repoDecks) {
+    for (const style of STYLES) {
+      const where = `${deck.id} ${style}`;
+      const { challenge, brief } = prepareChallenge(deck, style, research, { cohost: 'gremlin', now: NOW, pictureExists: research.pictureExists, writtenAt: research.deckWrittenAt[deck.id] });
+      assert.equal(challenge.preset, STYLE_PRESET[style], where);
+      assert.equal(challenge.briefId, brief.id, where);
+      assert.equal(brief.policy.preset, STYLE_PRESET[style], where);
+      if (brief.policy.reveal === 'curated') {
+        assert.ok(brief.order.committedAt, `${where}: the curated order is committed`);
+        assert.ok(Date.parse(brief.order.committedAt!) <= NOW, `${where}: committed before recording`);
+        for (const id of (deck.format === 'blind-auction' || deck.format === 'blind-ranking' ? deck.must ?? [] : [])) assert.ok(brief.order.ids.slice(0, dealCount(deck)).includes(id), `${where}: must-have ${id} is dealt`);
+      } else assert.deepEqual(brief.order.ids, [], `${where}: a seeded order is drawn at Start`);
+      for (const o of brief.opportunities) if (o.cue) assert.ok(o.cue.split(/\s+/).length >= 3 && o.cue.split(/\s+/).length <= 7, `${where}: ${o.cue}`);
+      assert.ok(challenge.minutes >= 2, where);
+      assert.ok(challenge.hooks.length >= 1, where);
+      assert.deepEqual(challenge.blocked, brief.checks.filter((c) => c.severity === 'block'), where);
+      // The producer's own order never blocks what the plain deal would not have.
+      const codes = brief.checks.filter((c) => c.severity === 'block').map((c) => c.code);
+      assert.ok(!codes.includes('near-duplicate-name') && !codes.includes('duplicate-name'), `${where}: ${codes}`);
+    }
+  }
+});
+
+test('the reveal sequence: an early stake first, the late swing last, no two items that sound alike, pictured items dealt', () => {
+  const reads = readItems(mystery, research);
+  const shirt = reads.find((r) => r.name === 'A clean shirt')!;
+  assert.ok(shirt.stake >= 6, 'he rated it 1/10 and Joel took it: a stake');
+  assert.ok(shirt.joelTook && shirt.joelTook.price === 8);
+  const order = curatedOrder(mystery, reads, 'seed', research.pictureExists);
+  const dealt = order.ids.slice(0, dealCount(mystery));
+  assert.equal(new Set(dealt).size, dealt.length);
+  assert.ok(order.opener && order.closer && order.opener !== order.closer);
+  assert.equal(dealt[0], order.opener);
+  assert.equal(dealt.at(-1), order.closer);
+  const checks = deckChecks(mystery, { dealt: order.ids, pictureExists: research.pictureExists });
+  assert.ok(!checks.some((c) => c.severity === 'block'), JSON.stringify(checks.filter((c) => c.severity === 'block')));
+  // A ranking keeps its must-have (the new thing of the week) for the late swing.
+  const gta = repoDecks.find((d) => d.format === 'blind-ranking' && d.must?.length);
+  if (gta && gta.format === 'blind-ranking') {
+    const ranked = curatedOrder(gta, readItems(gta, research), 'seed', () => true);
+    assert.equal(ranked.ids[dealCount(gta) - 1], gta.must![0], 'the must-have comes last');
+  }
+});
+
+test('the producer\'s notes plan conflicts from Gremlin\'s standing and Joel\'s past picks, with callbacks and clip bets', () => {
+  const { challenge, brief } = prepareChallenge(mystery, 'directed', research, { cohost: 'gremlin', now: NOW, pictureExists: research.pictureExists });
+  const notes = JSON.stringify(challenge.plan);
+  assert.match(notes, /clean shirt: he rated it 1\/10/i);
+  assert.match(notes, /Joel took it on 2026-11-27 for \$8/);
+  assert.ok(challenge.plan.callbacks.some((c) => /Last time on this deck/.test(c)));
+  assert.ok(challenge.plan.callbacks.some((c) => /samurai sword/.test(c)), 'a running bit about something in the deck');
+  assert.ok(challenge.plan.clipBets.some((c) => /reveal of what they were drafting for/.test(c)));
+  assert.ok(challenge.why.some((w) => w.source === 'research/themes.md'));
+  assert.ok(challenge.why.some((w) => /Recorded 1 time/.test(w.text)));
+  // A planned beat is a situation: an item trigger the director only offers when that item comes up.
+  const beat = brief.opportunities.find((o) => o.when.kind === 'item')!;
+  assert.ok(beat, 'a stake beat is planned');
+  assert.equal(beat.cohost, undefined, 'no cohost motivation that would name what is coming');
+  assert.doesNotMatch(notes, /\b(?:will|must) (?:win|lose|laugh|cry|scream)\b/i, 'nothing decides an outcome or a reaction');
+});
+
+test('no leaks: a blind or outline creator\'s view of every challenge names no item, hidden category or answer, in any field', () => {
+  let checked = 0;
+  for (const deck of repoDecks) {
+    for (const style of STYLES) {
+      const { challenge, brief } = prepareChallenge(deck, style, research, { cohost: 'gremlin', now: NOW, pictureExists: research.pictureExists });
+      const level = PRESETS[challenge.preset].knowledge.creator;
+      const view = creatorChallenge(challenge, deck);
+      if (mayKnowItems(level)) {
+        assert.equal(view.view, 'full');
+        continue;
+      }
+      assert.equal(view.view, 'creator');
+      for (const text of textsOf(view)) {
+        const leaks = leaksIn(text, deck, level);
+        assert.deepEqual(leaks, [], `${deck.id} ${style}: "${text}"`);
+        checked += 1;
+      }
+      assert.ok(view.assets.every((a) => !('itemIds' in a)), `${deck.id} ${style}: item ids in the assets`);
+      assert.ok(view.blocked.every((c) => !c.itemIds), 'blocked checks without item ids');
+      if (hidesCategory(deck)) assert.doesNotMatch(JSON.stringify(view), new RegExp(deck.goal.slice(0, 20), 'i'), `${deck.id}: the hidden category`);
+      // And the cohost: at its level, its briefing gives nothing away either.
+      const cohostLevel = brief.policy.knowledge.cohost;
+      assert.deepEqual(leaksIn(brief.briefing.cohost, deck, mayKnowItems(cohostLevel) ? 'blind' : cohostLevel).filter(() => !mayKnowItems(cohostLevel)), [], `${deck.id} ${style}: cohost briefing`);
+      if (mayKnowItems(cohostLevel)) for (const item of deck.items) assert.ok(!brief.briefing.cohost.includes(item.name), `${deck.id} ${style}: a coached cohost is never told the lineup (${item.name})`);
+    }
+  }
+  assert.ok(checked > 100, `checked ${checked} texts`);
+});
+
+test('a coached cohost in a semi-scripted challenge is never told an item, even its own position', () => {
+  for (const deck of repoDecks) {
+    const { brief } = prepareChallenge(deck, 'semi-scripted', research, { cohost: 'gremlin', now: NOW, pictureExists: research.pictureExists });
+    // (Checked by name: the fuzzy check also flags the briefing's own stock words, "change your mind" against a "Mind reading" card.)
+    for (const item of deck.items) assert.ok(!brief.briefing.cohost.toLowerCase().includes(item.name.toLowerCase()), `${deck.id}: ${item.name}`);
+    const position = brief.briefing.cohost.match(/Your position: ([^]*?)(?= Beats to look for| Never name|$)/)?.[1] ?? '';
+    assert.deepEqual(leaksIn(position, deck, 'blind'), [], `${deck.id}: ${position}`);
+  }
+});
+
+test('a planned stake beat is offered only when its item comes up, as a cue the creator sees then', () => {
+  const { brief } = prepareChallenge(mystery, 'directed', research, { cohost: 'gremlin', now: NOW, pictureExists: research.pictureExists });
+  const beat = brief.opportunities.find((o) => o.when.kind === 'item')!;
+  const itemId = (beat.when as { itemId: string }).itemId;
+  let current: { id: string } | null = null;
+  const director = createDirector({ brief, policy: brief.policy, deck: mystery, showId: 's', segmentId: 'm', revision: () => 0, state: () => ({ format: 'blind-auction', phase: 'bidding', current } as never), quietFor: () => 0, now: () => NOW, ref: () => 'c#1' });
+  const other = mystery.items.find((i) => i.id !== itemId)!;
+  current = other;
+  assert.equal(director.observe({ type: 'game', seq: 1 }, []).filter((p) => p.action.kind === 'cue').length, 0);
+  current = mystery.items.find((i) => i.id === itemId)!;
+  const cues = director.observe({ type: 'game', seq: 2 }, []).filter((p) => p.action.kind === 'cue');
+  assert.equal(cues.length, 1);
+  assert.equal((cues[0]!.action as { cue: { text: string } }).cue.text, beat.cue);
+});
+
+test('a batch: three to six challenges in different formats, one mystery draft at most, each with its saved brief', async () => {
+  const batch = await makeBatch({ now: NOW, research, count: 5 });
+  assert.equal(batch.challenges.length, 5);
+  assert.equal(batch.day, dayOf(NOW));
+  const kinds = batch.challenges.map((c) => c.format);
+  assert.ok(kinds.filter((k) => k === 'mystery-draft').length <= 1);
+  assert.ok(new Set(kinds).size >= 4, kinds.join());
+  assert.ok(batch.challenges.some((c) => c.style === 'directed'));
+  for (const c of batch.challenges) {
+    const brief = await loadBrief(c.briefId);
+    assert.equal(brief.deckId, c.deckId);
+    if (brief.policy.reveal === 'curated') assert.ok(brief.order.committedAt);
+    assert.equal(c.madeBy, 'plain rules on this computer');
+  }
+  assert.ok(fs.existsSync(path.join(batchesDir(), `${batch.id}.json`)));
+  assert.ok(batch.sources.some((s) => s.name === "The producer's model" && s.state === 'unavailable'));
+  // The topic on file wins a place: the GTA ranking rides it.
+  const weighed = weighDecks(research, NOW);
+  const gta = weighed.find((p) => p.reasons.some((r) => /rides "GTA 6 is out"/.test(r)));
+  assert.ok(gta, 'a deck rides this week\'s topic');
+  // Decks that block a recording go last.
+  const blockedAt = weighed.findIndex((p) => p.blocked);
+  if (blockedAt >= 0) assert.ok(weighed.slice(blockedAt).every((p) => p.blocked));
+  assert.equal(chooseBatch(weighed, 3, research).length, 3);
+  assert.equal(fetched, 0);
+});
+
+test('a model writes the briefs\' words only when given; one that fails leaves the plain brief and says so', async () => {
+  let asked = 0;
+  const writer = { name: 'model fake', write: async () => ((asked += 1), JSON.stringify({ promise: 'Two friends bid on mystery things.', opening: 'Who blinks first on the first item.' })) };
+  const good = await makeBatch({ now: NOW + 1000, research, count: 3, writer });
+  assert.equal(asked, 3);
+  assert.ok(good.challenges.every((c) => c.madeBy === 'model fake'));
+  const broken = await makeBatch({ now: NOW + 2000, research, count: 3, writer: { name: 'model broken', write: async () => 'nonsense' } });
+  assert.ok(broken.challenges.every((c) => c.madeBy.startsWith('plain')));
+  assert.match(broken.sources.find((s) => s.name === "The producer's model")!.detail, /gave no usable brief for 3 of 3/);
+});
+
+async function serve(handle: ReturnType<typeof batchRoutes>) {
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url!, 'http://x');
+    handle(req, res, url, { tooMany: () => false })
+      .then((done) => {
+        if (!done) res.writeHead(404).end('{}');
+      })
+      .catch((err) => res.writeHead(err.status ?? 400).end(JSON.stringify({ error: err.message })));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as { port: number }).port;
+  return {
+    get: async (p: string) => {
+      const res = await new Promise<http.IncomingMessage>((resolve) => http.get(`http://127.0.0.1:${port}${p}`, resolve));
+      let body = '';
+      for await (const chunk of res) body += chunk;
+      return { status: res.statusCode!, body: JSON.parse(body) };
+    },
+    post: async (p: string, data: unknown) => {
+      const res = await new Promise<http.IncomingMessage>((resolve) => {
+        const req = http.request(`http://127.0.0.1:${port}${p}`, { method: 'POST', headers: { 'content-type': 'application/json' } }, resolve);
+        req.end(JSON.stringify(data));
+      });
+      let body = '';
+      for await (const chunk of res) body += chunk;
+      return { status: res.statusCode!, body: JSON.parse(body) };
+    },
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+test('routes: today\'s batch is made once by the plain rules, shown as Joel may see it; the model is used only when switched on', async () => {
+  // A fresh projects folder of its own, so "today" has no batch yet.
+  const before = (await listBatches()).length;
+  let asked = 0;
+  let refreshed = 0;
+  let on = false;
+  const handle = batchRoutes({
+    getDeck,
+    modelOn: () => on,
+    writer: async () => ({ name: 'model fake', write: async () => ((asked += 1), '{"promise":"A fake promise."}') }),
+    refreshTrends: async () => ((refreshed += 1), null),
+    cohost: async () => 'gremlin',
+    researchOptions: { pictureExists: research.pictureExists },
+    now: () => NOW + 86_400_000 * 3,
+  });
+  const api = await serve(handle);
+  try {
+    const first = await api.get('/api/production/batches/today');
+    assert.equal(first.status, 200);
+    const again = await api.get('/api/production/batches/today');
+    assert.equal(again.body.id, first.body.id, 'one batch a day');
+    assert.equal((await listBatches()).length, before + 1);
+    assert.equal(first.body.view, 'creator');
+    assert.equal(first.body.model.on, false);
+    assert.equal(asked + refreshed, 0, 'opening Today costs nothing');
+    for (const c of first.body.challenges as PreparedBatch['challenges']) {
+      const deck = await getDeck(c.deckId);
+      const level = PRESETS[c.preset].knowledge.creator;
+      if (!mayKnowItems(level)) for (const text of textsOf(c)) assert.deepEqual(leaksIn(text, deck, level), [], `${c.deckId}: ${text}`);
+    }
+    const whole = await api.get(`/api/production/batches/${first.body.id}?view=full`);
+    assert.equal(whole.body.view, 'full');
+    // A new batch, switch off: plain rules even if asked.
+    const plain = await api.post('/api/production/batches', { count: 3 });
+    assert.equal(plain.status, 200);
+    assert.equal(asked, 0);
+    // Switch on: the model writes, and the topics are looked again.
+    on = true;
+    const made = await api.post('/api/production/batches', { count: 3 });
+    assert.equal(made.status, 200);
+    assert.equal(asked, 3);
+    assert.equal(refreshed, 1);
+    // Switch on, but this request says no.
+    await api.post('/api/production/batches', { count: 3, useModel: false });
+    assert.equal(asked, 3);
+    assert.equal((await api.post('/api/production/batches', { count: 9 })).status, 400);
+    // The Live screen asks for the challenge behind a brief.
+    const c = (made.body.challenges as PreparedBatch['challenges'])[0]!;
+    const behind = await api.get(`/api/production/prepared/${c.briefId}`);
+    assert.equal(behind.status, 200);
+    assert.equal(behind.body.briefId, c.briefId);
+    assert.equal((await api.get('/api/production/prepared/no-such-brief')).status, 404);
+    assert.equal(fetched, 0);
+  } finally {
+    await api.close();
+  }
+});
+
+test('todayBatch makes one batch for two asks at once', async () => {
+  const later = NOW + 86_400_000 * 9;
+  const [a, b] = await Promise.all([todayBatch({ now: later, research }), todayBatch({ now: later, research })]);
+  assert.equal(a.id, b.id);
+  assert.ok(emptyResearch().decks.length === 0);
+  assert.ok(orderNames(mystery, (prepareChallenge(mystery, 'directed', research, { cohost: 'gremlin', now: NOW })).brief).length === dealCount(mystery));
+});
