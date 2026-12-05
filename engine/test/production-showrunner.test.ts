@@ -481,3 +481,31 @@ test('the model path: a coached cohost is never told an item, whatever the model
   }
   assert.equal(fetched, 0);
 });
+
+test('a batch spreads the running bits not about a particular deck: each goes to one challenge while others are left', async () => {
+  // Three bits that fit any format and name no deck's things: before, every challenge was handed all three.
+  const bits = [
+    { kind: 'running-bit', text: 'Joel bids before he has looked and then asks one more question about it, you rank that a classic.', at: '2026-11-30T00:00:00Z' },
+    { kind: 'running-bit', text: 'You still say his last guess was paid for by luck, and he will rank you below the toaster for it.', at: '2026-11-29T00:00:00Z' },
+    { kind: 'running-bit', text: 'Joel swore off overpaying, then bid $9 on the first lot; any question about it and you rank it top.', at: '2026-11-28T00:00:00Z' },
+  ];
+  const withBits = { ...research, bits };
+  const ofBatch = (batch: PreparedBatch) => batch.challenges.map((c) => c.plan.callbacks.filter((line) => line.startsWith('Running bit: ')).map((line) => line.slice(13)));
+  const general = (lines: string[]) => lines.filter((line) => bits.some((b) => b.text === line));
+
+  const three = ofBatch(await makeBatch({ now: NOW + 5000, research: withBits, count: 3 }));
+  const given = three.flatMap(general);
+  assert.equal(given.length, 3, JSON.stringify(three));
+  assert.equal(new Set(given).size, 3, 'no bit twice while another is left');
+  assert.ok(three.every((lines) => general(lines).length === 1), JSON.stringify(three));
+
+  // More challenges than bits: every bit once before any is given again, and none more than twice.
+  const six = ofBatch(await makeBatch({ now: NOW + 6000, research: withBits, count: 6 })).flatMap(general);
+  const counts = bits.map((b) => six.filter((line) => line === b.text).length);
+  assert.ok(counts.every((n) => n >= 1 && n <= 2), JSON.stringify(counts));
+
+  // A challenge prepared on its own (no batch) is as it was: all three are its notes.
+  const alone = prepareChallenge(deckById('mystery-b94d'), 'authentic', withBits, { cohost: 'gremlin', now: NOW, pictureExists: research.pictureExists }).challenge;
+  assert.equal(general(alone.plan.callbacks.filter((l) => l.startsWith('Running bit: ')).map((l) => l.slice(13))).length, 3);
+  assert.equal(fetched, 0);
+});

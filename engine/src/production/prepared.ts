@@ -261,7 +261,7 @@ function talkingPointsOf(deck: Deck, dealt: ItemRead[], research: Research): str
   return out.slice(0, 5);
 }
 
-function callbacksOf(deck: Deck, dealt: ItemRead[], research: Research): string[] {
+function callbacksOf(deck: Deck, dealt: ItemRead[], research: Research, bitsUsed?: Map<string, number>): string[] {
   const out: string[] = [];
   const last = research.past.find((p) => p.deckId === deck.id);
   if (last) {
@@ -281,12 +281,26 @@ function callbacksOf(deck: Deck, dealt: ItemRead[], research: Research): string[
     const lines = sameKind.creator.length || sameKind.cohost.length ? ` Joel ended with ${ended(sameKind.creator) || 'nothing'}; Gremlin with ${ended(sameKind.cohost) || 'nothing'}.` : '';
     out.push(`Last game of this kind (${day(sameKind.at)}, another deck):${lines}${short}`);
   }
-  const words = [deck.title, ...dealt.map((r) => r.name)];
+  // The deck's own subject, without the words that name its game ("Blind ranking:", "Guess your",
+  // "Mystery $20 draft"): with them, every bit that says "rank" or "guess" counted as about every deck of
+  // that game, and one bit was handed to every challenge of a batch.
+  const subject = deck.title.replace(/^[^:]{0,40}:\s*/, '').replace(/\b(?:blind|ranking|rank|guess(?:ing)?|your|the|mystery|draft|build|scale|battle|top|\d+|\$\d+)\b/gi, ' ').replace(/[$]/g, ' ').trim();
+  const words = [...(subject.replace(/\s+/g, '').length >= 3 ? [subject.replace(/\s+/g, ' ')] : []), ...dealt.map((r) => r.name)];
   const bits = research.bits.filter((b) => b.kind === 'running-bit');
   const related = bits.filter((b) => words.some((w) => mentions(b.text, w)));
-  const general = bits.filter((b) => !related.includes(b) && (deck.format === 'blind-auction' ? /\b(bid|paid|pay|broke|draft|auction|\$\d)/i.test(b.text) : deck.format === 'blind-ranking' ? /\brank/i.test(b.text) : /\b(guess|question)/i.test(b.text)));
+  let general = bits.filter((b) => !related.includes(b) && (deck.format === 'blind-auction' ? /\b(bid|paid|pay|broke|draft|auction|\$\d)/i.test(b.text) : deck.format === 'blind-ranking' ? /\brank/i.test(b.text) : /\b(guess|question)/i.test(b.text)));
+  // In a batch, the bits not about this deck are spread: one to a challenge, one not given to an earlier
+  // challenge of the batch, and only when every one has been given, the least-used one again (so there are
+  // repeats only when there are more challenges than bits). Bits about this deck's own things stay its own.
+  if (bitsUsed) {
+    const fresh = general.filter((b) => !bitsUsed.get(b.text));
+    const leastUsed = [...general].sort((a, b) => (bitsUsed.get(a.text) ?? 0) - (bitsUsed.get(b.text) ?? 0));
+    general = fresh.length ? fresh.slice(0, 1) : related.length ? [] : leastUsed.slice(0, 1);
+  }
   for (const b of [...related, ...general].slice(0, 3)) out.push(`Running bit: ${b.text}`);
-  return out.slice(0, 5);
+  const kept = out.slice(0, 5);
+  if (bitsUsed) for (const line of kept) if (line.startsWith('Running bit: ')) bitsUsed.set(line.slice(13), (bitsUsed.get(line.slice(13)) ?? 0) + 1);
+  return kept;
 }
 
 /** The one moment most likely to make the Short, by format: judgement, said as such. */
@@ -447,6 +461,12 @@ export interface PrepareOptions {
   id?: string;
   pictureExists?: (rel: string) => boolean;
   writtenAt?: number;
+  /**
+   * The running bits already given to earlier challenges of the same batch, and how often (the showrunner
+   * passes one map for the whole batch, and it is added to). A bit not about this deck is not given twice
+   * while another is left. Unset: a challenge prepared on its own.
+   */
+  bitsUsed?: Map<string, number>;
 }
 
 /** The parts the plain rules decide, around a brief written by whoever wrote it. */
@@ -524,7 +544,7 @@ function layer(deck: Deck, style: PreparedStyle, research: Research, brief: Prod
     assets: assetsOf(deck, brief, research),
     blocked: brief.checks.filter((c) => c.severity === 'block'),
     minutes: minutesOf(deck, research),
-    plan: { conflicts: [...conflictsOf(dealt, deck, research), ...ifsOf(deck, dealt, order, research)].slice(0, 9), talkingPoints: talkingPointsOf(deck, dealt, research), callbacks: callbacksOf(deck, dealt, research), clipBets: clipBetsOf(deck, dealt, order, research) },
+    plan: { conflicts: [...conflictsOf(dealt, deck, research), ...ifsOf(deck, dealt, order, research)].slice(0, 9), talkingPoints: talkingPointsOf(deck, dealt, research), callbacks: callbacksOf(deck, dealt, research, opts.bitsUsed), clipBets: clipBetsOf(deck, dealt, order, research) },
     briefing: brief.briefing,
     madeBy: brief.madeBy === 'plain' ? 'plain rules on this computer' : brief.madeBy,
   };

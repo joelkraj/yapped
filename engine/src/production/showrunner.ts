@@ -213,8 +213,10 @@ export async function makeBatch(opts: BatchOptions = {}): Promise<PreparedBatch>
   const challenges: PreparedChallenge[] = [];
   const sources = [...research.sources];
   let modelFailed = 0;
+  // One running bit per challenge of the batch: a bit not about a particular deck is not handed to several.
+  const bitsUsed = new Map<string, number>();
   for (const { deck, style } of plan) {
-    const made = await prepareWithModel(deck, style, research, { cohost: opts.cohost ?? 'gremlin', now, pictureExists: research.pictureExists, writtenAt: research.deckWrittenAt[deck.id] }, opts.writer ?? null);
+    const made = await prepareWithModel(deck, style, research, { cohost: opts.cohost ?? 'gremlin', now, pictureExists: research.pictureExists, writtenAt: research.deckWrittenAt[deck.id], bitsUsed }, opts.writer ?? null);
     if (opts.writer && made.brief.madeBy !== opts.writer.name) modelFailed += 1;
     await saveBrief(made.brief);
     challenges.push(made.challenge);
