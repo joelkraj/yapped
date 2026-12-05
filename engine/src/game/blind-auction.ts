@@ -61,9 +61,9 @@ const ANSWER_AFTER = 4000;
 const ANSWER_AFTER_QUICK = 2500;
 /** ...and the item does not go to them for this long after that, so it has the time to say its answer. */
 const ANSWER_HOLD = 3500;
-/** A bid wins after this long whatever is being said. Only a backstop, so a game cannot hang on one item. */
+/** A bid wins after this long at a breath, and 10 s later whatever the creator is saying (the cohost's own voice holds it a while longer: see holdFor in close-window.ts). Only a backstop, so a game cannot hang on one item. */
 const SOLD_AT_LATEST = 60_000;
-/** A bid of the cohost's nobody can beat sells at a breath from 6 s on; this is when it sells whatever is going on (a room that is never quiet). */
+/** A bid nobody can beat sells at a breath (the cohost's from 6 s on, theirs from CANNOT_BEAT_AFTER); this is when it sells whatever is going on (a room that is never quiet). */
 const UNBEATABLE_AT_LATEST = 15_000;
 /** After a sale, the next item waits at least this long... */
 const NEXT_ITEM_AFTER = 3000;
@@ -4667,7 +4667,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
     if (phase === 'choosing' && current && chooser && now - choiceAskedAt >= CHOICE_AT_LATEST * pace) return void choose(true);
     if (phase !== 'bidding' || !current || !highBid) return;
     const sinceMove = now - lastMoveAt;
-    if (cannotBeat && highBid.by === 'creator' ? sinceMove >= CANNOT_BEAT_AFTER && (quiet >= 300 || sinceMove >= CANNOT_BEAT_AFTER * 2) : sinceMove >= SOLD_AT_LATEST * pace && (quiet >= 600 || sinceMove >= (SOLD_AT_LATEST + 10_000) * pace)) sell();
+    if (cannotBeat && highBid.by === 'creator' ? sinceMove >= CANNOT_BEAT_AFTER && (quiet >= 300 || sinceMove >= UNBEATABLE_AT_LATEST) : sinceMove >= SOLD_AT_LATEST * pace && (quiet >= 600 || sinceMove >= (SOLD_AT_LATEST + 10_000) * pace)) sell();
   }
 
   const state = (): AuctionState => ({
@@ -5583,8 +5583,10 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       } else if (cannotBeat && highBid.by === 'creator') {
         // Their bid cannot be answered, and the cohost has been asked to say so. The thing is theirs
         // once it has (a line of its own finished since their bid), or after four seconds, at a breath.
+        // Only over talk that never stops, after UNBEATABLE_AT_LATEST, as the cohost's own unbeatable bid
+        // (it used to go at 8 s whatever was being said). No bid can be lost here: nobody can beat it.
         const said = (set.spokeAt?.() ?? 0) > lastMoveAt;
-        if ((said && quiet >= 300) || (sinceMove >= CANNOT_BEAT_AFTER && (quiet >= 300 || sinceMove >= CANNOT_BEAT_AFTER * 2))) sell();
+        if ((said && quiet >= 300) || (sinceMove >= CANNOT_BEAT_AFTER && (quiet >= 300 || sinceMove >= UNBEATABLE_AT_LATEST))) sell();
       } else if (callDue && moveOn) {
         // The thing is theirs (once nothing of theirs is still being heard: see closeNow).
         if (closeNow(now)) {

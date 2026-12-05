@@ -116,6 +116,13 @@ test('the recording configuration: with nothing set, a live session gets the ada
   const fixed = closeTimings(closeWindowFrom((key) => (key === 'YAPPED_CLOSE_ADAPTIVE' ? 'off' : undefined)));
   assert.equal(fixed.afterItsBidMs, 8000);
   assert.equal(fixed.afterMs, 5000);
+  // An env that kept the old opt-in close off another way keeps the fixed close; anything else is adaptive.
+  for (const value of ['off', 'OFF', 'fixed', 'no', 'false', '0', 'disabled']) {
+    assert.equal(closeWindowFrom((key) => (key === 'YAPPED_CLOSE_ADAPTIVE' ? value : undefined)).adaptive, undefined, value);
+  }
+  for (const value of ['', 'on', 'yes', 'true', '1']) {
+    assert.deepEqual(closeWindowFrom((key) => (key === 'YAPPED_CLOSE_ADAPTIVE' ? value : undefined)).adaptive, { quietMs: 4000, liveMs: 6000 }, value);
+  }
 });
 
 // 1. Never over a bid in flight.
@@ -195,6 +202,35 @@ test('a bid of the cohost they cannot beat waits for a breath: it is not sold ov
   await tb.pass(1600);
   assert.equal(tb.sales(), 1, 'sold at their breath');
   assert.equal(tb.state().lastResult?.winner, 'cohost');
+});
+
+test('a bid of theirs the cohost cannot beat waits for a breath too: it is not sold over them talking at 8 s, and goes at their breath', async (t) => {
+  const tb = table(t);
+  await tb.begin();
+  await tb.says('Twenty.', 600);
+  assert.deepEqual(tb.state().highBid, { by: 'creator', amount: 20 });
+  await tb.pass(300);
+  // They talk on from just after their bid, for eleven seconds straight; the cohost says nothing.
+  tb.voice(true);
+  await tb.pass(11_000);
+  assert.equal(tb.sales(), 0, 'not sold over them at 4 s or 8 s');
+  tb.voice(false);
+  await tb.pass(600);
+  assert.equal(tb.sales(), 1, 'sold at their breath');
+  assert.equal(tb.state().lastResult?.winner, 'creator');
+});
+
+test('a bid of theirs the cohost cannot beat still sells over talk that never stops, after 15 s', async (t) => {
+  const tb = table(t);
+  await tb.begin();
+  await tb.says('Twenty.', 600);
+  const bidAt = Date.now();
+  tb.voice(true);
+  await tb.until(bidAt + 14_500);
+  assert.equal(tb.sales(), 0);
+  await tb.until(bidAt + 16_000);
+  assert.equal(tb.sales(), 1);
+  assert.equal(tb.state().lastResult?.winner, 'creator');
 });
 
 test("the one-minute backstop waits for the cohost's voice to end, and a raise it says in it still counts", async (t) => {

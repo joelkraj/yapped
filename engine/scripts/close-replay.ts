@@ -325,11 +325,17 @@ function main() {
   /** Per lot nobody ends: seconds the adaptive close sells before fixed 8/5, where neither cuts a bid or talk. */
   const saved: { s: number; by: Bid['by']; cause: string }[] = [];
   let openCut = 0;
+  /** The lots the adaptive close cut, played open, and what it cut: named, not only counted. */
+  const openCuts: string[] = [];
   for (const dir of projects) {
     for (const { lot, cause, silences, outcomes, open } of replayProject(dir)) {
       const [was, now] = [open['fixed 8/5'], open.adaptive];
       if (was && now) {
-        if (now.cutBid || now.cutTalk) openCut++;
+        if (now.cutBid || now.cutTalk) {
+          openCut++;
+          const what = now.cutBid ? `bid ${now.cutBid.by} $${now.cutBid.amount} @${now.cutBid.t.toFixed(1)}` : `talk ${now.cutTalk!.who} "${now.cutTalk!.text}" @${now.cutTalk!.t.toFixed(1)}`;
+          openCuts.push(`${path.basename(dir)} / ${lot.item}: sold @${now.at?.toFixed(1)}, cut ${what}; fixed 8/5 ${was.at === null ? 'after it' : `@${was.at.toFixed(1)}${was.cutBid || was.cutTalk ? ', cut too' : ''}`}`);
+        }
         else if (was.at !== null && now.at !== null && !was.cutBid && !was.cutTalk) saved.push({ s: Math.round((was.at - now.at) * 10) / 10, by: lot.bids.at(-1)!.by, cause });
       }
       for (const one of silences) allSilences.push({ project: path.basename(dir), item: lot.item, ...one });
@@ -379,6 +385,7 @@ function main() {
     `adaptive against fixed 8/5 with nobody ending the lot: ${saved.length} lots comparable, adaptive cut a bid or talk in ${openCut}; sooner by ${sum(saved).toFixed(1)} s in all (median ${med(saved)} s; ` +
       `${med(saved.filter((one) => one.by === 'cohost'))} s on the cohost's bid, ${med(saved.filter((one) => one.by === 'creator'))} s on his); in the ${clock.length} lots the clock ended: ${sum(clock).toFixed(1)} s (median ${med(clock)} s)`,
   );
+  for (const cut of openCuts) console.log(`  adaptive cut, played open: ${cut}`);
   if (args.includes('--silences')) for (const one of allSilences.sort((a, b) => b.ms - a.ms)) console.log(JSON.stringify(one));
   const json = flag('--json');
   if (json) fs.writeFileSync(json, JSON.stringify({ totals, rows, silences: allSilences }, null, 1));

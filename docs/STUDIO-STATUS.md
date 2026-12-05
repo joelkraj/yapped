@@ -26,7 +26,7 @@ Everything is on branch `personal-studio`. It is not merged to `main`. Nothing h
      - The engine never starts a stream itself.
    - **Show limits:** `YAPPED_SHOW_MAX_HOURS` (6), `YAPPED_SHOW_IDLE_MINUTES` (20) and `YAPPED_SHOW_MAX_USD` (40, the live voice cost across a show).
    - **Budgets:** `YAPPED_BUDGET_<KIND>_DAY` and `_MONTH` for the live voice, models, paid transcription, images and the reader (defaults $25/$300, $10/$100, $5/$30, $5/$40, $3/$20; `off` for none), warned at 80%. A spent budget never stops a recording: the cohost sits out, the producer uses plain rules, editing waits with the reason.
-   - **Auction close:** left blank, the adaptive close (the default since 5 Dec): a lot sells after about 4 s of quiet when nothing is going on, and 6 s while you two are still on it. Gremlin's own bid always gets the 6 s. Nothing sells while either of you talks, while a bid of yours is still being written down, or while the referee is checking one. `YAPPED_CLOSE_ADAPTIVE=off` brings back the old close: 8 s after Gremlin's bid, 5 s after yours (`YAPPED_CLOSE_AFTER_ITS_BID_MS` and `YAPPED_CLOSE_AFTER_MS` change those, and setting either keeps the old close).
+   - **Auction close:** left blank, the adaptive close (the default since 5 Dec): a lot sells after about 4 s of quiet when nothing is going on, and 6 s while you two are still on it. Gremlin's own bid always gets the 6 s. A sale waits for a break in your talk and Gremlin's, for a bid of yours still being written down (up to 2 s) and for the referee checking one (up to 18 s). Only the backstops sell over talk, so a noisy room cannot hang a game: a bid nobody can beat after 15 s, a lot open 70 s, a voice heard 20 s straight, and Gremlin's own voice 9 s after the sale was due. `YAPPED_CLOSE_ADAPTIVE=off` brings back the old close: 8 s after Gremlin's bid, 5 s after yours (`YAPPED_CLOSE_AFTER_ITS_BID_MS` and `YAPPED_CLOSE_AFTER_MS` change those, and setting either keeps the old close).
    - **Production:**
      - `YAPPED_BRIEF_MODEL`, the model that writes a brief (default `anthropic/claude-sonnet-5.5`; with no model, plain rules write it);
      - `YAPPED_DIRECTOR_REWORD=on`, if the quick model should reword cues;
@@ -734,7 +734,10 @@ Report: `research/gremlin-review.md`.
     short before), the one-minute backstop waits for Gremlin's voice to end, and a bid of Gremlin's Joel
     cannot beat waits for his breath instead of selling over him at 6 s. The backstops still sell over
     talk that never stops (a lot open 70 s with no breath, a voice heard 20 s straight, a bid he cannot
-    beat after 15 s), so a noisy room cannot hang a game.
+    beat after 15 s, whoever made it (a bid of Joel's that Gremlin cannot beat sold over talk at 8 s
+    until 5 Dec), and Gremlin's voice 9 s after the sale was due), so a noisy room cannot hang a game. Each hold has
+    a limit: 2 s for words still being written down, 18 s past the due moment for the referee.
+    `YAPPED_CLOSE_ADAPTIVE` set to `off`, `fixed`, `no`, `false` or `0` keeps the fixed close.
 - **Gremlin's personality**, from the recordings: catchphrases, repetition, exposition and pace talk, reply
   length, gaps, interruptions, opinions and competitiveness. Behaviour fixes that keep who Gremlin is
   were made (worn lines, pace talk as a slip); persona changes were **not** made. Six persona proposals

@@ -154,14 +154,20 @@ export function quietNeeded(live: Live, adaptive: AdaptiveClose): number {
  * 6 s while the talk is live. YAPPED_CLOSE_QUIET_MS (3000 to 5000) and YAPPED_CLOSE_LIVE_MS (the quiet
  * to 8000) tune it.
  *
- * YAPPED_CLOSE_ADAPTIVE=off is the way back to the fixed close (8 s after the cohost's bid, 5 s after
+ * YAPPED_CLOSE_ADAPTIVE=off (or fixed, no, false, 0) is the way back to the fixed close (8 s after the cohost's bid, 5 s after
  * theirs). A fixed window set by hand (YAPPED_CLOSE_AFTER_ITS_BID_MS, YAPPED_CLOSE_AFTER_MS) with the
  * switch left blank is kept as the fixed close it was set as: it was someone's choice, and is not
  * quietly replaced. YAPPED_CLOSE_ADAPTIVE=on turns it on whatever else is set.
  */
+/**
+ * The values of YAPPED_CLOSE_ADAPTIVE that keep the fixed close. Before 2026-12-05 only "on" turned the
+ * adaptive close on, so an env that kept it off with "no", "false" or "0" still gets the fixed close it chose.
+ */
+const CLOSE_ADAPTIVE_OFF = new Set(['off', 'fixed', 'no', 'false', '0', 'disabled']);
+
 export function adaptiveFrom(get: (key: string) => string | undefined): AdaptiveClose | undefined {
   const switched = get('YAPPED_CLOSE_ADAPTIVE')?.trim().toLowerCase() ?? '';
-  if (switched === 'off' || switched === 'fixed') return undefined;
+  if (CLOSE_ADAPTIVE_OFF.has(switched)) return undefined;
   const fixedByHand = ['YAPPED_CLOSE_AFTER_ITS_BID_MS', 'YAPPED_CLOSE_AFTER_MS'].some((key) => fixedWindowFrom(get, key) !== undefined);
   if (switched !== 'on' && fixedByHand) return undefined;
   const ms = (key: string, low: number, high: number, fallback: number) => {
