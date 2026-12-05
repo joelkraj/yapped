@@ -26,13 +26,37 @@ const ZOOM = 1.15;
  * fixed: on the board's top edge when there is a board (the camera's picture is above it, so the face is
  * too), in the lower third when there is none (the face is in the middle of a full-frame camera). A second
  * speaker talking over the first stands on top of them.
+ *
+ * Their middle and width: right of the corner sticker and inset (top left with a board, lower left
+ * without), so a second speaker's row never stands on them. While a tick or a cross is up they keep to the
+ * left of it (`lane.stamped`): the stamp stands at the right-hand end of the caption's own row.
  */
-export const CAPTION = { size: 60, nameSize: 38, width: 720, maxLines: 2, x: 540, rowH: 180, bottom: { board: 885, plain: 1480 } };
-const STAMP = { x: 760, size: 200, y: { board: 600, plain: 900 } };
+export const CAPTION = {
+  size: 60,
+  nameSize: 38,
+  width: 720,
+  maxLines: 2,
+  x: 540,
+  rowH: 180,
+  bottom: { board: 885, plain: 1480 },
+  lane: { board: { x: 608, width: 584 }, plain: { x: 610, width: 580 }, stamped: { board: { x: 513, width: 380 }, plain: { x: 515, width: 380 } } },
+};
+/**
+ * A tick or a cross: at the right-hand end of the caption row, off the faces. (It stood at y 600 or 900,
+ * which a review found on the creator's mouth or eye and on the cohost's face, b7c11c and e1f767; before
+ * that at 1420, on the chin, and at 1030, over the board's rows.)
+ */
+/** How long a tick or a cross stays up. */
+const STAMP_SEC = 1;
+export const STAMP = { x: 812, size: 160, y: { board: 805, plain: 1400 } };
 const AVATAR_BIG = { plain: 1180, board: 1000 };
-/** The other one, small, in the corner of the shot: the cohost's sticker in the creator's, the creator's inset in the cohost's. */
-const STICKER = { x: 6, size: { plain: 380, board: 300 }, y: { plain: 700, board: 255 } };
-const INSET = { plain: { x: 24, y: 700, w: 330, h: 586 }, board: { x: 18, y: 255, w: 240, h: 426 } };
+/**
+ * The other one, small, in the corner of the shot: the cohost's sticker in the creator's, the creator's
+ * inset in the cohost's. Without a board, in the lower left corner, standing on the safe frame's bottom
+ * edge (it was moved up to 700 for the safe frame, onto the side of the creator's face, e1f767).
+ */
+export const STICKER = { x: 6, size: { plain: 300, board: 300 }, y: { plain: 1200, board: 255 } };
+export const INSET = { plain: { x: 24, y: 1008, w: 270, h: 480 }, board: { x: 18, y: 255, w: 240, h: 426 } };
 /**
  * The card on a player's head, as the game is played in a room: one white card, the picture on it and
  * the name under the picture, sitting over the head of whoever has the frame. The other player's card is
@@ -40,9 +64,9 @@ const INSET = { plain: { x: 24, y: 700, w: 330, h: 586 }, board: { x: 18, y: 255
  * their own.
  */
 export const CARD = { w: 340, y: 260, edge: 10, band: 80 };
-const SMALL_CARD = { w: 200, edge: 6, band: 72 };
+export const SMALL_CARD = { w: 200, edge: 6, band: 72 };
 /** Where the corner player's small card sits: over the cohost's sticker in the creator's shot, over the creator's inset in the cohost's. */
-const cornerCard = (shotOf: Player, hasBoard: boolean) => {
+export const cornerCard = (shotOf: Player, hasBoard: boolean) => {
   const mode = hasBoard ? 'board' : 'plain';
   const inset = INSET[mode];
   return shotOf === 'creator'
@@ -125,8 +149,37 @@ export function captionChunks(cap: Caption, opts: { size?: number; width?: numbe
   const size = opts.size ?? CAPTION.size;
   const width = opts.width ?? CAPTION.width;
   const maxLines = opts.maxLines ?? CAPTION.maxLines;
-  const timed = cap.words?.length ? cap.words.map((word) => ({ ...word, text: word.text.replace(/[{}\\]/g, '').trim() })).filter((word) => word.text) : null;
-  const texts = timed ? timed.map((word) => word.text) : cap.text.replace(/[{}\\]/g, '').split(/\s+/).filter(Boolean);
+  const timed0 = cap.words?.length ? cap.words.map((word) => ({ ...word, text: word.text.replace(/[{}\\]/g, '').trim() })).filter((word) => word.text) : null;
+  const texts0 = timed0 ? timed0.map((word) => word.text) : cap.text.replace(/[{}\\]/g, '').split(/\s+/).filter(Boolean);
+  // A word too long for a line even made smaller and squeezed to 70% (a web address, a run of hyphens,
+  // the transcriber's junk) is broken with a hyphen into parts that fit a line, each with its share of
+  // the word's time: it was squeezed down to 30% wide.
+  const parts = (word: string): string[] => {
+    if (textWidth(word, Math.round(size * 0.8)) * 0.7 <= width) return [word];
+    const out: string[] = [];
+    let rest = word;
+    while (textWidth(rest, size) > width) {
+      let n = rest.length - 1;
+      while (n > 1 && textWidth(`${rest.slice(0, n)}-`, size) > width) n--;
+      out.push(`${rest.slice(0, n)}-`);
+      rest = rest.slice(n);
+    }
+    return [...out, rest];
+  };
+  const timed = timed0
+    ? timed0.flatMap((word) => {
+        const pieces = parts(word.text);
+        if (pieces.length === 1) return [word];
+        const letters = pieces.reduce((sum, piece) => sum + piece.length, 0);
+        let at = word.startSec;
+        return pieces.map((piece) => {
+          const startSec = at;
+          at += ((word.endSec - word.startSec) * piece.length) / letters;
+          return { ...word, text: piece, startSec, endSec: at };
+        });
+      })
+    : null;
+  const texts = timed ? timed.map((word) => word.text) : texts0.flatMap(parts);
   if (!texts.length) return [];
   const fits = (words: string[]) => {
     const fit = fitText(words.join(' '), { width, size, minSize: size, maxLines });
@@ -156,7 +209,7 @@ export function captionChunks(cap: Caption, opts: { size?: number; width?: numbe
     const startSec = Math.max(cap.startSec, startOf(group, g));
     const endSec = g + 1 < groups.length ? Math.max(startSec + 0.05, startOf(groups[g + 1]!, g + 1)) : cap.endSec;
     const plain = fits(words);
-    const squeezed = plain ? null : fitText(words.join(' '), { width, size, minSize: Math.round(size * 0.8), maxLines, minScaleX: 30 });
+    const squeezed = plain ? null : fitText(words.join(' '), { width, size, minSize: Math.round(size * 0.8), maxLines, minScaleX: 70 });
     const lines = plain ?? squeezed!.lines;
     const fit = squeezed ? { fit: { size: squeezed.size, scaleX: squeezed.scaleX } } : {};
     return { ...cap, startSec, endSec: Math.max(startSec + 0.05, endSec), text: words.join(' '), lines, ...fit, ...(timed ? { words: group.map((n) => timed[n]!) } : {}) };
@@ -200,11 +253,13 @@ export function captionText(cap: CaptionChunk, names: { creator: string; cohost:
  * would overlap the one before by less than `minStack` seconds just ends that one a moment early, so a
  * hand-over between speakers does not flash a second row. A third speaker at once ends the oldest.
  */
-export function stackCaptions<T extends { startSec: number; endSec: number }>(captions: T[], minStack = 0.3): (T & { row: number })[] {
+export function stackCaptions<T extends { startSec: number; endSec: number }>(captions: T[], minStack = 0.3, single?: (cap: T) => boolean): (T & { row: number })[] {
   const rows: (T & { row: number })[] = [];
   const up: ((T & { row: number }) | undefined)[] = [undefined, undefined];
   for (const cap of [...captions].sort((a, b) => a.startSec - b.startSec)) {
-    for (const held of up) if (held && held.endSec > cap.startSec && held.endSec - cap.startSec < minStack) held.endSec = cap.startSec;
+    // (`single`: a caption with no room for a second row, which takes the first one's place instead.)
+    const limit = single?.(cap) ? Infinity : minStack;
+    for (const held of up) if (held && held.endSec > cap.startSec && held.endSec - cap.startSec < limit) held.endSec = cap.startSec;
     let row = up.findIndex((held) => !held || held.endSec <= cap.startSec);
     if (row < 0) {
       row = up[0]!.startSec <= up[1]!.startSec ? 0 : 1;
@@ -217,9 +272,9 @@ export function stackCaptions<T extends { startSec: number; endSec: number }>(ca
   return rows.filter((cap) => cap.endSec - cap.startSec >= 0.05);
 }
 
-/** Where a caption row is drawn: row 0 stands on `bottomY`, row 1 stands on top of it. */
-export function captionPlace(row: number, bottomY: number): string {
-  return `\\an2\\pos(${CAPTION.x},${bottomY - row * CAPTION.rowH})`;
+/** Where a caption row is drawn: row 0 stands on `bottomY`, row 1 stands on top of it, both with their middle at `x`. */
+export function captionPlace(row: number, bottomY: number, x: number = CAPTION.x): string {
+  return `\\an2\\pos(${x},${bottomY - row * CAPTION.rowH})`;
 }
 
 /** A tick or a cross, drawn as a shape on a 100-unit square so no machine needs a font with one in it. */
@@ -348,8 +403,21 @@ export function buildAss(edit: EditDecision, shots: Shot[], den = false, opts: {
 
   // The words as they are said, a short piece at a time.
   const captionBottom = opts.captionBottom ?? (hasBoard ? CAPTION.bottom.board : CAPTION.bottom.plain);
-  const shown = edit.captions.map(cleanCaption).filter((cap): cap is Caption => cap !== null).flatMap((cap) => captionChunks(cap));
-  for (const cap of stackCaptions(captionsOnOutputClock(shown, edit.cuts))) add(cap.startSec, cap.endSec, 'Cap', `{${captionPlace(cap.row, captionBottom)}${pop}}${captionText(cap, names)}`);
+  const mode = hasBoard ? 'board' : 'plain';
+  // (A caption said while a tick or a cross is up keeps to the left of it, the whole caption so its pieces do not jump.)
+  const stampedAt = (edit.stamps ?? []).map((stamp) => ({ startSec: stamp.atSec, endSec: stamp.atSec + STAMP_SEC }));
+  const shown = edit.captions
+    .map(cleanCaption)
+    .filter((cap): cap is Caption => cap !== null)
+    .flatMap((cap) => {
+      const stamped = stampedAt.some((span) => span.endSec > cap.startSec && span.startSec < cap.endSec);
+      const lane = stamped ? CAPTION.lane.stamped[mode] : CAPTION.lane[mode];
+      return captionChunks(cap, { width: lane.width }).map((chunk) => ({ ...chunk, x: lane.x }));
+    });
+  // With a board, a second row stands where a big picture pops up: while one is up, a second speaker's
+  // words take the first one's place instead.
+  const poppedUp = (cap: { startSec: number; endSec: number }) => hasBoard && popped.some((span) => span.endSec > cap.startSec && span.startSec < cap.endSec);
+  for (const cap of stackCaptions(captionsOnOutputClock(shown, edit.cuts), undefined, poppedUp)) add(cap.startSec, cap.endSec, 'Cap', `{${captionPlace(cap.row, captionBottom, cap.x)}${pop}}${captionText(cap, names)}`);
 
   // A fixed, format-aware board: the camera can cut underneath it without making the viewer rebuild state.
   const short = (text: string, limit = 18) => {
@@ -394,7 +462,7 @@ export function buildAss(edit: EditDecision, shots: Shot[], den = false, opts: {
   for (const stamp of edit.stamps ?? []) {
     const at = onOutput(stamp.atSec, edit.cuts);
     if (at === null) continue;
-    add(at, at + 1, 'Stamp', stampAss(stamp.kind, STAMP.x, hasBoard ? STAMP.y.board : STAMP.y.plain, STAMP.size));
+    add(at, at + STAMP_SEC, 'Stamp', stampAss(stamp.kind, STAMP.x, hasBoard ? STAMP.y.board : STAMP.y.plain, STAMP.size));
   }
 
   if (edit.hook) {
@@ -516,9 +584,20 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
   // The creator's shot, with its punch-ins, and the cohost in the corner.
   const zw = Math.round((W * ZOOM) / 2) * 2;
   const zh = Math.round((camH * ZOOM) / 2) * 2;
-  graph.push('[cv]split=3[c1][c2][c3]');
+  graph.push(`[cv]split=${hasBoard ? 4 : 3}[c1][c2][c3]${hasBoard ? '[c4]' : ''}`);
   graph.push(`[c2]scale=${zw}:${zh},crop=${W}:${camH}:${(zw - W) / 2}:${Math.round((zh - camH) * 0.55)}[cz]`);
-  graph.push(`[c1][cz]overlay=enable='${during(captionsOnOutputClock(edit.zooms ?? [], edit.cuts))}'${hasBoard ? `,pad=${W}:${H}:0:0:color=0x101018` : ''}[cr]`);
+  if (hasBoard) {
+    // Under the board, the creator's own picture, blurred and dimmed, fills the frame to its foot: it was
+    // flat dark from the board's foot down, about half of a small board's frame (5718f1, b7c11c). Made
+    // small, blurred, then grown, so it costs little. Nothing in it is meant to be read.
+    const sw = Math.round((W / 4 / 2)) * 2;
+    const sh = Math.round(H / 4 / 2) * 2;
+    graph.push(`[c4]scale=${sw}:${sh}:force_original_aspect_ratio=increase,crop=${sw}:${sh},boxblur=10:2,eq=brightness=-0.16:saturation=0.6,scale=${W}:${H},setsar=1[cbg]`);
+    graph.push(`[c1][cz]overlay=enable='${during(captionsOnOutputClock(edit.zooms ?? [], edit.cuts))}'[cfront]`);
+    graph.push('[cbg][cfront]overlay=0:0[cr]');
+  } else {
+    graph.push(`[c1][cz]overlay=enable='${during(captionsOnOutputClock(edit.zooms ?? [], edit.cuts))}'[cr]`);
+  }
   graph.push(`[3:v]fps=${FPS},format=rgba,split=2[a1][a2]`);
   // The body: a hop when a burst of speech starts, a punch in when the mood changes, a shake when it turns angry.
   const hops = motion.hops.filter((at, i, all) => i === 0 || at - all[i - 1]! >= HOP.minGap);

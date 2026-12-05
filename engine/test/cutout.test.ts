@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { creatorShotTop, FLOAT_ALLOWED, matteFrames, matteShape, MATTE_SAMPLES_A_SECOND, shownShape, whyNotSeated, type MatteShape } from '../src/render/cutout.js';
+import { creatorShotTop, FLOAT_ALLOWED, SHOULDERS_NEEDED, matteFrames, matteShape, MATTE_SAMPLES_A_SECOND, shownShape, whyNotSeated, type MatteShape } from '../src/render/cutout.js';
 
 const SIDE = 64;
 /** A matte frame with the person filling rows `from` to `to` (exclusive), columns `left` to `right`. */
@@ -50,8 +50,50 @@ test('a cut-out that keeps the face and loses a dark shirt is not seated at the 
   assert.match(why ?? '', /float/);
   // A body that reaches the desk is seated (the keyed cameras, and b5596f).
   assert.equal(whyNotSeated(shape({ bottom: 1 }), wide, 799, null), null);
-  // (b6e509: the shirt is lost too, but the camera is close, so the chin is at the desk.)
+  // (b6e509: the shirt is lost too, but the camera is close, so the chin is near the desk: the float line
+  // alone passes it. The shoulders check below is what catches it.)
   assert.equal(whyNotSeated(shape({ cutAtTop: 1, top: 0, bottom: 0.78 }), wide, 799, null), null);
+});
+
+/** A head: a wide skull narrowing to a chin, `chin` rows down, with nothing under it but a loose patch (a shirt's logo). */
+const headFrame = (chin: number, patch = false) => {
+  const out = new Uint8Array(SIDE * SIDE);
+  for (let row = 0; row < chin; row++) {
+    const half = Math.round(13 - Math.max(0, row - chin / 2) * (10 / (chin / 2)));
+    for (let col = 32 - half; col < 32 + half; col++) out[row * SIDE + col] = 255;
+  }
+  if (patch) for (let row = chin + 3; row < chin + 9; row++) for (let col = 26; col < 31; col++) out[row * SIDE + col] = 255;
+  return out;
+};
+/** A body: a head on shoulders wider than it, down to the bottom of the camera. */
+const bodyFrame = () => {
+  const out = new Uint8Array(SIDE * SIDE);
+  for (let row = 8; row < SIDE; row++) {
+    const half = row < 36 ? 10 : 22;
+    for (let col = 32 - half; col < 32 + half; col++) out[row * SIDE + col] = 255;
+  }
+  return out;
+};
+
+test('a head with no shoulders under it is not seated, even when a loose patch or a close chin reaches the desk', () => {
+  // (Review, 2026-12-05: 37c146's i-dare Short and b6e509's flowers Short stayed in the studio as a head
+  // ending at the chin over an empty wall, with 37c146's shirt logo floating on its own above the desk:
+  // the float line passed them, the logo or a close chin being near enough the desk.)
+  const head = matteShape([headFrame(44, true), headFrame(45, true), headFrame(44, true)], SIDE);
+  assert.ok(head.bottom > 0.8, `the patch carries the bottom down: ${head.bottom}`);
+  assert.ok(head.shoulders! < SHOULDERS_NEEDED, `${head.shoulders}`);
+  assert.match(whyNotSeated(head, wide, 799, null) ?? '', /not their shoulders/);
+  // A close head whose chin is at the bottom of the camera.
+  const close = matteShape([headFrame(64), headFrame(64)], SIDE);
+  assert.match(whyNotSeated(close, wide, 799, null) ?? '', /not their shoulders/);
+  // Shoulders as wide as the head or wider: seated.
+  const body = matteShape([bodyFrame(), bodyFrame()], SIDE);
+  assert.ok(body.shoulders! >= 1, `${body.shoulders}`);
+  assert.equal(whyNotSeated(body, wide, 799, null), null);
+  // The measured mattes (v2, 2 frames a second, 2026-12-05) sit either side of the line with room:
+  // e1f767 0.43 to 0.50, b6e509 0.42 to 0.46, 37c146 0.23 against b5596f 0.78 to 0.90, 0130bf, 41a022,
+  // d7678f, f9340e and 6b90ef 0.90 to 0.96.
+  assert.ok(SHOULDERS_NEEDED - 0.5 >= 0.1 && 0.78 - SHOULDERS_NEEDED >= 0.1);
 });
 
 test('the floating-head line sits between the sessions that float and the ones that are seated, with room either side', () => {

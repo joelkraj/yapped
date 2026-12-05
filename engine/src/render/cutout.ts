@@ -47,6 +47,12 @@ export interface MatteShape {
   bottom: number;
   /** The middle of the person, left to right. */
   middle: number;
+  /**
+   * How wide the lowest quarter of the person is against their widest row (the middle over frames): about
+   * 1 or more for a body (shoulders as wide as the head or wider), well under for a head that narrows to a
+   * chin with nothing below it. Unset when not measured.
+   */
+  shoulders?: number;
 }
 
 /** How much of a row has to be the person for the row to count as theirs. */
@@ -63,12 +69,14 @@ export function matteShape(frames: Uint8Array[], side: number): MatteShape {
   const tops: number[] = [];
   const bottoms: number[] = [];
   const middles: number[] = [];
+  const shoulders: number[] = [];
   let cut = 0;
   for (const frame of frames) {
     let first = -1;
     let last = -1;
     let weight = 0;
     let along = 0;
+    const widths: number[] = [];
     for (let row = 0; row < side; row++) {
       let kept = 0;
       for (let col = 0; col < side; col++) {
@@ -77,6 +85,7 @@ export function matteShape(frames: Uint8Array[], side: number): MatteShape {
         weight += value;
         along += value * col;
       }
+      widths.push(kept);
       if (kept / side >= ROW_KEPT) {
         if (first < 0) first = row;
         last = row;
@@ -88,8 +97,12 @@ export function matteShape(frames: Uint8Array[], side: number): MatteShape {
     tops.push(first / side);
     bottoms.push((last + 1) / side);
     middles.push(weight ? along / weight / side : 0.5);
+    const rows = widths.slice(first, last + 1);
+    const widest = Math.max(...rows);
+    const tail = rows.slice(-Math.max(2, Math.round(rows.length / 4)));
+    shoulders.push(widest ? tail.reduce((sum, n) => sum + n, 0) / tail.length / widest : 0);
   }
-  return { cutAtTop: frames.length ? cut / frames.length : 0, top: median(tops), bottom: median(bottoms), middle: median(middles) };
+  return { cutAtTop: frames.length ? cut / frames.length : 0, top: median(tops), bottom: median(bottoms), middle: median(middles), ...(shoulders.length ? { shoulders: median(shoulders) } : {}) };
 }
 
 /** How many frames of the matte a second the studio looks at to judge where the person is. */
@@ -135,6 +148,15 @@ const COVERED_ALLOWED = 0.25;
  */
 export const FLOAT_ALLOWED = 100;
 
+/**
+ * How wide the bottom of the cut-out must be against its widest row for it to be a body and not a head.
+ * (Measured 2026-12-05 on the v2 mattes: b5596f 1.1 and 0130bf 1.9, shirts kept; e1f767 0.4, 37c146 0.2
+ * and b6e509 0.35, the face kept and the shirt dropped, so a head over the desk with no neck under it.
+ * The float check alone passed 37c146 and b6e509: a loose patch of shirt (37c146's logo) or a close
+ * camera's chin reached near enough the desk.)
+ */
+export const SHOULDERS_NEEDED = 0.65;
+
 /** Where the creator sits in the wide shot: the cut-out's left edge, its top, and its size, in the room's pixels. */
 export interface Seat {
   x: number;
@@ -156,6 +178,9 @@ export function whyNotSeated(shape: MatteShape, seat: Seat, deskRow: number, rep
   const bottom = seat.y + shape.bottom * seat.h;
   if (bottom < deskRow - FLOAT_ALLOWED) {
     return `the cut-out keeps the creator's head but not their body (it stops ${Math.round(deskRow - bottom)} px above the desk), so they would float over it`;
+  }
+  if (shape.shoulders !== undefined && shape.shoulders < SHOULDERS_NEEDED) {
+    return `the cut-out keeps the creator's head but not their shoulders (its lowest part is ${Math.round(shape.shoulders * 100)}% as wide as its widest), so a head would float at the desk`;
   }
   return null;
 }

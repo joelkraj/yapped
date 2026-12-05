@@ -161,7 +161,7 @@ Full account, with measurements: `research/editing.md`. Read the last five secti
 - **Build-off:** title, each player's money in green, two builds side by side, the item being bid on in the middle with its price under it. Close shots of whoever is talking; a punch in on a sale.
 - **Mystery draft:** one shot that never cuts; title, the category in red, the item with its name, money, numbered lists of what each has won, "Final Reveal".
 - **Who Am I:** close shots only, back and forth; each wears their character over their head for the whole Short; title on the table.
-- No captions (none of the references caption; `YAPPED_CAPTIONS=on` restores them). No music. One sound: a short bell at each sale (`engine/assets/sounds/ding.wav`), built to tones measured off Makeshift's soundtrack.
+- Speech captions on by default (2026-12-05), placed off the faces and the game; `YAPPED_CAPTIONS=off` takes them away (none of the references caption). No music. One sound: a short bell at each sale (`engine/assets/sounds/ding.wav`), built to tones measured off Makeshift's soundtrack.
 
 ### The build that changes (`engine/src/render/builds.ts`)
 In a build-off each player's build is a picture that changes with every item won: one bare starting picture, then each item added by the image model's edit endpoint (GPT Image through fal), each picture made from the one before. Painted automatically the first time a draft is cut. Known flaw: now and then the model changes the whole scene on one step.

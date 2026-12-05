@@ -114,9 +114,14 @@ export const WHO = { desk: Math.round((WHO_DESK - WHO_SHOTS.creator.y) * WHO_SHO
  * Speech captions in the studio: at most two short lines at 60 px, coloured by who is talking (no name:
  * the shot is on them). Where they go keeps them off the faces and off the game: under the two of them in
  * the wide shot and the creator's close shot, over the top of the frame in the cohost's (its face is low in it), on the chest in Who
- * Am I's close shots, and between the thing on the block and the money in the mystery draft.
+ * Am I's close shots, and between the thing on the block and the money in the mystery draft, there one
+ * line a piece so a second speaker has a row of their own above the first.
  */
-export const STUDIO_CAPTION = { size: 60, width: 720, rowH: 140, twoBottom: 962, soloTop: 262, mysteryBottom: 958, whoBottom: 1212 };
+export const STUDIO_CAPTION = { size: 60, width: 720, rowH: 140, twoBottom: 962, soloTop: 262, mysteryBottom: 956, mysteryRowH: 76, whoBottom: 1212 };
+/** A piece of a caption shorter than this in one place, at a cut between shots, is drawn where the rest of it is instead of blinking across the frame. */
+const CAPTION_HOLD_SEC = 0.3;
+/** How long a thing's last price stays on its tag at least, so the price it was won at can be read. */
+const SALE_PRICE_HOLD_SEC = 1.2;
 /** The music under it all, and how loud each sound is against the voices. */
 // (The channel to beat uses none, and the bed made for this was wrong for it: off unless asked for with YAPPED_MUSIC.)
 const MUSIC_VOLUME = Number(process.env.YAPPED_MUSIC ?? 0) || 0;
@@ -351,9 +356,12 @@ const SPEAKER_COLOUR = { creator: '&HFFFFFF&', cohost: '&H1F8AFF&', producer: '&
 
 /**
  * The studio's speech captions: each caption in short pieces (`captionChunks`), English only
- * (`cleanCaption`), placed by the shot it is in: under the pair in the wide shot, at the top of a close
- * shot, on the chest in Who Am I, between the block and the money in the mystery draft. A piece that runs
- * across a cut between shots is split there, so it never sits on a face for a moment.
+ * (`cleanCaption`), placed by the shot it is in: under the pair in the wide shot and the creator's close
+ * shot, at the top of the cohost's close shot, on the chest in Who Am I, between the block and the money
+ * in the mystery draft (one line a piece, two rows). A piece that runs across a cut between shots is split
+ * there, so it never sits on the puppet's face; a split-off bit shorter than `CAPTION_HOLD_SEC` stays
+ * where the rest of the piece is (at the top when either part is in the cohost's close shot), so a line
+ * does not blink from the top of the frame to the bottom for a few frames.
  */
 export function studioCaptions(edit: EditDecision, events: SessionEvent[]): string[] {
   const { mystery, whoAmI } = studioGame(events);
@@ -366,11 +374,13 @@ export function studioCaptions(edit: EditDecision, events: SessionEvent[]): stri
   const chunks = edit.captions
     .map(cleanCaption)
     .filter((cap): cap is Caption => cap !== null)
-    .flatMap((cap) => captionChunks(cap, { size: STUDIO_CAPTION.size, width: STUDIO_CAPTION.width }));
+    .flatMap((cap) => captionChunks(cap, { size: STUDIO_CAPTION.size, width: STUDIO_CAPTION.width, ...(mystery ? { maxLines: 1 } : {}) }));
   const out: string[] = [];
-  // (The mystery draft has room for one row only, between the thing on the block's name and the money:
-  // there, a second speaker's words take the first one's place instead of standing on them.)
-  for (const cap of stackCaptions(captionsOnOutputClock(chunks, edit.cuts), mystery ? Infinity : undefined)) {
+  // (The mystery draft has room for two one-line rows between the thing on the block's name and the
+  // money. It had room for one two-line row, and a second speaker's words took the first one's place:
+  // b6e509 lost the cohost's "You are just bidding" and the creator's "I didn't have to." altogether.)
+  const rowH = mystery ? STUDIO_CAPTION.mysteryRowH : STUDIO_CAPTION.rowH;
+  for (const cap of stackCaptions(captionsOnOutputClock(chunks, edit.cuts))) {
     const pieces: (Cut & { solo: boolean })[] = [];
     if (mystery || whoAmI) pieces.push({ startSec: cap.startSec, endSec: cap.endSec, solo: false });
     else {
@@ -381,6 +391,20 @@ export function studioCaptions(edit: EditDecision, events: SessionEvent[]): stri
         from = Math.min(cap.endSec, span.endSec);
       }
       if (cap.endSec > from) pieces.push({ startSec: from, endSec: cap.endSec, solo: false });
+      // A bit too short to read in its own place joins its neighbour, and the two stay at the top if
+      // either was in the cohost's close shot (the top is wall in the wide shot; the bottom is the
+      // puppet's face in its close shot).
+      for (let i = 0; i < pieces.length && pieces.length > 1; ) {
+        const piece = pieces[i]!;
+        if (piece.endSec - piece.startSec >= CAPTION_HOLD_SEC) {
+          i++;
+          continue;
+        }
+        const j = i > 0 ? i - 1 : i + 1;
+        const other = pieces[j]!;
+        pieces.splice(Math.min(i, j), 2, { startSec: Math.min(piece.startSec, other.startSec), endSec: Math.max(piece.endSec, other.endSec), solo: piece.solo || other.solo });
+        i = 0;
+      }
     }
     const colour = SPEAKER_COLOUR[cap.speaker ?? 'creator'];
     // (Each piece whole in its speaker's colour: the speaker layout lights each word as it is said, which
@@ -388,8 +412,8 @@ export function studioCaptions(edit: EditDecision, events: SessionEvent[]): stri
     const { words: _words, ...whole } = cap;
     for (const piece of pieces.filter((each) => each.endSec - each.startSec >= 0.05)) {
       const place = piece.solo
-        ? `\\an8\\pos(${W / 2},${STUDIO_CAPTION.soloTop + cap.row * STUDIO_CAPTION.rowH})`
-        : `\\an2\\pos(${W / 2},${(mystery ? STUDIO_CAPTION.mysteryBottom : whoAmI ? STUDIO_CAPTION.whoBottom : STUDIO_CAPTION.twoBottom) - cap.row * STUDIO_CAPTION.rowH})`;
+        ? `\\an8\\pos(${W / 2},${STUDIO_CAPTION.soloTop + cap.row * rowH})`
+        : `\\an2\\pos(${W / 2},${(mystery ? STUDIO_CAPTION.mysteryBottom : whoAmI ? STUDIO_CAPTION.whoBottom : STUDIO_CAPTION.twoBottom) - cap.row * rowH})`;
       out.push(`Dialogue: 2,${assTime(piece.startSec)},${assTime(piece.endSec)},StudioCap,,0,0,0,,{${place}}${captionText(whole, names, { name: false, size: STUDIO_CAPTION.size, colour })}`);
     }
   }
@@ -429,9 +453,26 @@ export function studioAss(input: { edit: EditDecision; events: SessionEvent[]; d
       .at(-1);
     return line ? line.startSec + 0.12 : at - 0.9;
   };
+  // The price a thing sold for, from the money the winner lost at the sale, when the record has no bid at
+  // that price: b6e509's tiger was bid $5 by the cohost, then the creator said "Six, six, six" and won it
+  // for $6, but no $6 bid reached the record, so the tag said $5 to the end and the $6 was never shown.
+  // The sale's own price goes on the tag, from the winner's line with that number in it.
+  const withSales: SessionEvent[] = [];
+  game.forEach((event, i) => {
+    const before = game[i - 1];
+    if (event.phase === 'sold' && before?.phase === 'bidding' && before.item && before.budgets && event.budgets) {
+      const paid = (['creator', 'cohost'] as Player[]).map((who) => ({ who, amount: (before.budgets![who] ?? 0) - (event.budgets![who] ?? 0) })).find((spent) => spent.amount > 0);
+      const last = before.highBid;
+      if (paid && !(last && last.by === paid.who && last.amount === paid.amount)) {
+        const at = Math.max(before.t + 0.01, Math.min(event.t - 0.01, said(paid.who, paid.amount, event.t)));
+        withSales.push({ ...before, t: at, highBid: { by: paid.who, amount: paid.amount } } as SessionEvent);
+      }
+    }
+    withSales.push(event);
+  });
   let lastBid = '';
   let clock = 0;
-  const timed = game.map((event) => {
+  const timed = withSales.map((event) => {
     const bid = event.highBid;
     const key = bid ? `${event.item}|${bid.by}|${bid.amount}` : '';
     let t = event.t;
@@ -441,6 +482,23 @@ export function studioAss(input: { edit: EditDecision; events: SessionEvent[]; d
     return { ...event, t: clock };
   });
   const onBlock = held(timed, durationSec, (event) => (event.phase === 'bidding' && event.item ? { item: event.item, price: event.highBid?.amount ?? 0 } : null));
+  // The winning price stays up for a moment of the finished Short past the sale when the sale came
+  // quickly after it, or the cut dropped it (b5596f's water: $7 was up for 0.27 s, then the cut went
+  // past the sale), unless the next thing is already on the block.
+  onBlock.forEach((span, i) => {
+    const next = onBlock[i + 1];
+    if (next && next.value.item === span.value.item) return;
+    let kept = 0;
+    let until = span.startSec;
+    for (const cut of edit.cuts) {
+      if (cut.endSec <= span.startSec || kept >= SALE_PRICE_HOLD_SEC) continue;
+      const from = Math.max(cut.startSec, span.startSec);
+      const take = Math.min(cut.endSec - from, SALE_PRICE_HOLD_SEC - kept);
+      kept += take;
+      until = from + take;
+    }
+    if (until > span.endSec) span.endSec = Math.min(next?.startSec ?? Infinity, until);
+  });
   const lines: string[] = [];
   const add = (start: number, end: number, style: string, text: string) => lines.push(`Dialogue: 1,${assTime(start)},${assTime(end)},${style},,0,0,0,,${text}`);
   const fitted = (text: string, size: number, width = STUDIO_CAPTION.width, maxLines = 1) => fittedAss(fitText(text, { width, size, minSize: MIN_TEXT_PX, maxLines, minScaleX: 70 }));
@@ -571,7 +629,10 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   const meY = wide ? WALL_H + WIDE_SEAT.below - wideH : SEAT.creator.y;
   const seat = { x: meX, y: meY, w: meW, h: meH };
   const where = matteShape(await matteFrames(matte), 64);
-  const unseated = whyNotSeated(where, seat, whoAmI ? WHO_DESK : WALL_H, cutoutReport(matte));
+  const deskRow = whoAmI ? WHO_DESK : WALL_H;
+  const unseated = whyNotSeated(where, seat, deskRow, cutoutReport(matte));
+  // (Said whether it passes or not, so a render's log shows the check was made and by how much.)
+  say(`cut-out check: it stops ${Math.max(0, Math.round(deskRow - (seat.y + where.bottom * seat.h)))} px above the desk, its lowest part ${Math.round((where.shoulders ?? 0) * 100)}% as wide as its widest${unseated ? '' : ': seated'}`);
   if (unseated && process.env.YAPPED_CUTOUT !== 'any') throw new NoCleanCutout(unseated);
 
   // 2. The cohost's puppet, its mouth moved by its own voice, and shut while the reader reads on the same track.
