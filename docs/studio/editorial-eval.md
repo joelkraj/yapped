@@ -457,3 +457,92 @@ The four groups touch disjoint files, most valuable first. Each can be checked b
    - Payoff kept, but a slow hello opening and overlapping captions (Groups 2–3).
 6. `evidence/editorial/2026-11-21-01-07-14-0130bf/new/is-iron-man-a-superhero-with-no-superpow.studio.mp4` against `old/…speaker.mp4`.
    - Studio Who Am I with sound off, to judge what Group 2 should draw.
+
+## 10. After the fixes
+
+Added 5 Dec 2026, after the four groups in §6 landed. Commits on `personal-studio` (none pushed yet):
+- Group 1: `dde92af`, repaired by `69da329`;
+- Group 2: `0b90142`;
+- Group 3: `0af8382` and `49d3113`, plus the test `02f4a74`;
+- Group 4: `5df1664`, repaired by `8b3e583`.
+
+Every re-render is in `evidence/editorial/<sessionId>/fixed/` (Group 1's review re-renders in `<sessionId>/g1-review/`). They were made the same way as the evaluation: eval copies, keys unset, `YAPPED_STT=local`, `HF_HUB_OFFLINE=1`, $0, nothing posted. `evidence/editorial/README.md` lists them in watching order.
+
+The same limits apply as before: frames, spectrograms and numbers, no listening. I looked again at these myself for this section: `13dad1` Jake last 3 s and whole-game first 4 s, `6b90ef` samurai first 3 s, the `424877` board before/after, the `731f3d`, `f9340e`, `b6e509` and `41a022` whole-game last 12 s, the `0130bf` Iron Man and `e1f767` humans before/after frames, the `5718f1` episode thumbnail, and the loudness files of every render. The rest is from each group's report and its reviewer, which checked the claims against the code and the files.
+
+**Read this first: no single video shows all four fixes.** Each group re-rendered its own cases, while other agents were changing the render files.
+- Group 2's renders (`samurai.studio`, `whole-game-again.speaker`, `wi-fi`, `iron-man`, `who-2`, `humans`) re-render the **old new-cutter edit JSONs**, so their cuts have none of Group 1's or Group 3's changes.
+- Group 3's `g3-*` renders for `424877`, `13dad1` and `731f3d` were made before Group 2's commit (file times 03:36–03:44 against 04:11), so they may still draw overlapping captions, and `13dad1`'s has a true peak of +0.6 dBTP with no limiter.
+- Group 1's renders picked up some of Group 2's and other agents' uncommitted render changes, and none of Group 1's repair (`69da329`) except the two `g1-review` videos.
+- A fresh `produce-session.ts` run of the 19 eval copies on the current branch would give one consistent set. It costs nothing but render time (hours, mostly the studio matte).
+
+### What changed in the videos
+
+**Group 1 (results, holds, edges).**
+- **Result sounds.** Measured on spectrograms and by cross-correlating the cue against the Short's audio:
+  - `37c146` whole game: 3 of 3 bells (was 1 of 3). `37c146` ai-wins: one bell at 7.54 s (was none).
+  - `b6e509` whole game: 6 of 7 sales ring (was 1 of 7). The seventh sale's line was dropped by the whole-game plan.
+  - `731f3d` whole game: 5 of 5 lock sounds (was 1 of 5).
+  - `f77276` ai-insists: the win sound now plays on Gremlin's "Yes." at 4.41 s (was none).
+- **Endings.** I looked at the frames:
+  - `13dad1` Jake now ends "…real talent." then Joel's "All right." (`jake-last3s.jpg`), not inside "Ryan". 71.3 s, was 74.9 s.
+  - `b7c11c` penthouse ends on Gremlin's "Pathetic.", without the unanswered "Do you make under thirty thousand?".
+- **Opening.** `6b90ef` samurai starts back at 12.09 s (source). First word 1.65 s in (was 3.15 s). In `samurai-first3s.jpg` only the very first frame has an empty board; the budgets and the empty list are up by 0.5 s and the sword card by 1.5 s.
+- **Cut edges.** Without rendering, across all 47–48 picks and whole games: from 1–27 cut edges inside a word per Short to 0.
+- **Bids Whisper missed** (repair `69da329`, `6b90ef/g1-review/whole-game.speaker.mp4`, 135.8 s): Joel's "Four." (15.7 s) and "$2" (41.1 s) and the start of Gremlin's "Six." (43.9 s) are back on the audio track, peaks about −3 dBFS. The first version of the fix had cut them; the session log confirms them.
+- **Loudness.** −11.0 to −17.0 LUFS, sample peaks −1.0 to −3.2 dBFS.
+
+**Group 2 (what is drawn, how loud).**
+- **Captions.** Overlapping speakers now stack on two rows. In `424877` "JOEL four" sits over "GREMLIN He's the undisputed best"; in `b5596f` Wi-Fi "Yep" sits over "You can't survive offline." (was "Yepive").
+- **Board names.** `424877`'s ranking row was "MICHAEL JLEBRON JALARRY BIRD"; now each name is on two lines in its own column ("MICHAEL / JORDAN", "LEBRON / JAMES", `board-before-after.png`). `731f3d` reads "TIME / TRAVEL", "READING / MINDS", "TALKING / TO FISH". The `6b90ef` samurai list shows "Your childhood / teddy bear" in full.
+- **Studio Who Am I.** `e1f767` round 3 now shows Deadpool and Ant-Man over the heads instead of Loki and Iron Man, with red crosses, a green tick, "JOEL 1 GREMLIN 1" and the Ant-Man reveal card (`humans.studio.moments.jpg`). `0130bf` Iron Man shows the ticks and cross, "JOEL 1 GREMLIN 0" and the "IRON MAN" reveal, and Joel no longer wears Rocket during Gremlin's turn (`iron-man.studio.moments.jpg`). With the sound off the round can now be followed: who was asked, yes or no, and the answer.
+- **Levels.** Every Group 2 render has a true peak between −1.1 and −2.9 dBTP. `0130bf` who-2 was +1.4, `424877` was +0.8.
+
+**Group 3 (whole-game span).**
+- **Openings.** `13dad1` opens at 0.2 s on the producer's "First up: Ryan's World." over a "BLIND RANKING: YOUTUBERS" title (I checked `g3-whole-game.speaker.first4s.jpg`; was the mic check, item at 8.3 s). `424877` has "First up: Michael Jordan." at 0.4 s (was 6.4 s of hello). The `731f3d` Time travel card is up from 0.5 s.
+- **Endings.**
+  - `731f3d` ends on Joel's "Okay." under "FINAL RANKINGS | WHICH LIST WINS?" (I checked the last 12 s), without the glitch talk.
+  - `f9340e` ends on the Rock line with the "Final Reveal" board held, not 54 s later on "It's kind of sluggish".
+  - `b6e509` keeps the reaction to the category ("Your tiger is going to eat the parents." / "Oh my God.") over the final lists.
+  - `0130bf` who-2-cohost keeps "Seriously? Nobody could have got that from your answers." with the Iron Man card.
+- **Length.** All whole games are under 180 s: 80.2 s (`424877`), 157.9 (`13dad1`), 162.8 (`41a022`), 164.2 (`b6e509`, was 182.4), 165.5 (`f9340e`), 171.4 (`731f3d`). The plan's estimate of the played length ran 0–10 s above the file's length (174 against 164.2 s for `b6e509`), which is the safe side.
+- **Re-runs.** `41a022` re-run twice reused `whole-game` in place, with no `-again` copy and no re-render.
+
+**Group 4 (claims, packaging).** Mostly text, not pixels.
+- The three titles the claim check had replaced now stand: `37c146` "AI wins a karate guy for $1…", `e1f767` "AI says Joel's win…", `0130bf` "Can Gremlin beat…?". Only `e1f767`'s shows in the video, on the studio board (`title-frame-1.5s.png`). The other two studio boards draw the game's name, so for them only the metadata changed.
+- **Episodes.** `d7678f` has 0 glued sentences in its captions (was 26 caption lines; `caption-door-17.8s.png` reads "before the door. One dollar?") and 9 chapters, one per lot. The thumbnails read "GUESS THE TOP 10" (I checked it), "GUESSING SCALE BATTLE" and "BUILD YOUR DOOMSDAY BUNKER". The fallback description is now a sentence, not the title again.
+
+### What did not improve, or got worse
+
+- **Lines that are no longer kept.** Joel should judge these.
+  - The samurai pick's closing "Yeah, this is pretty bad" and the `6b90ef` whole game's "The Fog Machine is just awful." are gone. §3 counted the first as a gain, but it came from the same hold bug as the Jake "Ryan" ending. Keeping such closers on purpose is the planner's job, and it does not do that yet.
+  - `13dad1`'s whole game no longer ends on "Good game, my list is still right!" (48 s after the last rank). The 10 s ending cap cuts it.
+  - Lines Whisper missed that are not in the session log are still cut when they fall outside a short gap between beats. Examples: `6b90ef` 193.9–194.8 s (mic −6 dBFS), and loud stretches in `13dad1`, `41a022`, `f9340e` and `5718f1`. Better local transcription would be the fix. It was not tried.
+  - Bridged gaps also bring back logged off-game lines in `6b90ef` ("The producer is stuck…", "Yeah, let's just wait").
+- **`41a022`'s whole game loses its intended last line.** Gremlin's reply was queued behind his previous line, so it played 3.4 s after its log time, and its logged text has a sentence the voice never said. Gremlin's captions in the edit run about 3.2 s ahead of his voice there. The span, worked out from those times, closes before "So I'm not sweating it." is heard: by the audio the video ends after "…dies when the fuel runs out.". The studio burns no speech captions, so the wrong captions don't show in this video, but the same fault would show in a speaker render. The fix belongs in `cohostLines` (`autoedit.ts`). It is not made.
+- **`731f3d` opens on Gremlin's "Waiting on you to name something."**, not on the reader's "First up: Time travel.". The two play over each other on the voice track, and Whisper heard only Gremlin. Whether the reader can be heard under him needs Joel's ears.
+- **`d7678f` whole game** ends on "you have no food." with the word still loud at the cut, because Joel's next word starts with no pause. It now ends at the quietest 10 ms (−15 dBFS) instead of on running speech. Whether the syllable sounds clipped needs listening.
+- **`e1f767`'s "Joel's win" Short**: the score row reads 0–0 whenever it is on screen and is gone before the tick appears, so the 1–0 the title refers to is never drawn.
+- **Studio boards are still small, with empty space below.** I looked at the `f9340e` and `b6e509` endings: the lists are small text in the top of the lower panel, and the lower ~55% of the frame is empty wood. "Final Reveal" still sits on Joel's face. `41a022`'s bunker board (from another agent's change) fills more of the panel, but the bottom ~25% is still empty.
+- **New legibility costs of Group 2** (judgement): two-line titles are small (about 30 px); a wrapped mystery row pushes its column out of line with the other; a shrunk name looks smaller than its neighbours; the second caption row sits close above the first row's name tag.
+- **Studio Who Am I plays no yes/no sounds.** Only the sale and win sounds are wired in the studio.
+- **Loudness still ranges** from −11.0 (`13dad1` Jake) to −17.1 LUFS (`b5596f` whole game). Only peaks are limited; no normalisation was added. Episodes have no limiter: the `5718f1` episode's true peak is +0.5 dBTP (the source mics clip).
+- **Sale bells still often ring over near-silence** at the end of the kept line, and Shorts still end in digital silence where the mic gate cut the room tone (the `d7678f` finding). Nobody owned this.
+- **Not touched:** `f9340e`'s glitch talk inside the read-back ("I lost you there", "look into a bug"); glued "door.One" text in Shorts captions (fixed only in episodes; the cause is the live reply record); no chapters for `5718f1` and `ecd0db` (their formats log neither rounds nor lots); the `e1f767` cut-out with Joel missing from the frame (visible at 19.02 s in `humans.studio.moments.jpg`); the one-face studio puppet; no Short without a model for 7 of 19 sessions; orphaned `whole-game-again*.json` files left on disk.
+- **Claim check, narrower than asked:** a question still counts as claiming a reversal or a price, and a plain "Gremlin beats Joel?" counts as a question that makes no claim.
+
+### Remaining gaps against the references
+
+| Reference | Now | Gap |
+|---|---|---|
+| First stake 3.1 s (Makeshift), 7.6 s (Last Picks); item on screen at 0 s | Whole games open on the first item at 0.2–0.5 s; samurai first word 1.65 s | Met for openings checked. `731f3d` opens on Gremlin, not the item. |
+| About 1 s a shot (Makeshift) or one shot (Last Picks) | Speaker layout 1.5–3.3 s a shot; studio one frame | Unchanged. Mostly long single-speaker lines in the source. |
+| 84 s (Makeshift) / 143.5 s (Last Picks top) | Whole games 80–171 s, all under 180 s | Auction whole games still 160–170 s. The rule keeps all game talk; a length target is Joel's decision. |
+| A sound on every sale | 6/7, 3/3, 5/5 in the checked whole games | Close. Missing only where the plan drops the deciding line. Studio Who Am I has no yes/no sounds. |
+| No captions; items written in full | Studio: no captions, full names. Speaker: every line captioned, now stacked and readable | Caption policy for the speaker layout is still Joel's decision. |
+| Final board held ≥ 2.5 s, ending on a reaction or claim | Held in all checked whole games; endings on a reaction exchange | `41a022` loses its last line; `13dad1` loses its "Good game" closer to the 10 s cap. |
+| Muted viewing works | Studio Who Am I now draws stamps, score and reveal | Studio auction board is small, lower frame empty. |
+| Last Picks silence 11% | Episodes 20–56% silence | Unchanged: episodes are uncut by design. |
+| Loudness | Shorts −11 to −17 LUFS, peaks under −1 dBTP | No normalisation; episodes not limited. |
+
+**Judgement (awaiting Joel's review).** On what can be measured, the four fixes remove every pipeline fault §6 listed as a defect, except the `41a022` closing line and the cases Whisper missed. The biggest visible change is Studio Who Am I, which went from unreadable with the sound off to showing the round. The biggest open question is still whether a 160–170 s whole game holds a viewer at all, and that needs Joel to watch one. Nothing above says any of it is funny or works for a viewer.
