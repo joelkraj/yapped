@@ -226,7 +226,7 @@ function clipBetsOf(deck: Deck, dealt: ItemRead[], order: { opener?: string; clo
   const out: string[] = [];
   const name = (id?: string) => (id ? deck.items.find((i) => i.id === id)?.name : undefined);
   if (order.opener) out.push(`The opening: ${name(order.opener)} comes first, so a stake is on the table in the first seconds.`);
-  if (hidesCategory(deck)) out.push(`The reveal of what they were drafting for, held against what each of them bought (${deck.goal}).`);
+  if (hidesCategory(deck) && deck.format === 'blind-auction') out.push(`The reveal of what they were drafting for, held against what each of them bought (${deck.goal}).`);
   if (order.closer) out.push(`The late swing: ${name(order.closer)} comes last${deck.format === 'blind-auction' ? ', when the money is nearly gone' : deck.format === 'blind-ranking' ? ', when only the worst slots are left' : ''}.`);
   for (const r of dealt.filter((x) => x.stake >= 8 && x.id !== order.opener && x.id !== order.closer).slice(0, 2)) out.push(`If ${r.name} splits them: a side a stranger can take.`);
   const before = research.past.find((p) => p.deckId === deck.id && p.shorts.length);
