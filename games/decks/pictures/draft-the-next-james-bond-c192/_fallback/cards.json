@@ -1,0 +1,14 @@
+{
+  "look": 2,
+  "cards": {
+    "josh-o-connor": {
+      "name": "Josh O'Connor",
+      "icon": "🕴",
+      "colours": {
+        "background": "#1b2a41",
+        "ink": "#ffc145",
+        "text": "#ffffff"
+      }
+    }
+  }
+}

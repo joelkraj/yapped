@@ -1,0 +1,23 @@
+{
+  "look": 2,
+  "cards": {
+    "a-homemade-lasagne": {
+      "name": "A homemade lasagne",
+      "icon": "🍝",
+      "colours": {
+        "background": "#1b2a41",
+        "ink": "#ffc145",
+        "text": "#ffffff"
+      }
+    },
+    "a-fog-machine": {
+      "name": "A fog machine",
+      "icon": "🌫",
+      "colours": {
+        "background": "#1b2a41",
+        "ink": "#ffc145",
+        "text": "#ffffff"
+      }
+    }
+  }
+}

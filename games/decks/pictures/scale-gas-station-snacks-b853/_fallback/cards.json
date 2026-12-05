@@ -1,0 +1,32 @@
+{
+  "look": 2,
+  "cards": {
+    "sour-patch-kids": {
+      "name": "Sour Patch Kids",
+      "icon": "🍬",
+      "colours": {
+        "background": "#3d1520",
+        "ink": "#ff9fb2",
+        "text": "#ffffff"
+      }
+    },
+    "funyuns": {
+      "name": "Funyuns",
+      "icon": "🧅",
+      "colours": {
+        "background": "#3d1520",
+        "ink": "#ff9fb2",
+        "text": "#ffffff"
+      }
+    },
+    "pop-tarts": {
+      "name": "Pop-Tarts",
+      "icon": "🍞",
+      "colours": {
+        "background": "#3d1520",
+        "ink": "#ff9fb2",
+        "text": "#ffffff"
+      }
+    }
+  }
+}

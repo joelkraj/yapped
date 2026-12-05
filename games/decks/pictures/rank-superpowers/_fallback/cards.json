@@ -1,0 +1,14 @@
+{
+  "look": 2,
+  "cards": {
+    "talking-to-fish": {
+      "name": "Talking to fish",
+      "icon": "🐟",
+      "colours": {
+        "background": "#2a1b3d",
+        "ink": "#ff8a1f",
+        "text": "#ffffff"
+      }
+    }
+  }
+}

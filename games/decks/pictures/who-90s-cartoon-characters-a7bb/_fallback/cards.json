@@ -1,0 +1,77 @@
+{
+  "look": 2,
+  "cards": {
+    "arnold": {
+      "name": "Arnold",
+      "icon": "⚽",
+      "colours": {
+        "background": "#0f3d3e",
+        "ink": "#7cf0c5",
+        "text": "#ffffff"
+      }
+    },
+    "johnny-bravo": {
+      "name": "Johnny Bravo",
+      "icon": "💪",
+      "colours": {
+        "background": "#0f3d3e",
+        "ink": "#7cf0c5",
+        "text": "#ffffff"
+      }
+    },
+    "rocko": {
+      "name": "Rocko",
+      "icon": "🦘",
+      "colours": {
+        "background": "#0f3d3e",
+        "ink": "#7cf0c5",
+        "text": "#ffffff"
+      }
+    },
+    "ren": {
+      "name": "Ren",
+      "icon": "🐕",
+      "colours": {
+        "background": "#0f3d3e",
+        "ink": "#7cf0c5",
+        "text": "#ffffff"
+      }
+    },
+    "blossom": {
+      "name": "Blossom",
+      "icon": "📺",
+      "colours": {
+        "background": "#0f3d3e",
+        "ink": "#7cf0c5",
+        "text": "#ffffff"
+      }
+    },
+    "daria": {
+      "name": "Daria",
+      "icon": "👓",
+      "colours": {
+        "background": "#0f3d3e",
+        "ink": "#7cf0c5",
+        "text": "#ffffff"
+      }
+    },
+    "tommy-pickles": {
+      "name": "Tommy Pickles",
+      "icon": "👶",
+      "colours": {
+        "background": "#0f3d3e",
+        "ink": "#7cf0c5",
+        "text": "#ffffff"
+      }
+    },
+    "ash-ketchum": {
+      "name": "Ash Ketchum",
+      "icon": "⚡",
+      "colours": {
+        "background": "#0f3d3e",
+        "ink": "#7cf0c5",
+        "text": "#ffffff"
+      }
+    }
+  }
+}

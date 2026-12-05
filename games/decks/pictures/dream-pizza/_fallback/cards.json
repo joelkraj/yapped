@@ -1,0 +1,32 @@
+{
+  "look": 2,
+  "cards": {
+    "extra-cheese": {
+      "name": "Extra cheese",
+      "icon": "🧀",
+      "colours": {
+        "background": "#1b2a41",
+        "ink": "#ffc145",
+        "text": "#ffffff"
+      }
+    },
+    "olives": {
+      "name": "Black olives",
+      "icon": "🫒",
+      "colours": {
+        "background": "#1b2a41",
+        "ink": "#ffc145",
+        "text": "#ffffff"
+      }
+    },
+    "hot-honey": {
+      "name": "Hot honey",
+      "icon": "🍯",
+      "colours": {
+        "background": "#1b2a41",
+        "ink": "#ffc145",
+        "text": "#ffffff"
+      }
+    }
+  }
+}

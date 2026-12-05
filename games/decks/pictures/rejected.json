@@ -1,0 +1,6 @@
+{
+  "about": "Picture files a person looked at and turned down. scripts/resolve-pictures.ts never points an item at one of these. Add a line when a matched file shows the wrong thing.",
+  "pictures": {
+    "dream-pizza/olives.jpg": "a dried prune or date, not a black olive (looked at 2026-12-04)"
+  }
+}

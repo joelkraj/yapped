@@ -1,0 +1,23 @@
+{
+  "look": 2,
+  "cards": {
+    "a-ten-year-food-supply": {
+      "name": "A ten-year food supply",
+      "icon": "🥫",
+      "colours": {
+        "background": "#1b2a41",
+        "ink": "#ffc145",
+        "text": "#ffffff"
+      }
+    },
+    "a-guy-who-knows-karate": {
+      "name": "A guy who knows karate",
+      "icon": "🥋",
+      "colours": {
+        "background": "#1b2a41",
+        "ink": "#ffc145",
+        "text": "#ffffff"
+      }
+    }
+  }
+}

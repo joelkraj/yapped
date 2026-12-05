@@ -1,0 +1,23 @@
+{
+  "look": 2,
+  "cards": {
+    "the-rock": {
+      "name": "The Rock",
+      "icon": "💪",
+      "colours": {
+        "background": "#1b2a41",
+        "ink": "#ffc145",
+        "text": "#ffffff"
+      }
+    },
+    "a-newborn-baby": {
+      "name": "A newborn baby",
+      "icon": "👶",
+      "colours": {
+        "background": "#1b2a41",
+        "ink": "#ffc145",
+        "text": "#ffffff"
+      }
+    }
+  }
+}

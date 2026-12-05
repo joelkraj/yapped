@@ -20,7 +20,7 @@
     {
       "id": "mushrooms",
       "name": "Mushrooms",
-      "picture": ""
+      "picture": "dream-pizza/mushrooms.jpg"
     },
     {
       "id": "extra-cheese",
@@ -50,7 +50,7 @@
     {
       "id": "bacon",
       "name": "Bacon",
-      "picture": ""
+      "picture": "dream-pizza/bacon.jpg"
     },
     {
       "id": "hot-honey",

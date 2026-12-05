@@ -1,0 +1,23 @@
+{
+  "look": 2,
+  "cards": {
+    "tacos": {
+      "name": "Tacos",
+      "icon": "🌮",
+      "colours": {
+        "background": "#3d1520",
+        "ink": "#ff9fb2",
+        "text": "#ffffff"
+      }
+    },
+    "chocolate-cake": {
+      "name": "Chocolate cake",
+      "icon": "🎂",
+      "colours": {
+        "background": "#3d1520",
+        "ink": "#ff9fb2",
+        "text": "#ffffff"
+      }
+    }
+  }
+}

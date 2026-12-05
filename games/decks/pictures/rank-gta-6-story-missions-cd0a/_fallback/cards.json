@@ -1,0 +1,77 @@
+{
+  "look": 2,
+  "cards": {
+    "clear-skies": {
+      "name": "Clear Skies",
+      "icon": "✈",
+      "colours": {
+        "background": "#2a1b3d",
+        "ink": "#ff8a1f",
+        "text": "#ffffff"
+      }
+    },
+    "down-to-earth": {
+      "name": "Down to Earth",
+      "icon": "🌍",
+      "colours": {
+        "background": "#2a1b3d",
+        "ink": "#ff8a1f",
+        "text": "#ffffff"
+      }
+    },
+    "coming-home": {
+      "name": "Coming Home",
+      "icon": "🏠",
+      "colours": {
+        "background": "#2a1b3d",
+        "ink": "#ff8a1f",
+        "text": "#ffffff"
+      }
+    },
+    "island-dreams": {
+      "name": "Island Dreams",
+      "icon": "🏝",
+      "colours": {
+        "background": "#2a1b3d",
+        "ink": "#ff8a1f",
+        "text": "#ffffff"
+      }
+    },
+    "gone-fishing": {
+      "name": "Gone Fishing",
+      "icon": "🐟",
+      "colours": {
+        "background": "#2a1b3d",
+        "ink": "#ff8a1f",
+        "text": "#ffffff"
+      }
+    },
+    "gear-up": {
+      "name": "Gear Up",
+      "icon": "🎯",
+      "colours": {
+        "background": "#2a1b3d",
+        "ink": "#ff8a1f",
+        "text": "#ffffff"
+      }
+    },
+    "pipework": {
+      "name": "Pipework",
+      "icon": "🔧",
+      "colours": {
+        "background": "#2a1b3d",
+        "ink": "#ff8a1f",
+        "text": "#ffffff"
+      }
+    },
+    "buck-me": {
+      "name": "Buck Me",
+      "icon": "💰",
+      "colours": {
+        "background": "#2a1b3d",
+        "ink": "#ff8a1f",
+        "text": "#ffffff"
+      }
+    }
+  }
+}
