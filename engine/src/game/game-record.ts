@@ -16,8 +16,26 @@
  * The events hold the whole deal, unrevealed items included: they are the privileged record, for the
  * editor and a replay. Nothing in them is for the cohost, the program or a viewer.
  */
-import type { GameItem, RankingDeck } from '@yapped/shared';
-import { blindRanking, checkEvent, EventLogError, replay, resumeGame, type RankingCreated, type RankingEvent, type RankingState, type Seat, type Stamped } from '@yapped/game-core';
+import type { AuctionDeck, GameItem, RankingDeck } from '@yapped/shared';
+import {
+  auction,
+  blindRanking,
+  checkEvent,
+  EventLogError,
+  replay,
+  resumeGame,
+  startGame,
+  type AuctionCommand,
+  type AuctionEvent,
+  type AuctionState,
+  type AuctionTypes,
+  type RankingCreated,
+  type RankingEvent,
+  type RankingState,
+  type Seat,
+  type Session,
+  type Stamped,
+} from '@yapped/game-core';
 
 export const GAME_EVENT = 'game-event';
 
@@ -166,4 +184,247 @@ function fromSnapshots(snapshots: RankingSnapshot[], deck: RankingDeck, epoch: n
     }
   }
   return { events: session.events() as Stamped<RankingEvent>[], state: session.state() };
+}
+
+// ---------- The auction ----------
+
+type Player = 'creator' | 'cohost';
+
+/** A snapshot of an auction as the studio has always logged it (blind-auction.ts logEntry). */
+interface AuctionSnapshot {
+  type: 'game';
+  t?: number;
+  format: 'blind-auction';
+  phase: 'intro' | 'bidding' | 'choosing' | 'sold' | 'finished';
+  itemNumber: number;
+  itemCount: number;
+  item?: string;
+  highBid: { by: Player; amount: number } | null;
+  chooser: Player | null;
+  budgets: Record<Player, number>;
+  lineups: Record<Player, { item: string; price: number }[]>;
+  lastResult: { item: string; winner: Player; price: number } | null;
+  /** A leftover being handed out (see blind-auction.ts logEntry). */
+  handOut?: boolean;
+  /** Which stage the end of a mystery draft is in. */
+  ending?: string;
+}
+
+const isAuctionSnapshot = (entry: unknown): entry is AuctionSnapshot => {
+  const e = entry as Partial<AuctionSnapshot> | null;
+  return !!e && e.type === 'game' && e.format === 'blind-auction' && typeof e.itemNumber === 'number' && !!e.budgets && !!e.lineups;
+};
+
+/** How the sales a version-0 record shows were settled when its moves were played through the rules. */
+export interface AuctionSettled {
+  /** The high bid stood its window. */
+  clock: number;
+  /** The other seat let it go before the window ran out (a "take it", or the studio's give-up). */
+  gaveUp: number;
+  /** The bid was more than anyone else could pay, so it sold at once. */
+  noneCouldPay: number;
+  /** The table moved on: the studio closed the lot sooner than the clock or a give-up would have. */
+  table: number;
+}
+
+export interface AuctionRecord {
+  version: 0 | 1;
+  events: Stamped<AuctionEvent>[];
+  state: AuctionState;
+  /** Version 0 only. */
+  settled?: AuctionSettled;
+  /**
+   * Version 0 only: bids the studio's board took as made without showing them (a seat's number over its
+   * own high bid, answering a bid of the other's the ears missed). Each is put in as the other seat's
+   * bid, a dollar under, so the rules see the bidding the board showed.
+   */
+  missed?: number;
+  /**
+   * Version 0 only: how many deals and seeds were played before one made the recorded boards. The
+   * order of leftovers handed out without ever being put up, and the coin the studio tossed between two
+   * seats level on items and money, were never written down: they are looked for, among a bounded few,
+   * and never made up (a record no candidate reproduces is refused).
+   */
+  tries?: number;
+}
+
+/**
+ * The auction in a session's entries, as the core's events and the state they add up to: version 1 when
+ * the session kept game events; otherwise version 0, read from the snapshots by playing their moves
+ * through the core's rules (needs the deck it was played with). Times are the snapshots' `t` on the
+ * session clock, in ms, plus `epoch`.
+ *
+ * Throws an EventLogError naming the first snapshot the rules do not reproduce: a bid they refuse, a
+ * lot they sell or end differently, or a board or budget that does not follow from the moves.
+ */
+export function readAuctionRecord(entries: readonly unknown[], deck?: AuctionDeck, epoch = 0): AuctionRecord {
+  const logs = gameLogsIn(entries).filter((log) => log.format === 'blind-auction');
+  if (logs.length) {
+    const events = logs[0]!.events as Stamped<AuctionEvent>[];
+    return { version: 1, events, state: replay(auction, events) };
+  }
+  const snapshots = entries.filter(isAuctionSnapshot);
+  if (!snapshots.length) throw new EventLogError('not-a-game', 'There is no auction in this record.');
+  if (!deck) throw new EventLogError('not-a-game', 'A record without game events is read from its snapshots, and that needs the deck it was played with.');
+  return { version: 0, ...auctionFromSnapshots(snapshots, deck, epoch) };
+}
+
+/** Candidate orders of the leftovers handed out unseen, and seeds for the studio's coin: bounded, so a record that cannot be read fails fast. */
+const HANDED_ORDERS = 24;
+const COIN_SEEDS = 16;
+
+function permutations<T>(list: readonly T[], cap: number): T[][] {
+  if (list.length <= 1) return [[...list]];
+  const out: T[][] = [];
+  list.forEach((head, i) => {
+    for (const rest of permutations([...list.slice(0, i), ...list.slice(i + 1)], cap)) if (out.length < cap) out.push([head, ...rest]);
+  });
+  return out;
+}
+
+function auctionFromSnapshots(snapshots: AuctionSnapshot[], deck: AuctionDeck, epoch: number): Omit<AuctionRecord, 'version'> {
+  const byName = (name: string) => {
+    const item = deck.items.find((entry) => entry.name === name);
+    if (!item) throw new EventLogError('bad-line', `${name} is not in the deck ${deck.id}.`);
+    return item.id;
+  };
+  const put = [...new Set(snapshots.flatMap((snap) => (snap.item ? [snap.item] : [])))].map(byName);
+  // Leftovers handed out without ever being put up, in the order they reached the boards.
+  const handed = [...new Set(snapshots.flatMap((snap) => [...snap.lineups.creator, ...snap.lineups.cohost].map((slot) => byName(slot.item))))].filter((id) => !put.includes(id));
+  // Never put up and never handed: nobody saw them, and where they were dealt changes nothing.
+  const unseen = deck.items.map((item) => item.id).filter((id) => !put.includes(id) && !handed.includes(id));
+  let firstError: EventLogError | null = null;
+  let tries = 0;
+  for (const order of permutations(handed, HANDED_ORDERS)) {
+    for (let coin = 0; coin < COIN_SEEDS; coin++) {
+      tries += 1;
+      try {
+        return { ...playAuctionSnapshots(snapshots, deck, epoch, [...put, ...order, ...unseen], coin ? `${deck.id}:replay:${coin}` : `${deck.id}:replay`), tries };
+      } catch (err) {
+        if (!(err instanceof EventLogError)) throw err;
+        firstError ??= err;
+      }
+    }
+  }
+  throw firstError!;
+}
+
+function playAuctionSnapshots(snapshots: AuctionSnapshot[], deck: AuctionDeck, epoch: number, order: string[], seed: string): Omit<AuctionRecord, 'version' | 'tries'> {
+  let now = epoch;
+  const started = startGame(auction, { deck: deck as unknown as AuctionTypes['deck'], seats: STUDIO_SEATS.map((seat) => ({ ...seat })), seed, order: { source: 'replay', ids: order } }, () => now);
+  if (!started.ok) throw new EventLogError('bad-line', `The deck ${deck.id} cannot be dealt: ${started.reason}`);
+  const session: Session<AuctionTypes> = started.session;
+  const settled: AuctionSettled = { clock: 0, gaveUp: 0, noneCouldPay: 0, table: 0 };
+  let missed = 0;
+  const s = () => session.state();
+  const nameOf = (id: string | null) => (id === null ? null : s().items.find((item) => item.id === id)!.name);
+  const high = () => s().lot?.bids.at(-1) ?? null;
+  const other = (seat: Player): Player => (seat === 'creator' ? 'cohost' : 'creator');
+  let snap = snapshots[0]!;
+  const fail = (why: string) => new EventLogError('bad-line', `The snapshot at ${snap.t ?? '?'} s: ${why}`);
+  const take = (command: AuctionCommand) => {
+    const outcome = session.command(command);
+    if (!outcome.ok) throw fail(`the rules refuse ${command.type}${'amount' in command ? ` $${command.amount}` : ''}${command.seat ? ` for the ${command.seat}` : ''}: ${outcome.reason}`);
+  };
+  const attempt = (command: AuctionCommand) => session.command(command).ok;
+
+  /** The high bid the snapshot shows. A lower one, or none, is a bid the studio took back (a misheard number put right). */
+  const syncHigh = (target: AuctionSnapshot['highBid']) => {
+    const standing = high();
+    if (standing && target && standing.seat === target.by && standing.amount === target.amount) return;
+    while (high() && (!target || high()!.amount >= target.amount)) take({ type: 'undo' });
+    if (!target) return;
+    const own = high();
+    if (own?.seat === target.by) {
+      // The studio's board follows a number the high bidder says over its own after the other seat has
+      // spoken: it is taken as the answer to a bid of theirs the ears missed (blind-auction.ts, "A number
+      // above its own"). The missed bid is never in the record, so it is put in at the most it could
+      // have been. The rules themselves never let a seat outbid itself.
+      if (target.amount - own.amount < 2) throw fail(`the ${target.by} raised their own high bid from $${own.amount} to $${target.amount}, and no missed bid fits between them.`);
+      take({ type: 'bid', seat: other(target.by), amount: target.amount - 1 });
+      missed += 1;
+    }
+    take({ type: 'bid', seat: target.by, amount: target.amount });
+  };
+
+  /** The lot on the block ends as the snapshot's last result says: sold to someone at a price, or set aside. */
+  const settleLot = () => {
+    const result = snap.lastResult;
+    if (!result || result.item !== nameOf(s().current)) {
+      syncHigh(null);
+      if (attempt({ type: 'close' })) settled.clock += 1;
+      else {
+        take({ type: 'next' });
+        settled.table += 1;
+      }
+      return;
+    }
+    syncHigh({ by: result.winner, amount: result.price });
+    if (s().phase !== 'bidding') settled.noneCouldPay += 1;
+    else if (attempt({ type: 'close' })) settled.clock += 1;
+    else if (attempt({ type: 'pass', seat: other(result.winner) })) settled.gaveUp += 1;
+    else {
+      take({ type: 'next' });
+      settled.table += 1;
+    }
+  };
+
+  const settleChoice = () => {
+    const result = snap.lastResult;
+    const chooser = s().chooser as Player;
+    if (!result || result.item !== nameOf(s().current)) throw fail(`${nameOf(s().current)} was up for the ${chooser} to keep or give, and the record does not say which.`);
+    take(result.winner === chooser ? { type: 'keep', seat: chooser } : { type: 'give', seat: chooser, to: result.winner });
+  };
+
+  const settle = () => {
+    if (s().phase === 'bidding') settleLot();
+    else if (s().phase === 'choosing') settleChoice();
+  };
+
+  const names = (seat: Player) => s().players[seat]!.lineup.map((slot) => ({ item: nameOf(slot.item)!, price: slot.price }));
+
+  for (snap of snapshots) {
+    now = epoch + Math.round((snap.t ?? 0) * 1000);
+    if ((snap.phase === 'bidding' || snap.phase === 'choosing') && snap.itemNumber > s().index + 1) {
+      // The previous lot's end may not have been published on its own: this snapshot's last result says how it went.
+      settle();
+      take({ type: 'next' });
+      if (s().index + 1 !== snap.itemNumber || nameOf(s().current) !== snap.item) throw fail(`the rules put up ${nameOf(s().current) ?? 'nothing'} as item ${s().index + 1}, and the studio ${snap.item} as item ${snap.itemNumber}.`);
+      if (s().phase !== snap.phase) throw fail(`the rules ${s().phase === 'choosing' ? 'give the choice of it to one seat' : 'open the bidding'}, and the studio ${snap.phase === 'choosing' ? 'gave the choice of it to one seat' : 'opened the bidding'}.`);
+      if (snap.phase === 'choosing' && s().chooser !== snap.chooser) throw fail(`the rules let the ${s().chooser} choose, and the studio the ${snap.chooser}.`);
+    }
+    if (snap.phase === 'bidding' && snap.itemNumber === s().index + 1) {
+      if (s().phase === 'bidding') syncHigh(snap.highBid);
+      else if (snap.highBid && (s().lastResult?.seat !== snap.highBid.by || s().lastResult?.price !== snap.highBid.amount)) {
+        throw fail(`the rules had already ended the lot (${s().lastResult?.seat ?? 'nobody'} at $${s().lastResult?.price}), and the studio was still taking bids.`);
+      }
+    }
+    const handing = snap.handOut === true || snap.ending === 'handing' || (snap.phase === 'sold' && s().phase === 'sold' && !!snap.lastResult && nameOf(s().lastResult?.item ?? null) !== snap.lastResult.item);
+    if (snap.phase === 'sold' && !handing) settle();
+    if (handing || snap.phase === 'finished') {
+      settle();
+      // The leftovers go one a move, as the studio's reader names them (several at once where its cohost read them out).
+      const owned = (lineups: Record<Player, unknown[]>) => lineups.creator.length + lineups.cohost.length;
+      while (s().phase !== 'finished' && owned({ creator: s().players.creator!.lineup, cohost: s().players.cohost!.lineup }) < owned(snap.lineups)) {
+        take({ type: 'next' });
+        if (s().lastResult?.how !== 'handed') throw fail(`the studio handed out what was left, and the rules ${s().phase === 'finished' ? 'ended the game' : `put up ${nameOf(s().current)}`} instead.`);
+      }
+      if (snap.phase === 'finished' && s().phase !== 'finished') {
+        take({ type: 'next' });
+        if (s().phase !== 'finished') throw fail(`the studio ended the game, and the rules ${s().lastResult?.how === 'handed' ? 'handed out' : 'put up'} ${nameOf(s().current)} instead.`);
+      }
+    }
+    if (snap.phase === 'sold' || snap.phase === 'finished') {
+      const budgets = { creator: s().players.creator!.budget, cohost: s().players.cohost!.budget };
+      if (budgets.creator !== snap.budgets.creator || budgets.cohost !== snap.budgets.cohost) throw fail(`the rules leave $${budgets.creator} and $${budgets.cohost}, the studio showed $${snap.budgets.creator} and $${snap.budgets.cohost}.`);
+      for (const seat of ['creator', 'cohost'] as const) {
+        const ours = names(seat);
+        const theirs = snap.lineups[seat];
+        const same = JSON.stringify(ours) === JSON.stringify(theirs);
+        if (!same) throw fail(`the ${seat}'s board is ${ours.map((slot) => `${slot.item} $${slot.price}`).join(', ') || 'empty'} by the rules, and ${theirs.map((slot) => `${slot.item} $${slot.price}`).join(', ') || 'empty'} in the studio.`);
+      }
+    }
+  }
+  if (snapshots.at(-1)!.phase === 'finished' && s().phase !== 'finished') throw fail('the studio finished the game and the rules did not.');
+  return { events: session.events() as Stamped<AuctionEvent>[], state: s(), settled, missed };
 }
