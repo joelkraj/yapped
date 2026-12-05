@@ -394,10 +394,16 @@ test('hooks that may name an item stay folded in a blind or produced challenge; 
   assert.equal(hooksOpen('planned-entertainment'), true);
   assert.deepEqual(rows[0]!.hooks, { shown: [], hidden: 2 });
   assert.deepEqual(rows[3]!.hooks, { shown: ['Number one is not what you think'], hidden: 0 });
-  // The row keeps the challenge for the hand-over, but what the screen reads from it is listed in view.ts; the
-  // plan's SECRET-ITEM-NAME is only reachable through challenge.plan, which Today never renders.
-  const shown = rows.map((r) => ({ title: r.challenge.title, why: r.challenge.why, hooks: r.hooks.shown, needs: r.needs, briefing: r.challenge.briefing.creator }));
-  assert.ok(!JSON.stringify(shown).includes('SECRET-ITEM-NAME'));
+  // A hook that names an item (the fixture's SECRET-HOOK-ITEM) is not among what a blind row shows openly.
+  assert.ok(!JSON.stringify(rows.map((r) => r.hooks.shown)).includes('SECRET-HOOK-ITEM'));
+  // The row keeps the whole challenge for the hand-over, so what keeps the producer's plan (SECRET-ITEM-NAME)
+  // and Gremlin's briefing (SECRET-COHOST-NOTE) off the screen is that the screens never read them: checked
+  // in their source, so a later line rendering c.plan or briefing.cohost fails here.
+  for (const file of ['Today.tsx', 'PhonePlan.tsx']) {
+    const source = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'studio', 'src', 'today', file), 'utf8');
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    assert.doesNotMatch(code, /\??\.plan\b|\[['"]plan['"]\]|briefing\??\.cohost|talkingPoints|clipBets|\.conflicts\b|\.callbacks\b/, `${file} reads the producer's plan or Gremlin's briefing`);
+  }
 });
 
 test('waiting on you: what needs a look first, then the review, the long-show queue, edits and the schedule', async () => {

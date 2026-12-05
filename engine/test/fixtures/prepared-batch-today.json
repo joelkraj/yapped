@@ -12,7 +12,7 @@
       "format": "blind-ranking",
       "title": "Blind ranking: Pixar movies",
       "why": [{ "text": "A new Pixar trailer is the top film topic this week.", "source": "research/themes.md", "at": "2026-12-03" }],
-      "hooks": ["Ranking Pixar movies without knowing what comes next", "Cars is NOT going in my top spot"],
+      "hooks": ["Ranking Pixar movies without knowing what comes next", "SECRET-HOOK-ITEM is NOT going in my top spot"],
       "style": "authentic",
       "preset": "produced-challenge",
       "briefId": "brief-pixar",
@@ -23,7 +23,7 @@
       "blocked": [],
       "minutes": 6,
       "plan": { "conflicts": ["SECRET-ITEM-NAME vs the rest"], "talkingPoints": [], "callbacks": [], "clipBets": ["SECRET-ITEM-NAME reveal"] },
-      "briefing": { "creator": "Five Pixar films, one at a time. Rank each before the next.", "cohost": "Play it blind." },
+      "briefing": { "creator": "Five Pixar films, one at a time. Rank each before the next.", "cohost": "Play it blind. SECRET-COHOST-NOTE." },
       "madeBy": "fixture"
     },
     {

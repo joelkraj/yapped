@@ -68,8 +68,56 @@ export interface Headquarters {
 
 // ---------- The producer's batch ----------
 
-/** What asking the producer for today's batch came to. A missing route or no batch yet is not a fault. */
-export type BatchAnswer = { kind: 'none'; why: string } | { kind: 'batch'; batch: PreparedBatch } | { kind: 'error'; why: string };
+/**
+ * What asking the producer for today's batch came to. A missing route or no batch yet is not a fault;
+ * `canPrepare` says the producer is there and could prepare one on Joel's press.
+ */
+export type BatchAnswer = { kind: 'none'; why: string; canPrepare?: boolean } | { kind: 'batch'; batch: PreparedBatch } | { kind: 'error'; why: string };
+
+/**
+ * The producer's GET for today's batch MAKES one when there is none (a batch file and a brief per
+ * challenge, by the plain rules, no model). So opening Today never asks it: Today lists the kept batches
+ * and reads today's by id, both plain reads, and only "Prepare today's plan", a press, uses this path.
+ */
+export const PREPARE_TODAY_PATH = '/api/production/batches/today';
+export const BATCH_LIST_PATH = '/api/production/batches';
+
+/** The calendar day here (YYYY-MM-DD): the producer dates a batch by this computer's day. */
+export function localDay(now = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+/** A GET to the engine: the studio's engineFetch, or a fake in a test. */
+export type EngineGet = (path: string) => Promise<{ status: number; json(): Promise<unknown> }>;
+
+const NO_PLAN_YET = "The producer has not prepared today's plan yet.";
+
+/**
+ * Today's batch, if the producer has already made one, without making one: the kept batches' list, then
+ * the newest of today's by id. Neither request writes anything.
+ */
+export async function findTodayBatch(get: EngineGet, day: string): Promise<BatchAnswer> {
+  const listRes = await get(BATCH_LIST_PATH);
+  const list = (await listRes.json().catch(() => null)) as unknown;
+  if (listRes.status === 404) return { kind: 'none', why: 'The producer has not prepared a batch for today.' };
+  if (listRes.status < 200 || listRes.status >= 300) return readBatch(listRes.status, list);
+  if (!Array.isArray(list)) return { kind: 'error', why: 'The list of batches could not be read.' };
+  const todays = (list as { id?: unknown; day?: unknown; createdAt?: unknown }[])
+    .filter((b) => b && b.day === day && typeof b.id === 'string' && /^[a-z0-9-]{1,40}$/.test(b.id))
+    .sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
+  if (!todays.length) return { kind: 'none', why: NO_PLAN_YET, canPrepare: true };
+  const res = await get(`${BATCH_LIST_PATH}/${todays[0]!.id as string}`);
+  const answer = readBatch(res.status, await res.json().catch(() => null));
+  // Gone between the two reads: as if there were none.
+  return answer.kind === 'none' ? { kind: 'none', why: NO_PLAN_YET, canPrepare: true } : answer;
+}
+
+/** Joel's press: the producer prepares today's batch by the plain rules (free; it writes the batch and its briefs). */
+export async function prepareTodayBatch(get: EngineGet): Promise<BatchAnswer> {
+  const res = await get(PREPARE_TODAY_PATH);
+  return readBatch(res.status, await res.json().catch(() => null));
+}
 
 const isChallenge = (c: unknown): c is PreparedChallenge => {
   const x = c as Partial<PreparedChallenge> | null;
@@ -124,6 +172,16 @@ const ASSET_ORDER: Record<AssetState, number> = { missing: 0, fixable: 1, fallba
  * entertainment gives the creator the setup, so its hooks are shown.
  */
 export const hooksOpen = (preset: PresetId | string) => preset === 'planned-entertainment';
+
+/**
+ * The phone sheet's plan rows, or null to show nothing (the sheet's own list carries on): no batch, an
+ * empty one, or the records not read yet or unreadable. Without the records a challenge already recorded,
+ * or one whose deck is gone, would look ready, one tap from arming the next take.
+ */
+export function phonePlanRows(batch: BatchAnswer | null, hq: Pick<Headquarters, 'decks' | 'recordedBriefs'> | null | undefined): PlanRow[] | null {
+  if (batch?.kind !== 'batch' || !batch.batch.challenges.length || !hq) return null;
+  return planRows(batch.batch, hq);
+}
 
 export function planRows(batch: PreparedBatch, hq: Pick<Headquarters, 'decks' | 'recordedBriefs'> | null): PlanRow[] {
   const decks = new Map((hq?.decks ?? []).map((d) => [d.id, d]));

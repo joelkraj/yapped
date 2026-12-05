@@ -1,17 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { engineFetch } from '../engine';
 import { FirstUse } from '../learning/FirstUse';
 import { prepareSession } from '../learning/prepared';
 import { nextStep, type FirstUse as Path } from '../learning/view';
-import { ASSET_WORD, deckSummary, nextRow, planRows, planSummary, PRESET_WORD, PROFILE_MARK, readBatch, STYLE_WORD, voiceSummary, waitingLines, type BatchAnswer, type Headquarters, type PlanRow } from './view';
+import { ASSET_WORD, deckSummary, findTodayBatch, localDay, nextRow, planRows, planSummary, prepareTodayBatch, PRESET_WORD, PROFILE_MARK, STYLE_WORD, voiceSummary, waitingLines, type BatchAnswer, type Headquarters, type PlanRow } from './view';
 import './today.css';
 
 /**
  * Today, the studio's front page: the day's recording plan from the producer's batch, what is waiting
  * on Joel, and what there is to work with, with the first-use path and preflight folded underneath.
  *
- * Opening it only reads: GET /api/hq (engine/src/hq), the producer's GET /api/production/batches/today
- * and the first-use path's GET. Nothing here starts a recording, posts, connects an account or asks a
+ * Opening it only reads: GET /api/hq (engine/src/hq), the producer's list of kept batches and today's by
+ * id (never GET /api/production/batches/today, which makes a batch when there is none: that waits for the
+ * "Prepare today's plan" press), and the first-use path's GET. Nothing here starts a recording, posts, connects an account or asks a
  * provider anything. "Record this" hands the deck, preset and brief to the familiar Live screen (the
  * same hand-over the first-use path uses), where PrepPanel shows the brief and checks and Start works
  * as it always has.
@@ -23,7 +24,6 @@ type Go = (tab: Place) => void;
 /** The button beside a waiting line: by the line, else by where it goes. */
 const LINK_WORD: Record<string, string> = { review: 'Review them', publish: 'Open Publishing', live: 'Open Live', learning: 'Open Learning' };
 
-const BATCH_PATH = '/api/production/batches/today';
 const REFRESH_MS = 15_000;
 
 const formatWord = (format: string) => {
@@ -55,29 +55,45 @@ function useReads() {
   const [batch, setBatch] = useState<BatchAnswer | null>(null);
   const [path, setPath] = useState<Path | null>(null);
   const [tick, setTick] = useState(0);
+  // Unmounted: answers still on their way are dropped.
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => void (gone.current = true);
+  }, []);
+  // A read still on its way is not asked again: on a busy computer (rendering) the records can take
+  // longer than the refresh, and asking again would only queue more of the same work.
+  const asking = useRef({ hq: false, batch: false, path: false });
 
   useEffect(() => {
-    let gone = false;
-    void engineFetch('/api/hq')
-      .then(async (res) => {
-        const body = (await res.json().catch(() => ({}))) as Headquarters & { error?: string };
-        if (!res.ok) throw new Error(body.error ?? `The engine answered ${res.status}.`);
-        if (!gone) {
-          setHq(body);
-          setHqProblem('');
-        }
-      })
-      .catch((err: unknown) => !gone && setHqProblem(err instanceof Error ? err.message : String(err)));
-    void engineFetch(BATCH_PATH)
-      .then(async (res) => !gone && setBatch(readBatch(res.status, await res.json().catch(() => null))))
-      .catch((err: unknown) => !gone && setBatch({ kind: 'error', why: err instanceof Error ? err.message : String(err) }));
-    void engineFetch('/api/learning/first-use')
-      .then(async (res) => (res.ok ? ((await res.json()) as Path) : null))
-      .then((got) => !gone && got && setPath(got))
-      .catch(() => undefined);
-    return () => {
-      gone = true;
+    const once = (key: keyof typeof asking.current, read: () => Promise<void>) => {
+      if (asking.current[key]) return;
+      asking.current[key] = true;
+      void read().finally(() => (asking.current[key] = false));
     };
+    once('hq', () =>
+      engineFetch('/api/hq')
+        .then(async (res) => {
+          const body = (await res.json().catch(() => ({}))) as Headquarters & { error?: string };
+          if (!res.ok) throw new Error(body.error ?? `The engine answered ${res.status}.`);
+          if (!gone.current) {
+            setHq(body);
+            setHqProblem('');
+          }
+        })
+        .catch((err: unknown) => void (!gone.current && setHqProblem(err instanceof Error ? err.message : String(err)))),
+    );
+    once('batch', () =>
+      findTodayBatch(engineFetch, localDay())
+        .then((got) => void (!gone.current && setBatch(got)))
+        .catch((err: unknown) => void (!gone.current && setBatch({ kind: 'error', why: err instanceof Error ? err.message : String(err) }))),
+    );
+    once('path', () =>
+      engineFetch('/api/learning/first-use')
+        .then(async (res) => (res.ok ? ((await res.json()) as Path) : null))
+        .then((got) => void (!gone.current && got && setPath(got)))
+        .catch(() => undefined),
+    );
   }, [tick]);
 
   // Edits move on by themselves, and a session recorded on the Live screen should show as done on return.
@@ -90,7 +106,15 @@ function useReads() {
       document.removeEventListener('visibilitychange', back);
     };
   }, []);
-  return { hq, hqProblem, batch, path };
+  /** Joel's press: the producer prepares today's batch by the plain rules (free, no model). */
+  const prepare = async () => {
+    try {
+      setBatch(await prepareTodayBatch(engineFetch));
+    } catch (err) {
+      setBatch({ kind: 'error', why: err instanceof Error ? err.message : String(err) });
+    }
+  };
+  return { hq, hqProblem, batch, path, prepare };
 }
 
 function PlanCard({ row, next, go }: { row: PlanRow; next: boolean; go: Go }) {
@@ -178,7 +202,8 @@ function PlanCard({ row, next, go }: { row: PlanRow; next: boolean; go: Go }) {
   );
 }
 
-function Plan({ hq, hqFailed, batch, go }: { hq: Headquarters | null; hqFailed: boolean; batch: BatchAnswer | null; go: Go }) {
+function Plan({ hq, hqFailed, batch, go, prepare }: { hq: Headquarters | null; hqFailed: boolean; batch: BatchAnswer | null; go: Go; prepare(): Promise<void> }) {
+  const [preparing, setPreparing] = useState(false);
   // Wait for both answers: a plan shown before the records are read could offer a deck that is gone.
   if (!batch || (!hq && !hqFailed)) return <p className="muted">Asking the producer for today's plan…</p>;
   if (batch.kind !== 'batch' || !batch.batch.challenges.length) {
@@ -186,6 +211,21 @@ function Plan({ hq, hqFailed, batch, go }: { hq: Headquarters | null; hqFailed: 
     return (
       <>
         <p className={batch.kind === 'error' ? 'hq-bad' : 'muted'}>{batch.kind === 'batch' ? 'The producer prepared nothing for today.' : batch.why}</p>
+        {batch.kind === 'none' && batch.canPrepare && (
+          <p>
+            <button
+              type="button"
+              disabled={preparing}
+              onClick={() => {
+                setPreparing(true);
+                void prepare().finally(() => setPreparing(false));
+              }}
+            >
+              {preparing ? 'Preparing…' : "Prepare today's plan"}
+            </button>{' '}
+            <span className="muted">From what this computer knows, by the plain rules: no model, nothing paid.</span>
+          </p>
+        )}
         {ideas.length > 0 && (
           <>
             <h3>Or record one of these as a produced challenge</h3>
@@ -198,7 +238,7 @@ function Plan({ hq, hqFailed, batch, go }: { hq: Headquarters | null; hqFailed: 
                       {formatWord(idea.format)} · {idea.reason}
                     </span>
                   </div>
-                  <button type="button" className={i === 0 ? '' : 'ghost'} onClick={() => record(go, idea.deckId, 'produced-challenge')}>
+                  <button type="button" className={i === 0 && !(batch.kind === 'none' && batch.canPrepare) ? '' : 'ghost'} onClick={() => record(go, idea.deckId, 'produced-challenge')}>
                     Record this
                   </button>
                 </div>
@@ -313,7 +353,7 @@ function Kit({ hq, go }: { hq: Headquarters; go: Go }) {
 }
 
 export function Today({ go }: { go: Go }) {
-  const { hq, hqProblem, batch, path } = useReads();
+  const { hq, hqProblem, batch, path, prepare } = useReads();
   const [setupOpen, setSetupOpen] = useState(false);
   const waiting = hq ? waitingLines(hq) : [];
   const step = path ? nextStep(path.steps) : null;
@@ -333,7 +373,7 @@ export function Today({ go }: { go: Go }) {
 
       <section className="panel hq-plan">
         <h2>Today's plan</h2>
-        <Plan hq={hq} hqFailed={!!hqProblem} batch={batch} go={go} />
+        <Plan hq={hq} hqFailed={!!hqProblem} batch={batch} go={go} prepare={prepare} />
       </section>
 
       {hq && (
