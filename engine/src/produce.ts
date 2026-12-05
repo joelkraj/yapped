@@ -19,9 +19,9 @@ import { notify } from './push.js';
 import { UserError } from './http-util.js';
 import { getLlm, spending, type Tally } from './llm/llm.js';
 import { buildEdit, editStyle, type BuiltEdit, type SessionEvent } from './render/autoedit.js';
-import { pickMoments, PICKER_MODEL, type Moment } from './render/moments.js';
+import { pickMoments, PICKER_MODEL, STRATEGY_SEC, type Moment, type ShortStrategy } from './render/moments.js';
 import { renderShort, type Layout } from './render/layout.js';
-import { hasRuleBuiltShort, turnMoments, WHOLE_GAME_RULES, wholeGameMoment } from './render/whole-game.js';
+import { challengeIn, challengesOf, challengeStrategy, formatOf, hasRuleBuiltShort, tightGameMoment, turnMoments, WHOLE_GAME_RULES, wholeGameMoment, type Challenge } from './render/whole-game.js';
 import { SESSION } from './shorts.js';
 
 /**
@@ -69,6 +69,12 @@ export interface ProducedShort {
   titleWas?: string;
   /** The whole game as one Short: the kind the channel to beat posts. Listed after the moments, and never posted by autopilot. */
   whole?: boolean;
+  /** Which of the three kinds of Short it is (see ShortStrategy in render/moments.ts), checked against the game's record. */
+  strategy?: ShortStrategy;
+  /** How long it plays: the edit's cuts once it is built, the planned beats before. */
+  playedSec?: number;
+  /** Why it is the kind it is when that is not what was asked for, or why it runs outside its kind's usual length. */
+  strategyNote?: string;
   /** What the cohost was reminded of from earlier sessions inside this Short, so its views can be compared with the rest. */
   memories?: string[];
   /** Where in a long show it was found: its segment and the windows that proposed it. */
@@ -154,11 +160,38 @@ export function scoreOf(moment: Pick<Moment, 'review' | 'hot' | 'marked'>): numb
 /** What a candidate is, for the publishing policy. A whole game, or one Who Am I card played whole, is a complete challenge. */
 export const kindOf = (moment: Pick<Moment, 'whole'>): ContentKind => (moment.whole ? 'whole-game' : 'moment');
 
+const LABEL: Record<ShortStrategy, string> = { moment: 'moment', 'complete-challenge': 'complete challenge', 'extended-challenge': 'extended challenge' };
+
+/**
+ * Which of the three kinds a Short is, from the game's record and how long it plays, never from what it was
+ * hoped to be: a cut is a challenge only when it holds a round, list or game from its start to its result
+ * (challengeIn), and an unfinished game is never a complete one. What the picker or the rules said is kept
+ * in the note when the record does not bear it out, and so is a length outside the kind's usual band
+ * (targets are never a reason to cut a payoff, so a cut may run outside it).
+ */
+export function strategyOf(moment: Pick<Moment, 'beats' | 'strategy' | 'complete' | 'whole'>, challenges: Challenge[], playedSec: number): { strategy: ShortStrategy; note?: string } {
+  const notes: string[] = [];
+  let strategy: ShortStrategy;
+  if (moment.whole && moment.complete !== undefined) {
+    strategy = challengeStrategy(playedSec, moment.complete);
+    if (!moment.complete) notes.push('the game stopped before its result, so it is not a complete challenge');
+  } else {
+    const held = challengeIn(moment.beats, challenges);
+    strategy = held ? challengeStrategy(playedSec, true) : 'moment';
+    if (!held && moment.strategy && moment.strategy !== 'moment') notes.push(`picked as a ${LABEL[moment.strategy]}, but it does not hold a round from its start to its result, so it is a moment`);
+  }
+  const band = STRATEGY_SEC[strategy];
+  if (playedSec < band.fromSec - 0.5 || playedSec > band.toSec + 0.5) notes.push(`it plays ${Math.round(playedSec)} s, outside the ${band.fromSec} to ${band.toSec} s of a ${LABEL[strategy]}`);
+  return { strategy, ...(notes.length ? { note: notes.join('; ') } : {}) };
+}
+
 /** The work produce() hands out, replaceable so tests can run it without models, a GPU or ffmpeg. */
 export interface ProduceSteps {
   pick: typeof pickMoments;
   whole: typeof wholeGameMoment;
   turns: typeof turnMoments;
+  /** The complete challenge beside a whole game that plays past 100 s (see tightGameMoment). */
+  tight: typeof tightGameMoment;
   build: typeof buildEdit;
   render: typeof renderShort;
   episode: (sessionId: string, log: (line: string) => void) => Promise<Episode>;
@@ -175,6 +208,7 @@ const realSteps: ProduceSteps = {
   pick: pickMoments,
   whole: wholeGameMoment,
   turns: turnMoments,
+  tight: tightGameMoment,
   build: buildEdit,
   render: renderShort,
   episode: makeEpisode,
@@ -221,17 +255,22 @@ async function readEvents(projectDir: string, timeline: Timeline): Promise<Sessi
  */
 export function noShorts(hasModel: boolean, events: SessionEvent[], wholeNotes: string[] = []): string {
   type Game = SessionEvent & { format?: string; guesser?: unknown; style?: string };
-  const game = (events as Game[]).filter((event) => event.type === 'game' && typeof event.format === 'string');
-  const formats = [...new Set(game.map((event) => event.format!))];
+  const game = (events as Game[]).filter((event) => event.type === 'game' && typeof formatOf(event) === 'string');
+  const formats = [...new Set(game.map((event) => formatOf(event)!))];
   const turns = game.some((event) => event.format === 'who-am-i' && (event.guesser || event.style === 'turns'));
   const failed = wholeNotes.find((note) => note.startsWith('No whole-game Short'));
+  // A round longer than a Short, said as such (see turnMoments).
+  const long = wholeNotes.filter((note) => /longer than a Short/.test(note));
+  const finished = challengesOf(events).some((c) => c.resultSec !== null);
   const whole = failed
     ? `the whole game could not be cut (${failed.replace(/^No whole-game Short: /, '')})`
     : !formats.length
       ? null
       : formats.some((format) => hasRuleBuiltShort(format, turns))
-        ? `the ${formats.join(' / ')} game stopped too early, or had too little in it, to be cut whole`
-        : `a ${formats.join(' / ')} game has no Short made by rule, only ones a model picks`;
+        ? long.length
+          ? long.join('; ')
+          : `the ${formats.join(' / ')} game stopped too early, or had too little in it, to be cut whole`
+        : `a ${formats.join(' / ')} game has no Short made by rule, only ones a model picks${finished ? '' : ', and this one never reached a result, so it has no complete challenge in it'}`;
   if (hasModel) return whole ? `Nothing in this session was worth a Short: the picker chose none, and ${whole}` : 'Nothing in this session was worth a Short';
   return `No Shorts: there is no model key, so no moments were picked${whole ? `, and ${whole}` : ''}`;
 }
@@ -353,9 +392,15 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
         notes.push(`No whole-game Short: ${errorOf(err)}`);
         return null;
       });
-      // Who Am I a turn at a time has no whole game to post: each card is a Short of its own, whole.
-      const turns = one ? [] : await steps.turns(projectDir, timeline, names).catch(() => []);
-      return { candidates: [...(one ? [one] : []), ...turns].map((moment) => ({ moment, score: 0, kind: kindOf(moment) })), notes };
+      // A finished game that plays past 100 s whole is an extended challenge; the complete challenge, its
+      // moves and its ending inside 100 s, is offered beside it.
+      const tight = one?.strategy === 'extended-challenge' && one.complete ? await spending.run(production.spend, () => steps.tight(projectDir, timeline, names)).catch((err: unknown) => {
+        notes.push(`No complete challenge beside the whole game: ${errorOf(err)}`);
+        return null;
+      }) : null;
+      // Who Am I, and a top-ten list, have no whole game to post: each card, round or list is a Short of its own, whole.
+      const turns = one ? [] : await steps.turns(projectDir, timeline, names, notes).catch(() => []);
+      return { candidates: [...(one ? [one] : []), ...(tight ? [tight] : []), ...turns].map((moment) => ({ moment, score: 0, kind: kindOf(moment) })), notes };
     });
     for (const note of stages.get('select:whole')?.notes ?? []) log(note);
     for (const note of stages.get('select:moments')?.notes ?? []) if (stages.get('select:moments')?.inputs.incomplete) log(note);
@@ -367,6 +412,16 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
     const editorial: Editorial = await readEditorial(projectDir, events as never, timeline.durationSec);
     const style = editStyle();
     const out = leftOut(editorial);
+    // Which kind each is, as planned; the edit's own length decides it once the edit is built.
+    const challenges = challengesOf(events);
+    const plannedSec = (moment: Moment) => moment.playedSec ?? subtract(moment.beats, out).reduce((sum, beat) => sum + beat.endSec - beat.startSec, 0);
+    const kindNow = (short: ProducedShort, moment: Moment, playedSec: number) => {
+      const { strategy, note } = strategyOf({ ...moment, beats: subtract(moment.beats, out) }, challenges, playedSec);
+      Object.assign(short, { strategy, playedSec: Math.round(playedSec * 10) / 10 });
+      if (note) short.strategyNote = note;
+      else delete short.strategyNote;
+    };
+    ranked.forEach(({ moment }, i) => kindNow(production.shorts[i]!, moment, plannedSec(moment)));
 
     await fsp.mkdir(path.join(projectDir, 'edits'), { recursive: true });
     const refs = await steps.references(sessionId).catch((err: unknown) => {
@@ -461,6 +516,7 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       }
       const built = stages.get(editStage)!;
       Object.assign(short, { id: edit.id, revision: built.revision, ...(built.previous ? { previous: built.previous } : {}) });
+      if (edit.cuts?.length) kindNow(short, moment, edit.cuts.reduce((sum, cut) => sum + cut.endSec - cut.startSec, 0));
       // Technical and editorial reasons apart. A technical fault that rejects the cut keeps it below the bar
       // as surely as the reviewer's verdict does: autopilot never posts either.
       const rejected = rejections(edit.evidence?.rejects ? edit.evidence.technical : [], editorialFaults);

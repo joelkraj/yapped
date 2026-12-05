@@ -639,6 +639,12 @@ export function splitSentences(cuts: Cut[], sentences: Timed[][]): Timed[][] {
 const FINISH_SENTENCE_SEC = 2.5;
 /** Or left out, when this little of it was kept. */
 const DROP_FRAGMENT_SEC = 3;
+/**
+ * A fragment said under another speaker's kept line cannot be left out without cutting into their words,
+ * so it is finished when that takes this much more (7506d8: Joel's "I just demolish you" under Gremlin's
+ * "Doctor Strange rewrites the... Demolish.", the head of it 4.9 s back).
+ */
+const FINISH_UNDER_SEC = 6;
 
 /**
  * Cuts that never keep part of a sentence and drop the rest (the 5 Dec cut audit: 103 sentences split
@@ -667,7 +673,9 @@ export function wholeSentences(cutsIn: Cut[], sentences: Timed[][], out: Span[] 
       const to = sentence.at(-1)!.endSec + 0.1;
       const fill = { startSec: Math.max(0, Math.min(from, (across(from)?.startSec ?? Infinity) - 0.02)), endSec: Math.min(durationSec, Math.max(to, (across(to)?.endSec ?? -Infinity) + 0.02)) };
       const missing = fill.endSec - fill.startSec - cuts.reduce((sum, cut) => sum + Math.max(0, Math.min(cut.endSec, fill.endSec) - Math.max(cut.startSec, fill.startSec)), 0);
-      const canFinish = !out.some((span) => span.startSec < fill.endSec && fill.startSec < span.endSec) && missing <= FINISH_SENTENCE_SEC;
+      // (Said under another speaker's kept words: leaving it out would cut theirs.)
+      const under = kept.some((word) => all.some((other) => other.speaker !== word.speaker && keptIn(cuts, other) && other.startSec < word.endSec && word.startSec < other.endSec));
+      const canFinish = !out.some((span) => span.startSec < fill.endSec && fill.startSec < span.endSec) && missing <= (under ? FINISH_UNDER_SEC : FINISH_SENTENCE_SEC);
       const span = { startSec: kept[0]!.startSec - 0.03, endSec: kept.at(-1)!.endSec + 0.03 };
       const total = cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0);
       // (Never taking out a word of a sentence that was finished: that would split it again.)

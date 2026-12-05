@@ -134,6 +134,23 @@ export interface Unit {
 }
 
 /** A Short the picker proposes. */
+/**
+ * The three kinds of Short a session is cut into (2026-12-05). A MOMENT is one exchange that stands on its
+ * own, about 15 to 45 s. A COMPLETE CHALLENGE is one round, list or whole game from its start to its result
+ * and the reaction to it, about 60 to 100 s, the length of the reference channel's whole-game Shorts. An
+ * EXTENDED CHALLENGE is the same with its talk left in, about 100 to 175 s. The seconds are a guide: a
+ * challenge is called complete only when its start and its result are both in the cut, whatever it runs
+ * to, and no payoff is cut to make a band.
+ */
+export type ShortStrategy = 'moment' | 'complete-challenge' | 'extended-challenge';
+export const STRATEGY_SEC: Record<ShortStrategy, { fromSec: number; toSec: number }> = {
+  moment: { fromSec: 15, toSec: 45 },
+  'complete-challenge': { fromSec: 60, toSec: 100 },
+  'extended-challenge': { fromSec: 100, toSec: 175 },
+};
+/** A challenge that plays longer than this is an extended one. */
+export const COMPLETE_CHALLENGE_SEC = 100;
+
 export interface Moment {
   id: string;
   title: string;
@@ -158,10 +175,18 @@ export interface Moment {
   whole?: boolean;
   /** Where in a long show it was found: the segment and the windows that proposed it (see editing/long-select.ts). */
   source?: { segmentId: string; windows: string[] };
+  /** Which of the three kinds it is. Set by the rules that build it, or what the picker said, which produce() checks against the game's record. */
+  strategy?: ShortStrategy;
+  /** Whether the challenge it shows reached its result: a game the session stopped part way is never a complete challenge. */
+  complete?: boolean;
+  /** How long it plays, when the rules that built it measured that. */
+  playedSec?: number;
   beats: Cut[];
 }
 
 type EditorialReview = NonNullable<Moment['review']>;
+
+export const isStrategy = (value: unknown): value is ShortStrategy => typeof value === 'string' && value in STRATEGY_SEC;
 
 /** The release gate is deliberately fail-closed: both the reviewer and the scores must approve. */
 export function passesEditorialGate(review: EditorialReview, post: boolean | undefined): boolean {
@@ -392,6 +417,7 @@ How to cut one:
 - Then only what is needed, in order. Skip sentences freely: a dull exchange in the middle goes. But every answer kept has its question kept, every reaction has the thing it reacts to, and if a guess is in, its answer is in.
 - END on the strongest line: the punchline, the win, the last word of the argument. Stop there. Do not let it trail into a weaker line, a question nobody answers, or anyone asking for the next round.
 - Length follows the content. An argument is twenty to sixty seconds of talking. A whole round only if every exchange in it earns its place. Never pad.
+- Each Short is one of three kinds; say which. A MOMENT is one exchange that stands on its own, about 15 to 45 seconds. A COMPLETE CHALLENGE is one whole round (a card guessed, a list, the whole game) from the line that starts it to its result and the first reaction to that, about 60 to 100 seconds. An EXTENDED CHALLENGE is the same with more of its talk left in, about 100 to 175 seconds. Call a Short a challenge only if both its start and its result are in it; a part of a round is a moment. Never cut a payoff to make a length.
 - A note may say the cohost is reminded of something from an EARLIER session. The viewer never saw that session. A line that brings it up belongs in a Short only if the line itself says what happened ("last time you paid nine dollars for anchovies"), in which case it is good material: a grudge with history. If it only points at it ("like last time", a nickname, an in-joke), leave that line and what answers it out, or do not build the Short on it.
 - PRODUCER lines reveal items and rulings. Keep one when the viewer needs it to understand what appears or changes on the board; do not attribute it to the cohost and do not keep routine producer lines that add no setup or payoff.
 
@@ -404,7 +430,7 @@ WHAT HAPPENED, at the end, is the game's own account of what was observed: claim
 Propose the candidates you would genuinely post, best first, at most the number asked for. Fewer is fine; none is fine. They must not overlap.
 
 Reply with JSON only:
-{"shorts":[{"title":"under 60 characters: a QUESTION a stranger would want to answer, about the most arguable thing in the cut, the way the channels this is measured against title theirs (\"Does Lord Farquaad solo???\" \"Is pickleball the greatest sport of all time???\"). Not a description of what happens","stake":"two to four words for the opening title card, e.g. Human vs AI","why":"one sentence: what the viewer gets out of it","ranges":[[first sentence number, last sentence number], ...]}]}
+{"shorts":[{"title":"under 60 characters: a QUESTION a stranger would want to answer, about the most arguable thing in the cut, the way the channels this is measured against title theirs (\"Does Lord Farquaad solo???\" \"Is pickleball the greatest sport of all time???\"). Not a description of what happens","stake":"two to four words for the opening title card, e.g. Human vs AI","why":"one sentence: what the viewer gets out of it","strategy":"moment, complete-challenge or extended-challenge","ranges":[[first sentence number, last sentence number], ...]}]}
 A range is a run of consecutive sentence numbers, both ends included. One sentence is [n, n].`;
 
 export const REVIEW = `You are the second editor. Below is a Short exactly as the viewer will hear it: only these sentences, in this order, with nothing before or after. Under it is the whole session, numbered.
@@ -489,7 +515,7 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
     { role: 'system', content: PICK + taste(channel) },
     { role: 'user', content: `${names.creator} is the creator, ${names.cohost} is the AI cohost, and PRODUCER is the off-camera game conductor. Propose up to ${count + 1} Shorts.\n\n${script.join('\n')}\n\nWHAT HAPPENED\n${happened.join('\n') || '(nothing the game could observe)'}` },
   ]);
-  const proposed = parse<{ shorts?: { title?: string; stake?: string; why?: string; ranges?: [number, number][] }[] }>(first.text);
+  const proposed = parse<{ shorts?: { title?: string; stake?: string; why?: string; strategy?: string; ranges?: [number, number][] }[] }>(first.text);
   if (!proposed) throw new Error(`the picker did not answer with JSON: ${first.text.slice(0, 200)}`);
 
   // What the opening title will say: the deck's own name for the game.
@@ -539,7 +565,7 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
     while (moments.some((moment) => moment.id === id) || fs.existsSync(path.join(projectDir, 'edits', `${id}.json`))) id = `${id}-${moments.length + 2}`;
     const memories = memoriesIn(units, kept, reminders);
     const marked = markedCount(kept.map((i) => units[i]!), editorial.marks);
-    moments.push({ id, title, stake: (short.stake ?? '').slice(0, 30), why: short.why ?? '', review, post: verdict.post === true, ...(marked ? { marked } : {}), ...(belowBar ? { belowBar } : {}), ...(memories.length ? { memories } : {}), units: kept, hot: kept.filter((i) => heat(signals[i]!) >= 2).length, beats: beatsFor(units, kept, timeline) });
+    moments.push({ id, title, stake: (short.stake ?? '').slice(0, 30), why: short.why ?? '', review, post: verdict.post === true, ...(marked ? { marked } : {}), ...(belowBar ? { belowBar } : {}), ...(memories.length ? { memories } : {}), ...(isStrategy(short.strategy) ? { strategy: short.strategy } : {}), units: kept, hot: kept.filter((i) => heat(signals[i]!) >= 2).length, beats: beatsFor(units, kept, timeline) });
   }
   // The order is the first reader's, who saw the whole session. The second reader's marks are shown, not
   // ranked on: marking the same cut twice gives different numbers.

@@ -1,7 +1,7 @@
 import type { Cut, Timeline } from '@yapped/shared';
 import { getLlm } from '../llm/llm.js';
 import { editStyle, planCuts, speechIn, splitGlued, type SessionEvent } from './autoedit.js';
-import { beatsFor, sessionUnits, type Moment, type Unit } from './moments.js';
+import { beatsFor, COMPLETE_CHALLENGE_SEC, sessionUnits, type Moment, type ShortStrategy, type Unit } from './moments.js';
 import { sessionWords } from './words.js';
 
 /**
@@ -57,12 +57,14 @@ const BY_ITEM = new Set(['blind-auction', 'blind-ranking']);
  * a change to them should make the whole-game choice be made again for sessions already cut (produce.ts
  * keys its `select:whole` stage on it). 2: a ranking starts on its first item too, the end is the first
  * exchange after the last result, a card ends from its reveal, and the length is counted as it plays.
- * 3: the ending is never cut to fit the length.
+ * 3: the ending is never cut to fit the length. 4: each Short says which of the three kinds it is, a
+ * game cut whole past 100 s has a complete challenge beside it, and Who Am I played both at once and a
+ * top-ten list are cut a round or a list at a time.
  */
-export const WHOLE_GAME_RULES = '3';
+export const WHOLE_GAME_RULES = '4';
 
 /** Whether a game of this format has a Short made by rule, with no model: a whole game, or Who Am I a card at a time. */
-export const hasRuleBuiltShort = (format: string, turns = false) => BY_ITEM.has(format) || (format === 'who-am-i' && turns);
+export const hasRuleBuiltShort = (format: string, _turns = false) => BY_ITEM.has(format) || format === 'who-am-i' || format === 'top-ten';
 
 type GameEvent = SessionEvent & { format?: string; item?: string; itemNumber?: number; title?: string; handOut?: boolean };
 
@@ -77,10 +79,20 @@ export interface ItemSpan {
   settled?: boolean;
 }
 
+/**
+ * The game's format. The first auctions (7506d8, 14 Nov) were recorded before the game said its format:
+ * their budgets and lineups are an auction's, as the edit's sounds and boards already read them.
+ */
+export function formatOf(event: SessionEvent): string | undefined {
+  const game = event as GameEvent & { budgets?: unknown; lineups?: unknown };
+  if (typeof game.format === 'string') return game.format;
+  return game.budgets || game.lineups ? 'blind-auction' : undefined;
+}
+
 /** The game as its record has it: each item's stretch, and when it was over. */
 export function gameItems(events: SessionEvent[]): { format: string; items: ItemSpan[]; finishedSec: number | null } | null {
-  const game = (events as GameEvent[]).filter((event) => event.type === 'game' && typeof event.format === 'string');
-  const format = game[0]?.format;
+  const game = (events as GameEvent[]).filter((event) => event.type === 'game' && typeof formatOf(event) === 'string');
+  const format = game[0] ? formatOf(game[0]) : undefined;
   if (!format || !BY_ITEM.has(format)) return null;
   const items: ItemSpan[] = [];
   for (const event of game) {
@@ -423,12 +435,20 @@ export function planWholeGame(units: Unit[], events: SessionEvent[], colour: Rec
     const closing = reads.at(-1);
     const after = inside(closing ? closing.unit.startSec : game.finishedSec - 1, Infinity).filter((each) => !ending.includes(each.i));
     const picked = (colour[0] ?? []).filter((i) => after.some((each) => each.i === i));
-    const lines = picked.length ? picked : (['cohost', 'creator'] as const).map((who) => after.find((each) => each.unit.speaker === who && usable(each))?.i).filter((i): i is number => i !== undefined);
-    let room = ENDING_SEC - (closing ? seconds(closing.unit) : 0);
-    for (const i of lines.slice(0, 2)) {
-      if (seconds(units[i]!) > room) continue;
-      ending.push(i);
-      room -= seconds(units[i]!);
+    // With no reader's choice, the ending is the closing exchange the whole game ends on (see shortSpan and
+    // reactionExchange), whole: a line each by the clock ended 41a022's cut on Gremlin repeating the
+    // reader's "who built it better?", with Joel's answer and Gremlin's reply to it left out. It is never
+    // cut to fit the length (WHOLE_GAME_RULES 3).
+    const exchange = !picked.length && span ? after.filter(({ unit, i }) => i <= span.last && (unit.speaker === 'producer' || (!FILLER.test(unit.text.trim()) && !NOT_A_LINE.test(unit.text.trim()) && !OFF_GAME.test(unit.text) && !CALL_TALK.test(unit.text)))).map(({ i }) => i) : [];
+    if (exchange.length) ending.push(...exchange);
+    else {
+      const lines = picked.length ? picked : (['cohost', 'creator'] as const).map((who) => after.find((each) => each.unit.speaker === who && usable(each))?.i).filter((i): i is number => i !== undefined);
+      let room = ENDING_SEC - (closing ? seconds(closing.unit) : 0);
+      for (const i of lines.slice(0, 2)) {
+        if (seconds(units[i]!) > room) continue;
+        ending.push(i);
+        room -= seconds(units[i]!);
+      }
     }
   }
   const endingSec = ending.reduce((sum, i) => sum + seconds(units[i]!), 0);
@@ -731,13 +751,116 @@ export function cardShorts(units: Unit[], events: SessionEvent[], durationSec: n
  * Each card's id is the same on every run (`who-1-creator`): whether a run builds it again in place or
  * beside a posted one as `-r<k>` is the stages' call (see produce.ts), never a new `-again` copy.
  */
-export async function turnMoments(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }): Promise<Moment[]> {
+export async function turnMoments(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }, notes: string[] = []): Promise<Moment[]> {
   const { units, events } = await sessionUnits(projectDir, timeline);
   const out: Moment[] = [];
-  for (const card of cardShorts(units, events, timeline.durationSec)) {
+  const cards = cardShorts(units, events, timeline.durationSec);
+  const rounds = roundShorts(units, events, timeline.durationSec);
+  if (!cards.length && !rounds.length) return out;
+  const played = (await playedBy(projectDir, timeline, events)) ?? playedFromLines(units);
+  for (const card of cards) {
     const who = card.guesser === 'creator' ? names.creator : names.cohost;
     const id = `who-${out.length + 1}-${card.guesser}`;
-    out.push({ id, title: `Can ${who} guess ${card.card}?`.slice(0, 80), stake: card.guesser === 'creator' ? 'Human guessing' : 'AI guessing', why: `${who}'s card, whole: ${Math.round(card.endSec - card.startSec)} seconds.`, whole: true, units: card.units, beats: [{ startSec: card.startSec, endSec: card.endSec }] });
+    const playedSec = played([{ startSec: card.startSec, endSec: card.endSec }]);
+    out.push({ id, title: `Can ${who} guess ${card.card}?`.slice(0, 80), stake: card.guesser === 'creator' ? 'Human guessing' : 'AI guessing', why: `${who}'s card, whole: ${Math.round(card.endSec - card.startSec)} seconds.`, whole: true, strategy: challengeStrategy(playedSec, true), complete: true, playedSec: Math.round(playedSec * 10) / 10, units: card.units, beats: [{ startSec: card.startSec, endSec: card.endSec }] });
+  }
+  for (const round of rounds) {
+    const beats = [{ startSec: round.startSec, endSec: round.endSec }];
+    const playedSec = played(beats);
+    // A round longer than a Short is not cut down to one here: what to leave out of it is a choice of lines, not of where it starts and ends.
+    if (playedSec > PLAYED_LIMIT_SEC) {
+      notes.push(`${round.label} plays ${Math.round(playedSec)} s from its start to its result, longer than a Short, so it has no Short made by rule`);
+      continue;
+    }
+    const title = round.creatorCard !== undefined
+      ? `Can ${names.creator} guess ${round.creatorCard} before ${names.cohost} guesses ${round.cohostCard}?`
+      : `Can ${round.guesser === 'cohost' ? names.cohost : names.creator} name the ${round.list}?`;
+    out.push({ id: round.id, title: title.slice(0, 80), stake: 'Human vs AI', why: `${round.label}, whole, from its start to its result: ${Math.round(playedSec)} seconds as it plays.`, whole: true, strategy: challengeStrategy(playedSec, true), complete: true, playedSec: Math.round(playedSec * 10) / 10, units: round.units, beats });
+  }
+  return out;
+}
+
+/** How much further a round's Short may run to finish the reaction being said where it would stop. */
+const ROUND_REACTION_MORE_SEC = 12;
+
+export interface RoundShort {
+  id: string;
+  label: string;
+  startSec: number;
+  endSec: number;
+  units: number[];
+  /** Who Am I played both at once: each player's card. */
+  creatorCard?: string;
+  cohostCard?: string;
+  /** A top-ten list: what it is, and who guessed it. */
+  list?: string;
+  guesser?: 'creator' | 'cohost';
+}
+
+/**
+ * The rounds of a game that has no whole-game Short and no card-at-a-time Who Am I (2026-12-05: 7 of the 19
+ * evaluation sessions had no Short without a model). Who Am I played both at once: each round, from the
+ * cards going on (the first from its title line) to the card guessed and what is said straight after it,
+ * never into the next round. A top-ten list: from the list being set to it solved and the reaction. A round
+ * the game never finished (the session stopped in it) has no result, so it is not a challenge and is not cut.
+ */
+export function roundShorts(units: Unit[], events: SessionEvent[], durationSec: number): RoundShort[] {
+  type Any = SessionEvent & { phase?: string; round?: number; guesser?: 'creator' | 'cohost' | null; list?: string; cards?: Record<string, unknown> | null; score?: Record<string, number> };
+  const game = (events as Any[]).filter((event) => event.type === 'game' && typeof event.format === 'string');
+  const cardName = (held: unknown) => (typeof held === 'string' ? held : ((held as { name?: string } | null | undefined)?.name ?? ''));
+  const out: RoundShort[] = [];
+  const inside = (from: number, to: number) => units.map((unit, i) => ({ unit, i })).filter(({ unit }) => unit.startSec >= from && unit.startSec < to).map(({ i }) => i);
+  const ending = (from: number, next: number) => {
+    const said = lastWithin(units, from, CARD_ENDS_WITHIN_SEC);
+    let ends = Math.min(said >= 0 ? Math.max(from + 0.5, units[said]!.endSec + 0.3) : from + 1, next, durationSec);
+    // A reaction being said as it would stop is the round's closing line, and is kept to its end (fc1d12
+    // round 2: "I was this close to eSports, one more question away, you threw me off..."), unless it is a
+    // speech or runs into the next round.
+    for (const unit of units) {
+      if (unit.startSec < ends - 0.05 && unit.endSec > ends && unit.speaker !== 'producer' && unit.endSec + 0.3 <= Math.min(next, durationSec) && unit.endSec - ends <= ROUND_REACTION_MORE_SEC) ends = unit.endSec + 0.3;
+    }
+    return ends;
+  };
+  const push = (round: Omit<RoundShort, 'units'>) => {
+    const kept = inside(round.startSec, round.endSec);
+    if (kept.length >= 4 && round.endSec - round.startSec >= CARD_SHORTEST_SEC) out.push({ ...round, units: kept });
+  };
+
+  // Who Am I with both cards on at once.
+  const who = game.filter((event) => event.format === 'who-am-i' && !event.guesser);
+  let open: { round: number; from: number; creator: string; cohost: string } | null = null;
+  let score: Record<string, number> = {};
+  let titled = false;
+  for (const [i, event] of who.entries()) {
+    const creator = cardName(event.cards?.creator);
+    const cohost = cardName(event.cards?.cohost);
+    if (event.phase === 'asking' && creator && cohost && (!open || open.round !== event.round)) {
+      const title = titled ? undefined : titleLine(units, event.t);
+      titled = true;
+      open = { round: event.round ?? out.length + 1, from: Math.max(0, title ? title.startSec - 0.3 : event.t - 0.5), creator, cohost };
+    } else if (open && (event.phase === 'solved' || event.phase === 'finished')) {
+      const next = who.slice(i + 1).find((later) => later.phase === 'asking' && later.round !== open!.round);
+      const until = next ? next.t - 0.5 : Infinity;
+      // Whose card it was: the one whose score went up.
+      const scorer = (['creator', 'cohost'] as const).find((side) => (event.score?.[side] ?? 0) > (score[side] ?? 0));
+      const from = scorer ? revealedAt(units, scorer === 'creator' ? open.creator : open.cohost, event.t, until) : event.t;
+      push({ id: `round-${open.round}`, label: `Round ${open.round}`, startSec: open.from, endSec: ending(from, until), creatorCard: open.creator, cohostCard: open.cohost });
+      open = null;
+    }
+    if (event.score) score = { ...event.score };
+  }
+
+  // Top ten, a list at a time.
+  const lists = game.filter((event) => event.format === 'top-ten');
+  let list: { name: string; guesser: 'creator' | 'cohost'; from: number } | null = null;
+  for (const [i, event] of lists.entries()) {
+    if (event.phase === 'guessing' && event.list && event.guesser && (!list || list.name !== event.list)) {
+      list = { name: event.list, guesser: event.guesser, from: Math.max(0, event.t - 0.5) };
+    } else if (list && (event.phase === 'solved' || event.phase === 'finished')) {
+      const next = lists.slice(i + 1).find((later) => later.phase === 'guessing' && later.list && later.list !== list!.name);
+      push({ id: `list-${out.filter((r) => r.list).length + 1}`, label: `The list "${list.name}"`, startSec: list.from, endSec: ending(event.t, next ? next.t - 0.5 : Infinity), list: list.name, guesser: list.guesser });
+      list = null;
+    }
   }
   return out;
 }
@@ -835,40 +958,122 @@ export async function wholeGameMoment(projectDir: string, timeline: Timeline, na
       return less ? { plan: less, beats: beatsFor(units, less.kept, timeline) } : null;
     }, played, plan.sec);
   }
-  if (!fitted) {
-    // The fast cut, to the other channel's pace: never past what a Short of this kind runs to.
-    fitted = toLength((target) => {
-      let plan = planWholeGame(units, events, chosen?.colour, target);
-      for (let less = target - 10; plan && plan.sec > LONGEST_SEC && less >= 45; less -= 10) plan = planWholeGame(units, events, chosen?.colour, less);
-      return plan ? { plan, beats: beatsFor(units, plan.kept, timeline) } : null;
-    }, played, TARGET_SEC);
-  }
+  if (!fitted) fitted = tightFit(units, events, chosen?.colour, played, timeline);
   if (!fitted || fitted.plan.kept.length < 6) return null;
+  return wholeOf(projectDir, timeline, units, events, chosen, played, fitted, PLAYED_LIMIT_SEC, 'whole-game');
+}
+
+/** The fast cut, to the other channel's pace: never past what a Short of this kind runs to. */
+function tightFit(units: Unit[], events: SessionEvent[], colour: Record<number, number[]> | undefined, played: PlayedSeconds, timeline: Timeline, capSec = PLAYED_LIMIT_SEC) {
+  return toLength((target) => {
+    let plan = planWholeGame(units, events, colour, target);
+    for (let less = target - 10; plan && plan.sec > LONGEST_SEC && less >= 45; less -= 10) plan = planWholeGame(units, events, colour, less);
+    return plan ? { plan, beats: beatsFor(units, plan.kept, timeline) } : null;
+  }, played, TARGET_SEC, capSec);
+}
+
+/** Which kind a challenge is by how long it plays: never a complete one when it did not reach its result. */
+export function challengeStrategy(playedSec: number, complete: boolean): ShortStrategy {
+  if (!complete) return 'moment';
+  return playedSec <= COMPLETE_CHALLENGE_SEC + 0.5 ? 'complete-challenge' : 'extended-challenge';
+}
+
+async function wholeOf(projectDir: string, timeline: Timeline, units: Unit[], events: SessionEvent[], chosen: Awaited<ReturnType<typeof chooseColour>>, played: PlayedSeconds, fitted: { plan: WholeGamePlan; beats: Cut[]; playedSec: number }, capSec: number, id: string): Promise<Moment> {
   const { plan } = fitted;
   let { beats, playedSec } = fitted;
   // The final board, held over the room once the last word is said (see holdBeat in autoedit.ts), when it
   // still plays inside the limit.
   // (Only over a board that is final: a game stopped part way, like cae512 on its fourth pick, has no
   // final board, and holding the unfinished one is dead air.)
-  const complete = gameItems(events)!.items.every((item) => item.settled);
+  const game = gameItems(events)!;
+  // (A ranking never says it is finished: its last item placed is its result.)
+  const complete = game.items.every((item) => item.settled);
   const hold = complete ? await finalHold(projectDir, timeline, events, units, beats.at(-1)!.endSec) : null;
   if (hold) {
     const held = played([...beats, hold]);
-    if (held <= PLAYED_LIMIT_SEC) {
+    if (held <= capSec) {
       beats = [...beats, hold];
       playedSec = held;
     }
   }
   const deckTitle = (events as GameEvent[]).find((event) => event.type === 'game' && event.title)?.title ?? 'The whole game';
   const endingSec = plan.ending.reduce((sum, i) => sum + seconds(units[i]!), 0);
+  const strategy = challengeStrategy(playedSec, complete);
   return {
-    id: 'whole-game',
+    id,
     title: (chosen?.title || `${deckTitle}: the whole game`).slice(0, 80),
     stake: (chosen?.stake ?? '').slice(0, 30),
     // (As it plays, not the seconds of speech: the pauses the edit leaves are in it.)
-    why: `The whole game in ${Math.round(playedSec)} seconds as it plays: ${plan.items.length} items, about ${Math.round((plan.sec - endingSec) / plan.items.length)} seconds of talk each.`,
+    why: `The whole game in ${Math.round(playedSec)} seconds as it plays: ${plan.items.length} items, about ${Math.round((plan.sec - endingSec) / plan.items.length)} seconds of talk each.${complete ? '' : ' The game stopped part way, so it is not a complete challenge.'}`,
     whole: true,
+    strategy,
+    complete,
+    playedSec: Math.round(playedSec * 10) / 10,
     units: plan.kept,
     beats,
   };
 }
+
+/**
+ * The complete challenge beside an extended one: the same finished game cut to its moves, the first thing
+ * said once each item goes and its whole ending, inside 100 s as it plays (planWholeGame). None for a game
+ * that stopped part way (a complete challenge is never faked), or when the game already plays inside 100 s.
+ */
+export async function tightGameMoment(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }, measure?: PlayedSeconds): Promise<Moment | null> {
+  const { units, events } = await sessionUnits(projectDir, timeline);
+  const game = gameItems(events);
+  if (!game || !units.length || !game.items.every((item) => item.settled)) return null;
+  const chosen = await chooseColour(units, events, names);
+  const played = measure ?? (await playedBy(projectDir, timeline, events)) ?? playedFromLines(units);
+  const fitted = tightFit(units, events, chosen?.colour, played, timeline, COMPLETE_CHALLENGE_SEC);
+  if (!fitted || fitted.plan.kept.length < 6) return null;
+  const made = await wholeOf(projectDir, timeline, units, events, chosen, played, fitted, COMPLETE_CHALLENGE_SEC, 'whole-game-tight');
+  return made.strategy === 'complete-challenge' ? made : null;
+}
+
+/** A round, list or game from its start to its result, by the game's own record: what a challenge Short must hold. */
+export interface Challenge {
+  startSec: number;
+  /** When the game marked it over; null when it never was. */
+  resultSec: number | null;
+  label: string;
+}
+
+/**
+ * Every round of the session: each item game whole, each Who Am I card (or round, when both guess at once),
+ * each top-ten list, and any other game from its first move to its result. Used to check that a Short
+ * called a challenge holds one from its start to its result (see produce.ts).
+ */
+export function challengesOf(events: SessionEvent[]): Challenge[] {
+  type Any = GameEvent & { phase?: string; round?: number; guesser?: string | null; list?: string; cards?: Record<string, unknown> | null; lastResult?: unknown };
+  const game = (events as Any[]).filter((event) => event.type === 'game');
+  const items = gameItems(events);
+  if (items?.items.length) return [{ startSec: items.items[0]!.startSec, resultSec: items.items.every((item) => item.settled) ? Math.max(...items.items.map((item) => item.settledSec)) : null, label: 'the whole game' }];
+  const out: Challenge[] = [];
+  let open: { key: string; startSec: number; label: string } | null = null;
+  const over = (event: Any) => event.phase === 'solved' || event.phase === 'finished' || event.phase === 'over' || event.phase === 'result';
+  for (const event of game) {
+    const format = formatOf(event);
+    const key = format === 'who-am-i' ? `${event.round ?? ''}/${event.guesser ?? ''}` : format === 'top-ten' ? `${event.list ?? ''}/${event.guesser ?? ''}` : `${format}/${event.round ?? ''}`;
+    const playing = event.phase === 'asking' || event.phase === 'guessing' || event.phase === 'bidding' || event.phase === 'playing';
+    if (playing && (!open || open.key !== key)) {
+      if (open) out.push({ startSec: open.startSec, resultSec: null, label: open.label });
+      open = { key, startSec: event.t - 0.5, label: format === 'top-ten' ? `the list "${event.list}"` : format === 'who-am-i' ? `round ${event.round ?? out.length + 1}${event.guesser ? `, ${event.guesser === 'creator' ? "the creator's" : "the cohost's"} card` : ''}` : `the ${format ?? 'game'}` };
+    } else if (open && over(event)) {
+      out.push({ startSec: open.startSec, resultSec: event.t, label: open.label });
+      open = null;
+    }
+  }
+  if (open) out.push({ startSec: open.startSec, resultSec: null, label: open.label });
+  return out;
+}
+
+/** The finished challenge a cut holds from its start to its result, if any. */
+export function challengeIn(beats: Cut[], challenges: Challenge[]): Challenge | undefined {
+  if (!beats.length) return undefined;
+  const opens = Math.min(...beats.map((beat) => beat.startSec));
+  return challenges.find((c) => c.resultSec !== null && opens <= c.startSec + CHALLENGE_OPENS_WITHIN_SEC && beats.some((beat) => beat.startSec <= c.resultSec! + 0.5 && beat.endSec >= c.resultSec!));
+}
+
+/** How far into a round a challenge Short may start: a card going on, or a list read, before the first move. */
+const CHALLENGE_OPENS_WITHIN_SEC = 4;
