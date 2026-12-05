@@ -12,7 +12,8 @@
  * - fixed 8/5: the game's own windows (8 s of quiet after a bid of the cohost's, 5 s after theirs);
  * - fixed 5/5: YAPPED_CLOSE_AFTER_ITS_BID_MS=5000, the switch shipped in 85e976b;
  * - flat 4: 4 s after any bid, the naive short close, to show what adaptive buys;
- * - adaptive: YAPPED_CLOSE_ADAPTIVE=on (close-window.ts: liveTalk and quietNeeded, the real functions).
+ * - adaptive: YAPPED_CLOSE_ADAPTIVE=on (close-window.ts: liveTalk and quietNeeded, the real functions, fed
+ *   as near the live game's inputs as the recording allows: see below).
  *
  * What it models, and how roughly:
  * - Quiet is what Set.quietFor counts: no voice of either (words merged into lines with gaps under
@@ -22,8 +23,12 @@
  * - The line that keeps him company while he weighs the cohost's bid (the needle) is added where each
  *   rule would ask for it (NEEDLE_AFTER, or needleAfter of the window in force), as 2.5 s of the cohost's
  *   floor (about 1.2 s to make, 1.3 s to say), unless he makes a sound within 0.3 s of it being asked.
- * - His lines reach the game 0.6 s after their last word (the ears' final reading), the cohost's at
- *   their first word.
+ * - His lines reach the game 0.6 s after their last word (the ears' final reading). The cohost's reach
+ *   it at their last word, as socket.ts calls onCohostSaid once the line has been heard to its end, and
+ *   a line of the cohost's that carried a bid of its own is not passed on at all (socket.ts skips
+ *   onCohostSaid for a reply with a move in it): see itsLineAt.
+ * - 'overlap' is him talking while the cohost's floor is taken: its voice or the reader's, or a reply
+ *   of its being made, as Set.voicesSounding counts it.
  * - A real sale (a call, a pass, the cohost giving it up, or the window of the code of the day) ends the
  *   lot: a rule that has not sold by then is "after the real sale", and the timeline after that is not
  *   the one it would have had.
@@ -62,7 +67,7 @@ interface Lot {
 interface Rule {
   name: string;
   /** The quiet (s) a bid needs now. */
-  window: (o: { by: Bid['by']; bidAt: number; now: number; creator: Said | null; cohost: Said | null; talkOverAt: number }) => number;
+  window: (o: { by: Bid['by']; bidAt: number; now: number; creator: Said | null; cohost: Said | null; overlapAt: number }) => number;
   /** When (s of idle) the needle is asked for, for a window. */
   needle: (window: number) => number;
 }
@@ -70,7 +75,7 @@ interface Rule {
 const fixed = (its: number, other: number): Rule['window'] => (o) => (o.by === 'cohost' ? its : other);
 const adaptiveRule = (a: AdaptiveClose): Rule['window'] => (o) =>
   quietNeeded(
-    liveTalk({ now: o.now * 1000, bidAt: o.bidAt * 1000, by: o.by, creator: o.creator && { text: o.creator.text, at: o.creator.at * 1000 }, cohost: o.cohost && { text: o.cohost.text, at: o.cohost.at * 1000 }, talkOverAt: o.talkOverAt * 1000 }),
+    liveTalk({ now: o.now * 1000, bidAt: o.bidAt * 1000, by: o.by, creator: o.creator && { text: o.creator.text, at: o.creator.at * 1000 }, cohost: o.cohost && { text: o.cohost.text, at: o.cohost.at * 1000 }, overlapAt: o.overlapAt * 1000 }),
     a,
   ) / 1000;
 
@@ -99,9 +104,20 @@ export function linesOf(words: Word[], readerSpans: [number, number][]): Line[] 
   return lines;
 }
 
-/** Spans when the floor was taken (a voice, or the cohost's reply being made), sorted. */
-function busySpans(lines: Line[]): [number, number][] {
-  const spans: [number, number][] = lines.map((line) => [line.b, line.e]);
+/**
+ * The cohost's last line as the game has it at `t`: one heard to its end by then, stamped at that end,
+ * and not one that carried a bid of its own (a bid of the cohost's from just before its first word to
+ * 1.5 s after its last), which the live game never passes to onCohostSaid.
+ */
+export function itsLineAt(lines: Line[], bids: Bid[], t: number): Said | null {
+  const moved = (line: Line) => bids.some((bid) => bid.by === 'cohost' && bid.t >= line.b - 0.5 && bid.t <= line.e + 1.5);
+  const its = lines.filter((line) => line.who === 'cohost' && line.e <= t && !moved(line)).at(-1);
+  return its ? { text: its.text, at: its.e } : null;
+}
+
+/** Spans when the floor was taken (a voice, or the cohost's reply being made), sorted; `cohostOnly` leaves his voice out. */
+function busySpans(lines: Line[], cohostOnly = false): [number, number][] {
+  const spans: [number, number][] = lines.filter((line) => !cohostOnly || line.who !== 'creator').map((line) => [line.b, line.e]);
   for (const line of lines) {
     if (line.who !== 'cohost') continue;
     const before = lines.filter((other) => other !== line && other.e <= line.b + 0.05).reduce((latest, other) => Math.max(latest, other.e), -Infinity);
@@ -133,6 +149,7 @@ export interface Outcome {
 /** One rule over one lot: the first standing bid it would have sold, and what that sale would have cut off. */
 export function playLot(rule: Rule, lot: Lot, lines: Line[], end: number): Outcome {
   const spans = busySpans(lines);
+  const itsFloor = busySpans(lines, true);
   let needles = 0;
   for (let i = 0; i < lot.bids.length; i++) {
     const bid = lot.bids[i]!;
@@ -140,17 +157,16 @@ export function playLot(rule: Rule, lot: Lot, lines: Line[], end: number): Outco
     const until = next ? next.t : (lot.sold ?? end);
     const extra: [number, number][] = [];
     let needled = false;
-    let talkOverAt = 0;
+    let overlapAt = 0;
     for (let t = bid.t + 0.1; t < until; t = Math.round((t + 0.1) * 10) / 10) {
       const all = extra.length ? [...spans, ...extra].sort((a, b) => a[0] - b[0]) : spans;
       const quiet = quietAt(all, t);
       const idle = Math.min(quiet, t - bid.t);
       const heard = lines.filter((line) => line.who === 'creator' && line.e + EARS_FINAL <= t).at(-1);
-      const its = lines.filter((line) => line.who === 'cohost' && line.b <= t).at(-1);
       const creator = heard ? { text: heard.text, at: heard.e + EARS_FINAL } : null;
-      const cohost = its ? { text: its.text, at: its.b } : null;
-      if (lines.some((a) => a.who === 'creator' && a.b <= t && a.e >= t) && lines.some((a) => a.who === 'cohost' && a.b <= t && a.e >= t)) talkOverAt = t;
-      const window = rule.window({ by: bid.by, bidAt: bid.t, now: t, creator, cohost, talkOverAt });
+      const cohost = itsLineAt(lines, lot.bids, t);
+      if (lines.some((a) => a.who === 'creator' && a.b <= t && a.e >= t) && (quietAt(itsFloor, t) === 0 || extra.some(([b, e]) => b <= t && e > t))) overlapAt = t;
+      const window = rule.window({ by: bid.by, bidAt: bid.t, now: t, creator, cohost, overlapAt });
       if (idle >= window) {
         const out: Outcome = { at: t, needles };
         if (next) out.cutBid = { t: next.t, by: next.by, amount: next.amount };
@@ -189,6 +205,7 @@ export interface Silence {
 }
 export function silencesOf(lot: Lot, lines: Line[], end: number): Silence[] {
   const spans = busySpans(lines);
+  const itsFloor = busySpans(lines, true);
   const out: Silence[] = [];
   lot.bids.forEach((bid, i) => {
     const next = lot.bids[i + 1];
@@ -202,8 +219,12 @@ export function silencesOf(lot: Lot, lines: Line[], end: number): Silence[] {
         const talk = lines.find((line) => line.who !== 'reader' && line.b >= t - 0.15 && line.b <= t + 0.15) ?? lines.find((line) => line.who !== 'reader' && line.b >= t - 0.15);
         if (len >= 2.5 && talk && talk.b < until) {
           const heard = lines.filter((line) => line.who === 'creator' && line.e + EARS_FINAL <= from + 0.1).at(-1);
-          const its = lines.filter((line) => line.who === 'cohost' && line.b <= from + 0.1).at(-1);
-          const live = liveTalk({ now: (from + 0.1) * 1000, bidAt: bid.t * 1000, by: bid.by, creator: heard ? { text: heard.text, at: (heard.e + EARS_FINAL) * 1000 } : null, cohost: its ? { text: its.text, at: its.b * 1000 } : null, talkOverAt: 0 });
+          const its = itsLineAt(lines, lot.bids, from + 0.1);
+          // (The last moment since the bid he talked while the cohost's floor was taken, as playLot reckons it.)
+          let overlapAt = 0;
+          for (const his of lines.filter((line) => line.who === 'creator' && line.e > bid.t && line.b < from))
+            for (const [fb, fe] of itsFloor) if (fb < Math.min(his.e, from) && fe > Math.max(his.b, bid.t)) overlapAt = Math.max(overlapAt, Math.min(his.e, fe, from));
+          const live = liveTalk({ now: (from + 0.1) * 1000, bidAt: bid.t * 1000, by: bid.by, creator: heard ? { text: heard.text, at: (heard.e + EARS_FINAL) * 1000 } : null, cohost: its ? { text: its.text, at: its.at * 1000 } : null, overlapAt: overlapAt * 1000 });
           out.push({ from, ms: Math.round(len * 1000), by: bid.by, next: { who: talk.who, text: talk.text.slice(0, 50), bid: !!next && next.t - talk.b < 3 && next.t >= talk.b - 0.5 }, live });
         }
         from = -1;
@@ -322,7 +343,7 @@ function main() {
   // The silences, uncensored by the real sales: how many each rule's window was shorter than.
   console.log(`${allSilences.length} silences of 2.5 s or more under a standing bid that more talk came after (${allSilences.filter((one) => one.next.bid).length} ended in a bid)`);
   for (const rule of RULES) {
-    const over = allSilences.filter((one) => (rule.name === 'adaptive' ? one.ms >= quietNeeded(one.live as Live, ADAPTIVE_DEFAULTS) : one.ms / 1000 >= rule.window({ by: one.by, bidAt: 0, now: 0, creator: null, cohost: null, talkOverAt: 0 })));
+    const over = allSilences.filter((one) => (rule.name === 'adaptive' ? one.ms >= quietNeeded(one.live as Live, ADAPTIVE_DEFAULTS) : one.ms / 1000 >= rule.window({ by: one.by, bidAt: 0, now: 0, creator: null, cohost: null, overlapAt: 0 })));
     console.log(`${rule.name.padEnd(10)} window shorter than ${over.length} of them (${over.filter((one) => one.next.bid).length} before a bid)`);
   }
   if (args.includes('--silences')) for (const one of allSilences.sort((a, b) => b.ms - a.ms)) console.log(JSON.stringify(one));

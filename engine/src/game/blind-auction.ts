@@ -1302,9 +1302,9 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   const needleAt = needleAfter(closeTimes.afterItsBidMs, NEEDLE_AFTER);
   /** The adaptive close, when it is switched on: a short quiet when nothing is going on, longer while the talk is live. */
   const adaptive = options.close?.adaptive;
-  /** The cohost's last line, and when the two last talked over each other: what the adaptive close reads (see liveTalk). */
+  /** The cohost's last line, and when they last talked while the cohost's floor was taken (a voice sounding or a reply being made): what the adaptive close reads (see liveTalk). */
   let itsLine: Said | null = null;
-  let talkOverAt = 0;
+  let overlapAt = 0;
   /** The lot about to sell, for the board: its last stretch of count, or a sale held for the ears or the referee. */
   let lotClosing: Closing | null = null;
   /** A line of theirs with the referee, on a set that can tell no answer from a no: the sale waits for it (see askReferee). */
@@ -4385,7 +4385,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
   function saleWindow(now: number): number {
     if (!highBid) return closeTimes.afterMs;
     if (!adaptive) return highBid.by === 'cohost' && !noLean ? closeTimes.afterItsBidMs : closeTimes.afterMs;
-    const live = liveTalk({ now, bidAt: lastMoveAt, by: highBid.by, creator: lastWords, cohost: itsLine, talkOverAt, noLean });
+    const live = liveTalk({ now, bidAt: lastMoveAt, by: highBid.by, creator: lastWords, cohost: itsLine, overlapAt, noLean });
     return quietNeeded(live, adaptive);
   }
 
@@ -5518,8 +5518,9 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
       const idle = Math.min(quiet, sinceMove);
       // (The count before a sale starts again where the referee could not rule on a bid of theirs: see keepOpen.)
       const closeIdle = Math.min(idle, now - keptOpenAt);
-      // (Both voices at once is talk still going on: the adaptive close waits longer after it.)
-      if (adaptive && set.creatorTalkingFor() > 0 && set.voicesSounding?.()) talkOverAt = now;
+      // (Them talking while the cohost's floor is taken, a voice sounding or a reply being made, is talk still
+      // going on: the adaptive close waits longer after it. Set.voicesSounding counts a reply in the making.)
+      if (adaptive && set.creatorTalkingFor() > 0 && set.voicesSounding?.()) overlapAt = now;
       const windowMs = saleWindow(now);
       // Whether a standing bid has waited out its window of quiet (or the backstop), and so is to be sold.
       const saleDue =

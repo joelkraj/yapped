@@ -85,8 +85,12 @@ export interface AdaptiveClose {
 }
 export const ADAPTIVE_DEFAULTS: AdaptiveClose = { quietMs: 4000, liveMs: 6000 };
 
-/** Why the quiet after a standing bid is not yet the end of the talk about it. */
-export type Live = 'weighing' | 'question' | 'thinking' | 'talk-over' | null;
+/**
+ * Why the quiet after a standing bid is not yet the end of the talk about it. 'overlap' is them talking
+ * while the set says a voice of the cohost's or the reader's is sounding or a reply of the cohost's is
+ * being made (Set.voicesSounding): it is not only talking over a voice that is heard.
+ */
+export type Live = 'weighing' | 'question' | 'thinking' | 'overlap' | null;
 
 /** A line and when it was said (epoch ms), the creator's as the ears wrote it down, or the cohost's. */
 export interface Said {
@@ -111,22 +115,28 @@ export function thinksAloud(text: string): boolean {
 const ASKS = /\?\s*["”')\]]*\s*$/;
 
 /**
- * Whether the talk about a standing bid is still live, and why: they have not said a word since the
- * cohost bid (they are weighing it), the last line said was a question, their last words were thinking
- * out loud, or the two talked over each other since the bid. A line counts from a moment before the bid,
- * since a bid is often the end of the line it came in ("Is it worth five? Five.").
+ * Whether the talk about a standing bid is still live, and why: the bid is the cohost's (theirs to
+ * weigh until they bid or give it up, whatever they say meanwhile), the last line said was a question,
+ * their last words were thinking out loud, or they talked while the cohost's floor was taken since the
+ * bid ('overlap'). A line counts from a moment before the bid, since a bid is often the end of the line
+ * it came in ("Is it worth five? Five.").
+ *
+ * A bid of the cohost's never gets the short quiet window: a plain comment of theirs on it ("Nobody
+ * needs a teddy bear.") is still them weighing it, and selling it 4 s after that, with the line that
+ * keeps them company 2 s after it and the countdown on the board after 1 s, would hurry them (review of
+ * 2026-12-04). The 6 s live window is the shortest it gets.
  */
-export function liveTalk(o: { now: number; bidAt: number; by: Player; creator: Said | null; cohost: Said | null; talkOverAt: number; noLean?: boolean }): Live {
+export function liveTalk(o: { now: number; bidAt: number; by: Player; creator: Said | null; cohost: Said | null; overlapAt: number; noLean?: boolean }): Live {
   const since = o.bidAt - 1500;
   const theirs = o.creator && o.creator.at >= since ? o.creator : null;
   const its = o.cohost && o.cohost.at >= since ? o.cohost : null;
   const last = theirs && (!its || theirs.at >= its.at) ? theirs : its;
-  // (Their turn to answer the cohost's bid: they have said nothing since it, or the cohost has had the
-  // last word since. "He's anchoring my entire lineup." then 4.7 s before his "five?", 2026-11-20T20-07-01.)
-  if (o.by === 'cohost' && !o.noLean && (!(o.creator && o.creator.at > o.bidAt) || (!!its && last === its))) return 'weighing';
+  // (Their turn to answer the cohost's bid, whether or not they have said something since: "He's
+  // anchoring my entire lineup." then 4.7 s before his "five?", 2026-11-20T20-07-01.)
+  if (o.by === 'cohost' && !o.noLean) return 'weighing';
   if (last && ASKS.test(last.text.trim())) return 'question';
   if (last && last === theirs && thinksAloud(theirs.text)) return 'thinking';
-  if (o.talkOverAt > o.bidAt) return 'talk-over';
+  if (o.overlapAt > o.bidAt) return 'overlap';
   return null;
 }
 

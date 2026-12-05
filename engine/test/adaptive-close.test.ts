@@ -129,15 +129,17 @@ test('the adaptive close is off unless switched on, and its numbers stay inside 
 test('the talk about a bid is live while it is their turn to answer the cohost, a question is in the air, or they think out loud', () => {
   const bidAt = 100_000;
   const now = bidAt + 3000;
-  const base = { now, bidAt, talkOverAt: 0 };
+  const base = { now, bidAt, overlapAt: 0 };
   // The cohost bid and they have said nothing since: they are weighing it.
   assert.equal(liveTalk({ ...base, by: 'cohost', creator: { text: '5.', at: bidAt - 2000 }, cohost: { text: 'Six.', at: bidAt } }), 'weighing');
   // They answered, and the cohost has had the last word since: their turn again (2026-11-20T20-07-01, "five?" after 4.7 s).
   assert.equal(liveTalk({ ...base, by: 'cohost', creator: { text: 'What are you laughing at?', at: bidAt + 1000 }, cohost: { text: "He's anchoring my entire lineup.", at: bidAt + 2000 } }), 'weighing');
   // ...but where the cohost is only opening at nothing (noLean), its bid is not one they are weighing.
   assert.equal(liveTalk({ ...base, by: 'cohost', noLean: true, creator: null, cohost: { text: 'Zero.', at: bidAt } }), null);
-  // They had the last word, and it was a plain statement: nothing is going on.
-  assert.equal(liveTalk({ ...base, by: 'cohost', creator: { text: 'Nobody needs a teddy bear.', at: bidAt + 2000 }, cohost: { text: 'Six.', at: bidAt } }), null);
+  // They had the last word on the cohost's bid, and it was a plain statement: still theirs to weigh, never
+  // the short window (review of 2026-12-04: it sold 4 s after their line, with the lean 2 s after it).
+  assert.equal(liveTalk({ ...base, by: 'cohost', creator: { text: 'Nobody needs a teddy bear.', at: bidAt + 2000 }, cohost: { text: 'Six.', at: bidAt } }), 'weighing');
+  // On their own bid, a plain statement after the cohost's line: nothing is going on.
   assert.equal(liveTalk({ ...base, by: 'creator', creator: { text: 'Seven.', at: bidAt }, cohost: { text: 'Hm, okay.', at: bidAt + 1000 } }), null);
   // A question either way, unanswered.
   assert.equal(liveTalk({ ...base, by: 'creator', creator: { text: 'Seven.', at: bidAt }, cohost: { text: 'Seven? For a teddy bear?', at: bidAt + 1000 } }), 'question');
@@ -145,8 +147,8 @@ test('the talk about a bid is live while it is their turn to answer the cohost, 
   // Them thinking out loud.
   for (const text of ['Hmm, let me think.', 'I mean, is it worth it', "I don't know, maybe", 'You can have it for...', 'Okay, so it depends if']) assert.equal(liveTalk({ ...base, by: 'creator', creator: { text, at: bidAt + 1500 }, cohost: null }), 'thinking', text);
   for (const text of ['Seven.', 'You can have it.', "That's my bear."]) assert.equal(thinksAloud(text), false, text);
-  // The two over each other since the bid.
-  assert.equal(liveTalk({ ...base, talkOverAt: bidAt + 1200, by: 'creator', creator: { text: 'Seven.', at: bidAt }, cohost: null }), 'talk-over');
+  // They talked while the cohost's floor was taken (a voice sounding, or a reply being made) since the bid.
+  assert.equal(liveTalk({ ...base, overlapAt: bidAt + 1200, by: 'creator', creator: { text: 'Seven.', at: bidAt }, cohost: null }), 'overlap');
   assert.equal(quietNeeded('weighing', ADAPTIVE_DEFAULTS), 6000);
   assert.equal(quietNeeded(null, ADAPTIVE_DEFAULTS), 4000);
 });
@@ -215,13 +217,19 @@ test('when the cohost says its line that keeps them company, the sale waits for 
   assert.equal(tb.sales(), 1);
 });
 
-test('after they answer the cohost with a plain line and nobody says more, it sells 4 s on', async (t) => {
-  const tb = await sixStands(t);
+test("after they answer the cohost's bid with a plain line and nobody says more, it still waits the live window, never 4 s", async (t) => {
+  // (Review of 2026-12-04: this sold 4 s after their line, the lean was asked for 2 s after it and the
+  // board counted down after 1 s. A comment on the cohost's bid is them still weighing it.)
+  const cues: number[] = [];
+  const tb = await sixStands(t, ADAPTIVE, { cue: (text) => { if (text.startsWith('They are thinking about')) cues.push(Date.now()); } });
   await tb.pass(1500);
   const stopped = await tb.says('Nobody needs a teddy bear.', 1200);
-  await tb.until(stopped + 3800);
-  assert.equal(tb.state().phase, 'bidding');
   await tb.until(stopped + 4400);
+  assert.equal(tb.state().phase, 'bidding', 'not sold 4 s after their line');
+  assert.ok(cues.every((at) => at >= stopped + 2900), 'the lean is not asked for sooner than 3 s after their line');
+  await tb.until(stopped + 5800);
+  assert.equal(tb.state().phase, 'bidding');
+  await tb.until(stopped + 6400);
   assert.equal(tb.sales(), 1);
   assert.equal(tb.state().lastResult?.winner, 'cohost');
 });
@@ -239,7 +247,7 @@ test('them thinking out loud, or a question, keeps the lot open for the live win
   }
 });
 
-test('talk over each other since the bid keeps the lot open for the live window', async (t) => {
+test('them talking while the cohost talks since the bid keeps the lot open for the live window', async (t) => {
   const tb = table(t, ADAPTIVE);
   await tb.begin();
   await tb.says('Five.', 500);
