@@ -314,3 +314,58 @@ export interface PreflightReport {
   at: string;
   items: PreflightItem[];
 }
+
+// ---------- Prepared content (the producer's batches, shown on Today) ----------
+
+/** How a prepared challenge is meant to be performed: real play, play the producer steers, or planned beats. */
+export type PreparedStyle = 'authentic' | 'directed' | 'semi-scripted';
+
+/** Whether something a challenge needs is ready, can be made ready on this computer, or needs Joel. */
+export type AssetState = 'ready' | 'fixable' | 'fallback' | 'missing';
+
+/**
+ * One challenge the producer has researched and prepared, ready to record with one press. It is the
+ * producer's view: `plan` may name every item and the planned order, so it is never shown to a
+ * performer who should not know them. What each performer is told is in `briefing`, already filtered
+ * to their knowledge level.
+ */
+export interface PreparedChallenge {
+  v: 1;
+  id: string;
+  createdAt: string;
+  /** The deck it plays (an existing or a newly built one in games/decks). */
+  deckId: string;
+  format: string;
+  title: string;
+  /** Why now: the trend, topic or past result it rides, with where that came from. */
+  why: { text: string; source: string; at?: string }[];
+  /** Candidate hooks for the first seconds of the Short, best first. Judgement, not measured. */
+  hooks: string[];
+  style: PreparedStyle;
+  preset: PresetId;
+  /** The saved brief (ProductionBrief.id) a recording of it opens with. */
+  briefId: string;
+  /** Pictures, reader lines and the like: what is ready and what still needs doing. */
+  assets: { state: AssetState; detail: string; itemIds?: string[] }[];
+  /** Blocking deck checks; a challenge with any is not offered for one-press recording. */
+  blocked: DeckCheck[];
+  /** Rough length of the recording, in minutes. */
+  minutes: number;
+  /** Producer-only notes: planned conflicts, talking points, callbacks, likely clip moments. */
+  plan: { conflicts: string[]; talkingPoints: string[]; callbacks: string[]; clipBets: string[] };
+  briefing: { creator: string; cohost: string };
+  /** How it was made: by which model, or by the plain rules on this computer. */
+  madeBy: string;
+}
+
+/** A day's batch of prepared challenges, kept in projects/_production/batches/<id>.json. */
+export interface PreparedBatch {
+  v: 1;
+  id: string;
+  createdAt: string;
+  /** The day it is meant for (YYYY-MM-DD, the creator's time zone). */
+  day: string;
+  challenges: PreparedChallenge[];
+  /** What the producer looked at to choose them, and anything it could not reach. */
+  sources: { name: string; state: 'used' | 'unavailable' | 'stale'; detail: string }[];
+}
