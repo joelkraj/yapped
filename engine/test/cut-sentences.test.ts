@@ -79,3 +79,13 @@ test('a sentence is never finished into a stretch the creator left out', () => {
   const cuts = wholeSentences([{ startSec: 9.9, endSec: 11.4 }], sentencesOf(words), out);
   assert.ok(cuts.every((cut) => cut.endSec <= 11.5), `a cut reaches into what was left out: ${JSON.stringify(cuts)}`);
 });
+
+test('a result rings only when the Short has begun by then and keeps some of its round', async () => {
+  const { roundKept } = await import('../src/render/autoedit.js');
+  // f77276: the Short opens at 416.7 s, a second after the win at 415.6 s.
+  assert.equal(roundKept(415.6, 360, [{ startSec: 416.7, endSec: 421 }]), false);
+  // 6b90ef samurai: the stretch with "Take it." opens at 42.97 s and the sale is at 42.98 s.
+  assert.equal(roundKept(42.98, 35, [{ startSec: 13, endSec: 19 }, { startSec: 42.97, endSec: 44 }]), true);
+  // A round whose every line was left out, between two kept stretches, is not kept.
+  assert.equal(roundKept(162, 155, [{ startSec: 100, endSec: 150 }, { startSec: 166, endSec: 180 }]), false);
+});

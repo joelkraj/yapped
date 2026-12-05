@@ -852,6 +852,15 @@ export function resultAt(atSec: number, cuts: Cut[], openedSec?: number): number
   return null;
 }
 
+/**
+ * Whether a Short keeps some of the round a result decides: a kept stretch that has begun by the time of
+ * the result and runs past when the round opened. A Short that starts after the result (f77276's "the game
+ * is rigged" opened a second after Joel's winning guess) does not, and does not ring it.
+ */
+export function roundKept(resultSec: number, openedSec: number | undefined, cuts: Cut[]): boolean {
+  return cuts.some((cut) => cut.startSec <= resultSec + 0.05 && cut.endSec > (openedSec ?? -Infinity));
+}
+
 /** Turn chosen stretches of a session into a finished edit: cuts, shots, captions, graphics, sounds and poses. */
 export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   const { projectDir, timeline } = opts;
@@ -1065,15 +1074,19 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   // Thanos solve (15 Nov) had no sound at all.
   const solvedAt = (at: number) => stamps.find((stamp) => stamp.kind === 'yes' && stamp.atSec >= at - 0.5 && stamp.atSec - at < 6)?.atSec ?? at;
   const resultSounds = new Set<SoundCue>();
+  // (When each result happened: a win rings on the "Yes" that answers it, a little after.)
+  const resultTime = new Map<SoundCue, number>();
   const soundsBefore = sounds.length;
   for (const event of outcomeEvents) {
     const state = stateAt(event.t);
+    const from = sounds.length;
     if (event.name === 'reveal' || (event.name === 'win' && !isRealWin(event))) sounds.push({ atSec: event.t, name: 'reveal' });
     else if (event.name === 'win') sounds.push({ atSec: solvedAt(event.t), name: 'win' });
     else if (event.name === 'lock') sounds.push({ atSec: event.t, name: 'lock' });
     else if (state?.format === 'blind-auction' || state?.budgets) sounds.push({ atSec: event.t, name: 'sale' });
     else if (state?.format === 'blind-ranking' || state?.boards) sounds.push({ atSec: event.t, name: 'lock' });
     else if (wins.includes(event.t)) sounds.push({ atSec: solvedAt(event.t), name: 'win' });
+    for (const cue of sounds.slice(from)) resultTime.set(cue, event.t);
   }
   for (const cue of sounds.slice(soundsBefore)) resultSounds.add(cue);
   // A bid is a state change, not dialogue. Give it a restrained tick so it reads even with captions off.
@@ -1130,9 +1143,18 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
     if (item === undefined || item === null) return undefined;
     return game.find((event) => (event.itemNumber ?? event.item) === item && event.t <= at + 0.15)?.t;
   };
+  const played = cuts.slice(leadPad);
   for (const cue of resultSounds) {
     if (out.some((span) => cue.atSec >= span.startSec && cue.atSec <= span.endSec)) continue;
-    const at = resultAt(cue.atSec, cuts.slice(leadPad), openedAt(cue.atSec));
+    // A result rings only when some of its round is in the Short before it: f77276's "the game is
+    // rigged" Short opened a second after Joel's winning guess, and rang the win over its first "Yes".
+    const t = resultTime.get(cue) ?? cue.atSec;
+    const opened = openedAt(t);
+    if (!roundKept(t, opened, played)) {
+      cue.atSec = -1;
+      continue;
+    }
+    const at = resultAt(cue.atSec, played, openedAt(cue.atSec));
     if (at !== null) cue.atSec = at;
     else if (leadPad && cue.atSec < cuts[1]!.startSec) cue.atSec = -1;
   }
@@ -1144,6 +1166,8 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
     else rung.push(cue);
   }
   const keptSounds = sounds.filter((cue) => inCut(cue.atSec));
+  // Where each of the session's results rings in this Short, or that it does not.
+  const resultsRung = [...resultSounds].map((cue) => ({ t: Math.round((resultTime.get(cue) ?? 0) * 100) / 100, name: cue.name, at: inCut(cue.atSec) ? Math.round(cue.atSec * 100) / 100 : null }));
   const keptPops = pops.filter((pop) => inCut(pop.atSec));
   const keptStamps = stamps.filter((stamp) => inCut(stamp.atSec));
   const evidence: EditEvidence = {
@@ -1163,7 +1187,7 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   // before mutes were kept, gets no such field, so its record is as it was.
   const muted = mutedIn(editorial.muted, cuts);
   if (muted.direction.length || muted.cohost.length) evidence.muted = muted;
-  return { id: opts.id, title: opts.title, layout: 'speaker', cuts, captions, labels, boards, poses, shots: withReactions, zooms, stamps: keptStamps, pops: keptPops, sounds: keptSounds, hook: opts.hook, names: opts.names, ...(builds.length ? { builds } : {}), ...(corrections.length ? { corrections } : {}), evidence };
+  return { id: opts.id, title: opts.title, layout: 'speaker', cuts, captions, labels, boards, poses, shots: withReactions, zooms, stamps: keptStamps, pops: keptPops, sounds: keptSounds, hook: opts.hook, names: opts.names, ...(builds.length ? { builds } : {}), ...(corrections.length ? { corrections } : {}), ...(resultsRung.length ? { results: resultsRung } : {}), evidence };
 }
 
 /** A reply whose captions go by the audio, because the session's record of it is not what was said. */
@@ -1182,7 +1206,14 @@ export interface CorrectedLine {
 /** An edit as the editor builds it: with a note of every reply in it whose captions were corrected against the audio. */
 /** `kind` is what the finished video is (a moment, a whole game), written by the producer for the publishing policy to read. */
 /** `evidence` is what the cut rests on and what was wrong with it; `packaging`, its title and stake line checked against that (see editing/evidence.ts). */
-export type BuiltEdit = EditDecision & { corrections?: CorrectedLine[]; kind?: ContentKind; evidence?: EditEvidence; packaging?: PackagingCheck[] };
+/** Where one of the session's game results (a sale, a lock, a win, a reveal) rings in a Short: `at` on the session clock, or null when it does not. */
+export interface ResultRung {
+  t: number;
+  name: string;
+  at: number | null;
+}
+
+export type BuiltEdit = EditDecision & { corrections?: CorrectedLine[]; kind?: ContentKind; evidence?: EditEvidence; packaging?: PackagingCheck[]; results?: ResultRung[] };
 
 const UNITS = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
 const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');

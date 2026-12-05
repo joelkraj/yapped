@@ -73,3 +73,15 @@ test('talk about the call inside a game is left out of a whole game cut by line,
   for (const gone of ['Wa alaikum assalam.', "How's it going, man?", 'Huh?', 'I lost you there.', 'Oh no.']) assert.ok(!said.includes(gone), `"${gone}" is kept: ${said.join(' | ')}`);
   assert.ok(said.includes("Okay, the Rock's good."));
 });
+
+test("an answer nobody replies to is not taken in: the game ends on the first reply", () => {
+  const units = unitsOf([
+    ['producer', 370, "That's the auction. Who built it better?", 1.5],
+    ['cohost', 372, 'My food lasts ten years, and your generator dies when the fuel runs out.', 9],
+    ['cohost', 381.5, "So I'm not sweating it.", 1.5],
+    ['cohost', 383.6, 'Who do you think wins?', 1],
+    ['creator', 386, 'I think I win, I got a generator, a doctor, you can die from anything', 12],
+  ]);
+  // (Gremlin's own run-on, the question, is his first reply; Joel's speech that answers it is not taken in.)
+  assert.equal(units[reactionExchange(units, 371.5, 0)]!.speaker, 'cohost');
+});

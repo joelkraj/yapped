@@ -230,9 +230,12 @@ export function reactionExchange(units: Unit[], fromSec: number, after = -1): nu
   }
   const answer = turns.findIndex((turn) => turn.speaker !== first);
   if (answer < 0) return answered(units, kept);
-  // Through the other's answer, and the first one's reply to it when there is one.
-  const through = turns[answer + 1]?.speaker === first ? turns[answer + 1]! : turns[answer]!;
-  return answered(units, through.lines.at(-1)!);
+  // Through the other's answer and the first one's reply to it. An answer nobody replies to is not taken
+  // in: the game ends on the first one's reply as before, not on a long answer trailing off (41a022 with
+  // no "Doctor's good, Joel." would end on fourteen seconds of Joel).
+  const reply = turns[answer + 1];
+  if (reply?.speaker !== first) return answered(units, kept);
+  return answered(units, reply.lines.at(-1)!);
 }
 
 /** How soon an answer follows a question for the two to be one exchange. */
@@ -249,6 +252,9 @@ function answered(units: Unit[], last: number): number {
   const next = units.findIndex((unit, j) => j > last && unit.startSec >= asked.startSec);
   const answer = units[next];
   if (!answer || answer.speaker === asked.speaker || answer.speaker === 'producer' || OFF_GAME.test(answer.text) || answer.startSec - asked.endSec > ANSWER_WITHIN_SEC) return last;
+  // (An answer that is a speech is not the end of an exchange: the question is left for it, and the
+  // exchange ends where it did before; see settleLast.)
+  if (answer.endSec - answer.startSec > LONG_LINE_SEC) return last;
   let end = next;
   for (let j = next + 1; j < units.length && j <= next + 1; j++) {
     const unit = units[j]!;
