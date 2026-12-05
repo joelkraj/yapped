@@ -23,6 +23,7 @@ import { ASKS_ABOUT_SELF, heardAmI, namesCard, readAnswer } from '../game/who-am
 import { TABLE_WRITER } from '../game/who-table.js';
 import { expectsSpokenAnswer, heardAfterMs, sameWords } from './gemini-live.js';
 import { startLifespan } from './lifespan.js';
+import { retireCohost } from '../budget/retire.js';
 import { judgeBid, judgeBidOutcome } from '../game/referee.js';
 import { think, thinkOutcome, thinkWell } from '../game/think.js';
 import { captureStillRecording, getSession } from '../project.js';
@@ -2499,6 +2500,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       send({ type: 'error', message });
       ws.close();
     },
+    // A spent voice budget retires the cohost and the session carries on (budget/retire.ts).
+    retire: (message, signOff) => void retireCohost({ cohost: () => (ended ? null : cohost), offstage: () => void (ended || directed?.command({ type: 'participation', mode: 'offstage' })), hangUp: () => used.hangUp(Date.now() - startedAt), tell: (health) => void (ended || send({ type: 'health', health })), log: (entry) => void (ended || log(entry)) }, message, signOff),
     log,
   });
   let audioWindow = 0;
