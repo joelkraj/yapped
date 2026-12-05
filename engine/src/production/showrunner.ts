@@ -32,8 +32,9 @@ import { gatherResearch, trendOf, type Research, type ResearchOptions } from './
  * it with one press; the batch is kept in projects/_production/batches/<id>.json.
  *
  * The configured model writes the briefs' words only when Joel has turned it on (YAPPED_SHOWRUNNER_MODEL=on)
- * and asks for a new batch: about one call per challenge, plus one search for this week's topics when
- * those are more than a day and a half old. Otherwise, and whenever it fails, the plain rules do it all.
+ * and asks for a new batch: about one call per challenge, one or two per new deck drafted (two decks at
+ * most), plus one search for this week's topics when those are more than a day and a half old. Otherwise,
+ * and whenever it fails, the plain rules do it all.
  */
 
 export const batchesDir = () => path.join(projectsDir, '_production', 'batches');
@@ -227,7 +228,7 @@ export async function makeBatch(opts: BatchOptions = {}): Promise<PreparedBatch>
   const ordered = runningOrder(challenges);
   if (ordered.length > 1 && !ordered[0]!.blocked.length) sources.push({ name: 'Running order', state: 'used', detail: `Opens on ${ordered[0]!.title} (a game a stranger gets in seconds), then alternates formats; anything held back goes last.` });
   if (opts.writer) sources.push({ name: 'The producer\'s model', state: modelFailed ? 'unavailable' : 'used', detail: modelFailed ? `${opts.writer.name} gave no usable brief for ${modelFailed} of ${plan.length}: the plain rules wrote those.` : `${opts.writer.name} wrote the briefs' words; the order and the notes are the plain rules'.` });
-  else sources.push({ name: 'The producer\'s model', state: 'unavailable', detail: 'Off: the plain rules on this computer prepared everything. Set YAPPED_SHOWRUNNER_MODEL=on to let the configured model write the briefs (about one call per challenge).' });
+  else sources.push({ name: 'The producer\'s model', state: 'unavailable', detail: 'Off: the plain rules on this computer prepared everything. Set YAPPED_SHOWRUNNER_MODEL=on to let the configured model write the briefs (about one call per challenge) and new decks (one or two calls per deck, two decks at most).' });
   const batch: PreparedBatch = { v: 1, id: `${day}-${randomBytes(3).toString('hex')}`, createdAt: new Date(now).toISOString(), day, challenges: ordered, sources, ...(drafts.length ? { drafts: drafts.map((d) => d.id) } : {}) };
   await saveBatch(batch);
   return batch;
@@ -270,19 +271,22 @@ export async function challengeForBrief(briefId: string): Promise<PreparedChalle
 
 /**
  * A deck Joel has just accepted, prepared by the plain rules (free) and added to a batch: the one named,
- * else today's newest, else a new batch of its own. A mystery draft and Who Am I go authentic, the rest
- * directed, as in chooseBatch.
+ * else today's. When there is no batch for today yet, today's plan is made first (todayBatch, the plain
+ * rules, as "Prepare today's plan" would), so accepting first never leaves the day with a one-game plan.
+ * If that plan already has the deck, its challenge is the one returned (never the same deck twice). A
+ * mystery draft and Who Am I go authentic, the rest directed, as in chooseBatch.
  */
 export async function addToBatch(deck: Deck, opts: { batchId?: string; now?: number; cohost?: string; timeZone?: string; research?: Research; pictureExists?: (rel: string) => boolean } = {}): Promise<{ batchId: string; challengeId: string }> {
   const now = opts.now ?? Date.now();
   const research = opts.research ?? (await gatherResearch({ now }));
   const style: PreparedStyle = hidesCategory(deck) || deck.format === 'who-am-i' ? 'authentic' : 'directed';
   const pictureExists = opts.pictureExists ?? research.pictureExists;
+  const named = opts.batchId ? await loadBatch(opts.batchId).catch(() => null) : null;
+  const target = named ?? (await todayBatch({ now, ...(opts.cohost ? { cohost: opts.cohost } : {}), ...(opts.timeZone ? { timeZone: opts.timeZone } : {}), research: { ...research, pictureExists } }));
+  const there = target.challenges.find((c) => c.deckId === deck.id);
+  if (there) return { batchId: target.id, challengeId: there.id };
   const made = prepareChallenge(deck, style, { ...research, pictureExists }, { cohost: opts.cohost ?? 'gremlin', now, pictureExists, writtenAt: now });
   await saveBrief(made.brief);
-  const day = dayOf(now, opts.timeZone);
-  const named = opts.batchId ? await loadBatch(opts.batchId).catch(() => null) : null;
-  const target = named ?? (await listBatches()).find((b) => b.day === day) ?? { v: 1 as const, id: `${day}-${randomBytes(3).toString('hex')}`, createdAt: new Date(now).toISOString(), day, challenges: [], sources: [] };
   // The new deck is fresh: it goes in after any challenge already recorded or in hand, never ahead of the opener.
   const batch: PreparedBatch = { ...target, challenges: [...target.challenges, made.challenge] };
   await saveBatch(batch);

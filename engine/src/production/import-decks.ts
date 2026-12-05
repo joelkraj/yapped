@@ -42,6 +42,8 @@ export interface ImportResult {
 }
 
 const DECK_ID = /^[a-z0-9][a-z0-9-]{0,40}$/;
+/** A secret deck's id that says nothing of its category, as the deck writer makes them. */
+const NEUTRAL_SECRET_ID = /^mystery-[a-f0-9]{4,8}$/;
 const slug = (text: string) => text.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30).replace(/-+$/, '');
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 
@@ -156,7 +158,10 @@ export function convertDeck(raw: unknown, file: string): { deck: Deck | null; dr
   if (items.some((i) => !i)) return { deck: null, dropped: [], problems: ['An item has no name.'] };
   const category = str(r.goal) ?? str(r.category) ?? str(r.hiddenCategory) ?? str(r.hidden_category) ?? str(r.secretCategory) ?? str(r.secret_category);
   const secret = r.secret === true || kind.secret === true || r.hiddenCategory !== undefined || r.hidden_category !== undefined || r.secretCategory !== undefined || r.secret_category !== undefined;
-  const id = str(r.id) && DECK_ID.test(String(r.id)) ? String(r.id) : secret ? `mystery-${randomBytes(2).toString('hex')}` : `${slug(base) || 'deck'}`.slice(0, 41);
+  // A secret deck's id becomes its file name in games/decks and its title on Today ("Mystery draft <last
+  // part>"), so it must not say the category (the deck writer's rule, newDeckId): only a neutral
+  // mystery-<hex> id is kept; any other gets a new neutral one, and the old id stays in importedFrom.
+  const id = secret ? (str(r.id) && NEUTRAL_SECRET_ID.test(String(r.id)) ? String(r.id) : `mystery-${randomBytes(2).toString('hex')}`) : str(r.id) && DECK_ID.test(String(r.id)) ? String(r.id) : `${slug(base) || 'deck'}`.slice(0, 41);
   const known = new Set(['id', 'title', 'format', 'type', 'game', 'items', 'answers', 'cards', 'category', 'hiddenCategory', 'hidden_category', 'secretCategory', 'secret_category']);
   // Everything else the current format has a place for, kept field for field.
   const keep: Record<string, unknown> = {};
@@ -247,7 +252,8 @@ export async function importFolder(folder: string, opts: ImportOptions = {}): Pr
     // An id taken by a different deck (or another draft) gets a suffix; the draft records the original.
     if (fs.existsSync(livePath) || takenIds.has(deck.id)) {
       let next = '';
-      do next = `${deck.id.slice(0, 34)}-imp${randomBytes(1).toString('hex')}`;
+      // A secret deck gets another neutral id, so its title on Today stays "Mystery draft <hex>".
+      do next = kindOf(deck) === 'mystery-draft' ? `mystery-${randomBytes(2).toString('hex')}` : `${deck.id.slice(0, 34)}-imp${randomBytes(1).toString('hex')}`;
       while (fs.existsSync(path.join(dir, `${next}.json`)) || takenIds.has(next));
       deck.id = next;
     }

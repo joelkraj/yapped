@@ -6,12 +6,12 @@ import type { Deck, DeckCheck, DeckDraft, DeckDraftView, GameFormat } from '@yap
 import { fallbackPicture } from '../assets/paths.js';
 import { applyPlan, fallbacksOn, onDisk, planFromDisk, type ApplyOptions } from '../assets/resolve.js';
 import { projectsDir } from '../config.js';
-import { assemble, DECK_MODEL, deckPrompt, newDeckId, type DeckRequest } from '../game/deck-writer.js';
+import { assemble, deckPrompt, newDeckId, type DeckRequest } from '../game/deck-writer.js';
 import { check, deckChecks, decksDir as liveDecksDir, redactChecks, showsPictures } from '../game/decks.js';
 import { UserError } from '../http-util.js';
 import { claudeCost } from '../llm/claude.js';
 import { FRESH_FOR_MS, type Trend } from '../trends.js';
-import type { BriefWriter } from './brief.js';
+import { briefModel, type BriefWriter } from './brief.js';
 import { hidesCategory, shownTitle } from './knowledge.js';
 import { trendOf, type Research } from './research.js';
 
@@ -32,7 +32,9 @@ import { trendOf, type Research } from './research.js';
  *   cost (an estimate).
  * - A draft lives in projects/_production/drafts/<id>.json. Accepting writes the deck into games/decks
  *   (never over another), makes its name cards, and moves the draft to _accepted/; discarding moves it to
- *   _discarded/. Nothing is deleted. The same topic is never drafted twice, whatever became of the first.
+ *   _discarded/. Nothing is deleted. A topic gets one draft: a written one, accepted or discarded, is never
+ *   drafted again. A 'needs-model' item waits for the model rather than being final: with the model on,
+ *   the next batch (or Joel's "Write it" press on Today, one deck) writes it in place, under the same id.
  */
 
 export const draftsDir = () => path.join(projectsDir, '_production', 'drafts');
@@ -76,12 +78,13 @@ export function requestFor(trend: Trend, kind: DraftKind): DeckRequest {
 }
 
 /**
- * What writing one deck costs, as an estimate: one call to the deck writer's model, two when the first
- * reply comes back in the wrong shape. The token counts are a deck writer's prompt and reply measured
+ * What writing one deck costs, as an estimate: one call to the model that writes it (the producer's,
+ * YAPPED_BRIEF_MODEL, the same one that writes the briefs), two when the first reply comes back in the
+ * wrong shape. The token counts are a deck writer's prompt and reply measured
  * by length (about 1,800 in; 1,500 to 2,500 out), not a bill. Pictures are not included: a name card
  * is free, a real picture is Joel's call.
  */
-export function draftEstimate(model = DECK_MODEL): DeckDraft['estimate'] {
+export function draftEstimate(model = briefModel()): DeckDraft['estimate'] {
   const priced = model.replace(/^anthropic\//, '').replace(/\./g, '-');
   const low = claudeCost(priced, { input_tokens: 1800, output_tokens: 1500 });
   const high = claudeCost(priced, { input_tokens: 1800, output_tokens: 2500 });
@@ -115,6 +118,9 @@ export function draftTitle(kind: DraftKind, deck: Deck | undefined, topic?: stri
   return topic ? `${KIND_WORD[kind]}: ${topic}` : KIND_WORD[kind];
 }
 
+/** What Joel's view says of an imported mystery draft's origin (the file and old id are in the producer's view). */
+export const IMPORTED_SECRET = "Imported from a deck file. Its file name and old id are kept in the producer's view only, since they may say the category.";
+
 /**
  * A draft as Joel may see it before playing it: no items, no hidden category, the deck's problems
  * without names. The full view (the producer's) has everything.
@@ -123,6 +129,11 @@ export function draftView(draft: DeckDraft, view: 'creator' | 'full' = 'creator'
   const { deck, ...rest } = draft;
   const itemCount = deck?.items.length ?? 0;
   if (view === 'full') return { ...rest, ...(deck ? { deck } : {}), view, itemCount, canAccept: canAccept(draft) };
+  // An imported secret deck's file name and old id may say its category: Joel's view keeps neither.
+  if (deck && hidesCategory(deck) && rest.importedFrom) {
+    const { importedFrom: _f, ...kept } = rest;
+    return { ...kept, why: kept.why.map((w) => (w.source === rest.importedFrom!.file ? { text: IMPORTED_SECRET, source: 'import' } : w)), checks: redactChecks(draft.checks), view, itemCount, canAccept: canAccept(draft) };
+  }
   return { ...rest, checks: redactChecks(draft.checks), view, itemCount, canAccept: canAccept(draft) };
 }
 
@@ -186,10 +197,55 @@ async function settle(draft: DeckDraft, where: 'accepted' | 'discarded'): Promis
 
 // ---------- Drafting ----------
 
-/** This week's topics that no deck rides and no draft (in any state) was made for, in the order they were found. */
+/**
+ * This week's topics that no deck rides and no draft was made for, in the order they were found. Every
+ * draft counts, in any state (a 'needs-model' item too: it is not made twice, it is written in place; see
+ * waitingForModel).
+ */
 export function uncoveredTopics(research: Pick<Research, 'trends' | 'decks'>, drafted: Pick<DeckDraft, 'topic'>[]): Trend[] {
   const done = new Set(drafted.map((d) => d.topic?.toLowerCase()).filter(Boolean));
   return research.trends.filter((trend) => !done.has(trend.topic.toLowerCase()) && !research.decks.some((deck) => trendOf(deck, [trend])));
+}
+
+/** The 'needs-model' items still waiting (not discarded) whose topic is on file, each with its topic: what the model can write now. */
+export function waitingForModel(trends: Trend[], pending: DeckDraft[]): { draft: DeckDraft; trend: Trend }[] {
+  return pending
+    .filter((d) => d.state === 'needs-model' && d.topic)
+    .map((draft) => ({ draft, trend: trends.find((t) => t.topic.toLowerCase() === draft.topic!.toLowerCase()) }))
+    .filter((x): x is { draft: DeckDraft; trend: Trend } => !!x.trend)
+    .sort((a, b) => a.draft.createdAt.localeCompare(b.draft.createdAt));
+}
+
+const NEEDS_MODEL_SOURCE = 'engine/src/production/drafts.ts';
+
+/**
+ * A 'needs-model' item written by the model, in place: same id, same kind, same reasons (less the
+ * "needs the model" line). When the model gives nothing usable it stays waiting, and says so.
+ */
+async function writeWaiting(draft: DeckDraft, trend: Trend, writer: { write: BriefWriter; name: string }, opts: { now: number; exists?: (rel: string) => boolean }): Promise<DeckDraft> {
+  const kind = draft.format as DraftKind;
+  const deck = await writeDraftDeck(requestFor(trend, kind), writer);
+  const why = draft.why.filter((w) => w.source !== NEEDS_MODEL_SOURCE);
+  if (!deck) return saveDraft({ ...draft, why: [...why, needsModelLine(`${writer.name} gave no usable deck this time. `, draft.estimate)] });
+  const { estimate: _e, ...rest } = draft;
+  return saveDraft({ ...rest, why, state: 'draft', title: draftTitle(kind, deck, trend.topic), madeBy: writer.name, deck, checks: draftChecks(deck, { exists: opts.exists, now: opts.now }) });
+}
+
+const needsModelLine = (failed: string, estimate: DeckDraft['estimate']): DeckDraft['why'][number] => ({
+  text: `${failed}Needs the model to write this deck (${estimateWords(estimate)}). The plain rules will not build one from the topic's mixed list of names. Turn the producer's model on (YAPPED_SHOWRUNNER_MODEL=on), then press "Write it" here, or make a new batch with the model.`,
+  source: NEEDS_MODEL_SOURCE,
+});
+
+/**
+ * Joel's "Write it" press on a 'needs-model' item: the model writes that one deck (one call, two if the
+ * first reply is the wrong shape). The topic must still be on file. The caller checks the model is on.
+ */
+export async function writeNeedsModel(id: string, writer: { write: BriefWriter; name: string }, trends: Trend[], opts: { now?: number; exists?: (rel: string) => boolean } = {}): Promise<DeckDraft> {
+  const draft = await loadDraft(id);
+  if (draft.state !== 'needs-model') throw new UserError('This deck is already written.', 409);
+  const found = waitingForModel(trends, [draft])[0];
+  if (!found) throw new UserError(`"${draft.topic ?? 'Its topic'}" is no longer among this week's topics on file, so there is nothing current to write it from. Discard it.`, 409);
+  return writeWaiting(draft, found.trend, writer, { now: opts.now ?? Date.now(), ...(opts.exists ? { exists: opts.exists } : {}) });
 }
 
 /** Write one deck with the model, as the deck writer does: two tries at most. Null when it gave nothing usable. */
@@ -231,10 +287,13 @@ export function nextKind(taken: ReadonlySet<DraftKind>, drafted: ReadonlySet<Dra
 export async function draftNewDecks(research: Pick<Research, 'trends' | 'decks' | 'trendsAt'>, opts: DraftOptions = {}): Promise<DeckDraft[]> {
   const now = opts.now ?? Date.now();
   const max = Math.max(0, Math.min(4, opts.max ?? 2));
-  const topics = uncoveredTopics(research, await listDrafts({ all: true })).slice(0, max);
-  const taken = new Set<DraftKind>(opts.taken ?? []);
-  const drafted = new Set<DraftKind>();
+  const all = await listDrafts({ all: true });
   const made: DeckDraft[] = [];
+  // With the model on, the items that were waiting for it are written first, in place.
+  if (opts.writer) for (const { draft, trend } of waitingForModel(research.trends, all).slice(0, max)) made.push(await writeWaiting(draft, trend, opts.writer, { now, ...(opts.exists ? { exists: opts.exists } : {}) }));
+  const topics = uncoveredTopics(research, all).slice(0, max - made.length);
+  const taken = new Set<DraftKind>([...(opts.taken ?? []), ...made.map((d) => d.format as DraftKind)]);
+  const drafted = new Set<DraftKind>(made.map((d) => d.format as DraftKind));
   const age = research.trendsAt ? now - Date.parse(research.trendsAt) : null;
   for (const trend of topics) {
     const kind = nextKind(taken, drafted);
@@ -259,7 +318,7 @@ export async function draftNewDecks(research: Pick<Research, 'trends' | 'decks' 
         madeBy: 'plain rules (not written)',
         checks: [],
         ...(estimate ? { estimate } : {}),
-        why: [...why, { text: `${failed}Needs the model to write this deck (${estimateWords(estimate)}). The plain rules will not build one from the topic's mixed list of names. Set YAPPED_SHOWRUNNER_MODEL=on and make a new batch to have it written.`, source: 'engine/src/production/drafts.ts' }],
+        why: [...why, needsModelLine(failed, estimate)],
       };
     }
     made.push(await saveDraft(draft));
@@ -287,7 +346,7 @@ export interface AcceptOptions {
  */
 export async function acceptDraft(id: string, opts: AcceptOptions = {}): Promise<{ draft: DeckDraft; cards: number; linked: number; problem?: string }> {
   const draft = await loadDraft(id);
-  if (draft.state !== 'draft' || !draft.deck) throw new UserError(draft.state === 'needs-model' ? 'This deck is not written yet: it needs the model. Discard it, or turn the producer\'s model on and make a new batch.' : 'Only a written draft can be accepted.', 409);
+  if (draft.state !== 'draft' || !draft.deck) throw new UserError(draft.state === 'needs-model' ? 'This deck is not written yet: it needs the model. Discard it, or turn the producer\'s model on (YAPPED_SHOWRUNNER_MODEL=on) and press "Write it".' : 'Only a written draft can be accepted.', 409);
   const now = opts.now ?? Date.now();
   // Checked again as it is now: the pictures or the switches may have changed since it was drafted.
   const deck = check(structuredClone(draft.deck), `${draft.deck.id}.json`);

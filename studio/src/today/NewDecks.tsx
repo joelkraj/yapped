@@ -6,7 +6,8 @@ import { draftActionPath, draftLine, DRAFTS_PATH, readDrafts, type DraftsAnswer 
  * Today's new decks: decks the producer drafted for this week's topics, or that were imported, waiting
  * for Joel to accept or discard. Opening it only reads (GET /api/production/drafts). Accept puts the deck
  * into the decks and a challenge for it into today's plan, where "Record this" opens the studio with it;
- * discard sets it aside (kept on disk, never drafted again). Nothing here shows an item or a hidden
+ * discard sets it aside (kept on disk, never drafted again). A 'needs-model' item gets "Write it" when the
+ * producer's model is on: that press is the paid part (one deck, one or two calls). Nothing here shows an item or a hidden
  * category: Joel plays these blind.
  */
 export function NewDecks({ batchId, changed }: { batchId?: string; changed(): void }) {
@@ -30,14 +31,16 @@ export function NewDecks({ batchId, changed }: { batchId?: string; changed(): vo
   if (answer.kind === 'error') return <p className="muted hq-small">New decks: {answer.why}</p>;
   if (!answer.drafts.length) return null;
 
-  const act = async (id: string, action: 'accept' | 'discard') => {
+  const act = async (id: string, action: 'accept' | 'discard' | 'write') => {
     setBusy(id);
     try {
       const res = await engineFetch(draftActionPath(id, action), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(batchId ? { batchId } : {}) });
       const body = (await res.json().catch(() => ({}))) as { error?: string; problem?: string; cards?: number };
       if (!res.ok) setSaid((s) => ({ ...s, [id]: { tone: 'fail', text: body.error ?? `The producer answered ${res.status}.` } }));
       else {
-        setSaid((s) => ({ ...s, [id]: action === 'accept' ? { tone: body.problem ? 'warn' : 'pass', text: body.problem ?? 'Added to the decks and to today\'s plan.' } : { tone: 'pass', text: 'Set aside.' } }));
+        const told: { tone: 'pass' | 'warn'; text: string } =
+          action === 'accept' ? { tone: body.problem ? 'warn' : 'pass', text: body.problem ?? 'Added to the decks and to today\'s plan.' } : action === 'write' ? { tone: 'pass', text: 'Written. Check it, then accept or discard.' } : { tone: 'pass', text: 'Set aside.' };
+        setSaid((s) => ({ ...s, [id]: told }));
         changed();
         setTick((n) => n + 1);
       }
@@ -71,6 +74,11 @@ export function NewDecks({ batchId, changed }: { batchId?: string; changed(): vo
                 {said[d.id] && <span className={said[d.id]!.tone === 'fail' ? 'hq-bad' : 'muted'}>{said[d.id]!.text}</span>}
               </div>
               <span className="hq-draft-buttons">
+                {line.needsModel && answer.modelOn && (
+                  <button type="button" disabled={!!busy} onClick={() => void act(d.id, 'write')}>
+                    {busy === d.id ? 'Writing…' : 'Write it'}
+                  </button>
+                )}
                 {line.canAccept && (
                   <button type="button" disabled={!!busy} onClick={() => void act(d.id, 'accept')}>
                     {busy === d.id ? 'Adding…' : 'Accept'}

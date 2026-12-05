@@ -476,6 +476,9 @@ export async function makeBrief(input: BriefInput, writer?: { write: BriefWriter
   return brief;
 }
 
+/** The model the producer writes with (briefs and new decks): YAPPED_BRIEF_MODEL, else Claude Sonnet. */
+export const briefModel = () => process.env.YAPPED_BRIEF_MODEL?.trim() || 'anthropic/claude-sonnet-5.5';
+
 /**
  * The configured model as a brief writer, or null when there is none. Loaded only when asked for, so a
  * test that never asks never loads a provider.
@@ -484,7 +487,7 @@ export async function modelBriefWriter(timeoutMs = 60_000): Promise<{ write: Bri
   const { getLlm } = await import('../llm/llm.js');
   const llm = getLlm();
   if (!llm) return null;
-  const model = process.env.YAPPED_BRIEF_MODEL?.trim() || 'anthropic/claude-sonnet-5.5';
+  const model = briefModel();
   return {
     name: `model ${model}`,
     write: (system, user) => {

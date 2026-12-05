@@ -336,7 +336,8 @@ test('import: older plain shapes convert exactly; a file that would lose an answ
     assert.ok(!fs.existsSync(path.join(liveDecks, `${d.deck!.id}.json`)), 'not in the decks until accepted');
   }
   const zombie = all.find((d) => d.importedFrom?.id === 'exp-v01')!;
-  assert.equal(zombie.deck!.id, 'exp-v01', 'the id it had is kept when free');
+  assert.match(zombie.deck!.id, /^mystery-[0-9a-f]{4}$/, 'a secret deck gets a neutral id: its old one could say the category');
+  assert.equal(zombie.importedFrom!.id, 'exp-v01', 'the old id is kept for the producer');
   assert.equal(zombie.format, 'mystery-draft');
   assert.equal(zombie.deck!.format === 'blind-auction' && zombie.deck!.goal, 'things to survive a zombie outbreak');
   assert.doesNotMatch(JSON.stringify(drafts.draftView(zombie)), /zombie|chainsaw/i, 'Today never shows the hidden category or an answer');
@@ -371,10 +372,153 @@ test('Today\'s new-deck lines: a draft never shows its deck, a needs-model item 
   assert.equal(read.drafts.length, 2, 'only the waiting ones');
   assert.equal(read.drafts[0]!.deck, undefined);
   const lines = read.drafts.map(draftLine);
-  assert.match(lines[0]!.detail, /^Mystery draft · \d+ items · imported \(was v01\)$/);
+  assert.match(lines[0]!.detail, /^Mystery draft · \d+ items · imported$/, "a mystery draft's old id is never shown");
+  const ranking = repoDecks.find((d) => d.format === 'blind-ranking')!;
+  const plain = draftLine(drafts.draftView({ ...written, format: 'blind-ranking', deck: ranking, title: ranking.title }));
+  assert.match(plain.detail, /imported \(was v01\)$/, "an open deck's old id is shown");
   assert.ok(lines[0]!.canAccept);
   for (const item of deck.items) assert.ok(!JSON.stringify(lines[0]).includes(item.name), item.name);
   assert.doesNotMatch(JSON.stringify(lines[0]), new RegExp(deck.format === 'blind-auction' ? deck.goal.slice(0, 15) : '^$', 'i'));
   assert.equal(lines[1]!.canAccept, false);
   assert.match(lines[1]!.notes[0]!.text, /^Needs the model to write it \(est\. \$\d\.\d\d–\$\d\.\d\d\)$/);
+});
+
+// ---------- Review fixes ----------
+
+let aside = 0;
+/** Start the next test on an empty drafts folder (the old one is moved aside, never deleted). */
+const freshDrafts = () => {
+  if (fs.existsSync(drafts.draftsDir())) fs.renameSync(drafts.draftsDir(), path.join(tmp, `drafts-aside-${++aside}`));
+};
+
+test('a needs-model item is written in place once the model is on; a discarded one is never drafted again', async () => {
+  freshDrafts();
+  const made = await drafts.draftNewDecks(research, { now: NOW, writer: null });
+  assert.equal(made.length, 2);
+  assert.match(made[0]!.why.at(-1)!.text, /press "Write it"/);
+  await drafts.discardDraft(made[1]!.id, NOW + 1000);
+  const { writer, asked } = fakeDeckWriter();
+  const again = await drafts.draftNewDecks(research, { now: NOW + 2000, writer });
+  assert.equal(again.length, 1, 'only the one still waiting');
+  assert.equal(again[0]!.id, made[0]!.id, 'written in place, under the same id');
+  assert.equal(again[0]!.state, 'draft');
+  assert.equal(again[0]!.format, made[0]!.format);
+  assert.equal(again[0]!.madeBy, 'model fake');
+  assert.ok(again[0]!.deck && drafts.canAccept(again[0]!));
+  assert.ok(!again[0]!.why.some((w) => /Needs the model/.test(w.text)), 'the "needs the model" line is gone');
+  assert.equal(again[0]!.estimate, undefined);
+  const pending = await drafts.listDrafts();
+  assert.deepEqual(pending.map((d) => d.id), [made[0]!.id], 'no second file for the topic');
+  const calls = asked.length;
+  assert.ok(calls >= 1);
+  assert.equal((await drafts.draftNewDecks(research, { now: NOW + 3000, writer })).length, 0, 'nothing left to write');
+  assert.equal(asked.length, calls, 'and no call made for it');
+  assert.equal(fetched, 0);
+});
+
+test('routes: "Write it" writes one needs-model item only with the model on, from the topic on file', async () => {
+  freshDrafts();
+  const made = await drafts.draftNewDecks(research, { now: NOW, writer: null });
+  const base = { getDeck, refreshTrends: async () => null, cohost: async () => 'gremlin', now: () => NOW + 9000, keptTrends: async () => TRENDS, accept: { decksDir: liveDecks, picturesRoot: pictures, render, pictureExists: onTmp } };
+  const off = await serve(batchRoutes({ ...base, modelOn: () => false, writer: async () => fakeDeckWriter().writer }));
+  try {
+    const refused = await off.post(`/api/production/drafts/${made[0]!.id}/write`);
+    assert.equal(refused.status, 409);
+    assert.match(refused.body.error, /model is off/);
+    assert.equal((await drafts.loadDraft(made[0]!.id)).state, 'needs-model', 'nothing changed');
+    assert.equal((await off.get('/api/production/drafts')).body.model.on, false);
+  } finally {
+    await off.close();
+  }
+  const { writer, asked } = fakeDeckWriter();
+  const on = await serve(batchRoutes({ ...base, modelOn: () => true, writer: async () => writer }));
+  try {
+    assert.equal((await on.get('/api/production/drafts')).body.model.on, true);
+    const done = await on.post(`/api/production/drafts/${made[0]!.id}/write`);
+    assert.equal(done.status, 200);
+    assert.equal(done.body.id, made[0]!.id);
+    assert.equal(done.body.state, 'draft');
+    assert.equal(done.body.view, 'creator');
+    assert.equal(done.body.deck, undefined, 'Joel still does not see the items');
+    assert.equal(done.body.canAccept, true);
+    assert.ok(asked.length >= 1 && asked.length <= 2, 'one deck: one call, two at most');
+    assert.equal((await on.post(`/api/production/drafts/${made[0]!.id}/write`)).status, 409, 'already written');
+  } finally {
+    await on.close();
+  }
+  const gone = await serve(batchRoutes({ ...base, keptTrends: async () => [], modelOn: () => true, writer: async () => writer }));
+  try {
+    const stale = await gone.post(`/api/production/drafts/${made[1]!.id}/write`);
+    assert.equal(stale.status, 409);
+    assert.match(stale.body.error, /no longer among this week's topics/);
+  } finally {
+    await gone.close();
+  }
+  // The accept refusal points at the same press.
+  await assert.rejects(drafts.acceptDraft(made[1]!.id, { decksDir: liveDecks }), /press "Write it"/);
+  assert.equal(fetched, 0);
+});
+
+test('accepting a deck before today\'s plan exists makes the full plan first, and the deck joins it once', async () => {
+  freshDrafts();
+  const { writer } = fakeDeckWriter();
+  const written = await drafts.draftNewDecks(research, { now: NOW, writer, exists: onTmp });
+  const open = written.find((d) => d.format !== 'mystery-draft')!;
+  const LATER = NOW + 3 * 86_400_000;
+  const { addToBatch, todayBatch, listBatches, dayOf } = await import('../src/production/showrunner.js');
+  assert.ok(!(await listBatches()).some((b) => b.day === dayOf(LATER)), 'no plan yet that day');
+  const at = { ...research, pictureExists: onTmp };
+  const done = await drafts.acceptDraft(open.id, { now: LATER, decksDir: liveDecks, picturesRoot: pictures, render, prepare: (deck) => addToBatch(deck, { now: LATER, research: at, pictureExists: onTmp }) });
+  const batch = await loadBatch(done.draft.accepted!.batchId!);
+  assert.equal(batch.day, dayOf(LATER));
+  assert.ok(batch.challenges.length >= 4, `a full plan, not just the new deck (${batch.challenges.length})`);
+  assert.equal(batch.challenges.filter((c) => c.deckId === open.deck!.id).length, 1);
+  assert.match(batch.sources.find((s) => s.name === 'The producer\'s model')!.detail, /new decks \(one or two calls per deck/);
+  assert.equal((await todayBatch({ now: LATER })).id, batch.id, '"Prepare today\'s plan" gives back that same plan');
+  // Added again (a second press): the same challenge, not a second one.
+  const twice = await addToBatch(JSON.parse(fs.readFileSync(path.join(liveDecks, `${open.deck!.id}.json`), 'utf8')) as Deck, { now: LATER, research: at, pictureExists: onTmp });
+  assert.equal(twice.challengeId, done.draft.accepted!.challengeId);
+  assert.equal((await loadBatch(batch.id)).challenges.length, batch.challenges.length);
+  assert.equal(fetched, 0);
+});
+
+test('import: a mystery deck whose id or file name says the category gets a neutral id, and Today shows neither', async () => {
+  freshDrafts();
+  const folder = path.join(tmp, 'secret-names');
+  fs.mkdirSync(folder);
+  const items = ['A chainsaw', 'A golden retriever', 'Grandma', 'A bicycle', 'Night vision goggles', 'A jar of honey', 'A canoe', 'A trampoline'];
+  fs.writeFileSync(path.join(folder, 'zombie-outbreak-survival.json'), JSON.stringify({ id: 'zombie-outbreak-survival', format: 'mystery', hiddenCategory: 'things to survive a zombie outbreak', items }));
+  fs.writeFileSync(path.join(folder, 'v09.json'), JSON.stringify({ id: 'mystery-ab12', format: 'mystery', hiddenCategory: 'things in a junk drawer', items }));
+  const results = await importFolder(folder, { now: NOW, decksDir: liveDecks, apply: true });
+  assert.ok(results.every((r) => r.outcome === 'imported'), JSON.stringify(results));
+  const all = await drafts.listDrafts();
+  const zombie = all.find((d) => d.importedFrom?.id === 'zombie-outbreak-survival')!;
+  assert.match(zombie.deck!.id, /^mystery-[0-9a-f]{4}$/);
+  assert.equal(all.find((d) => d.importedFrom?.id === 'mystery-ab12')!.deck!.id, 'mystery-ab12', 'a neutral id is kept');
+  const { draftLine, readDrafts } = await import('../../studio/src/today/drafts.js');
+  const view = drafts.draftView(zombie);
+  assert.equal(view.importedFrom, undefined);
+  assert.doesNotMatch(JSON.stringify(view), /zombie|outbreak|survival|chainsaw/i);
+  assert.doesNotMatch(JSON.stringify(draftLine(view)), /zombie|outbreak|survival/i);
+  const sentFull = readDrafts(200, { drafts: [drafts.draftView(zombie, 'full')] });
+  assert.ok(sentFull.kind === 'drafts');
+  assert.doesNotMatch(JSON.stringify(sentFull.drafts.map(draftLine)), /zombie|outbreak|survival/i, 'Today keeps it out even if sent the full view by mistake');
+  assert.equal(drafts.draftView(zombie, 'full').importedFrom!.id, 'zombie-outbreak-survival', 'the producer can still trace it');
+  // Accepted, the live file name says nothing either.
+  const done = await drafts.acceptDraft(zombie.id, { now: NOW, decksDir: liveDecks, picturesRoot: pictures, render });
+  assert.match(done.draft.accepted!.deckId, /^mystery-[0-9a-f]{4}$/);
+});
+
+test('the estimate is priced on the model that writes the deck (YAPPED_BRIEF_MODEL)', async () => {
+  const { briefModel } = await import('../src/production/brief.js');
+  const was = process.env.YAPPED_BRIEF_MODEL;
+  try {
+    delete process.env.YAPPED_BRIEF_MODEL;
+    assert.match(drafts.draftEstimate()!.detail, new RegExp(briefModel().replace(/[.]/g, '[.]')));
+    process.env.YAPPED_BRIEF_MODEL = 'some/unpriced-model';
+    assert.equal(drafts.draftEstimate(), undefined, 'a model with no listed price: "cost not known", never a made-up figure');
+  } finally {
+    if (was === undefined) delete process.env.YAPPED_BRIEF_MODEL;
+    else process.env.YAPPED_BRIEF_MODEL = was;
+  }
 });
