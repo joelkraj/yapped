@@ -55,3 +55,4 @@ button.hq-link { background: none; border: 0; padding: 0; color: var(--muted); f
 .hq-setup > summary { cursor: pointer; font-weight: 600; }
 .hq-setup[open] > summary { margin-bottom: 12px; }
 .hq-setup .first-use { display: grid; gap: 12px; }
+.hq-draft-buttons { display: flex; gap: 6px; flex: none; }

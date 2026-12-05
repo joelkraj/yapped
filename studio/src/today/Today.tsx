@@ -4,6 +4,7 @@ import { FirstUse } from '../learning/FirstUse';
 import { handToLive } from '../learning/prepared';
 import { phoneLayoutNow } from '../Phone';
 import { nextStep, type FirstUse as Path } from '../learning/view';
+import { NewDecks } from './NewDecks';
 import { ASSET_WORD, deckSummary, findTodayBatch, localDay, nextRow, planRows, planSummary, prepareTodayBatch, PRESET_WORD, PROFILE_MARK, STYLE_WORD, voiceSummary, waitingLines, type BatchAnswer, type Headquarters, type PlanRow } from './view';
 import './today.css';
 
@@ -13,7 +14,7 @@ import './today.css';
  *
  * Opening it only reads: GET /api/hq (engine/src/hq), the producer's list of kept batches and today's by
  * id (never GET /api/production/batches/today, which makes a batch when there is none: that waits for the
- * "Prepare today's plan" press), and the first-use path's GET. Nothing here starts a recording, posts, connects an account or asks a
+ * "Prepare today's plan" press), the new decks waiting on Joel (NewDecks), and the first-use path's GET. Nothing here starts a recording, posts, connects an account or asks a
  * provider anything. "Record this" hands the deck, preset and brief to the familiar Live screen (the
  * same hand-over the first-use path uses), where PrepPanel shows the brief and checks and Start works
  * as it always has.
@@ -115,7 +116,9 @@ function useReads() {
       setBatch({ kind: 'error', why: err instanceof Error ? err.message : String(err) });
     }
   };
-  return { hq, hqProblem, batch, path, prepare };
+  /** Read everything again now (after Joel accepted a new deck: the plan and the decks have changed). */
+  const refresh = () => setTick((n) => n + 1);
+  return { hq, hqProblem, batch, path, prepare, refresh };
 }
 
 function PlanCard({ row, next, go }: { row: PlanRow; next: boolean; go: Go }) {
@@ -203,7 +206,7 @@ function PlanCard({ row, next, go }: { row: PlanRow; next: boolean; go: Go }) {
   );
 }
 
-function Plan({ hq, hqFailed, batch, go, prepare }: { hq: Headquarters | null; hqFailed: boolean; batch: BatchAnswer | null; go: Go; prepare(): Promise<void> }) {
+function Plan({ hq, hqFailed, batch, go, prepare, refresh }: { hq: Headquarters | null; hqFailed: boolean; batch: BatchAnswer | null; go: Go; prepare(): Promise<void>; refresh(): void }) {
   const [preparing, setPreparing] = useState(false);
   // Wait for both answers: a plan shown before the records are read could offer a deck that is gone.
   if (!batch || (!hq && !hqFailed)) return <p className="muted">Asking the producer for today's plan…</p>;
@@ -247,6 +250,7 @@ function Plan({ hq, hqFailed, batch, go, prepare }: { hq: Headquarters | null; h
             </div>
           </>
         )}
+        <NewDecks changed={refresh} />
       </>
     );
   }
@@ -265,6 +269,7 @@ function Plan({ hq, hqFailed, batch, go, prepare }: { hq: Headquarters | null; h
         ))}
       </div>
       {!next && rows.every((r) => r.state === 'recorded') && <p className="muted">Everything prepared for today is recorded.</p>}
+      <NewDecks batchId={batch.batch.id} changed={refresh} />
       {batch.batch.sources.length > 0 && (
         <p className="muted hq-small">
           Researched from {batch.batch.sources.filter((s) => s.state === 'used').map((s) => s.name).join(', ') || 'nothing it could reach'}
@@ -354,7 +359,7 @@ function Kit({ hq, go }: { hq: Headquarters; go: Go }) {
 }
 
 export function Today({ go }: { go: Go }) {
-  const { hq, hqProblem, batch, path, prepare } = useReads();
+  const { hq, hqProblem, batch, path, prepare, refresh } = useReads();
   const [setupOpen, setSetupOpen] = useState(false);
   const waiting = hq ? waitingLines(hq) : [];
   const step = path ? nextStep(path.steps) : null;
@@ -374,7 +379,7 @@ export function Today({ go }: { go: Go }) {
 
       <section className="panel hq-plan">
         <h2>Today's plan</h2>
-        <Plan hq={hq} hqFailed={!!hqProblem} batch={batch} go={go} prepare={prepare} />
+        <Plan hq={hq} hqFailed={!!hqProblem} batch={batch} go={go} prepare={prepare} refresh={refresh} />
       </section>
 
       {hq && (
