@@ -892,7 +892,9 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   // a pause or a held board after the last (see shortEdges).
   const edges = shortEdges(cuts, {
     speech,
-    words: sessionSaid,
+    // (A word of no length is no word heard: 37c146's "buddy", written at one instant, made the end look
+    // as if it had no pause after it and a stretch of the room was added to a tail it already had.)
+    words: sessionSaid.filter((word) => word.endSec > word.startSec),
     changes: events.filter((event) => event.type === 'game').map((event) => event.t),
     durationSec: timeline.durationSec,
     hold: holdBeat(opts.beats, speech, sessionSaid),

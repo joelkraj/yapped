@@ -73,6 +73,8 @@ export interface ItemSpan {
   startSec: number;
   settledSec: number;
   endSec: number;
+  /** Whether the game settled it (sold or placed): an item the session stopped on was never settled. */
+  settled?: boolean;
 }
 
 /** The game as its record has it: each item's stretch, and when it was over. */
@@ -100,7 +102,8 @@ export function gameItems(events: SessionEvent[]): { format: string; items: Item
   items.forEach((item, i) => {
     item.endSec = items[i + 1]?.startSec ?? finished ?? last;
     // An item the game never settled (the session stopped on it) has no result to show.
-    if (Number.isNaN(item.settledSec)) item.settledSec = item.endSec;
+    item.settled = !Number.isNaN(item.settledSec);
+    if (!item.settled) item.settledSec = item.endSec;
   });
   return { format, items: items.filter((item) => item.endSec > item.startSec), finishedSec: finished };
 }
@@ -149,6 +152,9 @@ const FRAGMENT_WORDS = 3;
  */
 export const OFF_GAME = /\b(?:mic|microphone|can you hear|hear me|glitch(?:es)?|bug|developer|coder|lag(?:gy|ging)?|sluggish|connection|fix this|screenshot|next game|see ya|see you)\b/i;
 
+/** Talk about the call, not the game: whether they can hear each other, a greeting. */
+const CALL_TALK = /\b(?:lost you|are you there|you there\?|hear you|how'?s it going|wa ?alaikum|assalam)/i;
+
 const words = (unit: Unit) => unit.text.trim().split(/\s+/).filter(Boolean).length;
 
 /**
@@ -196,7 +202,60 @@ export function reactionExchange(units: Unit[], fromSec: number, after = -1): nu
     kept = i;
     heard.add(unit.speaker);
   }
-  return kept;
+  if (kept < 0 || heard.size > 1) return answered(units, kept);
+  // Only one of them has been heard: the other's answer ran past the ten seconds and was left out by
+  // that cap, not by anything said (41a022: Gremlin's "So I'm not sweating it." ended the game with
+  // Joel's answer and Gremlin's "Doctor's good, Joel. I'll give you that. But a doctor with no food is
+  // just a guy watching us starve." left out). The closing exchange is a turn each, whole: what the
+  // first one says straight on (a question to the other, two sentences at most), the other's answer,
+  // and the first one's reply to that, each up to CLOSING_REPLY_SENTENCES sentences. A silence of
+  // MOMENT_OVER_SEC, the reader or talk about the set ends it as before.
+  const first = units[kept]!.speaker;
+  const turns: { speaker: string; lines: number[] }[] = [];
+  let lastEnd = units[kept]!.endSec;
+  for (let i = kept + 1; i < units.length; i++) {
+    const unit = units[i]!;
+    if (unit.startSec - lastEnd >= MOMENT_OVER_SEC || unit.speaker === 'producer' || OFF_GAME.test(unit.text)) break;
+    const turn = turns.at(-1);
+    if (turn && turn.speaker === unit.speaker) {
+      if (turn.lines.length >= (turns.length === 1 && unit.speaker === first ? 2 : CLOSING_REPLY_SENTENCES)) break;
+      turn.lines.push(i);
+    } else {
+      // (F is the first one, O the other: their own run-on, the answer, the reply to it, and no more.)
+      const shape = [...turns, { speaker: unit.speaker }].map((each) => (each.speaker === first ? 'F' : 'O')).join('');
+      if (!['F', 'FO', 'FOF', 'O', 'OF'].includes(shape)) break;
+      turns.push({ speaker: unit.speaker, lines: [i] });
+    }
+    lastEnd = Math.max(lastEnd, unit.endSec);
+  }
+  const answer = turns.findIndex((turn) => turn.speaker !== first);
+  if (answer < 0) return answered(units, kept);
+  // Through the other's answer, and the first one's reply to it when there is one.
+  const through = turns[answer + 1]?.speaker === first ? turns[answer + 1]! : turns[answer]!;
+  return answered(units, through.lines.at(-1)!);
+}
+
+/** How soon an answer follows a question for the two to be one exchange. */
+const ANSWER_WITHIN_SEC = 3;
+
+/**
+ * A closing exchange never ends on a question the other one answers straight after (d7678f: "Are you gonna
+ * eat the dog?" / "No! I'm not eating the dog!"): the answer is taken in, with the rest of its breath, two
+ * sentences at most.
+ */
+function answered(units: Unit[], last: number): number {
+  const asked = units[last];
+  if (!asked || !/\?["')\]]*$/.test(asked.text.trim())) return last;
+  const next = units.findIndex((unit, j) => j > last && unit.startSec >= asked.startSec);
+  const answer = units[next];
+  if (!answer || answer.speaker === asked.speaker || answer.speaker === 'producer' || OFF_GAME.test(answer.text) || answer.startSec - asked.endSec > ANSWER_WITHIN_SEC) return last;
+  let end = next;
+  for (let j = next + 1; j < units.length && j <= next + 1; j++) {
+    const unit = units[j]!;
+    if (unit.speaker !== answer.speaker || unit.startSec - units[end]!.endSec > REPLY_GAP_SEC || OFF_GAME.test(unit.text)) break;
+    end = j;
+  }
+  return end;
 }
 
 /**
@@ -469,10 +528,20 @@ const FULL_LIMIT_SEC = 172;
 export function planFullGame(units: Unit[], events: SessionEvent[], limitSec = FULL_LIMIT_SEC): WholeGamePlan | null {
   const game = gameItems(events);
   if (!game || game.items.length < 3) return null;
-  const worth = (unit: Unit) => unit.speaker === 'producer' || isMove(unit) || (!FILLER.test(unit.text.trim()) && !NOT_A_LINE.test(unit.text.trim()));
+  // (Nor talk about the call itself said during the game: f9340e's read-back kept "Wa alaikum assalam,
+  // how's it going man?" and "Huh, I lost you there, oh no." over the final board.)
+  const worth = (unit: Unit) => unit.speaker === 'producer' || isMove(unit) || (!FILLER.test(unit.text.trim()) && !NOT_A_LINE.test(unit.text.trim()) && !OFF_GAME.test(unit.text) && !CALL_TALK.test(unit.text));
   // (From the reader's first line to the game's last beat: see shortSpan.)
   const span = shortSpan(units, events);
-  let kept = units.map((unit, i) => ({ unit, i })).filter(({ unit, i }) => worth(unit) && inSpan(span, i)).map(({ i }) => i);
+  // (With the exclamation said in the same breath around it: "Huh? I lost you there. Oh no." is one line heard.)
+  const call = (i: number) => {
+    const unit = units[i]!;
+    if (unit.speaker === 'producer' || isMove(unit)) return false;
+    if (OFF_GAME.test(unit.text) || CALL_TALK.test(unit.text)) return true;
+    const near = (j: number) => units[j] && units[j]!.speaker === unit.speaker && Math.abs(units[j]!.startSec - unit.startSec) < 3 && (OFF_GAME.test(units[j]!.text) || CALL_TALK.test(units[j]!.text));
+    return words(unit) <= 2 && (near(i - 1) || near(i + 1) || near(i - 2) || near(i + 2));
+  };
+  let kept = units.map((unit, i) => ({ unit, i })).filter(({ unit, i }) => worth(unit) && !call(i) && inSpan(span, i)).map(({ i }) => i);
   const total = () => kept.reduce((sum, i) => sum + seconds(units[i]!), 0);
   // The ending (from the last result on) is never cut for length: it is what the whole game was for, and
   // b6e509's reaction to the category was the first thing to go when it was (2026-12-05).
@@ -773,7 +842,10 @@ export async function wholeGameMoment(projectDir: string, timeline: Timeline, na
   let { beats, playedSec } = fitted;
   // The final board, held over the room once the last word is said (see holdBeat in autoedit.ts), when it
   // still plays inside the limit.
-  const hold = await finalHold(projectDir, timeline, events, units, beats.at(-1)!.endSec);
+  // (Only over a board that is final: a game stopped part way, like cae512 on its fourth pick, has no
+  // final board, and holding the unfinished one is dead air.)
+  const complete = gameItems(events)!.items.every((item) => item.settled);
+  const hold = complete ? await finalHold(projectDir, timeline, events, units, beats.at(-1)!.endSec) : null;
   if (hold) {
     const held = played([...beats, hold]);
     if (held <= PLAYED_LIMIT_SEC) {
