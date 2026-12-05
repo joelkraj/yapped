@@ -162,6 +162,29 @@ test('the session log says which version ran and in which language: v2 by defaul
   }
 });
 
+test('the session log says which auction close was in force: adaptive by default, the fixed 8 s / 5 s with YAPPED_CLOSE_ADAPTIVE=off', async (t) => {
+  const was = process.env.YAPPED_CLOSE_ADAPTIVE;
+  try {
+    for (const [setting, close] of [
+      [undefined, { kind: 'adaptive', quietMs: 4000, liveMs: 6000 }],
+      ['off', { kind: 'fixed', afterItsBidMs: 8000, afterMs: 5000 }],
+    ] as const) {
+      if (setting === undefined) delete process.env.YAPPED_CLOSE_ADAPTIVE;
+      else process.env.YAPPED_CLOSE_ADAPTIVE = setting;
+      t.mock.timers.reset();
+      const run = await session(t, { model: 'gemini' }, null);
+      try {
+        assert.deepEqual(run.entry('session')!.close, close, `YAPPED_CLOSE_ADAPTIVE=${setting ?? '(blank)'}`);
+      } finally {
+        run.close();
+      }
+    }
+  } finally {
+    if (was === undefined) delete process.env.YAPPED_CLOSE_ADAPTIVE;
+    else process.env.YAPPED_CLOSE_ADAPTIVE = was;
+  }
+});
+
 /** Joel talks, then the cohost starts a reply that opens reluctant (a 1 s hint): when the studio hears of it. */
 async function heldBy(t: TestContext, query: Record<string, string>, board: Record<string, unknown> | null, pauseMs = 1000) {
   const run = await session(t, { model: 'gemini', ...query }, board);

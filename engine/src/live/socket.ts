@@ -18,7 +18,7 @@ import path from 'node:path';
 import { projectsDir } from '../config.js';
 import { createGame, type CloseWindow, type CueWhen, type Game, type Set } from '../game/game.js';
 import { asksForNext } from '../game/player.js';
-import { closeWindowFrom } from '../game/close-window.js';
+import { closeTimings, closeWindowFrom } from '../game/close-window.js';
 import { numberInWords, readSpokenMove } from '../game/spoken.js';
 import { spokenRank } from '../game/blind-ranking.js';
 import { ASKS_ABOUT_SELF, heardAmI, namesCard, readAnswer } from '../game/who-am-i.js';
@@ -163,11 +163,25 @@ const TICK_MS = 100;
 /** How long after their last sound the producer's ears may still be on a line of theirs (see Set.earsBusy, where the number comes from). */
 export const EARS_FINAL_WITHIN_MS = 2000;
 /**
- * How bidding closes in a live auction: the game's own window (8 s for a bid of the cohost's he may be
- * weighing) unless a shorter one is switched on in the env (see closeWindowFrom). The sale waits for the
- * ears and the referee either way (see close-window.ts).
+ * How bidding closes in a live auction: the adaptive close by default since 2026-12-05 (a standing bid
+ * sells after enough quiet, never less than 6 s after a bid of the cohost's), and the game's own fixed
+ * windows (8 s after a bid of the cohost's he may be weighing, 5 s after any other) when
+ * YAPPED_CLOSE_ADAPTIVE=off (see closeWindowFrom). The sale waits for the ears and the referee either way
+ * (see close-window.ts).
  */
-const liveClose = (): CloseWindow => closeWindowFrom(env);
+export const liveClose = (): CloseWindow => closeWindowFrom(env);
+
+/** The close in force, as the session log keeps it, so a replay knows which close each recording used. */
+export type LoggedClose =
+  | { kind: 'adaptive'; quietMs: number; liveMs: number }
+  | { kind: 'fixed'; afterItsBidMs: number; afterMs: number };
+
+/** The close a session runs on (liveClose()), written out in full for its log: defaults filled in, nothing left implied. */
+export function closeForLog(window: CloseWindow): LoggedClose {
+  if (window.adaptive) return { kind: 'adaptive', quietMs: window.adaptive.quietMs, liveMs: window.adaptive.liveMs };
+  const timings = closeTimings(window);
+  return { kind: 'fixed', afterItsBidMs: timings.afterItsBidMs, afterMs: timings.afterMs };
+}
 /** Only exceptionally quick natural replies need a chance for the creator to finish a breath. */
 const NATURAL_REPLY_GAP_MS = 600;
 
@@ -2596,6 +2610,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     personaUsed = persona;
     personaVersion = chosen.version;
     personaFeatures = chosen.features;
+    // The close this session's auctions run on, read once: the game gets it and the log says which it was.
+    const close = liveClose();
     slang = createSlangCount(persona, { clean: chosen.language === 'clean' });
     // A revision that no longer fits the persona file (a line it swaps was reworded in the studio): the
     // session runs v1 rather than not starting at all, and says so (see sessionPersonaOf).
@@ -2824,7 +2840,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
             .slice(-6)
             .map((row) => `- ${row.text}`);
       const who = `${characterOf(persona)}${argued.length ? `\nWhat ${persona.name} has argued in earlier games (written to it as "you"):\n${argued.join('\n')}` : ''}`;
-      game = withRevision(parts.createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, creatorName, chain: chainVoice, close: liveClose(), ...(url.searchParams.get('who') === 'together' || url.searchParams.get('who') === 'turns' ? { whoStyle: url.searchParams.get('who') as 'together' | 'turns' } : {}), moveFirst: model === 'gemini' || isChain(model), spokenMoves: (model === 'gemini' || isChain(model)) && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(production ? production.options : isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) }));
+      game = withRevision(parts.createGame(deckUsed, set, persona.name, recalled.map((m) => m.text).reverse(), { character: { who, wants: standing?.wants ?? {}, mood }, cohostReads, creatorName, chain: chainVoice, close, ...(url.searchParams.get('who') === 'together' || url.searchParams.get('who') === 'turns' ? { whoStyle: url.searchParams.get('who') as 'together' | 'turns' } : {}), moveFirst: model === 'gemini' || isChain(model), spokenMoves: (model === 'gemini' || isChain(model)) && env('YAPPED_SPOKEN_BIDS') !== 'off', ...(production ? production.options : isTest && url.searchParams.get('order') ? { order: url.searchParams.get('order')!.split(',') } : {}) }));
       log({ type: 'reads', who: cohostReads ? 'cohost' : 'reader' });
       if (production) keep(production.entry);
       log({ type: 'remembered', memories: recalled.map((m) => m.text) });
@@ -3008,7 +3024,7 @@ ${storyTold}`;
     // Who is who in this log, for whoever reads it as a dialogue later (scripts/game-log.ts).
     log({ type: 'names', creator: creatorName, cohost: persona.name });
     // Whose session this is and on which deck, for whoever reads the logs of earlier sessions (see cohost/worn.ts).
-    log({ type: 'session', persona: persona.id, personaVersion, ...(chosen.fellBack ? { fellBack: chosen.fellBack } : {}), ...(chosen.language ? { language: chosen.language } : {}), ...(deckUsed ? { deck: deckUsed.id, title: deckUsed.title } : {}) });
+    log({ type: 'session', persona: persona.id, personaVersion, close: closeForLog(close), ...(chosen.fellBack ? { fellBack: chosen.fellBack } : {}), ...(chosen.language ? { language: chosen.language } : {}), ...(deckUsed ? { deck: deckUsed.id, title: deckUsed.title } : {}) });
     // This week's topics, as the planner last left them on file: something it can bring up itself.
     // (Nothing is looked up from a session.)
     void keptTrends().then((found) => (topics = found.slice()), () => undefined);
