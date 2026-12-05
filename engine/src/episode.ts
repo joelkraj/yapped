@@ -11,6 +11,7 @@ import { UserError } from './http-util.js';
 import { getLlm } from './llm/llm.js';
 import { withCohostLines, type SessionEvent } from './render/autoedit.js';
 import { posesIn, writeAvatarFrames } from './render/avatar.js';
+import { finishLoudness, MIX_AUDIO } from './render/render.js';
 import { sessionWords, type Word } from './render/words.js';
 import { SESSION } from './shorts.js';
 
@@ -399,12 +400,16 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
     '[framed]subtitles=episode.ass[v]',
     '[1:a]aresample=48000[me]',
     '[2:a]aresample=48000[them]',
-    '[me][them]amix=inputs=2:duration=longest:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[a]',
+    // The mix at full level, unlimited; the second pass sets its loudness with one fixed gain and limits it.
+    // (ffmpeg's one-pass loudnorm rode the level up and down and let the 5718f1 episode out at +0.5 dBTP.)
+    '[me][them]amix=inputs=2:duration=longest:normalize=0[a]',
   ];
   await ffmpeg(
-    [...inputs, ...(await graphFromFile(graph, path.join(out, 'episode.graph.txt'))), '-map', '[v]', '-map', '[a]', '-t', durationSec.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-movflags', '+faststart', 'episode.part.mp4'],
+    [...inputs, ...(await graphFromFile(graph, path.join(out, 'episode.graph.txt'))), '-map', '[v]', '-map', '[a]', '-t', durationSec.toFixed(3), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', ...MIX_AUDIO, '-ar', '48000', 'episode.mix.mkv'],
     { cwd: out },
   );
+  await finishLoudness(path.join(out, 'episode.mix.mkv'), path.join(out, 'episode.part.mp4'), { cwd: out });
+  await fsp.unlink(path.join(out, 'episode.mix.mkv')).catch(() => undefined);
   // Written under another name and renamed when whole: a render killed part way left a half episode.mp4
   // behind, which the phone lists as the finished episode.
   await fsp.rename(path.join(out, 'episode.part.mp4'), path.join(out, 'episode.mp4'));

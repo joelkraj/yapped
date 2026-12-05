@@ -9,7 +9,7 @@ import { picturePath } from '../game/pictures.js';
 import { sessionItems, type SessionEvent } from './autoedit.js';
 import { graphFromFile } from '../editing/graph.js';
 import { writeAvatarFrames } from './avatar.js';
-import { assTime, audioSegment, captionsOnOutputClock, fitText, SHORT_AUDIO, shortMix, type RenderOptions } from './render.js';
+import { assTime, audioSegment, captionsOnOutputClock, finishLoudness, fitText, MIX_AUDIO, shortMix, type RenderOptions } from './render.js';
 import { matteCoverage, matteIsClean, NoCleanCutout } from './layout.js';
 import { buildAss, during, onOutput, soundFiles, stampAss } from './speaker.js';
 
@@ -70,12 +70,15 @@ const PUNCH = { grow: 1.13, sec: 0.9 };
 /** The game, large and in the middle of the frame, over the shot with nothing behind it. */
 const GAME = { titleY: 930, moneyY: 1012, build: 500, buildY: 1070, creatorX: 25, cohostX: 555, item: 290, priceDrop: 352 };
 /** The draft where they do not know the category: title and category at the top, the thing on the block under them, money and lists across the pair. */
-const MYSTERY = { titleY: 150, item: 250, itemY: 330, moneyY: 1010, listY: 1090, listX: { creator: 36, cohost: 556 }, listWidth: 490, revealY: 520 };
+// (The lists were 50 px and stopped a third of the way down the desk, with the lower ~55% of the frame
+// empty wood, and "Final Reveal" sat on the creator's face at 520. Now the lists grow to fill the desk down
+// to `listBottom`, and "Final Reveal" sits on the desk's back edge, under the two of them.)
+export const MYSTERY = { titleY: 150, item: 250, itemY: 330, moneyY: 1000, moneySize: 80, listY: 1080, listBottom: 1780, listX: { creator: 36, cohost: 556 }, listWidth: 490, listSize: { most: 84, least: 44 }, revealY: 885 };
 /**
  * Who Am I's lower frame, the desk under the close shot: the title, the score under it, a tick or a cross
  * as each answer comes, and the card itself, big, when it is revealed (title and score step aside for it).
  */
-const WHO = { titleY: 1590, scoreY: 1690, stamp: { x: 870, y: 1410, size: 170 }, reveal: { size: 300, y: 1440, nameY: 1800 } };
+export const WHO = { titleY: 1590, scoreY: 1690, besideX: 365, stamp: { x: 870, y: 1410, size: 170 }, reveal: { size: 300, y: 1440, nameY: 1800 } };
 /** The music under it all, and how loud each sound is against the voices. */
 // (The channel to beat uses none, and the bed made for this was wrong for it: off unless asked for with YAPPED_MUSIC.)
 const MUSIC_VOLUME = Number(process.env.YAPPED_MUSIC ?? 0) || 0;
@@ -91,7 +94,10 @@ const SOUNDS_USED: SoundCue['name'][] = ['sale', 'win'];
 const CAPTION_Y = 800;
 const GREEN = '&H4BE03B&';
 const WHITE = '&HFFFFFF&';
-const LOUD: Partial<Record<SoundCue['name'], number>> = { sale: 0.55, win: 0.6 };
+// (Who Am I's yes and no sit under the voices, a mark on the answer and not a second voice: measured on e1f767
+// (2026-12), speech there averages about -20 dB; the buzzer at 0.25 averages -24.7 dB over its 0.3 s, and the ding,
+// which dies away fast, peaks at -18 dBFS at 0.8. See whoAmIStampSounds.)
+const LOUD: Partial<Record<SoundCue['name'], number>> = { sale: 0.55, win: 0.6, ding: 0.8, buzzer: 0.25 };
 
 /**
  * Where a moment of the session lands in the Short. The cut keeps the talk and drops the gaps, and a
@@ -142,16 +148,40 @@ function held<T>(game: SessionEvent[], endSec: number, of: (event: SessionEvent)
  * smaller, then over two lines (the second indented under the first), and cut short only past that.
  * The rows were cut at 17 characters before ("A stand-up comedi", "Your childhood te").
  */
-export function mysteryList(won: string[], slots: number, width = MYSTERY.listWidth): string {
+export function mysteryList(won: string[], slots: number, width = MYSTERY.listWidth, size = 50): string {
   return Array.from({ length: slots }, (_, i) => {
     const number = `${i + 1}. `;
     const name = (won[i] ?? '').replace(/[{}\\]/g, '').trim();
-    if (!name) return number;
-    // GameList is Arial Black at 50; the number takes its own room on the first line.
-    const fit = fitText(name, { width: width - 60, size: 50, minSize: 34, maxLines: 2 });
+    if (!name) return size === 50 ? number : `{\\fs${size}}${number}`;
+    // The number takes its own room on the first line (60 px at 50).
+    const fit = fitText(name, { width: width - Math.round(size * 1.2), size, minSize: Math.round(size * 0.68), maxLines: 2 });
     const squeeze = fit.scaleX < 100 ? `\\fscx${fit.scaleX}` : '';
-    return `{\\fs${fit.size}${squeeze}}${number}${fit.lines.join(`\\N\\h\\h\\h\\h`)}{\\fs50\\fscx100}`;
+    return `{\\fs${fit.size}${squeeze}}${number}${fit.lines.join(`\\N\\h\\h\\h\\h`)}{\\fs${size}\\fscx100}`;
   }).join('\\N');
+}
+
+/**
+ * The largest list size at which both players' lists, as long as they get, fit between the list's top and
+ * the bottom of the desk: every slot a row, a long name over two. One size for the whole Short, so the rows
+ * do not change size as things are won.
+ */
+export function mysteryListSize(lists: string[][], slots: number, room = MYSTERY.listBottom - MYSTERY.listY, width = MYSTERY.listWidth): number {
+  for (let size = MYSTERY.listSize.most; size > MYSTERY.listSize.least; size -= 2) {
+    // Every name at this very size, on one line or two, unsqueezed: rows of one size, not a big empty row next to a shrunk name.
+    let whole = true;
+    const rows = (won: string[]) =>
+      Array.from({ length: slots }, (_, i) => {
+        const name = (won[i] ?? '').replace(/[{}\\]/g, '').trim();
+        if (!name) return 1;
+        const fit = fitText(name, { width: width - Math.round(size * 1.2), size, minSize: size, maxLines: 2 });
+        if (fit.scaleX < 100 || fit.lines.some((line) => line.endsWith('…'))) whole = false;
+        return fit.lines.length;
+      }).reduce((sum, n) => sum + n, 0);
+    const tallest = Math.max(slots, ...lists.map(rows));
+    // A row of Arial Black is about its size tall.
+    if (whole && tallest * size * 1.02 <= room) return size;
+  }
+  return MYSTERY.listSize.least;
 }
 
 /** Who Am I: each card over a head for as long as it is that player's card, from the edit's labels (the first held from the start, the last to the end). */
@@ -189,6 +219,44 @@ export function whoAmIReveals(game: SessionEvent[]): { atSec: number; card: stri
     }
     before = key || before;
   });
+  return out;
+}
+
+/**
+ * Who Am I's score as it stands at each moment, on the output clock. Under the title while a round is on;
+ * while a card is revealed, beside it on the left (the tick or cross is on the right), so the score the
+ * solve made is on screen. It used to be hidden for the whole reveal, and the solve comes with the reveal:
+ * the score only ever showed before it, and e1f767's "Joel's win" Short read 0-0 throughout.
+ */
+export function whoAmIScoreRows(score: (Cut & { value: { creator: number; cohost: number } })[], reveals: Cut[], names: { creator: string; cohost: string }): (Cut & { text: string })[] {
+  const out: (Cut & { text: string })[] = [];
+  const creator = names.creator.toUpperCase().replace(/[{}\\]/g, '');
+  const cohost = names.cohost.toUpperCase().replace(/[{}\\]/g, '');
+  for (const span of score) {
+    const { value } = span;
+    for (const part of besides([span], reveals)) out.push({ ...part, text: `{\\pos(${W / 2},${WHO.scoreY})\\fs56}${creator} {\\c${GREEN}}${value.creator}{\\c${WHITE}}   ${cohost} {\\c${GREEN}}${value.cohost}` });
+    for (const reveal of reveals) {
+      const startSec = Math.max(span.startSec, reveal.startSec);
+      const endSec = Math.min(span.endSec, reveal.endSec);
+      if (endSec - startSec < 0.05) continue;
+      out.push({ startSec, endSec, text: `{\\an6\\pos(${WHO.besideX},${WHO.reveal.y + WHO.reveal.size / 2})\\fs56}${creator} {\\c${GREEN}}${value.creator}{\\c${WHITE}}\\N${cohost} {\\c${GREEN}}${value.cohost}` });
+    }
+  }
+  return out.sort((a, b) => a.startSec - b.startSec);
+}
+
+/**
+ * Who Am I's yes and no sounds, one at each tick or cross drawn, on the output clock: the speaker layout's
+ * ding and buzzer. A yes that wins the round is left to the win sound already there (within 0.6 s).
+ */
+export function whoAmIStampSounds(stamps: NonNullable<EditDecision['stamps']>, cuts: Cut[], winsAt: number[]): { name: 'ding' | 'buzzer'; at: number }[] {
+  const out: { name: 'ding' | 'buzzer'; at: number }[] = [];
+  for (const stamp of stamps) {
+    const at = onOutput(stamp.atSec, cuts);
+    if (at === null) continue;
+    if (stamp.kind === 'yes' && winsAt.some((win) => Math.abs(win - at) <= 0.6)) continue;
+    out.push({ name: stamp.kind === 'yes' ? 'ding' : 'buzzer', at });
+  }
   return out;
 }
 
@@ -300,10 +368,11 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     add(0, total, 'GameTitle', `{\\pos(${W / 2},${MYSTERY.titleY})\\fs84}${title.length > 24 ? 'MYSTERY DRAFT' : title}`);
     add(0, total, 'GameRed', `{\\pos(${W / 2},${MYSTERY.titleY + 86})}They don't know the category:\\N(${category || 'a secret'})`);
     const won = held(game, timeline.durationSec, (event) => (event.lineups ? { creator: (event.lineups.creator ?? []).map((slot) => slot.item), cohost: (event.lineups.cohost ?? []).map((slot) => slot.item) } : null));
+    const listSize = mysteryListSize(won.flatMap((span) => [span.value.creator, span.value.cohost]), slots);
     for (const span of captionsOnOutputClock(won, edit.cuts)) {
       for (const player of ['creator', 'cohost'] as Player[]) {
         const x = player === 'creator' ? MYSTERY.listX.creator : MYSTERY.listX.cohost;
-        add(span.startSec, span.endSec, 'GameList', `{\\an7\\pos(${x},${MYSTERY.listY})}${mysteryList(span.value[player], slots)}`);
+        add(span.startSec, span.endSec, 'GameList', `{\\an7\\pos(${x},${MYSTERY.listY})}${mysteryList(span.value[player], slots, MYSTERY.listWidth, listSize)}`);
       }
     }
     const over = game.find((event) => event.phase === 'finished');
@@ -324,9 +393,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     const clear = (spans: Cut[]) => besides(spans, whoReveals);
     for (const span of clear([{ startSec: 0, endSec: total }])) add(span.startSec, span.endSec, 'GameTitle', `{\\pos(${W / 2},${WHO.titleY})\\fs${title.length > 30 ? 50 : title.length > 22 ? 60 : 70}}${title}`);
     const score = held(game, timeline.durationSec, (event) => (event.score ? { creator: Number(event.score.creator ?? 0), cohost: Number(event.score.cohost ?? 0) } : null));
-    for (const span of captionsOnOutputClock(score, edit.cuts)) {
-      for (const part of clear([span])) add(part.startSec, part.endSec, 'GameMoney', `{\\pos(${W / 2},${WHO.scoreY})\\fs56}${names.creator.toUpperCase()} {\\c${GREEN}}${span.value.creator}{\\c${WHITE}}   ${names.cohost.toUpperCase()} {\\c${GREEN}}${span.value.cohost}`);
-    }
+    for (const row of whoAmIScoreRows(captionsOnOutputClock(score, edit.cuts), whoReveals, names)) add(row.startSec, row.endSec, 'GameMoney', row.text);
     for (const reveal of whoReveals) add(reveal.startSec, reveal.endSec, 'GameTitle', `{\\pos(${W / 2},${WHO.reveal.nameY})\\fs64}${reveal.name}`);
     for (const stamp of edit.stamps ?? []) {
       const at = onOutput(stamp.atSec, edit.cuts);
@@ -334,7 +401,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     }
   }
   for (const span of captionsOnOutputClock(money, edit.cuts)) {
-    add(span.startSec, span.endSec, 'GameMoney', `{\\pos(${W / 2},${mystery ? MYSTERY.moneyY : GAME.moneyY})}${names.creator}: {\\c${GREEN}}$${span.value.creator}{\\c${WHITE}}      ${names.cohost}: {\\c${GREEN}}$${span.value.cohost}`);
+    add(span.startSec, span.endSec, 'GameMoney', `{\\pos(${W / 2},${mystery ? MYSTERY.moneyY : GAME.moneyY})${mystery ? `\\fs${MYSTERY.moneySize}` : ''}}${names.creator}: {\\c${GREEN}}$${span.value.creator}{\\c${WHITE}}      ${names.cohost}: {\\c${GREEN}}$${span.value.cohost}`);
   }
   const itemSize = mystery ? MYSTERY.item : GAME.item;
   const itemY = mystery ? MYSTERY.itemY : GAME.buildY + (GAME.build - GAME.item) / 2;
@@ -512,7 +579,10 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   // and light music low under all of it (made once: scripts/make-sounds.ts).
   const made = path.join(repoRoot, 'engine', 'assets', 'sounds');
   const files = await soundFiles(opts.soundDir);
-  const cues = (edit.sounds ?? []).filter((cue) => SOUNDS_USED.includes(cue.name)).map((cue) => ({ name: cue.name, at: nearOutput(cue.atSec, edit.cuts) })).sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).filter((cue): cue is { name: SoundCue['name']; at: number } => cue.at !== null);
+  const results = (edit.sounds ?? []).filter((cue) => SOUNDS_USED.includes(cue.name)).map((cue) => ({ name: cue.name, at: nearOutput(cue.atSec, edit.cuts) })).filter((cue): cue is { name: SoundCue['name']; at: number } => cue.at !== null);
+  // Who Am I draws a tick or a cross at each answer: each gets its sound, as in the speaker layout.
+  const answers = whoAmI ? whoAmIStampSounds(edit.stamps ?? [], edit.cuts, results.filter((cue) => cue.name === 'win').map((cue) => cue.at)) : [];
+  const cues: { name: SoundCue['name']; at: number }[] = [...results, ...answers].sort((a, b) => a.at - b.at);
   const mixed: string[] = ['[ca]'];
   for (const name of Object.keys(files) as SoundCue['name'][]) {
     // (The same sentence is heard twice by the game now and then: two rings on top of each other are one.)
@@ -540,7 +610,11 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   // Rendered under another name and renamed when whole: a render cut off by a restart left an empty
   // studio.mp4 behind (2026-11-24), which is a Short to anything that only looks at the name.
   const partFile = path.join(outDir, 'studio.part.mp4');
-  await ffmpeg([...inputs, ...(await graphFromFile(graph, path.join(outDir, 'studio.graph.txt'))), '-map', '[v]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', String(FPS), ...SHORT_AUDIO, '-t', total.toFixed(3), '-movflags', '+faststart', partFile], { cwd: outDir });
+  const mixFile = path.join(outDir, 'studio.mix.mkv');
+  await ffmpeg([...inputs, ...(await graphFromFile(graph, path.join(outDir, 'studio.graph.txt'))), '-map', '[v]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', String(FPS), ...MIX_AUDIO, '-t', total.toFixed(3), mixFile], { cwd: outDir });
+  // Every Short at the same loudness, the limiter last (render.ts).
+  await finishLoudness(mixFile, partFile, { cwd: outDir });
+  await fsp.unlink(mixFile).catch(() => undefined);
   await fsp.rename(partFile, outFile);
   return outFile;
 }

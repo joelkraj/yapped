@@ -61,10 +61,96 @@ export const SHORT_LIMITER = 'alimiter=limit=0.79:level=0:latency=1:attack=5:rel
  */
 export const SHORT_AUDIO = ['-c:a', 'aac', '-b:a', '256k'];
 
-/** Mix the Short's sound sources into `[label]`, the limiter last. */
+/**
+ * Mix the Short's sound sources into `[label]`, at full level and unlimited. The mix is written as float
+ * samples (`MIX_AUDIO`), so nothing over full scale is lost, and `finishLoudness` then brings the whole
+ * Short to the target loudness and puts the limiter last.
+ */
 export function shortMix(sources: string[], label = 'aout'): string {
-  if (sources.length <= 1) return `${sources[0] ?? '[ca]'}${SHORT_LIMITER}[${label}]`;
-  return `${sources.join('')}amix=inputs=${sources.length}:duration=first:normalize=0,${SHORT_LIMITER}[${label}]`;
+  if (sources.length <= 1) return `${sources[0] ?? '[ca]'}anull[${label}]`;
+  return `${sources.join('')}amix=inputs=${sources.length}:duration=first:normalize=0[${label}]`;
+}
+
+/**
+ * How loud every Short and episode is, integrated over the whole video. The evaluation (2026-12) measured
+ * Shorts from -11.0 to -17.1 LUFS, so one Short sounded twice as loud as the next; the platforms play
+ * around -14, and so does every Short now.
+ */
+export const LOUDNESS_TARGET = -14;
+/** The highest true peak allowed out of the encoder. */
+export const TRUE_PEAK_CEILING = -1;
+/** The mix before loudness: float samples in Matroska, so a mix over full scale is not clipped on the way. */
+export const MIX_AUDIO = ['-c:a', 'pcm_f32le'];
+
+export interface Loudness {
+  /** Integrated loudness, LUFS. */
+  integrated: number;
+  /** True peak, dBTP. */
+  truePeak: number;
+}
+
+/** Read the summary ffmpeg's ebur128 filter prints: integrated loudness and true peak. */
+export function parseEbur128(stderr: string): Loudness {
+  const summary = stderr.slice(stderr.lastIndexOf('Summary:'));
+  const integrated = Number(/I:\s+(-?[\d.]+|-inf)\s+LUFS/.exec(summary)?.[1]);
+  const truePeak = Number(/Peak:\s+(-?[\d.]+|-inf)\s+dBFS/.exec(summary)?.[1]);
+  return { integrated: Number.isFinite(integrated) ? integrated : -70, truePeak: Number.isFinite(truePeak) ? truePeak : -70 };
+}
+
+/** Measure a file's (first) sound track. */
+export async function measureLoudness(file: string): Promise<Loudness> {
+  const { stderr } = await ffmpeg(['-nostats', '-i', file, '-map', '0:a:0', '-af', 'ebur128=peak=true:framelog=quiet', '-f', 'null', '-']);
+  return parseEbur128(stderr);
+}
+
+/**
+ * The gain that brings a mix to the target: one fixed number for the whole video, so the level never moves
+ * within it (ffmpeg's one-pass loudnorm rides the gain up and down, which pumps). Kept within +-20 dB, and
+ * nothing at all for a track with no measurable sound.
+ */
+export function loudnessGain(integrated: number, target = LOUDNESS_TARGET): number {
+  if (!Number.isFinite(integrated) || integrated <= -60) return 0;
+  return Math.max(-20, Math.min(20, target - integrated));
+}
+
+/** The finishing chain: the fixed gain, then the look-ahead limiter, with its ceiling lowered by `lowerDb` if a first encode still went over. */
+export function finishChain(gainDb: number, lowerDb = 0): string {
+  const limiter = lowerDb > 0 ? SHORT_LIMITER.replace(/limit=([\d.]+)/, (_, limit: string) => `limit=${(Number(limit) * 10 ** (-lowerDb / 20)).toFixed(3)}`) : SHORT_LIMITER;
+  return `volume=${gainDb.toFixed(2)}dB,${limiter}`;
+}
+
+/**
+ * The second pass over a rendered mix: measure it, bring it to the target loudness with one gain, limit it,
+ * and encode the sound once, the picture copied as it is. If the encode still has a true peak over the
+ * ceiling, it is made again with the limiter that much lower; if the limiter then took the loudness more
+ * than half a unit off the target, the one gain is corrected and it is made again. Returns the finished
+ * file's loudness.
+ */
+export async function finishLoudness(mixFile: string, outFile: string, opts: { cwd?: string; audio?: string[]; target?: number } = {}): Promise<Loudness> {
+  const target = opts.target ?? LOUDNESS_TARGET;
+  const before = await measureLoudness(mixFile);
+  let gain = loudnessGain(before.integrated, target);
+  let lower = 0;
+  let after: Loudness = before;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await ffmpeg(['-i', mixFile, '-map', '0:v:0', '-map', '0:a:0', '-c:v', 'copy', '-af', finishChain(gain, lower), ...(opts.audio ?? SHORT_AUDIO), '-ar', '48000', '-movflags', '+faststart', outFile], { cwd: opts.cwd });
+    after = await measureLoudness(outFile);
+    const over = after.truePeak > TRUE_PEAK_CEILING;
+    const off = before.integrated > -60 && Math.abs(after.integrated - target) > 0.5;
+    if (!over && !off) break;
+    if (over) lower += after.truePeak - TRUE_PEAK_CEILING + 0.3;
+    else gain = Math.max(-20, Math.min(20, gain + (target - after.integrated)));
+  }
+  // The ceiling wins over the target: a last make with the limiter lower still, if it was over.
+  if (after.truePeak > TRUE_PEAK_CEILING) {
+    lower += after.truePeak - TRUE_PEAK_CEILING + 0.5;
+    await ffmpeg(['-i', mixFile, '-map', '0:v:0', '-map', '0:a:0', '-c:v', 'copy', '-af', finishChain(gain, lower), ...(opts.audio ?? SHORT_AUDIO), '-ar', '48000', '-movflags', '+faststart', outFile], { cwd: opts.cwd });
+    after = await measureLoudness(outFile);
+  }
+  // What was done, next to the video (studio.loudness.json, speaker.loudness.json, episode.loudness.json).
+  const record = mixFile.replace(/\.mix\.mkv$/, '.loudness.json');
+  if (record !== mixFile) await fsp.writeFile(record, JSON.stringify({ before, gainDb: Number(gain.toFixed(2)), limiterLoweredDb: Number(lower.toFixed(2)), after }, null, 2));
+  return after;
 }
 
 /**
@@ -319,17 +405,19 @@ export async function renderShort(opts: RenderOptions): Promise<string> {
   graph.push(shortMix(['[ca]']));
 
   const outFile = path.join(outDir, `${shape}.mp4`);
+  const mixFile = path.join(outDir, `${shape}.mix.mkv`);
   await ffmpeg(
     [
       ...inputs,
       ...(await graphFromFile(graph, path.join(outDir, `${shape}.graph.txt`))),
       '-map', '[v]', '-map', '[aout]',
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', String(FPS),
-      ...SHORT_AUDIO,
-      '-movflags', '+faststart',
-      outFile,
+      ...MIX_AUDIO,
+      mixFile,
     ],
     { cwd: outDir },
   );
+  await finishLoudness(mixFile, outFile, { cwd: outDir });
+  await fsp.unlink(mixFile).catch(() => undefined);
   return outFile;
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { EditDecision } from '@yapped/shared';
 import type { SessionEvent } from '../src/render/autoedit.js';
-import { fitText, SHORT_AUDIO, SHORT_LIMITER, shortMix, textWidth } from '../src/render/render.js';
+import { finishChain, fitText, SHORT_AUDIO, SHORT_LIMITER, shortMix, textWidth } from '../src/render/render.js';
 import { boardSlotWidth, boardTitleFit, buildAss } from '../src/render/speaker.js';
 import { mysteryList, whoAmICards, whoAmIReveals } from '../src/render/studio.js';
 
@@ -145,12 +145,13 @@ test('Who Am I reveals: each card given away, solved or given up, once', () => {
   ]);
 });
 
-test('every Short mix ends in a limiter under -1 dBFS that only takes peaks off', () => {
+test('every Short ends in a limiter under -1 dBFS that only takes peaks off, after its loudness is set', () => {
   const limit = Number(/limit=([\d.]+)/.exec(SHORT_LIMITER)![1]);
   assert.ok(limit <= 10 ** (-1 / 20), `limit ${limit}`);
   assert.match(SHORT_LIMITER, /level=0/);
-  assert.match(shortMix(['[ca]', '[x]']), /amix=inputs=2:duration=first:normalize=0,alimiter=.*\[aout\]$/);
-  assert.match(shortMix(['[ca]']), /^\[ca\]alimiter=.*\[aout\]$/);
+  // The mix itself is unlimited (float samples); the finishing pass sets one gain, then limits.
+  assert.match(shortMix(['[ca]', '[x]']), /amix=inputs=2:duration=first:normalize=0\[aout\]$/);
+  assert.match(finishChain(3), /^volume=3\.00dB,alimiter=.*level=0/);
   // 192k AAC put back up to 1.9 dB over the limiter on clipped speech.
   assert.ok(Number.parseInt(SHORT_AUDIO[SHORT_AUDIO.indexOf('-b:a') + 1]!, 10) >= 256);
 });

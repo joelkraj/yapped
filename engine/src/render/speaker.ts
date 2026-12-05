@@ -7,7 +7,7 @@ import { picturePath } from '../game/pictures.js';
 import { POP_SEC } from './autoedit.js';
 import { graphFromFile } from '../editing/graph.js';
 import { writeAvatarFrames } from './avatar.js';
-import { assTime, audioSegment, captionsOnOutputClock, fitText, fittedAss, SHORT_AUDIO, shortMix, textWidth, type RenderOptions } from './render.js';
+import { assTime, audioSegment, captionsOnOutputClock, finishLoudness, fitText, fittedAss, MIX_AUDIO, shortMix, textWidth, type RenderOptions } from './render.js';
 
 // The speaker layout, 1080 by 1920. Whoever is talking has the whole frame and the other one sits in
 // the bottom-left corner, clear of the buttons a Shorts player draws down the right-hand side.
@@ -581,20 +581,23 @@ export async function renderSpeakerShort(opts: RenderOptions & { soundDir: strin
   // Written under another name and renamed when whole, as the studio render is: a render killed part way
   // must not leave a speaker.mp4 that is taken for the finished Short.
   const partFile = path.join(outDir, 'speaker.part.mp4');
+  const mixFile = path.join(outDir, 'speaker.mix.mkv');
   await ffmpeg(
     [
       ...inputs,
       ...(await graphFromFile(graph, path.join(outDir, 'speaker.graph.txt'))),
       '-map', '[v]', '-map', '[aout]',
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', String(FPS),
-      ...SHORT_AUDIO,
+      ...MIX_AUDIO,
       // The picture must not outlast the sound: a layer that never ends would otherwise hold the last frame.
       '-t', edit.cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0).toFixed(3),
-      '-movflags', '+faststart',
-      partFile,
+      mixFile,
     ],
     { cwd: outDir },
   );
+  // Every Short at the same loudness, the limiter last (render.ts).
+  await finishLoudness(mixFile, partFile, { cwd: outDir });
+  await fsp.unlink(mixFile).catch(() => undefined);
   await fsp.rename(partFile, outFile);
   return outFile;
 }
