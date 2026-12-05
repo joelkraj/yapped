@@ -233,7 +233,7 @@ export async function speechIn(projectDir: string, timeline: Timeline, events: S
  * from 21 to 27 Nov, the worst a second and a half). Beats now widen only up to where their neighbours,
  * as widened, begin and end, and the cuts are put in order and joined where they still touch.
  */
-export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>, readerSpans: Span[], durationSec: number, pace: { style?: EditStyle; earned?: Cut[]; words?: Timed[] } = {}): Cut[] {
+export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>, readerSpans: Span[], durationSec: number, pace: { style?: EditStyle; earned?: Cut[]; words?: Timed[]; logged?: Span[] } = {}): Cut[] {
   const style = PACING[pace.style ?? 'tight'];
   // The session's own words (events/words.json), when there are any: they say where a line starts and
   // ends, and a stretch of sound with no word in it (a breath, a chair, the room) is nobody's line.
@@ -262,6 +262,13 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
       const from = words.length ? lineStart(words, startSec, Math.max(before.startSec - 0.1, startSec - 1.5)) : before.startSec;
       if (from !== null) startSec = Math.max(from - 0.05, startSec - 1.5, beats.at(-1)?.endSec ?? 0);
     }
+    // A word the transcript timed late: Gremlin's "Six." (6b90ef, 27 Nov) is on the voice track from
+    // 82.68 s, but written at 83.16 s, and the beat opened at 83.01 s on the middle of it. A beat that opens
+    // just before a word, inside that speaker's own stretch of sound, opens where the sound does (when that
+    // is close: the creator's mic can carry the room for a minute, and that is no word's onset).
+    const first = words.find((word) => word.startSec >= startSec - 0.02 && word.startSec <= startSec + 0.5);
+    const onset = first && spoke[first.speaker as OnCameraSpeaker]?.find((span) => span.startSec < startSec - 0.05 && span.endSec > first.startSec);
+    if (onset && startSec - onset.startSec <= 0.6) startSec = Math.min(startSec, Math.max(onset.startSec - 0.05, beats.at(-1)?.endSec ?? 0));
     const going = everyone.find((span) => span.startSec < endSec - 0.05 && span.endSec > endSec + 0.08);
     if (going) {
       // On to the end of the line in progress, and never into a new sentence: the penthouse Short (18 Nov)
@@ -274,8 +281,19 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
     }
     beats.push({ ...beat, startSec: Math.min(startSec, beat.startSec), endSec });
   });
-  // (One beat that runs for a minute or more is a whole conversation, not picked lines: see cutsFromSpeech.)
+  // (One beat that runs for a minute or more is a whole conversation, not picked lines: see cutsFromSpeech;
+  // a gap kept below does not make one.)
   const whole = beats.some((beat) => beat.endSec - beat.startSec > 30);
+  // Lines the session log says were said where the transcript has no word (see unwrittenLines). Two beats
+  // with one of them in the short gap between them keep the gap: it is the exchange. The 6b90ef whole
+  // game (27 Nov) cut Joel's "Four." between Gremlin's "Three." and "Five.", and his opening "$2" before
+  // Gremlin's "Three.", because local Whisper wrote neither. (The silences in a kept gap still go.)
+  for (const said of pace.logged ?? []) {
+    beats.forEach((beat, i) => {
+      const next = beats[i + 1];
+      if (next && next.startSec - beat.endSec <= BRIDGE_SEC && said.startSec < next.startSec && said.endSec > beat.endSec) beat.endSec = Math.max(beat.endSec, next.startSec);
+    });
+  }
   const earned = { spans: pace.earned ?? [], gap: style.earnedGap };
   let cuts = cutsFromSpeech(beats, [...spoke.creator, ...spoke.cohost, ...readerSpans], whole || (style.longestGap !== LONGEST_GAP ? style.longestGap : false), earned);
   // A Short stops at three minutes: a whole conversation over that gives up its longer pauses first.
@@ -309,6 +327,37 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
 }
 
 type Timed = Span & { text?: string; speaker?: string };
+
+/** Two beats this close, with a line the transcript missed between them, are kept joined. */
+const BRIDGE_SEC = 3.5;
+
+/**
+ * Lines the session log records as said, where the transcript (events/words.json) has no word: local
+ * Whisper leaves out short loud ones, often the bids ("Four.", "$2."). The creator's are logged by the
+ * live speech-to-text a second or two after they were said (`you-text`), so the line is placed on the
+ * creator's sound in the second and a half or so before that, longer for more words; the cohost's
+ * (`cohost-reply`) are logged as they start, with their length. A line is left out when the transcript
+ * has a word of that speaker's there, or nobody's sound is on that track there.
+ */
+export function unwrittenLines(events: { t: number; type: string; text?: string; durationSec?: number }[], words: Timed[], spoke: Record<OnCameraSpeaker, Span[]>): (Span & { text: string; speaker: OnCameraSpeaker })[] {
+  const out: (Span & { text: string; speaker: OnCameraSpeaker })[] = [];
+  for (const event of events) {
+    const speaker: OnCameraSpeaker | null = event.type === 'you-text' ? 'creator' : event.type === 'cohost-reply' ? 'cohost' : null;
+    if (!speaker || !event.text?.trim()) continue;
+    const count = event.text.trim().split(/\s+/).length;
+    const from = speaker === 'creator' ? event.t - 1.6 - 0.3 * count : event.t;
+    const to = speaker === 'creator' ? event.t - 0.2 : event.t + (event.durationSec ?? 0.3 * count);
+    if (words.some((word) => word.speaker === speaker && word.startSec < to + 0.4 && word.endSec > from)) continue;
+    const heard = spoke[speaker].filter((span) => span.startSec < to && span.endSec > from);
+    if (!heard.length) continue;
+    const line = { startSec: Math.max(from, heard[0]!.startSec), endSec: Math.min(to, heard.at(-1)!.endSec), text: event.text.trim(), speaker };
+    // (The creator's line is sometimes logged twice, a moment apart.)
+    const same = out.find((each) => each.speaker === speaker && each.startSec < line.endSec && line.startSec < each.endSec);
+    if (same) same.endSec = Math.max(same.endSec, line.endSec);
+    else if (line.endSec > line.startSec) out.push(line);
+  }
+  return out;
+}
 /** A word that closes a sentence. */
 const endsSentence = (word: Timed) => /[.?!]["')\]]*$/.test(word.text ?? '');
 
@@ -400,6 +449,25 @@ export function wholeWords(cuts: Cut[], words: Timed[], durationSec: number): Cu
   return out;
 }
 
+/**
+ * Where the quietest hundredth of a second between `from` and `to` ends, all the tracks' loudness (one
+ * value per WINDOW, from each track's offset on the session clock) added up: where to stop when two
+ * words run into each other. (The end of it, so the dip itself is kept and the next word is not.)
+ */
+export function quietestAt(tracks: { offsetSec: number; loud: number[] }[], from: number, to: number, window = WINDOW): number {
+  let best = to;
+  let least = Infinity;
+  for (let step = 0; from + step * window <= to - window + 1e-9; step++) {
+    const t = from + step * window;
+    const level = tracks.reduce((sum, track) => sum + (track.loud[Math.floor((t - track.offsetSec) / window + 1e-6)] ?? 0), 0);
+    if (level < least - 1e-12) {
+      least = level;
+      best = t + window;
+    }
+  }
+  return best;
+}
+
 /** How far after the end of a kept line a game result may be logged and still ring on that line. */
 export const RESULT_REACH_SEC = 1.2;
 /** How soon before a kept stretch starts a result may be logged and ring as it starts. */
@@ -443,7 +511,18 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   // The stretches a pause can earn its time in: just before and after a game result, and inside a mark.
   const results = events.filter((event) => event.type === 'sound' && ['sale', 'lock', 'win', 'reveal'].includes(event.name ?? '')).map((event) => ({ startSec: event.t - ANTICIPATION_SEC, endSec: event.t + REACTION_AFTER_RESULT_SEC }));
   const sessionSaid = await sessionWords(projectDir, timeline);
-  const planned = planCuts(opts.beats, spoke, readerSpans, timeline.durationSec, { style, earned: style === 'moment' ? [...results, ...editorial.marks] : [], words: sessionSaid });
+  const planned = planCuts(opts.beats, spoke, readerSpans, timeline.durationSec, { style, earned: style === 'moment' ? [...results, ...editorial.marks] : [], words: sessionSaid, logged: unwrittenLines(events as never, sessionSaid, spoke) });
+  // A Short whose last word runs straight on into the next one has no room for a closing hold, and its end
+  // is only as good as the transcript's timing of where one word gives way to the other: the d7678f whole
+  // game (25 Nov) ended on "food." exactly where "Are" began, with the mic already rising. It ends where
+  // the sound dips between the two, near there, instead.
+  const closing = planned.at(-1)!;
+  const at = closing.endSec;
+  const runsOn = sessionSaid.some((word) => word.endSec > at - 0.1 && word.endSec <= at + 0.02) && sessionSaid.some((word) => word.startSec >= at - 0.06 && word.startSec < at + 0.1 && word.endSec > at + 0.02);
+  if (runsOn) {
+    const levels = await Promise.all([mic, voice].map(async (track) => ({ offsetSec: track.offsetSec, loud: await loudness(path.join(projectDir, track.file), WINDOW) })));
+    closing.endSec = Math.max(closing.startSec + 0.1, quietestAt(levels, closing.endSec - 0.08, closing.endSec + 0.02));
+  }
   // Nothing left out goes in, however the beats were chosen or widened: the stretches are cut out of the
   // finished cuts, the closing hold included.
   // (A piece left with nobody speaking in it, the tail of a closing hold, is not a cut.)

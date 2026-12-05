@@ -9,7 +9,7 @@ import type { Cut } from '@yapped/shared';
 // The edit's modules read where the projects are when they are loaded, so a temporary folder is set first.
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-results-holds-'));
 process.env.YAPPED_PROJECTS = root;
-const { buildEdit, planCuts, resultAt, wholeWords } = await import('../src/render/autoedit.js');
+const { buildEdit, planCuts, quietestAt, resultAt, unwrittenLines, wholeWords } = await import('../src/render/autoedit.js');
 
 // What the editorial evaluation of 4-5 Dec found in the cutter, on Joel's recordings re-edited offline
 // (docs/studio/editorial-eval.md, group 1). Each case is the shape of a real one, reduced.
@@ -134,4 +134,54 @@ test('a sale logged in a silence the cut takes out still rings in the Short', as
   // At the end of the line that decided it, inside the cut.
   assert.ok(edit.cuts.some((cut) => sale[0]!.atSec >= cut.startSec && sale[0]!.atSec <= cut.endSec));
   assert.ok(sale[0]!.atSec > 3.5 && sale[0]!.atSec < 4.2, `the sale rings at ${sale[0]!.atSec}`);
+});
+
+// The review of dde92af (5 Dec): widening by the words alone lost lines local Whisper never wrote.
+
+test('a bid the transcript missed, between two kept beats, stays in the Short', () => {
+  // The 6b90ef whole game (27 Nov): Gremlin "Three.", Joel "Four." (loud on the mic at 38.4-38.7 s, logged
+  // at 39.9 s, not in words.json), Gremlin "Five.". The whole-game beats skip the unwritten bid, and the
+  // Short went "Three." straight to "Five.".
+  const words = [...line('cohost', 37.6, 'Three.', 0.39), ...line('cohost', 40.49, 'Five.', 0.43), ...line('creator', 41.23, 'Seven okay', 0.4)];
+  // (The creator's mic carries the room, so it reads as one long stretch of sound.)
+  const spoke = { creator: [{ startSec: 24.83, endSec: 41.67 }], cohost: [{ startSec: 37.61, endSec: 37.94 }, { startSec: 40.2, endSec: 40.89 }] };
+  const beats = [{ startSec: 32.75, endSec: 38.29 }, { startSec: 40.34, endSec: 44.05 }];
+  const events = [{ t: 37.531, type: 'cohost-reply', text: 'Three.', durationSec: 0.84 }, { t: 39.908, type: 'you-text', text: 'Four.' }, { t: 40.025, type: 'you-text', text: 'four' }, { t: 40.173, type: 'cohost-reply', text: 'Five.', durationSec: 1.08 }];
+  const logged = unwrittenLines(events, words, spoke);
+  assert.equal(logged.length, 1, `only the unwritten bid: ${JSON.stringify(logged)}`);
+  assert.equal(logged[0]!.speaker, 'creator');
+  assert.ok(logged[0]!.startSec <= 38.4 && logged[0]!.endSec >= 38.7, `the bid is placed at ${logged[0]!.startSec}-${logged[0]!.endSec}`);
+  const kept = (cuts: Cut[], from: number, to: number) => cuts.some((cut) => cut.startSec <= from && cut.endSec >= to);
+  assert.ok(!kept(planCuts(beats, spoke, [], 400, { words }), 38.4, 38.7), 'without the log the bid is cut (the dde92af behaviour)');
+  assert.ok(kept(planCuts(beats, spoke, [], 400, { words, logged }), 38.4, 38.7), 'with it the bid is kept');
+});
+
+test('a line the session log has is not unwritten when the transcript has it, or when nothing was heard', () => {
+  const spoke = { creator: [{ startSec: 10, endSec: 11 }], cohost: [] };
+  // Written: no extra line.
+  assert.deepEqual(unwrittenLines([{ t: 12, type: 'you-text', text: 'Four.' }], line('creator', 10.2, 'Four.'), spoke), []);
+  // Silence on the creator's mic where it would have been said: nothing to keep.
+  assert.deepEqual(unwrittenLines([{ t: 20, type: 'you-text', text: 'Four.' }], [], spoke), []);
+  // A gap too long to be one exchange is not bridged.
+  const logged = unwrittenLines([{ t: 12, type: 'you-text', text: 'Four.' }], [], { creator: [{ startSec: 10, endSec: 11 }], cohost: [] });
+  const cuts = planCuts([{ startSec: 5, endSec: 9.5 }, { startSec: 14, endSec: 16 }], { creator: [{ startSec: 5, endSec: 9.4 }, { startSec: 10, endSec: 11 }, { startSec: 14.1, endSec: 15.9 }], cohost: [] }, [], 60, { words: [], logged });
+  assert.ok(!cuts.some((cut) => cut.startSec < 10.5 && cut.endSec > 10.5), JSON.stringify(cuts));
+});
+
+test('a beat that opens on a word the transcript timed late opens where its sound starts', () => {
+  // Gremlin's "Six." (6b90ef) is on the voice track from 82.68 s, written at 83.16 s; the beat opened at
+  // 83.01 s, on the middle of the word.
+  const words = [...line('creator', 80.97, 'five', 0.43), ...line('cohost', 83.16, 'six', 0.36), ...line('creator', 83.73, 'Eight.', 0.46)];
+  const spoke = { creator: [{ startSec: 81.43, endSec: 118.56 }], cohost: [{ startSec: 82.68, endSec: 83.24 }] };
+  const cuts = planCuts([{ startSec: 79.49, endSec: 81.7 }, { startSec: 83.01, endSec: 84.49 }], spoke, [], 400, { words });
+  const opening = cuts.find((cut) => cut.endSec > 83.5)!;
+  assert.ok(opening.startSec <= 82.68, `the cut with "six" opens at ${opening.startSec.toFixed(2)} s, after its sound starts at 82.68 s`);
+  // The creator's mic carrying the room for half a minute is not a word's onset (the samurai case above).
+});
+
+test('two words that run into each other are parted where the sound dips', () => {
+  // d7678f (25 Nov): "food." written to end at 303.64 s where "Are" starts; on the mic the dip is at 303.61.
+  const levels = [-7, -6, -7, -9, -9, -11, -12, -15, -17, -19, -19, -24, -20, -18, -16, -17, -17].map((db) => 10 ** (db / 20));
+  const at = quietestAt([{ offsetSec: 303.5, loud: levels }, { offsetSec: 0, loud: [] }], 303.56, 303.66);
+  assert.ok(Math.abs(at - 303.62) < 0.006, `stops at ${at}`);
 });
