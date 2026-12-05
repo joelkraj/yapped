@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -11,6 +11,7 @@ import { graphFromFile } from '../editing/graph.js';
 import { writeAvatarFrames } from './avatar.js';
 import { assTime, audioSegment, captionsOnOutputClock, finishLoudness, fitText, MIX_AUDIO, shortMix, type RenderOptions } from './render.js';
 import { matteCoverage, matteIsClean, NoCleanCutout } from './layout.js';
+import { cameraShape, creatorShotTop, CUTOUT_VERSION, cutoutReport, matteFrames, matteShape, whyNotSeated } from './cutout.js';
 import { buildAss, during, onOutput, soundFiles, stampAss } from './speaker.js';
 
 /**
@@ -312,14 +313,16 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   const slots = Math.max(1, Math.min(6, ...game.map((event) => (event as { slots?: number }).slots ?? 0).filter((n) => n > 0), 6));
 
   // (Which way up the camera is: a phone on its end, or a webcam on its side.)
-  const shape = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', path.join(projectDir, cam.file)], { encoding: 'utf8' }).stdout.trim().split(',').map(Number);
-  const wide = (shape[0] ?? 0) > (shape[1] ?? 1);
-  const wideH = wide ? Math.round((WIDE_SEAT.w * (shape[1] ?? 9)) / (shape[0] ?? 16) / 2) * 2 : 0;
+  // (Turned upright first: a phone stores a portrait picture as a wide one with a quarter turn, and e1f767's
+  // was taken for a wide camera, drawn three times too tall, so the desk showed only the top of the picture.)
+  const shape = cameraShape(path.join(projectDir, cam.file));
+  const wide = shape.width > shape.height;
+  const wideH = wide ? Math.round((WIDE_SEAT.w * (shape.height || 9)) / (shape.width || 16) / 2) * 2 : 0;
 
   // 1. The camera, cut to the Short's own stretches, and nothing else: this is what gets cut out.
   const camCut = path.join(outDir, 'studio.cam.mp4');
   const matte = path.join(outDir, 'studio.matte.mp4');
-  const key = JSON.stringify([edit.cuts, wide, 1920]);
+  const key = JSON.stringify([edit.cuts, wide, 1920, CUTOUT_VERSION]);
   const keyFile = path.join(outDir, 'studio.cuts.json');
   const fresh = fs.existsSync(camCut) && fs.existsSync(matte) && fs.existsSync(keyFile) && (await fsp.readFile(keyFile, 'utf8')) === key;
   if (!fresh) {
@@ -333,6 +336,14 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   // let whoever asked fall back to the layout that needs no cut-out.
   const cutout = matteIsClean(await matteCoverage(matte));
   if (!cutout.clean && process.env.YAPPED_CUTOUT !== 'any') throw new NoCleanCutout(cutout.why);
+  const meW = wide ? WIDE_SEAT.w : SEAT.creator.w;
+  const meH = wide ? wideH : Math.round((meW * 1920) / 1080);
+  const meX = wide ? WIDE_SEAT.middleX - WIDE_SEAT.w / 2 : SEAT.creator.x;
+  const meY = wide ? WALL_H + WIDE_SEAT.below - wideH : SEAT.creator.y;
+  const seat = { x: meX, y: meY, w: meW, h: meH };
+  const where = matteShape(await matteFrames(matte), 64);
+  const unseated = whyNotSeated(where, seat, whoAmI ? WHO_DESK : WALL_H, cutoutReport(matte));
+  if (unseated && process.env.YAPPED_CUTOUT !== 'any') throw new NoCleanCutout(unseated);
 
   // 2. The cohost's puppet, its mouth moved by its own voice, and shut while the reader reads on the same track.
   const reading = events.filter((event) => event.type === 'reader').map((event) => ({ startSec: event.t - 0.1, endSec: event.t + ((event as { ms?: number }).ms ?? 1500) / 1000 + 0.25 }));
@@ -456,9 +467,6 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   graph.push(`[2:v]format=gray,gblur=sigma=3[mt]`);
   graph.push(`[1:v][mt]alphamerge,split=3${each('me')}`);
   graph.push(`[3:v]fps=${FPS},format=rgba,split=3${each('puppet')}`);
-  const meW = wide ? WIDE_SEAT.w : SEAT.creator.w;
-  const meX = wide ? WIDE_SEAT.middleX - WIDE_SEAT.w / 2 : SEAT.creator.x;
-  const meY = wide ? WALL_H + WIDE_SEAT.below - wideH : SEAT.creator.y;
   const even = (n: number) => Math.round(n / 2) * 2;
   // Who Am I: the card over the head of whoever it is on. It is part of the room, so it is in every
   // shot at that shot's size, and the one wearing it is the only one who cannot see it.
@@ -491,7 +499,10 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   // Who Am I has no board, and its makers never show the pair together: it is one close shot or the
   // other, each filling the frame, with the card over the head and the desk low in the picture.
   for (const name of names3) {
-    const shot = whoAmI && name !== 'two' ? WHO_SHOTS[name] : SHOTS[name];
+    const designed = whoAmI && name !== 'two' ? WHO_SHOTS[name] : SHOTS[name];
+    // (The creator's close shot starts at the top of their camera when their head runs off it: b5596f's
+    // showed the top of his head, his face behind the game's title.)
+    const shot = name === 'creator' ? { ...designed, y: creatorShotTop(designed.y, seat, where) } : designed;
     const deskAt = whoAmI ? WHO_DESK : WALL_H;
     const g = shot.grow;
     const at = (x: number, y: number) => `x=${Math.round((x - shot.x) * g)}:y=${Math.round((y - shot.y) * g)}`;
@@ -502,7 +513,10 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
     graph.push(`[puppet_${name}]scale=${even(SEAT.cohost.w * g)}:-1[puppet2_${name}]`);
     graph.push(`[desk_${name}]scale=${even(W * g)}:${even(DESK_H * g)}[desk2_${name}]`);
     graph.push(`[floor_${name}][wall2_${name}]overlay=${at(0, 0)}:shortest=1[a_${name}]`);
-    graph.push(`[a_${name}][me2_${name}]overlay=${at(meX, meY)}:eof_action=repeat[b_${name}]`);
+    // (The cohost's close shot is the cohost's: a wide camera's cut-out reached into it, a sliver of the
+    // creator and the flat edge of their camera at the left of the frame.)
+    if (name === 'cohost') graph.push(`[me2_${name}]nullsink`, `[a_${name}]null[b_${name}]`);
+    else graph.push(`[a_${name}][me2_${name}]overlay=${at(meX, meY)}:eof_action=repeat[b_${name}]`);
     graph.push(`[b_${name}][puppet2_${name}]overlay=x=${Math.round((SEAT.cohost.x - shot.x) * g)}:y='${Math.round((SEAT.cohost.y - shot.y) * g)}+${(5 * g).toFixed(1)}*sin(2*PI*t/2.8)':eof_action=repeat[c_${name}]`);
     let stage = `c_${name}`;
     for (const card of cards) {

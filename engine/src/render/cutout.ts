@@ -1,0 +1,158 @@
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+
+/**
+ * What the studio needs to know about the creator's camera and the matte cut out of it, before it seats
+ * them at the desk: which way up the picture is, where in it the person is, and whether the cut-out kept
+ * enough of them to be shown.
+ *
+ * (Written 2026-12-05 after the final set: in e1f767 the studio showed an empty desk or a black blob for
+ * Joel, because a phone recording stored on its side was taken for a wide camera; in b5596f, whose camera
+ * is close, his solo shots showed the top of his head with his face behind the board's title, and the
+ * edge of his cut-out showed in Gremlin's shots.)
+ */
+
+/** Bump when scripts/cutout.py makes a different matte, so a matte made by the old one is made again. */
+export const CUTOUT_VERSION = 2;
+
+/**
+ * The size a camera is shown at, from ffprobe's `width,height[,rotation]` for its first video stream.
+ * A phone stores a portrait picture as a wide one with a quarter turn in its side data, and ffmpeg
+ * turns it upright when it reads it: the shape that matters is the turned one.
+ */
+export function shownShape(probe: string): { width: number; height: number } {
+  const numbers = probe
+    .split(/[\s,]+/)
+    .map((part) => part.trim())
+    .filter((part) => part !== '' && Number.isFinite(Number(part)))
+    .map(Number);
+  const [width = 0, height = 0, rotation = 0] = numbers;
+  const quarter = Math.abs(Math.round(rotation / 90)) % 2 === 1;
+  return quarter ? { width: height, height: width } : { width, height };
+}
+
+/** The camera's shape as it will be read, turned upright. */
+export function cameraShape(file: string): { width: number; height: number } {
+  const out = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:stream_side_data=rotation', '-of', 'csv=p=0', file], { encoding: 'utf8' }).stdout ?? '';
+  return shownShape(out);
+}
+
+/** Where the person is in the matte, over the frames sampled. Rows and columns are 0 to 1 of the picture. */
+export interface MatteShape {
+  /** The share of frames in which the person runs off the top of the camera. */
+  cutAtTop: number;
+  /** The middle (median) top of the person, 0 at the top of the picture. */
+  top: number;
+  /** The middle lowest row that is still the person. */
+  bottom: number;
+  /** The middle of the person, left to right. */
+  middle: number;
+}
+
+/** How much of a row has to be the person for the row to count as theirs. */
+const ROW_KEPT = 0.04;
+
+const median = (values: number[]) => {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)]!;
+};
+
+/** Where the person is, from frames of the matte at `side` by `side` (one byte a pixel, 0 to 255). */
+export function matteShape(frames: Uint8Array[], side: number): MatteShape {
+  const tops: number[] = [];
+  const bottoms: number[] = [];
+  const middles: number[] = [];
+  let cut = 0;
+  for (const frame of frames) {
+    let first = -1;
+    let last = -1;
+    let weight = 0;
+    let along = 0;
+    for (let row = 0; row < side; row++) {
+      let kept = 0;
+      for (let col = 0; col < side; col++) {
+        const value = frame[row * side + col]! / 255;
+        if (value > 0.5) kept++;
+        weight += value;
+        along += value * col;
+      }
+      if (kept / side >= ROW_KEPT) {
+        if (first < 0) first = row;
+        last = row;
+      }
+    }
+    if (first < 0) continue;
+    // (cutout.py fades the top few rows in, so a head run off the top starts a row or two down.)
+    if (first <= Math.floor(side * 0.035)) cut++;
+    tops.push(first / side);
+    bottoms.push((last + 1) / side);
+    middles.push(weight ? along / weight / side : 0.5);
+  }
+  return { cutAtTop: frames.length ? cut / frames.length : 0, top: median(tops), bottom: median(bottoms), middle: median(middles) };
+}
+
+/** Frames of a matte at `side` by `side`, key frames only, on one thread: a glance, not a render. */
+export function matteFrames(matte: string, side = 64): Promise<Uint8Array[]> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('ffmpeg', ['-v', 'error', '-threads', '1', '-skip_frame', 'nokey', '-i', matte, '-vf', `scale=${side}:${side},format=gray`, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const chunks: Buffer[] = [];
+    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+    child.on('error', reject);
+    child.on('exit', () => {
+      const all = Buffer.concat(chunks);
+      const out: Uint8Array[] = [];
+      for (let from = 0; from + side * side <= all.length; from += side * side) out.push(new Uint8Array(all.subarray(from, from + side * side)));
+      resolve(out);
+    });
+  });
+}
+
+/** What scripts/cutout.py says about the frames the model lost the person in, if it said anything. */
+export function cutoutReport(matte: string): { frames: number; covered: number; longestHeld: number; keyed: boolean } | null {
+  try {
+    return JSON.parse(fs.readFileSync(`${matte}.json`, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/** The share of frames the model may lose the person in (each covered by the last good one) before the cut-out is called bad. */
+const COVERED_ALLOWED = 0.25;
+/** How far above the desk the bottom of the cut-out may stop, in the room's rows, before the creator is a head floating over it. */
+const FLOAT_ALLOWED = 60;
+
+/** Where the creator sits in the wide shot: the cut-out's left edge, its top, and its size, in the room's pixels. */
+export interface Seat {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Whether the cut-out, seated where it is, can be shown: null when it can, or why not in plain words.
+ * The creator is lost when the model lost them in too many frames, or when what it kept of them stops
+ * well above the desk, so their head would float over it: a dark shirt in a dark room is not kept by
+ * the model (e1f767, 2026-11-16: the face kept, the black T-shirt gone).
+ */
+export function whyNotSeated(shape: MatteShape, seat: Seat, deskRow: number, report: { frames: number; covered: number } | null): string | null {
+  if (report && report.frames > 0 && report.covered / report.frames > COVERED_ALLOWED) {
+    return `the cut-out lost the creator in ${Math.round((report.covered / report.frames) * 100)}% of its frames`;
+  }
+  const bottom = seat.y + shape.bottom * seat.h;
+  if (bottom < deskRow - FLOAT_ALLOWED) {
+    return `the cut-out keeps the creator's head but not their body (it stops ${Math.round(deskRow - bottom)} px above the desk), so they would float over it`;
+  }
+  return null;
+}
+
+/**
+ * Where a close shot of the creator starts, from the top: the shot as designed, moved down to the top
+ * of the camera when the creator's head runs off it. Their face then sits where the shot means it to,
+ * above the game's title, and the flat line the camera's edge cuts across their hair is out of the shot.
+ */
+export function creatorShotTop(designed: number, seat: Seat, shape: MatteShape): number {
+  if (shape.cutAtTop < 0.5) return designed;
+  return Math.max(designed, Math.round(seat.y));
+}
