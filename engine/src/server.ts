@@ -15,6 +15,7 @@ import { handlePublishing } from './publish/routes.js';
 import { handleLearning } from './learning/routes.js';
 import { handleShow } from './show/routes.js';
 import { handleReview, sendReviewMedia } from './review/routes.js';
+import { handleHq } from './hq/routes.js';
 import { listenForProgram } from './show/program-server.js';
 import { listDecks } from './game/decks.js';
 import { writeDeck, type DeckRequest } from './game/deck-writer.js';
@@ -258,6 +259,7 @@ export function startEngine(port: number): Promise<Engine> {
       if (await handleLearning(req, res, url, guard)) return;
       if (await handleShow(req, res, url, guard)) return;
       if (await handleReview(req, res, url, guard)) return;
+      if (await handleHq(req, res, url, guard)) return;
 
       if (url.pathname.startsWith('/api/')) return sendJson(res, 404, { error: 'not found' });
       if (req.method === 'GET') return serveStatic(url.pathname, res);

@@ -5,6 +5,7 @@ import { MemorySheet } from './Memory';
 import { engineFetch } from './engine';
 import { FirstUse } from './learning/FirstUse';
 import { armNextSession } from './learning/prepared';
+import { PhonePlan } from './today/PhonePlan';
 
 interface TodayChannel {
   id: string;
@@ -182,6 +183,7 @@ export function TodaySheet({
       <div className="sheet today" onClick={(e) => e.stopPropagation()}>
         <div className="sheet-grip" />
         {problem && <p className="today-note bad">{problem}</p>}
+        <PhonePlan play={play} />
         <details className="today-first-use">
           <summary>First use: five steps</summary>
           <FirstUse

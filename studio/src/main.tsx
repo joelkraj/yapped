@@ -6,14 +6,15 @@ import { usePhone } from './Phone';
 import { Lab } from './Lab';
 import { Live } from './Live';
 import { Publish } from './Publish';
-import { FirstUse } from './learning/FirstUse';
+import { Today } from './today/Today';
+import { startTab } from './today/view';
 import { Learning } from './learning/Learning';
 import './styles.css';
 
 type Tab = 'live' | 'today' | 'publish' | 'learning' | 'lab' | 'capture';
 const TABS: { id: Tab; label: string; blurb: string }[] = [
   { id: 'live', label: 'Live session', blurb: 'Talk with the cohost out loud, in real time.' },
-  { id: 'today', label: 'Today', blurb: 'The first-use path: what is set up, the directed challenge to record, what to review, then rehearsal and publishing policy.' },
+  { id: 'today', label: 'Today', blurb: "Today's recording plan, what is waiting on you, and what there is to work with." },
   { id: 'publish', label: 'Publishing', blurb: 'Your profiles, their connected accounts, what is waiting for review and what is going out.' },
   { id: 'learning', label: 'Learning', blurb: 'What the published Shorts and your own review say. Read only; a number is shown only when it was measured.' },
   { id: 'lab', label: 'Personality lab', blurb: 'Run the cohost through scripted moments and score the results blind.' },
@@ -62,15 +63,13 @@ function Shell() {
   useEffect(() => {
     void engineAccess().then(setAccess);
   }, []);
-  const [tab, setTab] = useState<Tab>(
-    location.hash === '#capture' || location.search.includes('autostart') ? 'capture' : location.hash === '#lab' ? 'lab' : location.hash === '#publish' ? 'publish' : location.hash === '#today' ? 'today' : location.hash === '#learning' ? 'learning' : 'live',
-  );
+  const [phone] = usePhone();
+  const [tab, setTab] = useState<Tab>(() => startTab(location.hash, location.search, phone));
   const go = (next: Tab) => {
     setTab(next);
     history.replaceState(null, '', `#${next}`);
   };
   const current = TABS.find((t) => t.id === tab)!;
-  const [phone] = usePhone();
   if (access === 'pair') return <Pair onPaired={() => setAccess('ok')} />;
   // On a phone the live screen is the whole app: the camera, edge to edge.
   if (phone && tab === 'live') return <Live />;
@@ -95,7 +94,7 @@ function Shell() {
         <p>{current.blurb}</p>
       </header>
       {/* Live and capture open the mic or camera, so each only mounts when its tab is showing. */}
-      {tab === 'live' ? <Live /> : tab === 'today' ? <FirstUse go={go} /> : tab === 'publish' ? <Publish /> : tab === 'learning' ? <Learning /> : tab === 'lab' ? <Lab /> : <CaptureTest />}
+      {tab === 'live' ? <Live /> : tab === 'today' ? <Today go={go} /> : tab === 'publish' ? <Publish /> : tab === 'learning' ? <Learning /> : tab === 'lab' ? <Lab /> : <CaptureTest />}
     </main>
   );
 }

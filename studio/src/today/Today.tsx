@@ -1,0 +1,374 @@
+import { useEffect, useState } from 'react';
+import { engineFetch } from '../engine';
+import { FirstUse } from '../learning/FirstUse';
+import { prepareSession } from '../learning/prepared';
+import { nextStep, type FirstUse as Path } from '../learning/view';
+import { ASSET_WORD, deckSummary, nextRow, planRows, planSummary, PRESET_WORD, PROFILE_MARK, readBatch, STYLE_WORD, voiceSummary, waitingLines, type BatchAnswer, type Headquarters, type PlanRow } from './view';
+import './today.css';
+
+/**
+ * Today, the studio's front page: the day's recording plan from the producer's batch, what is waiting
+ * on Joel, and what there is to work with, with the first-use path and preflight folded underneath.
+ *
+ * Opening it only reads: GET /api/hq (engine/src/hq), the producer's GET /api/production/batches/today
+ * and the first-use path's GET. Nothing here starts a recording, posts, connects an account or asks a
+ * provider anything. "Record this" hands the deck, preset and brief to the familiar Live screen (the
+ * same hand-over the first-use path uses), where PrepPanel shows the brief and checks and Start works
+ * as it always has.
+ */
+
+type Place = 'live' | 'today' | 'publish' | 'learning';
+type Go = (tab: Place) => void;
+
+/** The button beside a waiting line: by the line, else by where it goes. */
+const LINK_WORD: Record<string, string> = { review: 'Review them', publish: 'Open Publishing', live: 'Open Live', learning: 'Open Learning' };
+
+const BATCH_PATH = '/api/production/batches/today';
+const REFRESH_MS = 15_000;
+
+const formatWord = (format: string) => {
+  const word = format.replace(/-/g, ' ');
+  return word.charAt(0).toUpperCase() + word.slice(1);
+};
+/** When a session was recorded, from its id (2026-12-03-20-00-00-bbbbbb is UTC). */
+const recordedWhen = (id: string) => new Date(`${id.slice(0, 10)}T${id.slice(11, 19).replace(/-/g, ':')}Z`).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+const dayTitle = (day: string) => {
+  const at = new Date(`${day}T12:00:00`);
+  return Number.isNaN(at.getTime()) ? day : at.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+};
+
+/** Hand a challenge to the Live screen: once, for that deck only (learning/prepared.ts). */
+function record(go: Go, deckId: string, preset: string, briefId?: string) {
+  prepareSession({ deckId, preset, ...(briefId ? { briefId } : {}) });
+  try {
+    // The Live screen opens on the deck it last had: this one.
+    localStorage.setItem('deckId', deckId);
+  } catch {
+    // Then the deck has to be picked by hand; the preset still waits for it.
+  }
+  go('live');
+}
+
+function useReads() {
+  const [hq, setHq] = useState<Headquarters | null>(null);
+  const [hqProblem, setHqProblem] = useState('');
+  const [batch, setBatch] = useState<BatchAnswer | null>(null);
+  const [path, setPath] = useState<Path | null>(null);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    let gone = false;
+    void engineFetch('/api/hq')
+      .then(async (res) => {
+        const body = (await res.json().catch(() => ({}))) as Headquarters & { error?: string };
+        if (!res.ok) throw new Error(body.error ?? `The engine answered ${res.status}.`);
+        if (!gone) {
+          setHq(body);
+          setHqProblem('');
+        }
+      })
+      .catch((err: unknown) => !gone && setHqProblem(err instanceof Error ? err.message : String(err)));
+    void engineFetch(BATCH_PATH)
+      .then(async (res) => !gone && setBatch(readBatch(res.status, await res.json().catch(() => null))))
+      .catch((err: unknown) => !gone && setBatch({ kind: 'error', why: err instanceof Error ? err.message : String(err) }));
+    void engineFetch('/api/learning/first-use')
+      .then(async (res) => (res.ok ? ((await res.json()) as Path) : null))
+      .then((got) => !gone && got && setPath(got))
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [tick]);
+
+  // Edits move on by themselves, and a session recorded on the Live screen should show as done on return.
+  useEffect(() => {
+    const timer = setInterval(() => setTick((n) => n + 1), REFRESH_MS);
+    const back = () => document.visibilityState === 'visible' && setTick((n) => n + 1);
+    document.addEventListener('visibilitychange', back);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', back);
+    };
+  }, []);
+  return { hq, hqProblem, batch, path };
+}
+
+function PlanCard({ row, next, go }: { row: PlanRow; next: boolean; go: Go }) {
+  const c = row.challenge;
+  const why = c.why?.[0];
+  return (
+    <article className={`hq-card ${row.state}${next ? ' next' : ''}`}>
+      <div className="hq-card-top">
+        <div className="hq-card-title">
+          <strong>{c.title}</strong>
+          <span className="muted">
+            {formatWord(c.format)} · {PRESET_WORD[c.preset] ?? c.preset}
+            {STYLE_WORD[c.style] ? `, ${STYLE_WORD[c.style]}` : ''}
+            {c.minutes ? ` · about ${c.minutes} min` : ''}
+          </span>
+        </div>
+        {row.state === 'ready' && (
+          <button type="button" className={next ? '' : 'ghost'} onClick={() => record(go, c.deckId, c.preset, c.briefId)}>
+            Record this
+          </button>
+        )}
+        {row.state === 'recorded' && <span className="hq-tag pass">✓ Recorded</span>}
+        {row.state === 'blocked' && <span className="hq-tag fail">Held back</span>}
+      </div>
+      {row.state === 'blocked' && (
+        <>
+          {row.why && <p className="hq-bad">{row.why}</p>}
+          {row.needs.length > 0 && (
+            <div className="hq-assets">
+              {row.needs.map((a, i) => (
+                <span key={i} className={`hq-tag ${a.state === 'missing' ? 'fail' : 'warn'}`} title={ASSET_WORD[a.state]}>
+                  {a.detail}
+                </span>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+      {row.state === 'ready' && (
+        <>
+          {why && (
+            <p className="hq-why">
+              {why.text} <span className="muted">({why.source})</span>
+            </p>
+          )}
+          {row.hooks.shown.length > 0 && <p className="hq-hook">“{row.hooks.shown[0]}”</p>}
+          <div className="hq-assets">
+            {row.needs.length === 0 && c.assets?.length > 0 && <span className="hq-tag pass">Assets ready</span>}
+            {row.needs.map((a, i) => (
+              <span key={i} className={`hq-tag ${a.state === 'missing' ? 'fail' : 'warn'}`} title={ASSET_WORD[a.state]}>
+                {a.detail}
+              </span>
+            ))}
+          </div>
+          {(c.briefing?.creator || row.hooks.hidden > 0 || row.hooks.shown.length > 1) && (
+            <details className="hq-more">
+              <summary>Your briefing{row.hooks.hidden ? ' and hooks' : ''}</summary>
+              {c.briefing?.creator && <p className="prep-briefing">{c.briefing.creator}</p>}
+              {row.hooks.hidden > 0 && (
+                <>
+                  <p className="muted">The hooks are written for the edit and may name items you will be dealt. Read them after recording if you want to play it blind.</p>
+                  <details className="hq-more">
+                    <summary>Show {row.hooks.hidden} hook{row.hooks.hidden === 1 ? '' : 's'}</summary>
+                    <ul>
+                      {c.hooks.map((h) => (
+                        <li key={h}>{h}</li>
+                      ))}
+                    </ul>
+                  </details>
+                </>
+              )}
+              {row.hooks.shown.length > 1 && (
+                <ul>
+                  {row.hooks.shown.slice(1).map((h) => (
+                    <li key={h}>{h}</li>
+                  ))}
+                </ul>
+              )}
+            </details>
+          )}
+        </>
+      )}
+      {row.state === 'recorded' && <p className="muted hq-small">Recorded {row.sessions.map(recordedWhen).join(', ')}. Its edit shows under Waiting on you.</p>}
+    </article>
+  );
+}
+
+function Plan({ hq, hqFailed, batch, go }: { hq: Headquarters | null; hqFailed: boolean; batch: BatchAnswer | null; go: Go }) {
+  // Wait for both answers: a plan shown before the records are read could offer a deck that is gone.
+  if (!batch || (!hq && !hqFailed)) return <p className="muted">Asking the producer for today's plan…</p>;
+  if (batch.kind !== 'batch' || !batch.batch.challenges.length) {
+    const ideas = hq?.ideas ?? [];
+    return (
+      <>
+        <p className={batch.kind === 'error' ? 'hq-bad' : 'muted'}>{batch.kind === 'batch' ? 'The producer prepared nothing for today.' : batch.why}</p>
+        {ideas.length > 0 && (
+          <>
+            <h3>Or record one of these as a produced challenge</h3>
+            <div className="hq-list">
+              {ideas.map((idea, i) => (
+                <div key={idea.deckId} className="hq-line">
+                  <div>
+                    <strong>{idea.title}</strong>
+                    <span className="muted">
+                      {formatWord(idea.format)} · {idea.reason}
+                    </span>
+                  </div>
+                  <button type="button" className={i === 0 ? '' : 'ghost'} onClick={() => record(go, idea.deckId, 'produced-challenge')}>
+                    Record this
+                  </button>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </>
+    );
+  }
+  const rows = planRows(batch.batch, hq);
+  const next = nextRow(rows);
+  const unavailable = batch.batch.sources.filter((s) => s.state !== 'used');
+  return (
+    <>
+      <p className="muted hq-summary">
+        {planSummary(rows)}
+        {hq && batch.batch.day && batch.batch.day !== hq.day ? ` · prepared for ${dayTitle(batch.batch.day)}` : ''}
+      </p>
+      <div className="hq-cards">
+        {rows.map((row) => (
+          <PlanCard key={row.challenge.id} row={row} next={row === next} go={go} />
+        ))}
+      </div>
+      {!next && rows.every((r) => r.state === 'recorded') && <p className="muted">Everything prepared for today is recorded.</p>}
+      {batch.batch.sources.length > 0 && (
+        <p className="muted hq-small">
+          Researched from {batch.batch.sources.filter((s) => s.state === 'used').map((s) => s.name).join(', ') || 'nothing it could reach'}
+          {unavailable.length ? `. Not reached: ${unavailable.map((s) => `${s.name} (${s.state})`).join(', ')}` : ''}.
+        </p>
+      )}
+    </>
+  );
+}
+
+function Kit({ hq, go }: { hq: Headquarters; go: Go }) {
+  const decks = deckSummary(hq.decks);
+  const voices = voiceSummary(hq.voices);
+  const held = hq.decks.filter((d) => d.blocked.length);
+  const thin = hq.decks.filter((d) => !d.blocked.length && d.pictures && d.pictures.missing > 0);
+  return (
+    <div className="hq-kit">
+      <section className="panel">
+        <h2>To record with</h2>
+        <p className="hq-small">{decks.text}</p>
+        {held.length > 0 && (
+          <p className="hq-small">
+            <span className="hq-tag fail">Held back</span> {held.map((d) => d.title).join(', ')}: {[...new Set(held.flatMap((d) => d.blocked.map((b) => b.message)))].join(' ')}
+          </p>
+        )}
+        {thin.length > 0 && (
+          <details className="hq-more">
+            <summary>Pictures missing in {thin.length} deck{thin.length === 1 ? '' : 's'}</summary>
+            <ul>
+              {thin.map((d) => (
+                <li key={d.id}>
+                  {d.title}: {d.pictures!.missing} of {d.pictures!.ready + d.pictures!.missing}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        <p className={`hq-small ${voices.ok ? '' : 'hq-bad'}`}>{voices.text}</p>
+      </section>
+      <section className="panel">
+        <h2>Publishing profiles</h2>
+        {hq.profiles.length === 0 && <p className="muted hq-small">No profile recorded yet.</p>}
+        <ul className="hq-profiles">
+          {hq.profiles.map((p) => {
+            const mark = PROFILE_MARK[p.state] ?? { word: p.state, tone: 'warn' as const };
+            return (
+              <li key={p.id} title={p.label}>
+                <strong>{p.name}</strong> <span className={`hq-tag ${mark.tone}`}>{mark.word}</span>
+                {p.destinations.length > 0 && (
+                  <span className="muted hq-small">
+                    {' '}
+                    {p.destinations.map((d) => `${d.platform}${d.trusted ? ' ✓' : ' ?'}`).join(' · ')}
+                  </span>
+                )}
+                {p.autopilotOn && <span className="hq-tag warn">Autopilot on</span>}
+              </li>
+            );
+          })}
+        </ul>
+        <p className="muted hq-small">As the records say. Only a check in Publishing (read-only, on your tap) can call an account connected.</p>
+        <button type="button" className="ghost" onClick={() => go('publish')}>
+          Open Publishing
+        </button>
+      </section>
+      <section className="panel">
+        <h2>Shows</h2>
+        {hq.shows.length === 0 && <p className="muted hq-small">No show planned. Plan one in the Show panel on the Live screen; a new show starts in rehearsal.</p>}
+        {hq.shows.map((s) => (
+          <div key={s.id} className="hq-show">
+            <strong>{s.title}</strong>{' '}
+            <span className={`hq-tag ${s.state === 'running' ? 'warn' : ''}`}>{s.state === 'running' ? 'On now' : 'Planned'}</span>
+            {s.rehearsal && <span className="hq-tag">Rehearsal</span>}
+            <p className="muted hq-small">
+              {s.segments.map((g) => g.title).join(' → ') || 'No segments yet'}
+              {s.minutes ? ` · about ${s.minutes} min` : ''}
+            </p>
+          </div>
+        ))}
+        {hq.shows.length > 0 && (
+          <button type="button" className="ghost" onClick={() => go('live')}>
+            Open the Live screen
+          </button>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export function Today({ go }: { go: Go }) {
+  const { hq, hqProblem, batch, path } = useReads();
+  const [setupOpen, setSetupOpen] = useState(false);
+  const waiting = hq ? waitingLines(hq) : [];
+  const step = path ? nextStep(path.steps) : null;
+  const done = path?.steps.filter((s) => s.state === 'done').length ?? 0;
+
+  return (
+    <div className="hq">
+      <div className="hq-date">
+        <h2>{hq ? dayTitle(hq.day) : 'Today'}</h2>
+        {step && (
+          <button type="button" className="hq-link" onClick={() => setSetupOpen(true)}>
+            First use: {done} of {path!.steps.length} done · next: {step.title}
+          </button>
+        )}
+      </div>
+      {hqProblem && <p className="notice">{hqProblem}</p>}
+
+      <section className="panel hq-plan">
+        <h2>Today's plan</h2>
+        <Plan hq={hq} hqFailed={!!hqProblem} batch={batch} go={go} />
+      </section>
+
+      {hq && (
+        <section className="panel">
+          <h2>Waiting on you</h2>
+          {waiting.length === 0 && <p className="muted">Nothing. Every recording is cut and every Short has a decision.</p>}
+          <div className="hq-list">
+            {waiting.map((w) => (
+              <div key={w.key} className={`hq-line ${w.tone}`}>
+                <div>
+                  <strong>{w.text}</strong>
+                  {w.detail && <span className="muted">{w.detail}</span>}
+                </div>
+                {/* The long-show Review tab is named in the line itself; the shell decides which tabs it has. */}
+                {w.link && w.link !== 'review' && (
+                  <button type="button" className={w.tone === 'go' ? '' : 'ghost'} onClick={() => go(w.link as Place)}>
+                    {LINK_WORD[w.key] ?? LINK_WORD[w.link]}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          {hq.inventory.tooShort > 0 && <p className="muted hq-small">{hq.inventory.tooShort} test recordings too short to cut are left out.</p>}
+        </section>
+      )}
+
+      {hq && <Kit hq={hq} go={go} />}
+
+      <details className="panel hq-setup" open={setupOpen} onToggle={(e) => setSetupOpen((e.target as HTMLDetailsElement).open)}>
+        <summary>Set-up, first use and preflight{path ? ` · ${done} of ${path.steps.length} done` : ''}</summary>
+        {/* Mounted only when opened: the path's own reads and the preflight button live inside it. */}
+        {setupOpen && <FirstUse go={go} />}
+      </details>
+
+      {hq && hq.unreadable.length > 0 && <p className="muted hq-small">Could not read: {hq.unreadable.slice(0, 6).join(', ')}{hq.unreadable.length > 6 ? ` and ${hq.unreadable.length - 6} more` : ''}.</p>}
+    </div>
+  );
+}

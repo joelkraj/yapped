@@ -1,0 +1,91 @@
+{
+  "v": 1,
+  "id": "batch-2026-12-04-fixture",
+  "createdAt": "2026-12-04T13:05:00.000Z",
+  "day": "2026-12-04",
+  "challenges": [
+    {
+      "v": 1,
+      "id": "pc-pixar",
+      "createdAt": "2026-12-04T13:05:00.000Z",
+      "deckId": "fresh-deck",
+      "format": "blind-ranking",
+      "title": "Blind ranking: Pixar movies",
+      "why": [{ "text": "A new Pixar trailer is the top film topic this week.", "source": "research/themes.md", "at": "2026-12-03" }],
+      "hooks": ["Ranking Pixar movies without knowing what comes next", "Cars is NOT going in my top spot"],
+      "style": "authentic",
+      "preset": "produced-challenge",
+      "briefId": "brief-pixar",
+      "assets": [
+        { "state": "ready", "detail": "All five dealt items have pictures." },
+        { "state": "fixable", "detail": "Reader lines not cached yet: they can be made on this computer." }
+      ],
+      "blocked": [],
+      "minutes": 6,
+      "plan": { "conflicts": ["SECRET-ITEM-NAME vs the rest"], "talkingPoints": [], "callbacks": [], "clipBets": ["SECRET-ITEM-NAME reveal"] },
+      "briefing": { "creator": "Five Pixar films, one at a time. Rank each before the next.", "cohost": "Play it blind." },
+      "madeBy": "fixture"
+    },
+    {
+      "v": 1,
+      "id": "pc-bunker",
+      "createdAt": "2026-12-04T13:05:00.000Z",
+      "deckId": "played-deck",
+      "format": "blind-auction",
+      "title": "Build your doomsday bunker",
+      "why": [{ "text": "Recorded before and its Short did well.", "source": "learning snapshot" }],
+      "hooks": ["$20 for a bunker crew"],
+      "style": "directed",
+      "preset": "produced-challenge",
+      "briefId": "brief-bunker",
+      "assets": [{ "state": "ready", "detail": "Pictures ready." }],
+      "blocked": [],
+      "minutes": 8,
+      "plan": { "conflicts": [], "talkingPoints": [], "callbacks": [], "clipBets": [] },
+      "briefing": { "creator": "A $20 draft for a bunker crew.", "cohost": "" },
+      "madeBy": "fixture"
+    },
+    {
+      "v": 1,
+      "id": "pc-pizza",
+      "createdAt": "2026-12-04T13:05:00.000Z",
+      "deckId": "blocked-deck",
+      "format": "blind-auction",
+      "title": "Dream pizza",
+      "why": [{ "text": "Pizza toppings debate is trending.", "source": "engine/src/trends.ts" }],
+      "hooks": ["Pineapple goes for how much?"],
+      "style": "authentic",
+      "preset": "produced-challenge",
+      "briefId": "brief-pizza",
+      "assets": [{ "state": "missing", "detail": "5 items have no picture." }],
+      "blocked": [{ "severity": "block", "code": "too-few-pictures", "message": "Too few items have pictures for a game." }],
+      "minutes": 7,
+      "plan": { "conflicts": [], "talkingPoints": [], "callbacks": [], "clipBets": [] },
+      "briefing": { "creator": "", "cohost": "" },
+      "madeBy": "fixture"
+    },
+    {
+      "v": 1,
+      "id": "pc-planned",
+      "createdAt": "2026-12-04T13:05:00.000Z",
+      "deckId": "gone-deck",
+      "format": "top-ten",
+      "title": "Guess the top 10 snacks",
+      "why": [{ "text": "Snack rankings are everywhere this week.", "source": "engine/src/trends.ts" }],
+      "hooks": ["Number one is not what you think"],
+      "style": "semi-scripted",
+      "preset": "planned-entertainment",
+      "briefId": "brief-snacks",
+      "assets": [],
+      "blocked": [],
+      "minutes": 5,
+      "plan": { "conflicts": [], "talkingPoints": [], "callbacks": [], "clipBets": [] },
+      "briefing": { "creator": "You know the list; Gremlin does not.", "cohost": "" },
+      "madeBy": "fixture"
+    }
+  ],
+  "sources": [
+    { "name": "research/themes.md", "state": "used", "detail": "This week's themes." },
+    { "name": "YouTube trending", "state": "unavailable", "detail": "Not reached from this computer." }
+  ]
+}

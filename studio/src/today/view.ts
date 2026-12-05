@@ -1,0 +1,259 @@
+import type { AssetState, PreparedBatch, PreparedChallenge, PresetId } from '@yapped/shared';
+
+/**
+ * The Today headquarters' plain logic, kept apart from its markup so it can be tested on its own
+ * (engine/test/today-hq.test.ts). The shapes are the engine's (engine/src/hq/headquarters.ts), trimmed to
+ * what is shown; the batch is the producer's (PreparedBatch in shared/src/production.ts).
+ */
+
+export interface HqDeck {
+  id: string;
+  title: string;
+  format: string;
+  pictures: { ready: number; missing: number } | null;
+  blocked: { severity: string; code: string; message: string }[];
+  warnings: number;
+  lastPlayed: string | null;
+}
+
+export interface HqSession {
+  sessionId: string;
+  at: string;
+  channel: string;
+  title?: string;
+  format?: string;
+  recordedSec?: number;
+  preset?: string;
+  briefId?: string;
+  stage: string;
+  step?: string;
+  error?: string;
+  shorts: number;
+  awaiting: number;
+  completeCut: boolean;
+  long?: { proposed: number; alternatives: number; belowBar: number; nothing?: string };
+}
+
+export interface Headquarters {
+  at: string;
+  day: string;
+  timezone: string;
+  decks: HqDeck[];
+  voices: { cohost: { id: string; label: string; ready: boolean }[]; reader: boolean };
+  ideas: { deckId: string; title: string; format: string; reason: string }[];
+  recordedBriefs: Record<string, string[]>;
+  inventory: {
+    unedited: HqSession[];
+    interrupted: HqSession[];
+    editing: HqSession[];
+    failed: HqSession[];
+    ready: HqSession[];
+    awaitingReview: number;
+    longReview: { sessions: number; proposed: number; alternatives: number };
+    tooShort: number;
+  };
+  publishing: {
+    awaitingApproval: number;
+    scheduled: { id: string; key: string; title: string; platform: string; profileId: string; at: string; where: 'computer' | 'provider'; auto: boolean }[];
+    attention: { blocked: number; failed: number; unknown: number };
+    published7d: number;
+    paused: boolean;
+    authBlocked: boolean;
+    legacyScheduled: { key: string; title: string; at: string }[];
+  };
+  profiles: { id: string; name: string; state: string; label: string; destinations: { platform: string; state: string; handle?: string; trusted: boolean }[]; autopilotOn: boolean }[];
+  shows: { id: string; title: string; rehearsal: boolean; state: 'planned' | 'running'; createdAt: number | null; segments: { id: string; kind: string; title: string; deckId?: string; budgetSec?: number }[]; minutes: number | null }[];
+  unreadable: string[];
+}
+
+// ---------- The producer's batch ----------
+
+/** What asking the producer for today's batch came to. A missing route or no batch yet is not a fault. */
+export type BatchAnswer = { kind: 'none'; why: string } | { kind: 'batch'; batch: PreparedBatch } | { kind: 'error'; why: string };
+
+const isChallenge = (c: unknown): c is PreparedChallenge => {
+  const x = c as Partial<PreparedChallenge> | null;
+  return !!x && typeof x.id === 'string' && typeof x.deckId === 'string' && typeof x.title === 'string' && typeof x.preset === 'string';
+};
+
+/** Read the answer to GET /api/production/batches/today, whatever it was. */
+export function readBatch(status: number, body: unknown): BatchAnswer {
+  const error = (body as { error?: unknown } | null)?.error;
+  const said = typeof error === 'string' && error && error !== 'not found' ? ` (${error})` : '';
+  if (status === 404) return { kind: 'none', why: `The producer has not prepared a batch for today${said}.` };
+  if (status < 200 || status >= 300) return { kind: 'error', why: typeof error === 'string' && error ? error : `The producer answered ${status}.` };
+  // The batch itself, or wrapped as { batch }; a null batch is no batch.
+  const raw = body && typeof body === 'object' && 'batch' in body ? (body as { batch: unknown }).batch : body;
+  if (raw === null) return { kind: 'none', why: 'The producer has not prepared a batch for today.' };
+  const batch = raw as Partial<PreparedBatch> | undefined;
+  if (!batch || typeof batch !== 'object' || !Array.isArray(batch.challenges)) return { kind: 'error', why: 'The batch could not be read.' };
+  return {
+    kind: 'batch',
+    batch: {
+      v: 1,
+      id: String(batch.id ?? ''),
+      createdAt: String(batch.createdAt ?? ''),
+      day: String(batch.day ?? ''),
+      // A challenge too broken to show is left out rather than shown half-read.
+      challenges: batch.challenges.filter(isChallenge),
+      sources: Array.isArray(batch.sources) ? batch.sources : [],
+    },
+  };
+}
+
+export type RowState = 'recorded' | 'ready' | 'blocked';
+
+export interface PlanRow {
+  challenge: PreparedChallenge;
+  state: RowState;
+  /** Why it cannot be recorded with one press, in plain words, when it cannot. */
+  why?: string;
+  /** The sessions recorded from its brief. */
+  sessions: string[];
+  /** Assets that still need something, worst first. */
+  needs: { state: AssetState; detail: string }[];
+  /** Hooks shown openly, or hidden because they may name an item the creator will be dealt. */
+  hooks: { shown: string[]; hidden: number };
+}
+
+const ASSET_ORDER: Record<AssetState, number> = { missing: 0, fixable: 1, fallback: 2, ready: 3 };
+
+/**
+ * Hooks are written for the edit and may name the items. In the blind and the produced challenge the
+ * creator plays without knowing them, so the hooks stay folded away until asked for; planned
+ * entertainment gives the creator the setup, so its hooks are shown.
+ */
+export const hooksOpen = (preset: PresetId | string) => preset === 'planned-entertainment';
+
+export function planRows(batch: PreparedBatch, hq: Pick<Headquarters, 'decks' | 'recordedBriefs'> | null): PlanRow[] {
+  const decks = new Map((hq?.decks ?? []).map((d) => [d.id, d]));
+  return batch.challenges.map((c) => {
+    const sessions = hq?.recordedBriefs[c.briefId] ?? [];
+    const needs = (c.assets ?? []).filter((a) => a.state !== 'ready').sort((a, b) => ASSET_ORDER[a.state] - ASSET_ORDER[b.state]);
+    const deckGone = hq !== null && !decks.has(c.deckId);
+    const blocked = (c.blocked ?? []).filter((b) => b.severity === 'block');
+    const why = deckGone ? 'Its deck is not on this computer any more.' : blocked.length ? blocked.map((b) => b.message).join(' ') : undefined;
+    const open = hooksOpen(c.preset);
+    return {
+      challenge: c,
+      state: sessions.length ? 'recorded' : why ? 'blocked' : 'ready',
+      ...(why ? { why } : {}),
+      sessions,
+      needs,
+      hooks: { shown: open ? (c.hooks ?? []) : [], hidden: open ? 0 : (c.hooks ?? []).length },
+    };
+  });
+}
+
+/** The one to do next: the first prepared challenge not yet recorded and not held back. */
+export const nextRow = (rows: PlanRow[]) => rows.find((r) => r.state === 'ready') ?? null;
+
+export function planSummary(rows: PlanRow[]): string {
+  if (!rows.length) return 'Nothing prepared.';
+  // Only what can be recorded now: a held-back challenge's minutes are not on today's clock.
+  const minutes = rows.filter((r) => r.state === 'ready').reduce((n, r) => n + (r.challenge.minutes || 0), 0);
+  const done = rows.filter((r) => r.state === 'recorded').length;
+  const held = rows.filter((r) => r.state === 'blocked').length;
+  const parts = [`${rows.length} challenge${rows.length === 1 ? '' : 's'}`];
+  if (done) parts.push(`${done} recorded`);
+  if (held) parts.push(`${held} held back`);
+  if (minutes) parts.push(`about ${minutes} min to record`);
+  return parts.join(' · ');
+}
+
+export const STYLE_WORD: Record<string, string> = { authentic: 'played for real', directed: 'steered by the producer', 'semi-scripted': 'planned beats' };
+export const PRESET_WORD: Record<string, string> = { 'blind-challenge': 'blind challenge', 'produced-challenge': 'produced challenge', 'planned-entertainment': 'planned entertainment' };
+export const ASSET_WORD: Record<AssetState, string> = { ready: 'ready', fixable: 'can be fixed here', fallback: 'has a fallback', missing: 'needs you' };
+
+// ---------- What is waiting ----------
+
+export interface Waiting {
+  key: string;
+  text: string;
+  detail?: string;
+  tone: 'go' | 'plain' | 'bad';
+  /** Where it is dealt with. */
+  link?: 'publish' | 'live' | 'learning' | 'review';
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** A recording as Joel would know it: what it played, when, and how long. */
+export function sessionLabel(s: Pick<HqSession, 'title' | 'at' | 'recordedSec'>): string {
+  const day = new Date(s.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  const sec = s.recordedSec;
+  const length = sec === undefined ? '' : sec < 90 ? `, ${sec} s` : `, ${Math.round(sec / 60)} min`;
+  return `${s.title ?? 'A session'} (${day}${length})`;
+}
+
+const shortWhen = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+
+/** The few lines of "waiting on you", most useful first. Nothing here is shown as fine when it was not seen to be. */
+export function waitingLines(hq: Headquarters): Waiting[] {
+  const out: Waiting[] = [];
+  const { inventory: inv, publishing: pub } = hq;
+  if (pub.attention.blocked || pub.attention.failed || pub.attention.unknown) {
+    const bits = [pub.attention.blocked && `${pub.attention.blocked} held`, pub.attention.failed && `${pub.attention.failed} failed`, pub.attention.unknown && `${pub.attention.unknown} with no answer`].filter(Boolean);
+    out.push({ key: 'outbox', text: `Posts that need a look: ${bits.join(', ')}`, detail: 'In the Publishing outbox. Nothing is sent again by itself.', tone: 'bad', link: 'publish' });
+  }
+  if (pub.authBlocked) out.push({ key: 'auth', text: 'Upload-Post refused the API key', detail: 'Nothing is sent until it is fixed and you say so in Publishing.', tone: 'bad', link: 'publish' });
+  if (pub.awaitingApproval) {
+    const newest = inv.ready[0];
+    out.push({
+      key: 'review',
+      text: `${plural(pub.awaitingApproval, 'Short')} waiting for a yes or a Skip`,
+      detail: `From ${plural(inv.ready.length, 'session')}${newest ? `; the newest is ${sessionLabel(newest)}` : ''}.`,
+      tone: 'go',
+      link: 'publish',
+    });
+  }
+  if (inv.longReview.proposed) out.push({ key: 'long', text: `Long-show review: ${plural(inv.longReview.proposed, 'moment')} proposed`, detail: `From ${plural(inv.longReview.sessions, 'long recording')}${inv.longReview.alternatives ? `, with ${plural(inv.longReview.alternatives, 'alternative')} beside them` : ''}. In the Review tab.`, tone: 'go', link: 'review' });
+  for (const s of inv.editing) out.push({ key: `edit-${s.sessionId}`, text: `Editing ${sessionLabel(s)}`, detail: s.step ?? (s.stage === 'waiting' ? 'Waiting its turn.' : 'Working.'), tone: 'plain' });
+  if (inv.unedited.length) out.push({ key: 'unedited', text: `${plural(inv.unedited.length, 'recording')} not edited yet`, detail: `${inv.unedited.slice(0, 3).map(sessionLabel).join('; ')}${inv.unedited.length > 3 ? `; and ${inv.unedited.length - 3} more` : ''}.`, tone: 'plain' });
+  if (inv.failed.length) out.push({ key: 'failed', text: `${plural(inv.failed.length, 'edit')} stopped with an error`, detail: `${inv.failed.slice(0, 3).map(sessionLabel).join('; ')}: ${[...new Set(inv.failed.map((s) => s.error ?? 'it failed'))].slice(0, 2).join('; ')}.`, tone: 'bad' });
+  if (inv.interrupted.length) out.push({ key: 'interrupted', text: `${plural(inv.interrupted.length, 'recording')} cut off before ${inv.interrupted.length === 1 ? 'it was' : 'they were'} saved`, detail: 'Their timelines were never written; recover-session can rebuild what is there.', tone: 'plain' });
+  const next = pub.scheduled[0];
+  if (next) out.push({ key: 'scheduled', text: `${plural(pub.scheduled.length, 'post')} scheduled`, detail: `Next: ${next.title} on ${next.platform}, ${shortWhen(next.at)}${next.where === 'provider' ? ' (held by Upload-Post)' : ''}.`, tone: 'plain', link: 'publish' });
+  if (pub.legacyScheduled.length) out.push({ key: 'legacy', text: `${plural(pub.legacyScheduled.length, 'post')} scheduled in the old posts file`, detail: `Next: ${pub.legacyScheduled[0]!.title}, ${shortWhen(pub.legacyScheduled[0]!.at)}.`, tone: 'plain', link: 'publish' });
+  if (pub.paused) out.push({ key: 'paused', text: 'Sending is paused on this computer', detail: 'What Upload-Post already holds still goes out.', tone: 'plain', link: 'publish' });
+  return out;
+}
+
+// ---------- What there is to work with ----------
+
+export const PROFILE_MARK: Record<string, { word: string; tone: 'pass' | 'warn' | 'fail' }> = {
+  connected: { word: 'Connected', tone: 'pass' },
+  unverified: { word: 'Not checked', tone: 'warn' },
+  unconfigured: { word: 'Not set up', tone: 'fail' },
+  'needs-attention': { word: 'Needs attention', tone: 'fail' },
+  'not-brought-in': { word: 'Not in Publishing yet', tone: 'warn' },
+};
+
+export function deckSummary(decks: HqDeck[]): { ready: number; held: number; missingPictures: number; text: string } {
+  const held = decks.filter((d) => d.blocked.length).length;
+  const missingPictures = decks.filter((d) => !d.blocked.length && d.pictures && d.pictures.missing > 0).length;
+  const ready = decks.length - held;
+  const parts = [`${ready} of ${decks.length} decks can be recorded`];
+  if (missingPictures) parts.push(`${missingPictures} of those miss some pictures`);
+  return { ready, held, missingPictures, text: parts.join('; ') + '.' };
+}
+
+export function voiceSummary(voices: Headquarters['voices']): { ok: boolean; text: string } {
+  const ready = voices.cohost.filter((m) => m.ready);
+  const cohost = ready.length ? `Cohost voice: ${ready.map((m) => m.label.split(' (')[0]).join(', ')}` : 'No cohost voice has its key set';
+  return { ok: ready.length > 0, text: `${cohost}. Reader voice ${voices.reader ? 'ready' : 'not set up (reveals shown, not spoken)'}.` };
+}
+
+// ---------- Where Today opens ----------
+
+export type Tab = 'live' | 'today' | 'publish' | 'learning' | 'lab' | 'capture';
+
+/**
+ * Which tab the studio opens on. An address that names one keeps it (bookmarks and the automated capture
+ * test still work); otherwise the computer opens on Today and the phone on its camera, as it always has.
+ */
+export function startTab(hash: string, search: string, phone: boolean): Tab {
+  if (hash === '#capture' || search.includes('autostart')) return 'capture';
+  const named = hash.replace(/^#/, '');
+  if (['live', 'today', 'publish', 'learning', 'lab'].includes(named)) return named as Tab;
+  return phone ? 'live' : 'today';
+}
