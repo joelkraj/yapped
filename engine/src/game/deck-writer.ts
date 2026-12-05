@@ -9,7 +9,8 @@ import { check, decksDir, summarise } from './decks.js';
 import { addPictures } from './pictures.js';
 
 /** Writing a deck is a one-off job where the quality of the list is the whole point, so it gets a strong model. */
-const MODEL = 'anthropic/claude-sonnet-5.5';
+export const DECK_MODEL = 'anthropic/claude-sonnet-5.5';
+const MODEL = DECK_MODEL;
 
 export interface DeckRequest {
   format: GameFormat;
@@ -232,6 +233,19 @@ export function assemble(req: DeckRequest, reply: string, id: string): Deck {
   return check(deck, `${id}.json`);
 }
 
+/** What the writer is asked, as the system and user messages: the same for the deck writer and the producer's drafts. */
+export function deckPrompt(req: DeckRequest, extra = ''): { system: string; user: string } {
+  return { system: COMMON, user: brief(req) + news(req.notes) + extra };
+}
+
+/** A new deck's id: its format's prefix, its theme, four hex digits. A secret deck's id never names its theme. */
+export function newDeckId(req: Pick<DeckRequest, 'format' | 'theme' | 'secret'>): string {
+  const secret = req.format === 'blind-auction' && req.secret === true;
+  // A secret deck's file name must not give the category away either.
+  const prefix = { 'blind-auction': secret ? 'mystery' : 'draft', 'who-am-i': 'who', 'scale-battle': 'scale', 'guess-number': 'number', 'blind-ranking': 'rank', 'top-ten': 'top10' }[req.format];
+  return [prefix, secret ? '' : slug(text(req.theme, 60)), randomBytes(2).toString('hex')].filter(Boolean).join('-');
+}
+
 const GAME_IS: Record<GameFormat, string> = {
   'blind-auction': 'a draft, where two players bid on things to build the better lineup',
   'who-am-i': 'a guessing game, where each player has to work out which thing is on their own card',
@@ -240,7 +254,7 @@ const GAME_IS: Record<GameFormat, string> = {
   'blind-ranking': 'a blind ranking, where things are read out one at a time and ranked best to worst',
   'top-ten': 'a game of naming what is on a top-ten list',
 };
-const FORMATS: GameFormat[] = ['blind-auction', 'who-am-i', 'scale-battle', 'guess-number', 'blind-ranking', 'top-ten'];
+export const FORMATS: GameFormat[] = ['blind-auction', 'who-am-i', 'scale-battle', 'guess-number', 'blind-ranking', 'top-ten'];
 
 /**
  * Write a new deck for a format and a theme, and save it with the others. The studio gets back only the
@@ -254,9 +268,7 @@ export async function writeDeck(req: DeckRequest): Promise<DeckSummary> {
   const llm = getLlm();
   if (!llm) throw new UserError('No language-model key is set. Add OPENROUTER_API_KEY or FAL_KEY to the .env file and restart the engine.');
   const request: DeckRequest = { format: req.format, theme, secret, notes: text(req.notes, 1200) };
-  // A secret deck's file name must not give the category away either.
-  const prefix = { 'blind-auction': secret ? 'mystery' : 'draft', 'who-am-i': 'who', 'scale-battle': 'scale', 'guess-number': 'number', 'blind-ranking': 'rank', 'top-ten': 'top10' }[req.format];
-  const id = [prefix, secret ? '' : slug(theme), randomBytes(2).toString('hex')].filter(Boolean).join('-');
+  const id = newDeckId(request);
 
   // What the web says about the theme today (see trends.ts): half a minute, and the difference between a
   // deck about this week and a deck about what the writer remembers of last year.
@@ -265,9 +277,10 @@ export async function writeDeck(req: DeckRequest): Promise<DeckSummary> {
   // A reply in the wrong shape is rare and a second go nearly always fixes it.
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
+      const prompt = deckPrompt(request, looked(found));
       const result = await llm.complete(MODEL, [
-        { role: 'system', content: COMMON },
-        { role: 'user', content: brief(request) + news(request.notes) + looked(found) },
+        { role: 'system', content: prompt.system },
+        { role: 'user', content: prompt.user },
       ]);
       const deck = withFacts(assemble(request, result.text, id), found);
       await fsp.mkdir(decksDir, { recursive: true });

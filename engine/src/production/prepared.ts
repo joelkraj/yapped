@@ -7,7 +7,7 @@ import { briefChecks, briefingsFor, cueFits, goalAsSaid, makeBrief, plainBrief, 
 import { hidesCategory, leaksIn, mayKnowItems, shownTitle, withinKnowledge } from './knowledge.js';
 import { commitOrder, dealOrder, diceFrom, orderUnits, wholeOrder } from './order.js';
 import { PRESETS } from './policy.js';
-import { emptyResearch, mentions, pictured, plainName, trendOf, type Research } from './research.js';
+import { emptyResearch, mentions, pictured, plainName, trendOf, type PastGame, type Research } from './research.js';
 
 /**
  * One challenge, prepared: a deck in one of the formats that already work, played to a plan.
@@ -112,7 +112,7 @@ function clash(deck: Deck, a: GameItem, b: GameItem): boolean {
  * The curated order: which items are dealt and in what order. Only for the formats where the order is
  * the show (an auction's lineup, a ranking's reveals); the others keep the plain deal, pictures first.
  */
-export function curatedOrder(deck: Deck, reads: ItemRead[], seed: string, pictureExists?: (rel: string) => boolean): { ids: string[]; opener?: string; closer?: string; why: string } {
+export function curatedOrder(deck: Deck, reads: ItemRead[], seed: string, pictureExists?: (rel: string) => boolean): { ids: string[]; opener?: string; closer?: string; surprise?: string; why: string } {
   const plain = dealOrder(deck, diceFrom(`prepared:${seed}`), pictureExists);
   if (deck.format !== 'blind-auction' && deck.format !== 'blind-ranking') return { ids: plain, why: 'the plain deal, pictured items first' };
   const count = dealCount(deck);
@@ -155,13 +155,23 @@ export function curatedOrder(deck: Deck, reads: ItemRead[], seed: string, pictur
   else closer = take([...rest].sort((a, b) => (b.want?.want ?? b.stake / 2) - (a.want?.want ?? a.stake / 2))[0]);
   const opener = take([...rest].filter((r) => !must.includes(r.id) || deck.format !== 'blind-ranking').sort((a, b) => Number(known(b)) - Number(known(a)) || b.stake - a.stake)[0]);
   const middle = rest.sort((a, b) => a.stake - b.stake || a.known - b.known);
+  // A surprise halfway: the one thing among the middle that breaks the run (something Gremlin cannot
+  // stand, or rated low last time), placed where the escalation would otherwise flatten. Only when there
+  // is one: nothing is invented to fill the slot, and where it lands decides nothing about who wins.
+  const odd = (r: ItemRead) => !!r.hates || (!!r.want && r.want.want <= 3);
+  const surprise = middle.length >= 3 ? middle.find((r) => odd(r) && r.pictured) : undefined;
+  if (surprise) {
+    middle.splice(middle.indexOf(surprise), 1);
+    middle.splice(Math.floor(middle.length / 2) + (middle.length % 2), 0, surprise);
+  }
   const sequence = [opener, ...middle, closer].filter((r): r is ItemRead => !!r).map((r) => r.id);
   const ids = wholeOrder(deck, sequence.length >= count ? sequence : plain);
   return {
     ids,
     ...(opener ? { opener: opener.id } : {}),
     ...(closer ? { closer: closer.id } : {}),
-    why: 'chosen for the stake, picture and contrast; an early stake, an escalation, a late swing',
+    ...(surprise && sequence.length >= count ? { surprise: surprise.id } : {}),
+    why: surprise ? 'chosen for the stake, picture and contrast; an early stake, an escalation with a surprise halfway, the strongest tension last' : 'chosen for the stake, picture and contrast; an early stake, an escalation, the strongest tension last',
   };
 }
 
@@ -191,6 +201,52 @@ function conflictsOf(dealt: ItemRead[], deck: Deck, research: Research): string[
   return out.slice(0, 6);
 }
 
+/**
+ * Conditional conflicts: if a situation comes up, what it gives Gremlin to push on. Each is a trigger and
+ * a side to take, from his standing takes and wants; never a line, and never who wins. The director only
+ * offers a beat when its trigger is really seen; these are the producer's notes for the same thing.
+ */
+function ifsOf(deck: Deck, dealt: ItemRead[], order: { opener?: string; closer?: string; surprise?: string }, research: Research): string[] {
+  const out: string[] = [];
+  const name = (id?: string) => inline(id ? deck.items.find((i) => i.id === id)?.name : undefined);
+  const takes = research.persona?.takes ?? [];
+  const wanted = [...dealt].filter((r) => r.want && r.want.want >= 7).sort((a, b) => b.want!.want - a.want!.want)[0];
+  const top = [...dealt].sort((a, b) => b.stake - a.stake)[0];
+  switch (deck.format) {
+    case 'blind-auction': {
+      const half = Math.ceil(deck.budget / 2);
+      const how = takes.find((t) => /draft|auction|bid|money|spend/i.test(t.topic));
+      out.push(`If Joel spends $${half} or more before ${name(order.closer) ?? 'the last lot'} comes up, Gremlin can sit on his money and make him watch the late lot go cheap${how ? ` (his own rule: ${how.stance})` : ''}.`);
+      if (wanted && wanted.id !== order.closer) out.push(`If Joel bids on ${name(wanted.id)}, Gremlin wants it (${wanted.want!.want}/10 last time: "${wanted.want!.why}"): the bidding war is his to start or let go.`);
+      if (hidesCategory(deck)) out.push('If either of them guesses the category out loud, nobody confirms it: the reveal stays at the end.');
+      else out.push(`If the lineups end up even, the argument is whether they fit ${goalAsSaid(deck.goal)}: Gremlin defends his, item by item.`);
+      break;
+    }
+    case 'blind-ranking':
+      if (order.opener && order.closer) out.push(`If Joel puts ${name(order.opener)} at number one, ${name(order.closer)} arrives with only the bottom left: Gremlin can ask him where it goes now.`);
+      if (top?.take) out.push(`If they rank ${top.name} far apart, that is the argument: Gremlin holds that ${top.take.stance}.`);
+      else if (top) out.push(`If they rank ${top.name} far apart, that is the argument a stranger takes a side on: let it run.`);
+      break;
+    case 'who-am-i':
+      out.push('If Joel is ten questions in without a guess, Gremlin can count them out loud; if Gremlin guesses wrong twice, that is Joel\'s to say.');
+      out.push('If one of them is one question from the answer, the other plays it straight: no hints by tone.');
+      break;
+    case 'scale-battle':
+    case 'guess-number':
+      out.push(`If a guess lands close, the next question decides it: neither gives the ${deck.noun} away by how they react.`);
+      out.push('If Joel is far off twice, Gremlin can say how far, in a word, and enjoy it.');
+      break;
+    case 'top-ten':
+      out.push('If Joel gets the top three fast, the misses left are the tension: Gremlin can count them down.');
+      break;
+  }
+  if (order.surprise) {
+    const r = dealt.find((x) => x.id === order.surprise);
+    if (r) out.push(`If ${r.name} (halfway) splits them: Gremlin ${r.hates ? `can never stand ${r.hates}` : `rated it ${r.want!.want}/10 last time`}, so he takes the other side from whoever wants it.`);
+  }
+  return out.slice(0, 4);
+}
+
 function talkingPointsOf(deck: Deck, dealt: ItemRead[], research: Research): string[] {
   const out: string[] = [];
   const trend = trendOf(deck, research.trends);
@@ -216,24 +272,52 @@ function callbacksOf(deck: Deck, dealt: ItemRead[], research: Research): string[
   for (const r of dealt) {
     if (r.joelTook && !last) out.push(`Joel has had ${r.name} before (${day(r.joelTook.at)}${money(r.joelTook.price)}).`);
   }
+  // The last game of the same kind on another deck: how it went is fair game to bring up.
+  // (An auction and a mystery draft are different games: the deck says which, when it is still here.)
+  const sameKind = research.past.find((p) => p.deckId !== deck.id && p.format === deck.format && (deck.format !== 'blind-auction' || research.decks.some((d) => d.id === p.deckId && hidesCategory(d) === hidesCategory(deck))));
+  if (sameKind && (sameKind.creator.length || sameKind.cohost.length || sameKind.shorts.length)) {
+    const ended = (rows: PastGame['creator']) => rows.map((r) => `${r.item}${money(r.price)}`).slice(0, 3).join(', ');
+    const short = sameKind.shorts[0] ? ` Its best Short: "${sameKind.shorts[0].title}".` : '';
+    const lines = sameKind.creator.length || sameKind.cohost.length ? ` Joel ended with ${ended(sameKind.creator) || 'nothing'}; Gremlin with ${ended(sameKind.cohost) || 'nothing'}.` : '';
+    out.push(`Last game of this kind (${day(sameKind.at)}, another deck):${lines}${short}`);
+  }
   const words = [deck.title, ...dealt.map((r) => r.name)];
   const bits = research.bits.filter((b) => b.kind === 'running-bit');
   const related = bits.filter((b) => words.some((w) => mentions(b.text, w)));
   const general = bits.filter((b) => !related.includes(b) && (deck.format === 'blind-auction' ? /\b(bid|paid|pay|broke|draft|auction|\$\d)/i.test(b.text) : deck.format === 'blind-ranking' ? /\brank/i.test(b.text) : /\b(guess|question)/i.test(b.text)));
   for (const b of [...related, ...general].slice(0, 3)) out.push(`Running bit: ${b.text}`);
-  return out.slice(0, 4);
+  return out.slice(0, 5);
 }
 
-function clipBetsOf(deck: Deck, dealt: ItemRead[], order: { opener?: string; closer?: string }, research: Research): string[] {
-  const out: string[] = [];
+/** The one moment most likely to make the Short, by format: judgement, said as such. */
+function likelyShort(deck: Deck, order: { opener?: string; closer?: string }): string {
+  const name = (id?: string) => (id ? deck.items.find((i) => i.id === id)?.name : undefined);
+  switch (deck.format) {
+    case 'blind-auction':
+      return hidesCategory(deck) ? 'Likely Short: the category reveal over both lineups, from the last lot to the verdict.' : `Likely Short: ${name(order.closer) ? `the bidding on ${name(order.closer)} with the money nearly gone, then` : ''} the two lineups side by side and who would win.`;
+    case 'blind-ranking':
+      return `Likely Short: ${name(order.closer) ? `${name(order.closer)} landing in what is left` : 'the last reveal landing in what is left'}, then both boards side by side.`;
+    case 'who-am-i':
+      return 'Likely Short: the question that cracks it and the guess, with the wrong guesses before it.';
+    case 'scale-battle':
+    case 'guess-number':
+      return `Likely Short: the last guesses closing in on the ${deck.noun}, and the moment it lands.`;
+    case 'top-ten':
+      return 'Likely Short: the last name found, or the miss that ends it, over the board.';
+  }
+}
+
+function clipBetsOf(deck: Deck, dealt: ItemRead[], order: { opener?: string; closer?: string; surprise?: string }, research: Research): string[] {
+  const out: string[] = [likelyShort(deck, order)];
   const name = (id?: string) => (id ? deck.items.find((i) => i.id === id)?.name : undefined);
   if (order.opener) out.push(`The opening: ${name(order.opener)} comes first, so a stake is on the table in the first seconds.`);
   if (hidesCategory(deck) && deck.format === 'blind-auction') out.push(`The reveal of what they were drafting for, held against what each of them bought (${deck.goal}).`);
   if (order.closer) out.push(`The late swing: ${name(order.closer)} comes last${deck.format === 'blind-auction' ? ', when the money is nearly gone' : deck.format === 'blind-ranking' ? ', when only the worst slots are left' : ''}.`);
-  for (const r of dealt.filter((x) => x.stake >= 8 && x.id !== order.opener && x.id !== order.closer).slice(0, 2)) out.push(`If ${r.name} splits them: a side a stranger can take.`);
+  if (order.surprise) out.push(`The surprise halfway: ${name(order.surprise)}, against the run of the deal.`);
+  for (const r of dealt.filter((x) => x.stake >= 8 && x.id !== order.opener && x.id !== order.closer && x.id !== order.surprise).slice(0, 2)) out.push(`If ${r.name} splits them: a side a stranger can take.`);
   const before = research.past.find((p) => p.deckId === deck.id && p.shorts.length);
   if (before) out.push(`Last time on this deck the producer's best Short was "${before.shorts[0]!.title}".`);
-  return out.slice(0, 5);
+  return out.slice(0, 6);
 }
 
 const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -369,7 +453,7 @@ export interface PrepareOptions {
 function layer(deck: Deck, style: PreparedStyle, research: Research, brief: ProductionBrief, opts: PrepareOptions & { now: number }): { challenge: PreparedChallenge; brief: ProductionBrief } {
   const reads = readItems(deck, research);
   const policy = brief.policy;
-  let order: { opener?: string; closer?: string } = {};
+  let order: { opener?: string; closer?: string; surprise?: string } = {};
   if (policy.reveal === 'curated') {
     const chosen = curatedOrder(deck, reads, brief.id, opts.pictureExists);
     let committed = commitOrder(policy, deck, chosen.ids, opts.now);
@@ -440,7 +524,7 @@ function layer(deck: Deck, style: PreparedStyle, research: Research, brief: Prod
     assets: assetsOf(deck, brief, research),
     blocked: brief.checks.filter((c) => c.severity === 'block'),
     minutes: minutesOf(deck, research),
-    plan: { conflicts: conflictsOf(dealt, deck, research), talkingPoints: talkingPointsOf(deck, dealt, research), callbacks: callbacksOf(deck, dealt, research), clipBets: clipBetsOf(deck, dealt, order, research) },
+    plan: { conflicts: [...conflictsOf(dealt, deck, research), ...ifsOf(deck, dealt, order, research)].slice(0, 9), talkingPoints: talkingPointsOf(deck, dealt, research), callbacks: callbacksOf(deck, dealt, research), clipBets: clipBetsOf(deck, dealt, order, research) },
     briefing: brief.briefing,
     madeBy: brief.madeBy === 'plain' ? 'plain rules on this computer' : brief.madeBy,
   };

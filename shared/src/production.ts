@@ -1,3 +1,5 @@
+import type { Deck } from './index.js';
+
 /**
  * The personal studio's production contracts: shared by the engine and the studio.
  *
@@ -368,4 +370,52 @@ export interface PreparedBatch {
   challenges: PreparedChallenge[];
   /** What the producer looked at to choose them, and anything it could not reach. */
   sources: { name: string; state: 'used' | 'unavailable' | 'stale'; detail: string }[];
+  /** New decks drafted with this batch (DeckDraft ids), waiting for Joel's accept or discard on Today. */
+  drafts?: string[];
 }
+
+// ---------- New decks the producer drafted (accepted or discarded by Joel on Today) ----------
+
+/**
+ * Where a new deck stands. A draft is never one of the decks a recording can use: only Joel's accept
+ * moves it into games/decks. 'needs-model' is an idea the plain rules could not write honestly: no deck,
+ * only what writing it would take and cost.
+ */
+export type DeckDraftState = 'draft' | 'needs-model' | 'accepted' | 'discarded';
+
+/**
+ * A new deck the producer drafted for a topic no deck covers, or one imported from a folder of decks.
+ * Kept in projects/_production/drafts/<id>.json. `deck` is the producer's: it names every item and the
+ * hidden category, so the studio is shown `DeckDraftView` instead unless it asks for the full view.
+ */
+export interface DeckDraft {
+  v: 1;
+  id: string;
+  createdAt: string;
+  state: DeckDraftState;
+  /** The format as Today names it: a deck format, or 'mystery-draft' for a secret auction. */
+  format: string;
+  /** What Joel sees as its name: never the hidden category. */
+  title: string;
+  /** This week's topic it rides, when it rides one (trends.ts's topic, word for word). */
+  topic?: string;
+  /** Why it was drafted, with where that came from. */
+  why: { text: string; source: string; at?: string }[];
+  /** Who wrote it: a model's name, "import", or the plain rules. */
+  madeBy: string;
+  /** The deck, whole (producer only). Absent while it needs the model. */
+  deck?: Deck;
+  /** The deck checks as they stand for the draft (a name card counts for an item with no picture). */
+  checks: DeckCheck[];
+  /** For 'needs-model': what writing it would cost, an estimate, never a measured figure. */
+  estimate?: { usdLow: number; usdHigh: number; detail: string };
+  /** For an imported deck: the file it came from and the id it had there. */
+  importedFrom?: { file: string; id?: string; sha256?: string };
+  /** When Joel accepted or discarded it. */
+  decidedAt?: string;
+  /** After accepting: the deck's id in games/decks, and the challenge prepared for it. */
+  accepted?: { deckId: string; batchId?: string; challengeId?: string };
+}
+
+/** A draft as Joel may see it before playing it: no items, no hidden category, problems without names. */
+export type DeckDraftView = Omit<DeckDraft, 'deck'> & { view: 'creator' | 'full'; itemCount: number; canAccept: boolean; deck?: Deck };

@@ -27,6 +27,7 @@
     "hear-test": "tsx scripts/hear-test.ts",
     "format-test": "tsx scripts/format-test.ts",
     "deck-pictures": "tsx scripts/deck-pictures.ts",
+    "import-decks": "tsx scripts/import-decks.ts",
     "make-art": "tsx scripts/make-art.ts",
     "rebuild-edit": "tsx scripts/rebuild-edit.ts",
     "recover-session": "tsx scripts/recover-session.ts",

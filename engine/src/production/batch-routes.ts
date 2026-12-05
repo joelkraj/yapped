@@ -7,7 +7,8 @@ import { currentTrends } from '../trends.js';
 import { modelBriefWriter, type BriefWriter } from './brief.js';
 import { creatorChallenge, type ChallengeView } from './prepared.js';
 import type { ResearchOptions } from './research.js';
-import { challengeForBrief, listBatches, loadBatch, makeBatch, todayBatch } from './showrunner.js';
+import { acceptDraft, discardDraft, draftView, listDrafts, loadDraft, type AcceptOptions } from './drafts.js';
+import { addToBatch, challengeForBrief, listBatches, loadBatch, makeBatch, todayBatch } from './showrunner.js';
 
 /**
  * The showrunner's batches over HTTP (called from production/routes.ts after the guard):
@@ -19,6 +20,9 @@ import { challengeForBrief, listBatches, loadBatch, makeBatch, todayBatch } from
  * - GET  /api/production/batches: the kept batches, a line each.
  * - GET  /api/production/batches/<id>, and GET /api/production/prepared/<briefId> (the challenge a
  *   saved brief was prepared as, for the Live screen's Production panel).
+ * - GET  /api/production/drafts: the new decks waiting on Joel (reads only), and GET .../drafts/<id>.
+ * - POST /api/production/drafts/<id>/accept ({ batchId? }): the deck goes into games/decks, gets its name
+ *   cards, and a challenge for it is added to the batch. POST .../drafts/<id>/discard: set aside.
  *
  * The studio is Joel's own screen, so every challenge is shown as he may see it at its style's knowledge
  * level (creatorChallenge) unless `?view=full` asks for the producer's whole plan.
@@ -34,6 +38,8 @@ export interface BatchRouteDeps {
   cohost: () => Promise<string>;
   researchOptions?: ResearchOptions;
   now?: () => number;
+  /** Where an accepted deck and its name cards go, and how cards are drawn (a test's folders and fake). */
+  accept?: Pick<AcceptOptions, 'decksDir' | 'picturesRoot' | 'render'> & { pictureExists?: (rel: string) => boolean };
 }
 
 export const SHOWRUNNER_SWITCH = 'YAPPED_SHOWRUNNER_MODEL';
@@ -99,6 +105,33 @@ export function batchRoutes(deps: BatchRouteDeps) {
     const one = pathname.match(/^\/api\/production\/batches\/(\d{4}-\d\d-\d\d-[a-f0-9]{4,8})$/);
     if (req.method === 'GET' && one) {
       sendJson(res, 200, { ...(await shownBatch(await loadBatch(one[1]!), url, deps)), model: model() });
+      return true;
+    }
+    if (req.method === 'GET' && pathname === '/api/production/drafts') {
+      const drafts = await listDrafts();
+      sendJson(res, 200, { drafts: drafts.map((d) => draftView(d, full(url) ? 'full' : 'creator')), model: model() });
+      return true;
+    }
+    const draft = pathname.match(/^\/api\/production\/drafts\/(dd-\d{4}-\d\d-\d\d-[a-f0-9]{4,8})(?:\/(accept|discard))?$/);
+    if (draft && req.method === 'GET' && !draft[2]) {
+      sendJson(res, 200, draftView(await loadDraft(draft[1]!), full(url) ? 'full' : 'creator'));
+      return true;
+    }
+    if (draft && req.method === 'POST' && draft[2] === 'discard') {
+      sendJson(res, 200, draftView(await discardDraft(draft[1]!, now())));
+      return true;
+    }
+    if (draft && req.method === 'POST' && draft[2] === 'accept') {
+      const body = await readJson<{ batchId?: unknown }>(req).catch(() => ({}) as { batchId?: unknown });
+      const batchId = typeof body.batchId === 'string' && /^\d{4}-\d\d-\d\d-[a-f0-9]{4,8}$/.test(body.batchId) ? body.batchId : undefined;
+      const cohost = await deps.cohost();
+      const { pictureExists, ...where } = deps.accept ?? {};
+      const done = await acceptDraft(draft[1]!, {
+        now: now(),
+        ...where,
+        prepare: (deck) => addToBatch(deck, { now: now(), cohost, ...(batchId ? { batchId } : {}), ...(pictureExists ? { pictureExists } : {}) }),
+      });
+      sendJson(res, 200, { draft: draftView(done.draft), cards: done.cards, linked: done.linked, ...(done.problem ? { problem: done.problem } : {}) });
       return true;
     }
     const prepared = pathname.match(/^\/api\/production\/prepared\/([a-z0-9][a-z0-9-]{0,90})$/);

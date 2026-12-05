@@ -8,7 +8,8 @@ import { UserError } from '../http-util.js';
 import { saveBrief, type BriefWriter } from './brief.js';
 import { FRESH_FOR_MS } from '../trends.js';
 import { hidesCategory } from './knowledge.js';
-import { prepareWithModel, readItems } from './prepared.js';
+import { draftNewDecks, kindOf, type DraftKind } from './drafts.js';
+import { prepareChallenge, prepareWithModel, readItems } from './prepared.js';
 import { gatherResearch, trendOf, type Research, type ResearchOptions } from './research.js';
 
 /**
@@ -168,6 +169,37 @@ export interface BatchOptions {
   research?: Research;
   researchOptions?: ResearchOptions;
   timeZone?: string;
+  /** How many new decks to draft for topics no deck covers (2 by default; 0 for none). */
+  drafts?: number;
+}
+
+/** How quickly a stranger gets the game from its first seconds: the opener should be one of these. */
+const OPENS_FAST: Record<string, number> = { 'mystery-draft': 3, 'who-am-i': 2.5, 'blind-auction': 2.5, 'blind-ranking': 2, 'scale-battle': 1.5, 'guess-number': 1.5, 'top-ten': 1 };
+
+/**
+ * The running order of a day's batch, for entertainment rather than freshness alone: a strong opener (a
+ * game a stranger gets in a second, on a topic that is current, with a stake in it), then the formats
+ * alternated so no two of a kind run back to back, and anything held back at the end. Within those
+ * rules the producer's own ranking (the order given) decides.
+ */
+export function runningOrder(challenges: PreparedChallenge[]): PreparedChallenge[] {
+  const ready = challenges.filter((c) => !c.blocked.length);
+  const held = challenges.filter((c) => c.blocked.length);
+  if (ready.length < 2) return [...ready, ...held];
+  const rank = (c: PreparedChallenge) => challenges.indexOf(c);
+  const current = (c: PreparedChallenge) => c.why.some((w) => /^Topic is current/.test(w.text));
+  const stakes = (c: PreparedChallenge) => Math.min(2, c.plan.conflicts.filter((line) => !/^If /.test(line)).length * 0.25);
+  const openerScore = (c: PreparedChallenge) => (OPENS_FAST[c.format] ?? 1) + (current(c) ? 1.5 : 0) + stakes(c) - rank(c) * 0.3;
+  const opener = [...ready].sort((a, b) => openerScore(b) - openerScore(a) || rank(a) - rank(b))[0]!;
+  const out = [opener];
+  const rest = ready.filter((c) => c !== opener).sort((a, b) => rank(a) - rank(b));
+  while (rest.length) {
+    const prev = out.at(-1)!.format;
+    const next = rest.find((c) => c.format !== prev) ?? rest[0]!;
+    rest.splice(rest.indexOf(next), 1);
+    out.push(next);
+  }
+  return [...out, ...held];
 }
 
 /** Make and keep a new batch. */
@@ -186,9 +218,17 @@ export async function makeBatch(opts: BatchOptions = {}): Promise<PreparedBatch>
     await saveBrief(made.brief);
     challenges.push(made.challenge);
   }
+  // New decks for this week's topics that no deck covers: drafts for Joel to accept or discard on Today,
+  // never added to the decks by themselves. With no model they are 'needs-model' items, never fake decks.
+  const drafts = await draftNewDecks(research, { now, writer: opts.writer ?? null, taken: plan.map(({ deck }) => kindOf(deck)) as DraftKind[], max: opts.drafts ?? 2, exists: research.pictureExists });
+  const written = drafts.filter((d) => d.state === 'draft').length;
+  if (!drafts.length && !research.trends.length) sources.push({ name: 'New decks', state: 'unavailable', detail: "No current topics on file, so no new deck was drafted. Turn the producer's model on to look this week's up and draft decks for them." });
+  if (drafts.length) sources.push({ name: 'New decks', state: 'used', detail: `${drafts.length} topic${drafts.length === 1 ? '' : 's'} of this week had no deck: ${written ? `${written} drafted for you to accept or discard` : 'none written'}${drafts.length - written ? `, ${drafts.length - written} waiting for the model to write ${drafts.length - written === 1 ? 'it' : 'them'}` : ''}.` });
+  const ordered = runningOrder(challenges);
+  if (ordered.length > 1 && !ordered[0]!.blocked.length) sources.push({ name: 'Running order', state: 'used', detail: `Opens on ${ordered[0]!.title} (a game a stranger gets in seconds), then alternates formats; anything held back goes last.` });
   if (opts.writer) sources.push({ name: 'The producer\'s model', state: modelFailed ? 'unavailable' : 'used', detail: modelFailed ? `${opts.writer.name} gave no usable brief for ${modelFailed} of ${plan.length}: the plain rules wrote those.` : `${opts.writer.name} wrote the briefs' words; the order and the notes are the plain rules'.` });
   else sources.push({ name: 'The producer\'s model', state: 'unavailable', detail: 'Off: the plain rules on this computer prepared everything. Set YAPPED_SHOWRUNNER_MODEL=on to let the configured model write the briefs (about one call per challenge).' });
-  const batch: PreparedBatch = { v: 1, id: `${day}-${randomBytes(3).toString('hex')}`, createdAt: new Date(now).toISOString(), day, challenges, sources };
+  const batch: PreparedBatch = { v: 1, id: `${day}-${randomBytes(3).toString('hex')}`, createdAt: new Date(now).toISOString(), day, challenges: ordered, sources, ...(drafts.length ? { drafts: drafts.map((d) => d.id) } : {}) };
   await saveBatch(batch);
   return batch;
 }
@@ -226,6 +266,27 @@ export async function challengeForBrief(briefId: string): Promise<PreparedChalle
     if (found) return found;
   }
   return null;
+}
+
+/**
+ * A deck Joel has just accepted, prepared by the plain rules (free) and added to a batch: the one named,
+ * else today's newest, else a new batch of its own. A mystery draft and Who Am I go authentic, the rest
+ * directed, as in chooseBatch.
+ */
+export async function addToBatch(deck: Deck, opts: { batchId?: string; now?: number; cohost?: string; timeZone?: string; research?: Research; pictureExists?: (rel: string) => boolean } = {}): Promise<{ batchId: string; challengeId: string }> {
+  const now = opts.now ?? Date.now();
+  const research = opts.research ?? (await gatherResearch({ now }));
+  const style: PreparedStyle = hidesCategory(deck) || deck.format === 'who-am-i' ? 'authentic' : 'directed';
+  const pictureExists = opts.pictureExists ?? research.pictureExists;
+  const made = prepareChallenge(deck, style, { ...research, pictureExists }, { cohost: opts.cohost ?? 'gremlin', now, pictureExists, writtenAt: now });
+  await saveBrief(made.brief);
+  const day = dayOf(now, opts.timeZone);
+  const named = opts.batchId ? await loadBatch(opts.batchId).catch(() => null) : null;
+  const target = named ?? (await listBatches()).find((b) => b.day === day) ?? { v: 1 as const, id: `${day}-${randomBytes(3).toString('hex')}`, createdAt: new Date(now).toISOString(), day, challenges: [], sources: [] };
+  // The new deck is fresh: it goes in after any challenge already recorded or in hand, never ahead of the opener.
+  const batch: PreparedBatch = { ...target, challenges: [...target.challenges, made.challenge] };
+  await saveBatch(batch);
+  return { batchId: batch.id, challengeId: made.challenge.id };
 }
 
 let making: Promise<PreparedBatch> | null = null;
