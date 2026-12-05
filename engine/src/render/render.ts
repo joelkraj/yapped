@@ -334,13 +334,29 @@ function buildAss(layout: Layout, captions: Caption[], labels: Label[] = []): st
   ].join('\n');
 }
 
-/** Cut one audio track on the session clock, keeping it aligned even if the track starts late. */
+/**
+ * The fade at each end of every piece of sound a cut keeps. The mics sit at about -110 dBFS between words
+ * (digital silence, as recorded), so a cut that lands on a word, or on room noise next to that silence,
+ * joined the next piece with a step: a click, or a hole where the floor drops out at once. A short fade at
+ * each end takes the step off without adding any sound: 10 ms in, 20 ms out (the out a little longer, so
+ * the tail of a word dies away instead of stopping). Never more than a quarter of a very short piece.
+ */
+export const CUT_FADE = { inSec: 0.01, outSec: 0.02 };
+
+/** Cut one audio track on the session clock, keeping it aligned even if the track starts late, with a short fade at each end. */
 export function audioSegment(input: number, track: TrackRef, cut: Cut, label: string, pad: boolean): string {
   const start = cut.startSec - track.offsetSec;
   const end = cut.endSec - track.offsetSec;
+  const length = cut.endSec - cut.startSec;
   const steps = [`atrim=start=${Math.max(0, start).toFixed(4)}:end=${Math.max(0, end).toFixed(4)}`, 'asetpts=PTS-STARTPTS'];
   if (start < 0) steps.push(`adelay=${Math.round(-start * 1000)}:all=1`);
   steps.push('aformat=sample_rates=48000:channel_layouts=stereo');
+  const fadeIn = Math.min(CUT_FADE.inSec, length / 4);
+  const fadeOut = Math.min(CUT_FADE.outSec, length / 4);
+  // (The fade in starts where the cut does, after any delay for a track that starts late: a late track's
+  // own first sound is not faded, only the edge of the piece.)
+  if (fadeIn > 0) steps.push(`afade=t=in:st=0:d=${fadeIn.toFixed(4)}`);
+  if (fadeOut > 0) steps.push(`afade=t=out:st=${Math.max(0, length - fadeOut).toFixed(4)}:d=${fadeOut.toFixed(4)}`);
   if (pad) steps.push('apad');
   return `[${input}:a]${steps.join(',')}[${label}]`;
 }
