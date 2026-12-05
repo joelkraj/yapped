@@ -789,8 +789,31 @@ export function slipIn(line: string, persona: Persona): { kind: Slip; what: stri
   // it was told after it was to be blunt and on their case.
   const hedged = HEDGES.test(text);
   const banned = persona.bannedPhrases.find((phrase) => !(hedged && /^(?:it )?depends$/i.test(phrase)) && new RegExp(`\\b${escapeRegex(phrase)}\\b`, 'i').test(text));
-  return banned ? { kind: MOVES_ALONG.test(banned) ? 'hurry' : 'banned', what: banned } : null;
+  if (banned) return { kind: MOVES_ALONG.test(banned) ? 'hurry' : 'banned', what: banned };
+  const pace = text.match(ON_THE_PACE);
+  if (pace) return { kind: 'hurry', what: pace[0] };
+  const working = text.match(NARRATES);
+  return working ? { kind: 'narrates', what: working[0] } : null;
 }
+
+/**
+ * Lines about the pace of the game that are no banned phrase of the persona's, in the words it used
+ * (the Gremlin review of 2026-12-04, research/gremlin-review.md): "Let's keep going.", "I'm ready for
+ * the next one.", "No worries, we've got plenty of time." and "Yeah, let's just wait a second." while a
+ * game of 2026-11-27T19-46-20 had stalled (t=111 to 255); "Bring on the next one.", "Stop stalling and
+ * read the next one.", "Yeah, let's keep it moving.", "Seriously, I'm just sitting here waiting for the
+ * next one." Pace is the edit's job: telling him to hurry, or that he need not, is the game's pace said
+ * to him. A fixed list, so "Give me a second." and "I can wait for a better one." are not on it.
+ */
+const ON_THE_PACE =
+  /\b(?:let'?s (?:keep (?:it )?(?:going|moving)|move (?:it )?(?:on|along)|(?:just )?wait (?:a|one) (?:second|sec|moment|minute))|keep it moving|ready for the next (?:one|item|thing|card|round)|bring on the next|(?:read|show|give me|hit me with) the next (?:one|item|thing|card)|stop stalling|hurry(?: it)? up|plenty of time|take your time|no rush|we(?:'ve| have) got (?:all day|time)|(?:sitting|waiting) (?:here )?(?:waiting )?for the next (?:one|item|thing|card))\b/i;
+
+/**
+ * Lines that say how the game, or the model under it, works instead of playing it: "To make the thought
+ * process simpler, no further moves are required here." three times in 2026-11-17T15-44-25 (t=33 to 70),
+ * its tool working said out loud. A fixed list of the words only that kind of line has.
+ */
+const NARRATES = /\b(?:no (?:further|more) moves (?:are|is) (?:required|needed)|moves? (?:are|is) (?:not )?required|(?:to make|for) the thought process|my (?:tools?|functions?|instructions|prompt)\b|(?:call|calling|called) (?:the|a) (?:tool|function)|according to (?:the|my) rules|as (?:the|your) cohost)/i;
 
 /** A line that opens on the in-between answer: the words the guessing games read as "kind of". */
 const HEDGES = /^(?:kind of|kinda|sort of|sorta|part|partly|sometimes|technically)\b/i;
@@ -809,13 +832,14 @@ const MOVES_ALONG = /\b(?:back to|next|ask away|ready when|taking a second|the g
  * The kinds of slip. 'recited' is never found by slipIn: the session finds it, by checking a finished
  * line against recitable(), and has only the note from here (rank 1 of the second judging, 2026-11-25).
  */
-type Slip = 'stage' | 'apology' | 'banned' | 'hurry' | 'recited';
+type Slip = 'stage' | 'apology' | 'banned' | 'hurry' | 'recited' | 'narrates';
 
 /** What the cohost is told after a slip. It names the kind of slip, never the words, so they are not put back in its head. */
 export function slipNote(kind: Slip): string {
   if (kind === 'stage') return 'Your last line was a stage direction said out loud, not something a person says. Only ever say real words to them.';
   if (kind === 'recited') return 'Your last line was one of your examples, word for word. From now on, your own words.';
   if (kind === 'apology') return 'A plain admission sounds like you. Skip the customer-service phrasing.';
+  if (kind === 'narrates') return 'Your last line said how the game works, or what you are doing under the hood. They can see the game: say what you think of the thing instead.';
   if (kind === 'hurry') return 'Your last line was about the pace of the game. Nothing here is in a hurry and the game is not yours to run: stay with what they just said.';
   return 'Your last line sounded like a polite assistant, not you. Get back to being yourself: blunt, competitive, and on their case.';
 }
