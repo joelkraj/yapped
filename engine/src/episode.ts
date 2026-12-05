@@ -65,6 +65,9 @@ interface GameEvent {
   type: string;
   phase?: string;
   round?: number;
+  /** An auction's lot: which one is up (counted from 1; 0 before the first), and what it is. */
+  itemNumber?: number | string;
+  item?: string;
   score?: { creator: number; cohost: number };
 }
 
@@ -97,21 +100,27 @@ const clock = (sec: number) => {
 
 /**
  * Chapters YouTube will accept: the first at 0:00, at least three, none shorter than ten seconds.
- * One per round of the game. Returns none when the session does not have enough rounds.
+ * One per round of the game, or, in a game played lot by lot (an auction keeps no rounds), one per lot,
+ * named for what was up. Returns none when the session does not have enough of them.
  */
 export function chaptersFor(events: GameEvent[], startSec: number, endSec: number): Chapter[] {
   const chapters: Chapter[] = [{ atSec: 0, title: 'The setup' }];
-  let lastRound = 0;
+  const byRound = events.some((event) => event.type === 'game' && !!event.round);
+  let last = 0;
   for (const event of events) {
-    if (event.type !== 'game' || !event.round || event.round <= lastRound || event.t <= startSec || event.t >= endSec - 10) continue;
-    lastRound = event.round;
+    if (event.type !== 'game' || event.t <= startSec || event.t >= endSec - 10) continue;
+    const lot = Number(event.itemNumber);
+    const unit = byRound ? (event.round ?? 0) : Number.isFinite(lot) ? lot : 0;
+    if (!unit || unit <= last) continue;
+    last = unit;
+    const title = byRound ? `Round ${unit}` : event.item?.trim() ? event.item.trim().replace(/^./, (c) => c.toUpperCase()).slice(0, 60) : `Item ${unit}`;
     const atSec = event.t - startSec;
     if (atSec - chapters.at(-1)!.atSec < 10) {
-      // Too close to the one before: the round takes over that chapter, unless it is the opening.
-      if (chapters.length > 1) chapters[chapters.length - 1] = { atSec: chapters.at(-1)!.atSec, title: `Round ${event.round}` };
+      // Too close to the one before: this one takes over that chapter, unless it is the opening.
+      if (chapters.length > 1) chapters[chapters.length - 1] = { atSec: chapters.at(-1)!.atSec, title };
       continue;
     }
-    chapters.push({ atSec, title: `Round ${event.round}` });
+    chapters.push({ atSec, title });
   }
   return chapters.length >= 3 ? chapters : [];
 }
@@ -141,6 +150,10 @@ interface Line {
   text: string;
 }
 
+/** A sentence's end run into the next one's start: a lower-case letter or digit, its stop, a capital. */
+const GLUED = /([a-z0-9][.!?]+)(?=["“]?[A-Z])/;
+export const unglue = (text: string) => text.replace(new RegExp(GLUED.source, 'g'), '$1 ');
+
 /**
  * Words gathered into caption lines: a new line at each change of speaker, each pause, and every few words.
  *
@@ -151,6 +164,9 @@ interface Line {
 export function captionLines(words: Word[], maxWords = 7, maxChars = 42): Line[] {
   const isReader = (each: { speaker: Word['speaker'] }) => each.speaker === 'producer';
   const lines: Line[] = [];
+  // The record of a cohost reply made of two sentences can have them joined with no space ("door.One
+  // dollar?"), and a word taken from it carries that: the space goes back in.
+  words = words.map((word) => (GLUED.test(word.text) ? { ...word, text: unglue(word.text) } : word));
   for (const lane of [words.filter((word) => !isReader(word)), words.filter(isReader)]) {
     let last: Line | undefined;
     for (const word of lane) {
@@ -220,8 +236,36 @@ Reply with JSON only:
  "description":"two or three sentences on what the game is and what goes wrong in it. No hashtags, no timestamps.",
  "thumbnail":"2 to 4 words for the thumbnail, the sharpest thing said or the stakes"}`;
 
-async function describe(script: string, fallback: string, happened: string[]): Promise<{ title: string; description: string; thumbnail: string }> {
-  const plain = { title: fallback, description: fallback, thumbnail: fallback.split(' ').slice(0, 3).join(' ') };
+/** Words that cannot end a thumbnail: it would stop mid-phrase ("GUESS THE TOP"). */
+const DANGLING = new Set(['a', 'an', 'the', 'your', 'my', 'his', 'her', 'their', 'our', 'its', 'of', 'to', 'in', 'on', 'at', 'for', 'with', 'and', 'or', 'but', 'vs', 'versus', 'is', 'are', 'who', 'what', 'which', 'that', 'this', 'top', 'best', 'worst']);
+
+/**
+ * Thumbnail words from a title: whole words up to its first natural break (a colon, a dash, a bracket,
+ * a sentence's end), four at most, never ending on a word that leaves the phrase hanging, and never on
+ * the break's own punctuation. "Guess the top 10" keeps its number; "Guessing scale battle: gas station
+ * snack" is "Guessing scale battle".
+ */
+export function thumbnailWords(title: string, most = 4): string {
+  const head = title.split(/\s*(?:[:;|–—(\[]|\s-\s|[.?!](?:\s|$))\s*/)[0]?.trim() || title.trim();
+  const words = head.split(/\s+/).filter(Boolean);
+  let kept = words.slice(0, most);
+  while (kept.length > 1 && DANGLING.has(kept.at(-1)!.toLowerCase().replace(/[^a-z]/g, ''))) kept = kept.slice(0, -1);
+  return kept.join(' ').replace(/[\s,:;.\-–—]+$/, '');
+}
+
+/** The packaging used when nothing better is written, or what was written cannot be backed. */
+export function plainPackaging(fallback: string, names: { creator: string; cohost: string }): { title: string; description: string; thumbnail: string } {
+  const versus = `${names.creator} vs ${names.cohost}`;
+  const game = fallback === versus ? 'one whole game' : `"${fallback}"`;
+  return {
+    title: fallback,
+    description: `${names.creator} and ${names.cohost}, the AI cohost, play ${game} from start to finish.`,
+    thumbnail: thumbnailWords(fallback),
+  };
+}
+
+async function describe(script: string, fallback: string, happened: string[], names: { creator: string; cohost: string }): Promise<{ title: string; description: string; thumbnail: string }> {
+  const plain = plainPackaging(fallback, names);
   const llm = getLlm();
   if (!llm) return plain;
   try {
@@ -242,7 +286,7 @@ async function describe(script: string, fallback: string, happened: string[]): P
 
 /** The written packaging with each field the evidence does not back put back to the plain words. */
 export function checkedPackaging(written: { title: string; description: string; thumbnail: string }, fallback: string, ctx: ClaimContext): { title: string; description: string; thumbnail: string; checks: PackagingCheck[] } {
-  const plain = { title: fallback, description: fallback, thumbnail: fallback.split(' ').slice(0, 3).join(' ') };
+  const plain = plainPackaging(fallback, ctx.names);
   const checks: PackagingCheck[] = [];
   const out = { ...written };
   for (const field of ['title', 'description', 'thumbnail'] as const) {
@@ -329,7 +373,7 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
     .join('\n');
   const fallback = deckTitle || `${names.creator} vs ${names.cohost}`;
   const observed = editorial.ledger.filter((entry) => entry.atSec >= startSec && entry.atSec <= endSec);
-  const written = checkedPackaging(await describe(script, fallback, ledgerLines(observed, (sec) => clock(sec - startSec))), fallback, { ledger: editorial.ledger, production: editorial.production, names, events: events as never, within: [{ startSec, endSec }] });
+  const written = checkedPackaging(await describe(script, fallback, ledgerLines(observed, (sec) => clock(sec - startSec)), names), fallback, { ledger: editorial.ledger, production: editorial.production, names, events: events as never, within: [{ startSec, endSec }] });
   for (const check of written.checks) log(`The ${check.field} said what the evidence does not show (${check.unsupported.join('; ')}); the plain one is used`);
   const chapters = chaptersFor(events, startSec, endSec);
 

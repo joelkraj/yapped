@@ -485,9 +485,19 @@ const mutedAt = (at: number, spans: MutedSpan[], lanes: Set<string>) => spans.so
 /** A ledger entry that rests on the cohost being heard: a line or a laugh, never a move on the board. */
 const heardFromCohost = (entry: ObservedEntry) => entry.by === 'cohost' && (entry.kind === 'claim' || entry.kind === 'reaction' || (entry.kind === 'reversal' && entry.amount === undefined));
 
-const inside = (at: number, within: Span[], slack = 3) => within.some((span) => at >= span.startSec - slack && at <= span.endSec + slack);
+/**
+ * How long after a kept cut ends a game result may be logged and still be what the cut shows. The board
+ * changes, and the line about it is said, a moment before the engine writes the result down: a sale
+ * logged 0.9 s after the cut ends is the sale the viewer just saw. (The same tolerance as the cut's own
+ * reach for a result, in the cutter.)
+ */
+export const RESULT_LATE_SEC = 1.2;
+
+const inside = (at: number, within: Span[], slack = 3, late = slack) => within.some((span) => at >= span.startSec - slack && at <= span.endSec + late);
 /** Inside the cut and not in anything left out. */
-const shown = (at: number, ctx: Pick<ClaimContext, 'within' | 'out'>, slack = 3) => inside(at, ctx.within, slack) && !(ctx.out ?? []).some((span) => at >= span.startSec && at <= span.endSec);
+const shown = (at: number, ctx: Pick<ClaimContext, 'within' | 'out'>, slack = 3, late = slack) => inside(at, ctx.within, slack, late) && !(ctx.out ?? []).some((span) => at >= span.startSec && at <= span.endSec);
+/** A game result (a round, the final score, a sale): a second either side, or logged up to RESULT_LATE_SEC after the cut. */
+const resultShown = (at: number, ctx: Pick<ClaimContext, 'within' | 'out'>) => shown(at, ctx, 1, Math.max(1, RESULT_LATE_SEC));
 
 interface ScoredEvent extends LogEvent {
   score?: { creator: number; cohost: number } | null;
@@ -516,34 +526,62 @@ function roundsWon(events: ScoredEvent[], ctx: Pick<ClaimContext, 'within' | 'ou
   for (const event of events) {
     if (event.type !== 'game') continue;
     if (event.score) {
-      for (const who of ['creator', 'cohost'] as const) if (event.score[who] > score[who] && shown(event.t, ctx, 1)) out.add(who);
+      for (const who of ['creator', 'cohost'] as const) if (event.score[who] > score[who] && resultShown(event.t, ctx)) out.add(who);
       score = event.score;
     }
     const winner = event.lastResult?.winner;
-    if (event.format !== 'blind-auction' && (winner === 'creator' || winner === 'cohost') && shown(event.t, ctx, 1)) out.add(winner);
+    if (event.format !== 'blind-auction' && (winner === 'creator' || winner === 'cohost') && resultShown(event.t, ctx)) out.add(winner);
+  }
+  return out;
+}
+
+const ALIASES = (names: ClaimContext['names']) => ({
+  creator: [names.creator, 'the human', 'human', 'humans'],
+  cohost: [names.cohost, 'the ai', 'ai', 'cohost', 'the cohost', 'robot', 'the robot', 'bot'],
+});
+const escape = (text: string) => text.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Each time the verb is used about a player: who it is about, and the words after it (its object, to the
+ * end of the clause). The subject is a name or role up to a few words before the verb, in the same clause;
+ * a possessive right before it ("Joel's win") is whose it is, whoever else the sentence names first
+ * ("AI says Joel's win should not count" is about Joel's win, not the AI's).
+ */
+function claimsIn(text: string, verb: RegExp, names: ClaimContext['names']): { who: 'creator' | 'cohost'; object: string }[] {
+  const out: { who: 'creator' | 'cohost'; object: string }[] = [];
+  const alias = ALIASES(names);
+  for (const match of text.matchAll(new RegExp(verb.source, 'gi'))) {
+    const at = match.index ?? 0;
+    const before = text.slice(0, at);
+    const clause = before.slice(Math.max(before.lastIndexOf('.'), before.lastIndexOf('?'), before.lastIndexOf('!'), before.lastIndexOf(',')) + 1);
+    const object = text.slice(at + match[0].length).split(/[.?!,]/)[0] ?? '';
+    const owner = (['creator', 'cohost'] as const).find((who) => alias[who].some((name) => new RegExp(`\\b${escape(name)}(?:'s|')\\s+$`, 'i').test(clause)));
+    if (owner) {
+      out.push({ who: owner, object });
+      continue;
+    }
+    for (const who of ['creator', 'cohost'] as const) {
+      if (alias[who].some((name) => new RegExp(`\\b${escape(name)}\\b[^.?!,]{0,24}?$`, 'i').test(clause))) out.push({ who, object });
+    }
   }
   return out;
 }
 
 /** Which player a phrase is about, by name or by role. */
 function subjectsIn(text: string, verb: RegExp, names: ClaimContext['names']): ('creator' | 'cohost')[] {
-  const out: ('creator' | 'cohost')[] = [];
-  const alias = {
-    creator: [names.creator, 'the human', 'human', 'humans'],
-    cohost: [names.cohost, 'the ai', 'ai', 'cohost', 'the cohost', 'robot', 'the robot', 'bot'],
-  };
-  for (const who of ['creator', 'cohost'] as const) {
-    for (const name of alias[who]) {
-      const escaped = name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const re = new RegExp(`\\b${escaped}\\b[^.?!,]{0,24}?${verb.source}`, 'i');
-      if (re.test(text)) {
-        out.push(who);
-        break;
-      }
-    }
-  }
-  return out;
+  return [...new Set(claimsIn(text, verb, names).map((claim) => claim.who))];
 }
+
+/** The sentences that assert rather than ask: a question ("Can Gremlin beat Joel?") says nobody won. */
+const statements = (text: string) =>
+  text
+    .split(/(?<=[.?!…])\s+/)
+    .filter((sentence) => !/\?[\s"'”’)\]…!.]*$/.test(sentence.trim()))
+    .join(' ');
+
+/** Words of a thing's name worth matching on: "A guy who knows karate" is "guy", "knows", "karate". */
+const STOP = new Set(['the', 'and', 'for', 'who', 'with', 'that', 'this', 'from', 'your', 'their', 'some', 'one', 'its', 'his', 'her', 'into', 'over', 'what', 'then']);
+const namesWords = (text: string) => new Set((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((word) => word.length >= 3 && !STOP.has(word)));
 
 /**
  * The claims a piece of packaging makes that the evidence does not support, in plain words. Empty when
@@ -578,13 +616,23 @@ export function unsupportedClaims(text: string, ctx: ClaimContext): string[] {
   }
 
   const events = ctx.events as ScoredEvent[];
-  const winners = subjectsIn(said, WIN, ctx.names);
-  const losers = subjectsIn(said, LOSE, ctx.names);
+  // Who won and who lost are read from what the text asserts. A question ("Can Gremlin beat Joel?")
+  // says nobody did. (A reversal and a price are held to evidence even when asked.)
+  const asserted = statements(said);
+  // "AI wins a karate guy for $1": in an auction, winning a thing is buying it, and the ledger's
+  // purchase of that thing, by that player, inside the cut is what backs it.
+  const bought = (who: 'creator' | 'cohost', object: string) => {
+    const words = namesWords(object);
+    return ctx.ledger.some((entry) => entry.kind === 'choice' && entry.by === who && !!entry.item && [...namesWords(entry.item)].some((word) => word.length >= 4 && words.has(word)) && resultShown(entry.atSec, ctx));
+  };
+  const wins = claimsIn(asserted, WIN, ctx.names).filter((claim) => !bought(claim.who, claim.object));
+  const winners = [...new Set(wins.map((claim) => claim.who))];
+  const losers = subjectsIn(asserted, LOSE, ctx.names);
   if (winners.length || losers.length) {
     // The game's final result counts only when the cut shows the point that settled it: a Short of a
     // round the other player won does not show the winner of the game winning.
     const ended = finalWinner(events);
-    const final = ended && shown(ended.atSec, ctx, 1) ? ended.who : null;
+    const final = ended && resultShown(ended.atSec, ctx) ? ended.who : null;
     const rounds = roundsWon(events, ctx);
     for (const who of winners) if (final !== who && !rounds.has(who)) out.push(`it says ${ctx.names[who]} won, and this cut shows neither the final score nor a round that says so`);
     for (const who of losers) {
@@ -593,6 +641,7 @@ export function unsupportedClaims(text: string, ctx: ClaimContext): string[] {
     }
   }
 
+  // A price is held to the ledger even when asked: "Did Gremlin pay $16 for a hot tub?" still names one.
   for (const match of said.matchAll(PAID)) {
     const amount = Number(match[1]);
     const paid = ctx.ledger.some((entry) => entry.kind === 'choice' && entry.amount === amount && shown(entry.atSec, ctx));

@@ -55,7 +55,7 @@ test('a planned reversal that never happened: no title, stake line or descriptio
   // The episode's writer is held to the same evidence, field by field.
   const written = checkedPackaging({ title: 'Is a samurai sword a good gift?', description: 'Joel insists the sword is useless, then goes back on it and buys it anyway.', thumbnail: 'HE CAVED' }, 'Mystery $20 draft', ctx);
   assert.equal(written.title, 'Is a samurai sword a good gift?');
-  assert.equal(written.description, 'Mystery $20 draft');
+  assert.equal(written.description, 'Joel and Gremlin, the AI cohost, play "Mystery $20 draft" from start to finish.');
   assert.equal(written.thumbnail, 'Mystery $20 draft');
   // A title that asserts nothing it cannot back stands.
   assert.deepEqual(unsupportedClaims('Is a samurai sword the right gift for the parents???', ctx), []);
