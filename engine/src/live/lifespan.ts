@@ -236,6 +236,10 @@ export function startLifespan(url: URL, connectionId: string, parts: LifespanPar
   // (An ordinary session is looked at too, now that the day's voice budget counts for every connection.)
   const watch = setInterval(check, parts.everyMs ?? 5000);
   watch.unref();
+  // And once now: a connection opened over a spent budget retires its cohost before it is even open (it
+  // has said nothing, so it leaves without a line), rather than talking and billing until the first look.
+  // (Just after this returns, so whatever it does finds the caller's lifespan made.)
+  queueMicrotask(check);
 
   return {
     policy,

@@ -102,12 +102,12 @@ Start with step 1. It checks most of Part A for you, without spending anything, 
 
 ### 7. Budgets
 
-- **Do:** decide your limits and put them in `.env` (the "Budgets" block in `.env.example`). Blank means the defaults:
+- **Do:** decide your limits and put them in `.env` (the "Budgets" block in `.env.example`). A figure is dollars; `off` means no limit; `0` means nothing may be spent (`YAPPED_BUDGET_VOICE_DAY=0` is a day with no live voice: the cohost sits out from the start). Blank means the defaults:
 
   | Kind | Per day | Per month | When it is spent |
   |---|---|---|---|
   | Live voice (`YAPPED_BUDGET_VOICE_*`) | $25 | $300 | The cohost says a short line and sits out. The recording and the game carry on. |
-  | Language models (`YAPPED_BUDGET_MODELS_*`) | $10 | $100 | The producer writes with plain rules, and editing waits with the reason. The live referee keeps a $2 reserve while a session is open. |
+  | Language models (`YAPPED_BUDGET_MODELS_*`) | $10 | $100 | The producer writes with plain rules, and editing stops with the reason (cut again once the budget allows). The live referee keeps a $2 reserve while a session is open. |
   | Paid transcription (`YAPPED_BUDGET_TRANSCRIPTION_*`) | $5 | $30 | The paid transcriber waits. Local Whisper carries on. |
   | Image generation (`YAPPED_BUDGET_IMAGES_*`) | $5 | $40 | New pictures wait. |
   | Reader voice (`YAPPED_BUDGET_READER_*`) | $3 | $20 | Reader lines not made before are shown instead of spoken. |
@@ -208,5 +208,5 @@ Each of these steps shows up in the **Spending** line afterwards. Do them one at
   - Spending shows the session's voice and the edit's model cost.
 - **Costs:** about $0.50 to $1 for a 5 to 10 minute session: the live voice, and the edit's picks and titles (about $0.50 per hour of recording).
 - **If it fails:**
-  - An edit that "waits" with a budget reason means the model budget is spent. It goes ahead once the budget allows.
+  - An edit that stops with a budget reason means the model budget is spent. It does not start again by itself: once the budget allows (after midnight, on the 1st, or with a higher `YAPPED_BUDGET_MODELS_*`), cut the session again.
   - Anything else: the cut's own log in the session folder.

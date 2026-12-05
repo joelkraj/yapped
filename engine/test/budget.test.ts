@@ -20,7 +20,7 @@ delete process.env.ANTHROPIC_API_KEY;
 process.env.YAPPED_CLAUDE = '0';
 
 const budget = await import('../src/budget/budget.js');
-const { retireCohost, SIGN_OFF_NOTE } = await import('../src/budget/retire.js');
+const { refusedWhileRetired, retireCohost, SIGN_OFF_NOTE } = await import('../src/budget/retire.js');
 const { startLifespan, resetShows } = await import('../src/live/lifespan.js');
 const { LiveUsage } = await import('../src/live/usage.js');
 const { liveSessions } = await import('../src/live/open.js');
@@ -69,6 +69,20 @@ test('the defaults stop only a runaway, and .env sets or switches off each limit
   assert.deepEqual(budget.spendStatus('models').limits, { day: 4.5, month: null });
   // A value that is not a number keeps the default rather than switching the limit off.
   assert.equal(budget.spendStatus('images').limits.day, 5);
+});
+
+test('0 means nothing may be spent, never "no limit"; only off or none switches a limit off', (t) => {
+  fresh(t, { YAPPED_BUDGET_VOICE_DAY: '0', YAPPED_BUDGET_VOICE_MONTH: '0', YAPPED_BUDGET_READER_DAY: '0', YAPPED_BUDGET_IMAGES_DAY: 'none' });
+  const voice = budget.spendStatus('voice');
+  assert.deepEqual(voice.limits, { day: 0, month: 0 });
+  assert.equal(voice.level, 'over', 'spent before anything is spent');
+  assert.match(budget.spentSentence(voice), /set to nothing \(YAPPED_BUDGET_VOICE_(DAY|MONTH)=0\), so the cohost says a short line and sits out/);
+  budget.noteSpend('voice', 100, 'a runaway');
+  assert.equal(budget.spendStatus('voice').level, 'over');
+  assert.match(budget.budgetBlock('reader') ?? '', /reader voice budget for today is set to nothing/);
+  assert.throws(() => budget.paid('reader', 500, 'a line'), budget.BudgetSpent);
+  assert.equal(budget.spendStatus('images').limits.day, null);
+  assert.equal(budget.spendingHealth().state, 'down');
 });
 
 test('spending adds up from the ledger, the live-voice log, open connections and the outbox, by day and month', (t) => {
@@ -173,7 +187,7 @@ test('a model call is refused once the model budget is spent, keeps what it cost
   await llm.complete('openai/gpt-test', [{ role: 'user', content: 'again' }]);
   assert.equal(calls.length, 2);
   // $0.08 of $0.05: spent. The next call never leaves the machine, and says why.
-  await assert.rejects(llm.complete('openai/gpt-test', [{ role: 'user', content: 'once more' }]), /language models budget for today is spent.*plain rules.*editing waits/);
+  await assert.rejects(llm.complete('openai/gpt-test', [{ role: 'user', content: 'once more' }]), /language models budget for today is spent.*plain rules.*editing stops/);
   assert.equal(calls.length, 2);
   // With a live session open, the referee and the judges keep answering inside the reserve ($2 by default).
   liveSessions.open += 1;
@@ -209,10 +223,10 @@ test('health has one spending line: fine with today\'s figures, degraded near a 
   budget.noteSpend('models', 0.2, 'test');
   line = budget.spendingHealth();
   assert.equal(line.state, 'down');
-  assert.match(line.detail, /editing waits/);
+  assert.match(line.detail, /editing stops/);
   // What is only near its budget is still said beside what is spent.
   budget.noteSpend('reader', 2.5, 'test');
-  assert.match(budget.spendingHealth().detail, /editing waits.*Near a budget too\. Reader voice: \$2\.50 today of \$3\.00/);
+  assert.match(budget.spendingHealth().detail, /editing stops.*Near a budget too\. Reader voice: \$2\.50 today of \$3\.00/);
 });
 
 test('the preflight never fails a recording over money: it warns and says what will be different', (t) => {
@@ -261,6 +275,42 @@ test('a retired cohost says one short line of its own, then goes offstage and it
   t.mock.timers.tick(1000);
   assert.equal(waiting.gone, true);
   assert.equal(closed, 3);
+});
+
+test('a cohost retired before it is open is put offstage at once and closed within a moment of opening', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let offstage = 0;
+  let closed = 0;
+  let cohost: { note(): void; close(): void } | null = null;
+  const r = retireCohost({ cohost: () => cohost, offstage: () => void (offstage += 1), hangUp: () => undefined, tell: () => undefined }, 'spent', false);
+  assert.ok(offstage >= 1, 'offstage before it can greet anyone, so a greeting is held back');
+  cohost = { note: () => assert.fail('no sign-off line: it said nothing'), close: () => void (closed += 1) };
+  t.mock.timers.tick(100);
+  assert.equal(closed, 1);
+  assert.equal(r.gone, true);
+});
+
+test('a retired cohost stays offstage: no participation change puts a closed voice back on', () => {
+  assert.equal(refusedWhileRetired(true, { type: 'participation', mode: 'active' }), true);
+  assert.equal(refusedWhileRetired(true, { type: 'participation', mode: 'listening' }), true);
+  assert.equal(refusedWhileRetired(true, { type: 'participation', mode: 'offstage' }), false);
+  assert.equal(refusedWhileRetired(true, { type: 'mark' }), false, 'every other control works as before');
+  assert.equal(refusedWhileRetired(false, { type: 'participation', mode: 'active' }), false);
+});
+
+test('a connection opened over a spent budget retires its cohost at once, without a line, not after the first few seconds', async (t) => {
+  fresh(t, { YAPPED_BUDGET_VOICE_DAY: '0' });
+  resetShows();
+  const retired: [string, boolean][] = [];
+  let spent = 0;
+  const life = startLifespan(new URL('ws://localhost/live?persona=gremlin'), 'conn-open-over', { pulse: () => 0, spentUsd: () => spent, warn: () => undefined, end: () => assert.fail('nothing ends'), retire: (m, signOff) => retired.push([m, signOff]), everyMs: 60_000, bare: true });
+  t.after(() => life.stop());
+  await Promise.resolve();
+  assert.equal(retired.length, 1);
+  assert.equal(retired[0]![1], false, 'it has said nothing, so it has no sign-off line to say');
+  spent = 0.5;
+  life.check();
+  assert.equal(retired.length, 1, 'asked once');
 });
 
 test('the persona\'s words are not written here: the sign-off note only asks for a short line of its own', () => {
@@ -385,4 +435,10 @@ test('a live session whose voice budget is already spent keeps going: the cohost
   assert.ok(!notes.some((n) => n.includes('voice time for today is used up')));
   assert.equal(studio.readyState, 1, 'the live connection, and the recording with it, carries on');
   assert.ok(!told.some((e) => e.type === 'error'), 'no error was sent');
+  // Putting it back on (the creator's control, or a show's next state) is turned away: its voice is closed.
+  const lastShow = () => studio.told().filter((e) => e.type === 'show').at(-1) as { state?: { participation?: string } } | undefined;
+  assert.equal(lastShow()?.state?.participation, 'offstage');
+  studio.emit('message', Buffer.from(JSON.stringify({ type: 'participation', mode: 'active' })), false);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(lastShow()?.state?.participation, 'offstage', 'still offstage');
 });

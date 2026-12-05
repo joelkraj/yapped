@@ -23,7 +23,7 @@ import { liveSessions } from '../live/open.js';
  *
  * Every budget is optional and set in .env (see .env.example, "Budgets"). A spent budget never stops the
  * recording or the game: the cohost says a short line and sits out (budget/retire.ts), the producer writes
- * with plain rules, editing waits with the reason, and pictures or reader lines that are not made yet wait.
+ * with plain rules, editing stops with the reason (cut again once the budget allows), and pictures or reader lines that are not made yet wait.
  * Nothing here changes anything at a provider: it only decides whether Yapped asks.
  *
  * The prices for transcription, images and the reader are estimates (research/costs.md), not read from a
@@ -51,7 +51,7 @@ interface KindInfo {
  */
 export const KINDS: Record<SpendKind, KindInfo> = {
   voice: { label: 'Live voice', unit: 'usd', day: 25, month: 300, whenSpent: 'the cohost says a short line and sits out; the recording and the game carry on' },
-  models: { label: 'Language models', unit: 'usd', day: 10, month: 100, whenSpent: 'the producer writes with plain rules and editing waits until the budget allows it' },
+  models: { label: 'Language models', unit: 'usd', day: 10, month: 100, whenSpent: 'the producer writes with plain rules and editing stops with the reason; cut again once the budget allows it' },
   transcription: { label: 'Paid transcription', unit: 'usd', day: 5, month: 30, whenSpent: 'transcription by the paid service waits; this computer\'s Whisper is free and carries on' },
   images: { label: 'Image generation', unit: 'usd', day: 5, month: 40, whenSpent: 'new pictures wait' },
   reader: { label: 'Reader voice', unit: 'usd', day: 3, month: 20, whenSpent: 'reader lines not made before are shown instead of spoken' },
@@ -75,13 +75,17 @@ function price(key: string, fallback: number): number {
 
 const KEY: Record<SpendKind, string> = { voice: 'VOICE', models: 'MODELS', transcription: 'TRANSCRIPTION', images: 'IMAGES', reader: 'READER', posts: 'POSTS' };
 
-/** A limit from .env: a number, "off" (none), or blank for the default. */
+/**
+ * A limit from .env: a number of dollars (or uploads), "off" or "none" for no limit, or blank for the
+ * default. 0 means nothing may be spent: the kind is spent from the start (YAPPED_BUDGET_VOICE_DAY=0 is a
+ * day without the live voice), never "no limit".
+ */
 function limit(kind: SpendKind, period: 'day' | 'month'): number | null {
-  const raw = env(`YAPPED_BUDGET_${KEY[kind]}_${period.toUpperCase()}`);
-  if (raw === undefined) return KINDS[kind][period];
-  if (/^(off|none|0)$/i.test(raw)) return null;
+  const raw = env(`YAPPED_BUDGET_${KEY[kind]}_${period.toUpperCase()}`)?.trim();
+  if (raw === undefined || raw === '') return KINDS[kind][period];
+  if (/^(off|none)$/i.test(raw)) return null;
   const value = Number(raw);
-  return Number.isFinite(value) && value > 0 ? value : KINDS[kind][period];
+  return Number.isFinite(value) && value >= 0 ? value : KINDS[kind][period];
 }
 
 /** The share of a budget at which the creator is warned (0.8 unless YAPPED_BUDGET_WARN_AT says). */
@@ -299,6 +303,7 @@ export const limitKey = (kind: SpendKind, period: 'day' | 'month') => `YAPPED_BU
 export function spentSentence(status: SpendStatus): string {
   const p = status.period ?? 'day';
   const cap = status.limits[p];
+  if (cap === 0) return `The ${status.label.toLowerCase()} budget ${p === 'day' ? 'for today' : 'for this month'} is set to nothing (${limitKey(status.kind, p)}=0), so ${status.whenSpent}. Set a figure or "off" in .env to allow it.`;
   return `The ${status.label.toLowerCase()} budget ${p === 'day' ? 'for today' : 'for this month'} is spent (${amount(status.unit, status.spent[p])}${cap === null ? '' : ` of ${amount(status.unit, cap)}`}), so ${status.whenSpent}. It resets ${p === 'day' ? 'at midnight' : 'on the 1st'}, or raise ${limitKey(status.kind, p)} in .env.`;
 }
 

@@ -23,7 +23,7 @@ import { ASKS_ABOUT_SELF, heardAmI, namesCard, readAnswer } from '../game/who-am
 import { TABLE_WRITER } from '../game/who-table.js';
 import { expectsSpokenAnswer, heardAfterMs, sameWords } from './gemini-live.js';
 import { startLifespan } from './lifespan.js';
-import { retireCohost } from '../budget/retire.js';
+import { refusedWhileRetired, retireCohost } from '../budget/retire.js';
 import { judgeBid, judgeBidOutcome } from '../game/referee.js';
 import { think, thinkOutcome, thinkWell } from '../game/think.js';
 import { captureStillRecording, getSession } from '../project.js';
@@ -3398,7 +3398,9 @@ ${storyTold}`;
       const entry = talkOverEntry(command);
       if (entry) log({ from: 'creator', ...entry });
     }
-    // Direction, the mutes, participation, hold and marks (see production/direction.ts).
+    // Direction, the mutes, participation, hold and marks (see production/direction.ts). A cohost retired for
+    // its budget stays offstage (budget/retire.ts).
+    if (refusedWhileRetired(lifespan.retiredBy() !== null, command)) return;
     if (directed?.command(command)) return;
     if (command.type === 'text' || command.type === 'game') recording.note({ from: 'creator', ...command });
     if (command.type === 'text' && typeof command.text === 'string' && command.text.trim()) {

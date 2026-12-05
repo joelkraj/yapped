@@ -1,6 +1,7 @@
 import type { MarkerKind, Participation } from '@yapped/shared';
 import { liveCommand } from './bus';
 import { onSessionClock, useLiveProduction } from './prep';
+import { spendingNote } from './spending-note';
 
 const PARTICIPATION: { id: Participation; name: string }[] = [
   { id: 'active', name: 'Active' },
@@ -41,6 +42,7 @@ export function LiveControls(props: { live: boolean; captureStartedAtEpochMs: nu
   const mark = (kind: MarkerKind) => liveCommand({ type: 'mark', kind, atEpochMs: Date.now() });
   const hold = () => liveCommand({ type: 'hold', on: !held });
   const last = markers.at(-1);
+  const money = spendingNote(health);
   return (
     <div className="live-controls">
       <div className="row">
@@ -77,6 +79,7 @@ export function LiveControls(props: { live: boolean; captureStartedAtEpochMs: nu
           </span>
         )}
       </div>
+      {money && <p className="muted" style={money.level === 'spent' ? { color: '#e9c46a' } : undefined} title={money.detail}>{money.text}</p>}
       <details className="diagnostics">
         <summary className="muted">Diagnostics</summary>
         <ul className="saved">

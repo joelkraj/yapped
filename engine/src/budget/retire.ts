@@ -31,6 +31,8 @@ export interface RetireParts {
   graceMs?: number;
   /** How long to wait for a cohost that is still being opened. */
   waitForMs?: number;
+  /** How often to look for a cohost that is still being opened (100 ms: closed before it can greet anyone). */
+  pollMs?: number;
   now?: () => number;
 }
 
@@ -47,6 +49,7 @@ export function retireCohost(parts: RetireParts, message: string, signOff: boole
   const now = parts.now ?? Date.now;
   const graceMs = parts.graceMs ?? 10_000;
   const waitForMs = parts.waitForMs ?? 60_000;
+  const pollMs = parts.pollMs ?? 100;
   const state = { asked: true, gone: false, cancelled: false };
   const timers: NodeJS.Timeout[] = [];
   const later = (fn: () => void, ms: number) => {
@@ -76,8 +79,11 @@ export function retireCohost(parts: RetireParts, message: string, signOff: boole
     if (state.cancelled) return;
     const cohost = parts.cohost();
     if (!cohost) {
-      // Still being opened: look again shortly, and if it never comes there is nothing to close.
-      if (waited < waitForMs) later(() => begin(waited + 1000), 1000);
+      // Still being opened: offstage already (once there is a direction to say it to), so a greeting it
+      // starts is held back and never heard, then looked for again shortly and closed as it comes. If it
+      // never comes there is nothing to close.
+      if (!signOff) parts.offstage();
+      if (waited < waitForMs) later(() => begin(waited + pollMs), pollMs);
       else leave();
       return;
     }
@@ -103,4 +109,14 @@ export function retireCohost(parts: RetireParts, message: string, signOff: boole
       for (const t of timers) clearTimeout(t);
     },
   };
+}
+
+/**
+ * Whether a command must be turned away because the cohost has been retired in this connection: a change
+ * of participation that would put it back on (the show's next state, or the creator's own control). Its
+ * voice is closed, so "active" would only show a cohost that can never speak. It stays offstage until
+ * the next connection, which looks at the budget afresh. socket.ts asks this before direction does.
+ */
+export function refusedWhileRetired(retired: boolean, command: { type: string; mode?: unknown }): boolean {
+  return retired && command.type === 'participation' && command.mode !== 'offstage';
 }
