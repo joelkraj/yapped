@@ -202,6 +202,34 @@ test('the whole game and each card keep the same id on every run, so a re-run ne
   }
 });
 
+test('the whole game it makes plays inside the limit, measured as the edit will play it (b6e509 played 182 s)', async () => {
+  const names = { creator: 'Joel', cohost: 'Gremlin' };
+  const was = process.env.YAPPED_MOCK_LLM;
+  process.env.YAPPED_MOCK_LLM = '1';
+  try {
+    const { events, units } = ranking();
+    const game = sessionDir(events as unknown as Record<string, unknown>[], units, 210);
+    // The edit plays every stretch at its length plus a second for each line in it: the whole game, one
+    // stretch of about 200 s, plays well over three minutes unless it is cut down to fit.
+    const measured: number[] = [];
+    const slow = (beats: { startSec: number; endSec: number }[]) => {
+      const sec = beats.reduce((sum, beat) => sum + beat.endSec - beat.startSec + units.filter((unit) => unit.startSec < beat.endSec && unit.endSec > beat.startSec).length, 0);
+      measured.push(sec);
+      return sec;
+    };
+    assert.ok(slow([{ startSec: units[0]!.startSec, endSec: units.at(-1)!.endSec }]) > PLAYED_LIMIT_SEC, 'the uncut game is over the limit as it plays');
+    const whole = await wholeGameMoment(game.dir, game.timeline, names, slow);
+    assert.ok(whole, 'a whole game is made');
+    assert.ok(measured.length > 1, 'it was measured as it plays');
+    const playedSec = slow(whole.beats!);
+    assert.ok(playedSec <= PLAYED_LIMIT_SEC, `plays ${playedSec} s`);
+    assert.match(whole.why, new RegExp(`in ${Math.round(playedSec)} seconds as it plays`));
+  } finally {
+    if (was === undefined) delete process.env.YAPPED_MOCK_LLM;
+    else process.env.YAPPED_MOCK_LLM = was;
+  }
+});
+
 test('a session with no Shorts says why: no model key, or a format with no Short made by rule', () => {
   const game = (format: string) => [{ t: 1, type: 'game', format, phase: 'intro' }] as unknown as SessionEvent[];
   const noKey = noShorts(false, game('scale-battle'));
