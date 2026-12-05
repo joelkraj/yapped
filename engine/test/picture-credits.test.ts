@@ -46,6 +46,12 @@ const edit: EditDecision = {
   pops: [{ atSec: 45, picture: 'bunker/beans.jpg', name: 'beans' }, { atSec: 30, picture: 'bunker/cut.jpg', name: 'cut' }],
 };
 
+test('a card held up (a label) counts as shown, inside the cuts only', async () => {
+  const cards = { cuts: [{ startSec: 0, endSec: 10 }], labels: [{ startSec: 2, endSec: 8, creatorPicture: 'bunker/door.jpg' }, { startSec: 12, endSec: 18, cohostPicture: 'bunker/beans.jpg' }] };
+  assert.deepEqual(picturesShown(cards), ['bunker/door.jpg']);
+  assert.deepEqual(await creditsFor(picturesShown(cards), pictures), [BY]);
+});
+
 test('only the pictures on screen inside the kept cuts count, and only CC BY / BY-SA ones owe a credit', async () => {
   // cut.jpg is on a board and a pop that both fall in the left-out stretch (20-40 s).
   // (The name card is shown too: it owes nothing.)

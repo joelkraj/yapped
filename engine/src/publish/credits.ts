@@ -9,7 +9,7 @@ import { picturesRoot, validPicture } from '../assets/paths.js';
  *
  * A picture fetched under CC BY or CC BY-SA (assets/licensed.ts) has to be credited wherever it is used:
  * its credit line is kept in its deck's provenance.json. A Short shows deck pictures on its game board
- * (the item in the middle and each player's slots) and in its picture pops; only those on screen inside
+ * (the item in the middle and each player's slots), on its cards (labels) and in its picture pops; only those on screen inside
  * the Short's kept cuts count. CC0 and public-domain pictures, painted ones and name cards owe nothing.
  */
 
@@ -17,13 +17,18 @@ const overlaps = (cuts: Cut[], start: number, end: number) => cuts.some((cut) =>
 const inside = (cuts: Cut[], at: number) => cuts.some((cut) => at >= cut.startSec && at < cut.endSec);
 
 /** The deck pictures (`<deck>/<item>.jpg`) a Short shows inside its kept cuts, in the order first shown. */
-export function picturesShown(edit: Pick<EditDecision, 'cuts' | 'boards' | 'pops'>): string[] {
+export function picturesShown(edit: Pick<EditDecision, 'cuts' | 'boards' | 'pops' | 'labels'>): string[] {
   const cuts = edit.cuts ?? [];
   const seen: { at: number; picture: string }[] = [];
   for (const frame of edit.boards ?? []) {
     if (!overlaps(cuts, frame.startSec, frame.endSec)) continue;
     const slots = [frame.center, ...Object.values(frame.sides ?? {}).flatMap((side) => side?.slots ?? [])];
     for (const slot of slots) if (slot?.picture) seen.push({ at: frame.startSec, picture: slot.picture });
+  }
+  // The cards held up in a Who Am I (or any labelled card) carry their item's picture too.
+  for (const label of edit.labels ?? []) {
+    if (!overlaps(cuts, label.startSec, label.endSec)) continue;
+    for (const picture of [label.creatorPicture, label.cohostPicture]) if (picture) seen.push({ at: label.startSec, picture });
   }
   for (const pop of edit.pops ?? []) if (inside(cuts, pop.atSec)) seen.push({ at: pop.atSec, picture: pop.picture });
   seen.sort((a, b) => a.at - b.at);
