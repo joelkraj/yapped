@@ -21,7 +21,7 @@ import { getLlm, spending, type Tally } from './llm/llm.js';
 import { buildEdit, editStyle, type BuiltEdit, type SessionEvent } from './render/autoedit.js';
 import { pickMoments, PICKER_MODEL, type Moment } from './render/moments.js';
 import { renderShort, type Layout } from './render/layout.js';
-import { turnMoments, wholeGameMoment } from './render/whole-game.js';
+import { hasRuleBuiltShort, turnMoments, WHOLE_GAME_RULES, wholeGameMoment } from './render/whole-game.js';
 import { SESSION } from './shorts.js';
 
 /**
@@ -213,6 +213,29 @@ async function readEvents(projectDir: string, timeline: Timeline): Promise<Sessi
   }
 }
 
+/**
+ * Why a session has no Shorts, said as it is. "Nothing in this session was worth a Short" is the answer
+ * only when a model looked and chose nothing; with no model key nothing was picked at all, and a game
+ * with no Short made by rule (or one that stopped too early) has no whole game to offer. (2026-12-05: 7
+ * sessions said "nothing worth a Short" for want of a key, or for a format the rules do not cut.)
+ */
+export function noShorts(hasModel: boolean, events: SessionEvent[], wholeNotes: string[] = []): string {
+  type Game = SessionEvent & { format?: string; guesser?: unknown; style?: string };
+  const game = (events as Game[]).filter((event) => event.type === 'game' && typeof event.format === 'string');
+  const formats = [...new Set(game.map((event) => event.format!))];
+  const turns = game.some((event) => event.format === 'who-am-i' && (event.guesser || event.style === 'turns'));
+  const failed = wholeNotes.find((note) => note.startsWith('No whole-game Short'));
+  const whole = failed
+    ? `the whole game could not be cut (${failed.replace(/^No whole-game Short: /, '')})`
+    : !formats.length
+      ? null
+      : formats.some((format) => hasRuleBuiltShort(format, turns))
+        ? `the ${formats.join(' / ')} game stopped too early, or had too little in it, to be cut whole`
+        : `a ${formats.join(' / ')} game has no Short made by rule, only ones a model picks`;
+  if (hasModel) return whole ? `Nothing in this session was worth a Short: the picker chose none, and ${whole}` : 'Nothing in this session was worth a Short';
+  return `No Shorts: there is no model key, so no moments were picked${whole ? `, and ${whole}` : ''}`;
+}
+
 /** Pick, build, render and rank one session's Shorts. */
 export async function produce(sessionId: string, options: ProduceOptions = {}): Promise<Production> {
   if (!SESSION.test(sessionId) || sessionId.startsWith('_')) throw new UserError('That is not a session.');
@@ -323,7 +346,7 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
         throw err;
       }
     });
-    const whole = await select('select:whole', 'Cutting the whole game', { version: STAGE_VERSIONS.select, model, whole: process.env.YAPPED_WHOLE ?? '' }, async () => {
+    const whole = await select('select:whole', 'Cutting the whole game', { version: STAGE_VERSIONS.select, model, whole: process.env.YAPPED_WHOLE ?? '', rules: WHOLE_GAME_RULES }, async () => {
       const notes: string[] = [];
       // The whole game as one Short goes after the moments: it is a different kind of video, not a rival for their rank.
       const one = await spending.run(production.spend, () => steps.whole(projectDir, timeline, names)).catch((err: unknown) => {
@@ -495,7 +518,7 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       production.error = `None of the ${ranked.length} Shorts could be made: ${production.shorts[0]?.error ?? ''}`;
     } else production.status = 'done';
     const failed = production.shorts.length - made;
-    await at(production.status === 'failed' && !ranked.length ? production.error! : ranked.length ? `${made} Shorts ready${failed ? `, ${failed} could not be made` : ''}` : 'Nothing in this session was worth a Short');
+    await at(production.status === 'failed' && !ranked.length ? production.error! : ranked.length ? `${made} Shorts ready${failed ? `, ${failed} could not be made` : ''}` : noShorts(model !== 'none', events, stages.get('select:whole')?.notes ?? []));
   } catch (err) {
     production.status = 'failed';
     production.error = errorOf(err);
