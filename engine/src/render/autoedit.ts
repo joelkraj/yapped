@@ -233,7 +233,7 @@ export async function speechIn(projectDir: string, timeline: Timeline, events: S
  * from 21 to 27 Nov, the worst a second and a half). Beats now widen only up to where their neighbours,
  * as widened, begin and end, and the cuts are put in order and joined where they still touch.
  */
-export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>, readerSpans: Span[], durationSec: number, pace: { style?: EditStyle; earned?: Cut[]; words?: Timed[]; logged?: Span[]; /** Stretches left out: a sentence is never finished into one. */ out?: Span[] } = {}): Cut[] {
+export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>, readerSpans: Span[], durationSec: number, pace: { style?: EditStyle; earned?: Cut[]; words?: Timed[]; logged?: Span[]; /** Stretches left out: a sentence is never finished into one. */ out?: Span[]; /** What the ending is checked against (see endingCuts). */ ending?: EndingContext; /** Told why the ending moved. */ onNote?: (note: string) => void } = {}): Cut[] {
   const style = PACING[pace.style ?? 'tight'];
   // The session's own words (events/words.json), when there are any: they say where a line starts and
   // ends, and a stretch of sound with no word in it (a breath, a chair, the room) is nobody's line.
@@ -322,17 +322,25 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
   // starts after the cut caps the hold, as it always did; so does any word still to come. Sound already
   // going when the cut ends caps it too when there are no words to go by; with words, a laugh or a
   // breath with no word in it is held over, as it is the reaction.
-  const lastCut = cuts.at(-1)!;
   // A Short never ends with the next word starting under its last frame: when its last line runs
   // straight on into the next, it takes that line in (when it is short and no question) or ends on an
   // earlier sentence that a pause follows (d7678f, 13dad1 and b5596f whole games, 5 Dec).
   if (words.length) {
-    const settled = settledEnd(words, lastCut);
+    const closing = cuts.at(-1)!;
+    const settled = settledEnd(words, closing);
     if (settled !== null) {
       const gap = gapAfter(words, settled);
-      lastCut.endSec = Math.max(lastCut.startSec + 0.1, settled + Math.min(TAIL, Math.max(0.02, gap - 0.04)));
+      closing.endSec = Math.max(closing.startSec + 0.1, settled + Math.min(TAIL, Math.max(0.02, gap - 0.04)));
+    }
+    // Nor on a line that was cut off, a dangling word, the next item's lead-in or a setup whose answer is
+    // outside it (see endingCuts).
+    if (pace.ending) {
+      const ended = endingCuts(cuts, words, pace.ending, pace.out ?? []);
+      cuts = ended.cuts;
+      for (const note of ended.notes) pace.onNote?.(note);
     }
   }
+  const lastCut = cuts.at(-1)!;
   const end = lastCut.endSec;
   const speech = [...spoke.creator, ...spoke.cohost, ...readerSpans];
   // A sound with no word in it, logged or written, begun within the post-roll is a reaction (a laugh),
@@ -349,13 +357,18 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
   // The post-roll is short (about 15 Shorts of the 5 Dec final set ended in 1.5 to 3 s of near silence
   // after their last word): POST_ROLL_SEC after the last word, longer only for a reaction still sounding
   // with no word in it (a laugh) or for a hold the beats ask for (a whole game's final board).
-  const lastWordEnd = words.length ? lastWordIn(words, lastCut) ?? end - TAIL : end - TAIL;
+  // (A line the log says was said, that the transcript has no word for, is said too: 6b90ef's "Four.")
+  const lastWordEnd = Math.max(words.length ? lastWordIn(words, lastCut) ?? end - TAIL : end - TAIL, ...(pace.logged ?? []).filter((line) => line.startSec >= lastCut.startSec && line.startSec < end).map((line) => Math.min(line.endSec, end)));
   const wanted = hold ? Math.min(FINAL_HOLD, hold.endSec - hold.startSec) : POST_ROLL_SEC;
   let holdTo = lastWordEnd + wanted;
   for (const span of speech) {
-    if (span.startSec < holdTo && span.endSec > end && !words.some((word) => word.endSec > end + 0.02 && word.startSec < span.endSec)) holdTo = Math.max(holdTo, Math.min(span.endSec + 0.2, lastWordEnd + FINAL_HOLD));
+    if (span.startSec < holdTo && span.endSec > Math.min(end, lastWordEnd + wanted) && !words.some((word) => word.endSec > end + 0.02 && word.startSec < span.endSec)) holdTo = Math.max(holdTo, Math.min(span.endSec + 0.2, lastWordEnd + FINAL_HOLD));
   }
-  lastCut.endSec = Math.max(end, Math.min(holdTo, nextWord - 0.04));
+  // It is held that long and no longer: a beat that ran on past its last word into the room (37c146's
+  // "I dare you.", 2.56 s of quiet after it in the 5 Dec renders) is ended at the last word plus the
+  // usual post-roll, as one ending early is held to it.
+  const want = Math.min(holdTo, nextWord - 0.04);
+  lastCut.endSec = want >= end ? want : Math.max(want, lastWordEnd + 0.02, lastCut.startSec + 0.1);
   return cuts;
 }
 
@@ -456,6 +469,202 @@ export function settledEnd(words: Timed[], cut: Cut): number | null {
   if (weak !== null) return weak;
   const earlier = kept.filter((word) => endsSentence(word) && word.endSec < last.endSec - 0.02 && word.endSec >= cut.startSec + 1).sort((a, b) => b.endSec - a.endSec);
   return earlier.find((word) => gapAfter(words, word.endSec) >= RUN_ON_SEC)?.endSec ?? null;
+}
+
+/** What a Short's ending is checked against, from the session's record (see endingCuts). */
+export interface EndingContext {
+  /** The reader's lines, and whether each opens an item, a round or a turn ("Next: A flamethrower."). */
+  readerLines?: { startSec: number; endSec: number; text: string; opens: boolean }[];
+  /** When the game logged a result (a sale, a lock, a win, a reveal, an item sold or placed) or its end. */
+  results?: number[];
+  /** The words as they are captioned (the cohost's replies with their record's stops, see cohostLines), when they differ from the transcript's. */
+  words?: Timed[];
+}
+
+/**
+ * The session's record as endingCuts reads it: the reader's lines, each marked when it puts up the next
+ * item, round or turn (by its words, or by the game changing item, round or turn as it is read), and when
+ * the game logged a result or its end.
+ */
+export function endingContext(events: SessionEvent[]): EndingContext {
+  const game = events.filter((event) => event.type === 'game');
+  const which = (event: SessionEvent | undefined) => (event ? JSON.stringify([event.itemNumber ?? event.item ?? null, event.round ?? null, event.guesser ?? null, event.list ?? null]) : '');
+  const readerLines = events
+    .filter((event) => event.type === 'reader' && event.ms && event.ms > 0 && event.text)
+    .map((event) => {
+      const before = game.filter((each) => each.t < event.t - 0.5).at(-1);
+      const changes = game.some((each) => each.t >= event.t - 0.5 && each.t <= event.t + 2 && before !== undefined && which(each) !== which(before) && each.phase !== 'finished');
+      return { startSec: event.t, endSec: event.t + event.ms! / 1000, text: event.text!, opens: OPENS_NEXT.test(event.text!.trim()) || changes };
+    });
+  // (An item can be logged sold with no sound: 37c146's doctor, 112.76 s.)
+  const results = [...events.filter((event) => event.type === 'sound' && ['sale', 'lock', 'win', 'reveal'].includes(event.name ?? '')).map((event) => event.t), ...game.filter((event) => ['sold', 'placed', 'solved', 'finished', 'over'].includes(event.phase ?? '')).map((event) => event.t)];
+  return { readerLines, results };
+}
+
+/** A reader's line that puts up the next item, round or turn. */
+export const OPENS_NEXT = /^(?:next\b|first up\b|and finally\b|finally\b|last one\b|round \w+[.!]?$|.*'s turn[.!]?$)/i;
+/** A word no line ends on. */
+const DANGLING = /^(?:a|an|the|your|my|his|her|their|our|its|to|of|and|but|or|nor|with|for|at|in|on|from|by|into|onto|about|than|as|if|because|cause|cuz|is|are|was|were|be|been|am|i|i'm|you're|we're|they're|he's|she's|it's|that's|um+|uh+)$/i;
+/** A line that hands over to the next round or item: what a Short ends before, never on. */
+const HANDS_OVER = /^(?:all right|alright|okay|ok|now|right|so)\b[,.]?\s+.*\b(?:let'?s (?:see|go|do|start|play|begin|get)|your turn|my turn|next (?:one|round|item|card|up))\b/i;
+/** A reader's line putting up the next item this near the end of a Short (as it plays) is its lead-in, not its subject. */
+const LEAD_IN_TAIL_SEC = 10;
+/** How far back an ending may be moved; further than this and it is left as it was (and logged). */
+const ENDING_BACK_MAX_SEC = 15;
+/** A question answered this soon after, outside the cut, leaves its answer out. */
+const ANSWER_WITHIN_SEC = 2.5;
+/** And the answer is taken in when its sentence is finished this soon after the question. */
+const ANSWER_TAKEN_SEC = 6;
+/** An unfinished last line whose speaker carries straight on is finished instead, when that takes this little more. */
+const FINISH_LINE_SEC = 2.5;
+
+/**
+ * A Short's last cut ended where it should, by what was said at the end (the 6 Dec endings review: the
+ * word and sentence audit passed these, because the fault is in the recording itself). A Short never ends
+ * on:
+ *  - a line that was itself cut off or left unfinished in the recording: 0130bf's "You really think a s",
+ *    when Joel spoke over Gremlin; b5596f's "before you even clear your", when the reader came in;
+ *  - a word no line ends on, or a line its speaker carries straight on from ("your", a trailing comma);
+ *  - the reader putting up the next item or round, when that item's result is not in the Short
+ *    ("Next: A flamethrower.", "Next: A vending machine.");
+ *  - a line handing over to the next round ("All right, let's see what you have"), or a question whose
+ *    answer comes straight after, outside the cut (which is taken in instead, when it is short).
+ * The end moves back to the last complete line before it, never past a result the Short rings (a payoff is
+ * never cut to make an ending) and never more than ENDING_BACK_MAX_SEC; when it cannot, it is left and the
+ * reason given. `words` are the session's words; the reader's words share the cohost's track and are told
+ * apart by `ctx.readerLines`.
+ */
+export function endingCuts(cutsIn: Cut[], wordsIn: Timed[], ctx: EndingContext, out: Span[] = []): { cuts: Cut[]; notes: string[] } {
+  let cuts = cutsIn.map((cut) => ({ ...cut }));
+  const notes: string[] = [];
+  const readers = ctx.readerLines ?? [];
+  const mid = (word: Span) => (word.startSec + word.endSec) / 2;
+  const inReader = (word: Timed) => readers.find((line) => mid(word) >= line.startSec - 0.08 && mid(word) <= line.endSec + 0.12);
+  const words = (ctx.words ?? wordsIn)
+    .filter((word) => word.endSec > word.startSec)
+    .map((word): Timed => ({ ...word, speaker: word.speaker === 'cohost' && inReader(word) ? 'producer' : word.speaker }))
+    .sort((a, b) => a.startSec - b.startSec);
+  const kept = (span: Span) => cuts.some((cut) => mid(span) >= cut.startSec && mid(span) <= cut.endSec);
+  const theirs = (word: Timed) => words.filter((each) => each.speaker === word.speaker);
+  const nextOwn = (word: Timed) => theirs(word).find((each) => each.startSec >= word.endSec - 0.02 && each !== word);
+  const bare = (word: Timed) => (word.text ?? '').replace(/[^a-z']/gi, '');
+  // Whether a line can end on this word: a stop, or the end of a turn that nobody cut into.
+  const complete = (word: Timed) => {
+    const text = word.text ?? '';
+    if (endsSentence(word)) return true;
+    if (/-$/.test(text) || (/^[a-z]$/i.test(bare(word)) && !/^(?:i|a)$/i.test(bare(word)))) return false;
+    if (/[,;:…]$/.test(text) || DANGLING.test(bare(word))) return false;
+    const next = nextOwn(word);
+    if (next && next.startSec - word.endSec < SENTENCE_JOIN_SEC) return false;
+    // Cut off: another voice (the other player, or the reader) comes in as it stops (the start of their
+    // turn, not a word in the middle of one).
+    return !words.some((other) => other.speaker !== word.speaker && other.startSec >= word.endSec - 0.02 && other.startSec <= word.endSec + 0.3 && !theirs(other).some((before) => before !== other && before.endSec > other.startSec - 0.3 && before.startSec < other.startSec));
+  };
+  // Whether a cut can end just after this word without ending inside anyone's.
+  const clean = (word: Timed) => !words.some((other) => other !== word && other.startSec < word.endSec - 0.02 && other.endSec > word.endSec + 0.02);
+  const sentenceStart = (word: Timed) => {
+    const list = theirs(word);
+    let i = list.indexOf(word);
+    while (i > 0 && !breaksOff(list[i - 1]!) && list[i]!.startSec - list[i - 1]!.endSec < SENTENCE_JOIN_SEC) i--;
+    return list[i]!;
+  };
+  const played = (list: Cut[]) => list.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0);
+  const results = ctx.results ?? [];
+  const endAfter = (word: Timed) => {
+    const following = words.filter((each) => each.endSec > word.endSec + 0.02).map((each) => Math.max(word.endSec, each.startSec));
+    const gap = following.length ? Math.min(...following) - word.endSec : Infinity;
+    return word.endSec + Math.min(TAIL, Math.max(0.02, gap - 0.04));
+  };
+  const runsOn = (word: Timed) => {
+    const next = nextOwn(word);
+    return !!next && next.startSec - word.endSec < RUN_ON_SEC && !kept(next);
+  };
+  // The cut taken on to the end of the sentence its last word's speaker carries straight on with, when that
+  // ends within FINISH_LINE_SEC, clean, and outside what the Short leaves out. False when it does not.
+  const finish = (last: Timed, end: number) => {
+    const rest: Timed[] = [];
+    for (let word = nextOwn(last); word && word.startSec - (rest.at(-1) ?? last).endSec < SENTENCE_JOIN_SEC && word.endSec - last.endSec <= FINISH_LINE_SEC; word = nextOwn(word)) {
+      rest.push(word);
+      if (breaksOff(word)) break;
+    }
+    const to = rest.at(-1);
+    if (!to || !endsSentence(to) || !clean(to) || kept(to) || out.some((span) => span.startSec < to.endSec && span.endSec > end)) return false;
+    cuts[cuts.length - 1]!.endSec = Math.max(end, endAfter(to));
+    notes.push(`its last line is finished ("…${[last, ...rest].map((w) => w.text).join(' ')}")`);
+    return true;
+  };
+  const endAt = (at: number) => inOrder(cuts.filter((cut) => cut.startSec < at - 0.05).map((cut) => ({ ...cut, endSec: Math.min(cut.endSec, at) })));
+  for (let pass = 0; pass < 8; pass++) {
+    const end = cuts.at(-1)!.endSec;
+    const said = words.filter(kept);
+    const last = said.at(-1) && said.reduce((latest, word) => (word.endSec > latest.endSec ? word : latest));
+    if (!last) break;
+    let from: number | null = null;
+    let why = '';
+    // The reader putting up what comes next, with its result left out of the Short.
+    // (Only at the end: a Short that opens on the reader putting up the item it is about is another thing.)
+    const playedAfter = (t: number) => cuts.reduce((sum, cut) => sum + Math.max(0, cut.endSec - Math.max(cut.startSec, t)), 0);
+    // (A line is in the Short when any of it is: the log's time for it can be before its first word.)
+    const opening = readers.filter((line) => line.opens && playedAfter(line.startSec) <= LEAD_IN_TAIL_SEC && cuts.some((cut) => cut.startSec < line.endSec && cut.endSec > line.startSec + 0.1) && !results.some((t) => t > line.startSec - 0.5 && t <= end + RESULT_REACH_SEC)).sort((a, b) => a.startSec - b.startSec)[0];
+    if (opening) {
+      from = opening.startSec;
+      why = `the reader puts up what comes next ("${opening.text}") and its result is not in the Short`;
+    } else if (endsSentence(last) && runsOn(last) && finish(last, end)) {
+      // (A stop its speaker runs straight on from, with no breath, is taken on to the end of the next sentence
+      // when that ends soon: fc1d12's "I was this close to esports." with "One more question away." 0.04 s
+      // after. When it does not, the stop is the end: 13dad1's "He's an entertainer." with "So as an
+      // entertainer, ..." 0.06 s after.)
+      continue;
+    } else if (!complete(last)) {
+      // Finished, when its speaker carries straight on and ends the sentence soon (0.3 s later: ecd0db's
+      // "Fine, pizza." had been cut after "Fine,").
+      if (finish(last, end)) continue;
+      from = sentenceStart(last).startSec;
+      why = `its last line stops unfinished ("…${theirs(last).filter((w) => w.startSec >= from! - 0.02 && w.endSec <= last.endSec + 0.02).map((w) => w.text).join(' ')}")`;
+    } else {
+      const head = sentenceStart(last);
+      const line = theirs(last).filter((w) => w.startSec >= head.startSec - 0.02 && w.endSec <= last.endSec + 0.02);
+      const text = line.map((w) => w.text).join(' ');
+      if (last.speaker !== 'producer' && HANDS_OVER.test(text)) {
+        from = head.startSec;
+        why = `its last line hands over to what comes next ("${text}")`;
+      } else if (last.speaker !== 'producer' && /\?["')\]]*$/.test(last.text ?? '')) {
+        const answer = words.find((w) => w.speaker !== last.speaker && w.speaker !== 'producer' && w.startSec > last.endSec - 0.05 && !kept(w));
+        if (answer && answer.startSec - last.endSec < ANSWER_WITHIN_SEC) {
+          const closes = theirs(answer).find((w) => w.startSec >= answer.startSec - 0.02 && (endsSentence(w) || w.endSec - answer.startSec > ANSWER_TAKEN_SEC));
+          const to = closes && endsSentence(closes) && closes.endSec - last.endSec <= ANSWER_TAKEN_SEC && clean(closes) ? closes : null;
+          if (to && !out.some((span) => span.startSec < to.endSec && span.endSec > end)) {
+            cuts[cuts.length - 1]!.endSec = endAfter(to);
+            notes.push(`the question "${text}" is answered straight after, so the answer is taken in`);
+            continue;
+          }
+          from = head.startSec;
+          why = `its last line asks "${text}" and the answer is not in the Short`;
+        }
+      }
+    }
+    if (from === null) break;
+    // The last complete line before it, that a cut can end clean after.
+    const back = said.filter((w) => w.endSec <= from! + 0.02 && w.speaker !== undefined && complete(w) && clean(w) && w.endSec > cuts[0]!.startSec + 1).sort((a, b) => b.endSec - a.endSec)[0];
+    // (A reply laid on the voice from its record, where the transcript heard other words for the same sound
+    // (cae512's "不客气。", transcribed "book a T"), ends where the transcript's words of it end.)
+    let last2 = back;
+    if (back && back.speaker !== 'creator' && !wordsIn.some((w) => Math.abs(w.startSec - back.startSec) < 0.005 && Math.abs(w.endSec - back.endSec) < 0.005)) {
+      for (const w of wordsIn.filter((each) => each.speaker === 'cohost' && each.endSec > each.startSec).sort((a, b) => a.startSec - b.startSec)) {
+        if (w.startSec < last2!.endSec + 0.3 && w.endSec > last2!.endSec && w.startSec >= back.startSec - 0.3 && w.endSec <= from - 0.02) last2 = { ...w, text: back.text };
+      }
+    }
+    const to = last2 ? endAfter(last2) : null;
+    const lost = to === null ? Infinity : played(cuts) - played(endAt(to));
+    const payoff = to === null ? undefined : results.find((t) => t > to + RESULT_REACH_SEC && t <= end + 0.05 && cuts.some((cut) => cut.startSec <= t + 0.05));
+    if (to === null || lost > ENDING_BACK_MAX_SEC || payoff !== undefined) {
+      notes.push(`the ending was left as it is, though ${why}: ${to === null ? 'there is no complete line before it' : payoff !== undefined ? `ending earlier would lose the result at ${payoff.toFixed(2)} s` : `ending earlier would lose ${lost.toFixed(1)} s`}`);
+      break;
+    }
+    cuts = endAt(to);
+    notes.push(`it ends on "${back!.text}" at ${back!.endSec.toFixed(2)} s, because ${why}`);
+  }
+  return { cuts, notes };
 }
 
 /**
@@ -843,9 +1052,19 @@ export function quietestAt(tracks: { offsetSec: number; loud: number[] }[], from
  * up to 0.02 s before "So" as written, and the voice track's sound for "So" rose 0.12 s before that.
  */
 export function closingDip(words: Timed[], at: number): [number, number] | null {
-  if (!words.some((word) => word.startSec >= at - 0.06 && word.startSec < at + 0.1 && word.endSec > at + 0.02)) return null;
-  const lastEnd = words.filter((word) => word.endSec <= at + 0.02 && word.endSec > at - 1).reduce((most, word) => Math.max(most, word.endSec), -Infinity);
-  return [Number.isFinite(lastEnd) ? Math.min(at - 0.08, lastEnd) : at - 0.08, at + 0.02];
+  const next = words.filter((word) => word.startSec >= at - 0.06 && word.startSec < at + 0.1 && word.endSec > at + 0.02).sort((a, b) => a.startSec - b.startSec)[0];
+  if (!next) return null;
+  // (A word the cut ends inside is the last word: the cut goes on to its end.)
+  const inside = words.filter((word) => word !== next && word.startSec < at && word.endSec > at + 0.02 && word.endSec < next.startSec + 0.02).reduce((most, word) => Math.max(most, word.endSec), -Infinity);
+  const lastEnd = Math.max(inside, words.filter((word) => word.endSec <= at + 0.02 && word.endSec > at - 1).reduce((most, word) => Math.max(most, word.endSec), -Infinity));
+  if (!Number.isFinite(lastEnd)) return [at - 0.08, at + 0.02];
+  // Only a last word that runs straight on into the next (no gap between them as written) is looked into:
+  // where there is a gap, however short, the quiet is in it and the cut never ends inside the last word.
+  // 13dad1's Jake Paul Short (5 Dec, arm C) ended at 149.91 s inside "entertainer." (to 149.94 s), with
+  // "So" at 150.00 s: the dip was looked for from 0.08 s back, which reached into the word.
+  if (next.startSec - lastEnd >= 0.04) return [lastEnd, Math.max(lastEnd + 0.01, Math.min(at + 0.02, next.startSec))];
+  // (Nor past the start of the next: b5596f's "now. I" was cut 0.04 s into "I", which then showed as a caption.)
+  return [Math.min(at - 0.08, lastEnd), Math.min(at + 0.02, next.startSec + 0.01)];
 }
 
 /** How far after the end of a kept line a game result may be logged and still ring on that line. */
@@ -905,6 +1124,39 @@ export function roundKept(resultSec: number, openedSec: number | undefined, cuts
   return cuts.some((cut) => cut.startSec <= resultSec + 0.05 && cut.endSec > (openedSec ?? -Infinity));
 }
 
+/**
+ * One speaker's words as caption cards: a card never runs over a stop or a pause of 0.8 s, and holds at most
+ * WORDS_PER_CARD words. A phrase longer than one card is shared out evenly, the longer cards last, so it
+ * never ends on a card of one or two words left over (6 Dec endings review: "…and I'm sticking with / it.",
+ * "Yeah, this is pretty / bad", "You have a samurai / sword." were the last cards of their Shorts).
+ */
+export function captionCards<T extends { text: string; startSec: number; endSec: number }>(words: T[]): T[][] {
+  const phrases: T[][] = [];
+  let phrase: T[] = [];
+  for (const word of words) {
+    const last = phrase.at(-1);
+    if (last && (word.startSec - last.endSec > 0.8 || /[.?!]["']?$/.test(last.text))) {
+      phrases.push(phrase);
+      phrase = [];
+    }
+    phrase.push(word);
+  }
+  if (phrase.length) phrases.push(phrase);
+  const cards: T[][] = [];
+  for (const each of phrases) {
+    const count = Math.ceil(each.length / WORDS_PER_CARD);
+    const small = Math.floor(each.length / count);
+    const large = each.length % count;
+    let at = 0;
+    for (let k = 0; k < count; k++) {
+      const size = small + (k >= count - large ? 1 : 0);
+      cards.push(each.slice(at, at + size));
+      at += size;
+    }
+  }
+  return cards;
+}
+
 /** Turn chosen stretches of a session into a finished edit: cuts, shots, captions, graphics, sounds and poses. */
 export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   const { projectDir, timeline } = opts;
@@ -924,7 +1176,10 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   // The stretches a pause can earn its time in: just before and after a game result, and inside a mark.
   const results = events.filter((event) => event.type === 'sound' && ['sale', 'lock', 'win', 'reveal'].includes(event.name ?? '')).map((event) => ({ startSec: event.t - ANTICIPATION_SEC, endSec: event.t + REACTION_AFTER_RESULT_SEC }));
   const sessionSaid = splitGlued(await sessionWords(projectDir, timeline));
-  const planned = planCuts(opts.beats, spoke, readerSpans, timeline.durationSec, { style, earned: style === 'moment' ? [...results, ...editorial.marks] : [], words: sessionSaid, logged: unwrittenLines(events as never, sessionSaid, spoke), out });
+  const endingNotes: string[] = [];
+  // (The words as they are captioned: the cohost's replies carry their record's stops.)
+  const said = cohostLines(sessionSaid, events, spoke.cohost);
+  const planned = planCuts(opts.beats, spoke, readerSpans, timeline.durationSec, { style, earned: style === 'moment' ? [...results, ...editorial.marks] : [], words: sessionSaid, logged: unwrittenLines(events as never, sessionSaid, spoke), out, ending: { ...endingContext(events), words: withRecordStops(said.words, events) }, onNote: (note) => endingNotes.push(note) });
   // A Short whose last word runs straight on into the next one has no room for a closing hold, and its end
   // is only as good as the transcript's timing of where one word gives way to the other: the d7678f whole
   // game (25 Nov) ended on "food." exactly where "Are" began, with the mic already rising. It ends where
@@ -1060,8 +1315,13 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   if (labels[0] && cuts[0]!.startSec < labels[0].startSec) labels[0].startSec = 0;
 
   // Captions: a few words at a time. Their word timings drive the active-word highlight in the renderer.
-  const said = cohostLines(sessionSaid, events, spoke.cohost);
-  const words = said.words.filter((word) => kept(word.startSec) && !word.text.endsWith('-'));
+  // (Joel's words carry his record's stops, as Gremlin's do (cohostLines). A word with no length is shown only
+  // inside a run of its speaker's words: alone, the transcript could not place it, and 37c146's "buddy" at
+  // 88.65 s, six seconds after the line it ends, was the last caption of two Shorts. A word is kept when its
+  // middle is: b5596f's "I" was captioned from its first 0.04 s.)
+  const own = (word: Word) => said.words.filter((other) => other !== word && other.speaker === word.speaker && other.endSec > other.startSec);
+  const stray = (word: Word) => word.endSec <= word.startSec && !(own(word).some((other) => other.endSec <= word.startSec + 0.01 && other.endSec > word.startSec - 0.3) && own(word).some((other) => other.startSec >= word.endSec - 0.01 && other.startSec < word.endSec + 0.3));
+  const words = withRecordStops(said.words, events).filter((word) => kept((word.startSec + word.endSec) / 2) && !word.text.endsWith('-') && !stray(word));
   // The replies in this cut that are captioned from the audio, because their record says something else.
   const corrections = said.corrected.filter((line) => cuts.some((cut) => line.atSec < cut.endSec && line.atSec + line.durationSec > cut.startSec));
   const shown = oneCaptionAtATime(words, game.map((event) => event.item ?? '').filter(Boolean));
@@ -1079,12 +1339,10 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
         });
       card = [];
     };
-    for (const word of shown.filter((each) => each.speaker === speaker)) {
-      const last = card.at(-1);
-      if (last && (word.startSec - last.endSec > 0.8 || card.length >= WORDS_PER_CARD || /[.?!]["']?$/.test(last.text))) flush();
-      card.push(word);
+    for (const phrase of captionCards(shown.filter((each) => each.speaker === speaker))) {
+      card = phrase;
+      flush();
     }
-    flush();
   }
   captions.sort((a, b) => a.startSec - b.startSec);
   // A card stays up until the same speaker's next one, if that comes straight away.
@@ -1171,7 +1429,14 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   // Every caption is a word somebody can be heard saying: one with no audio under it on its speaker's
   // track (a line in the record that was never played, a word timed into silence) is not shown.
   const heard = { creator: spoke.creator, cohost: [...spoke.cohost, ...readerSpans], producer: [...readerSpans, ...spoke.cohost] };
-  const unheard = unheardWords(captions, heard);
+  // A caption word is heard, too, where the transcript heard the voice track say a word while the log says
+  // a reply was being played: its quietest words, a reply's last "it." or "four.", fall under the loudness
+  // the track is read by, and were dropped from the last caption of 41a022's flamethrower Short and
+  // 5718f1's list (6 Dec endings review). (Only for showing captions: whether a performer can be heard at
+  // all is still read from the sound.)
+  const replying = events.filter((event) => event.type === 'cohost-reply' && (event.durationSec ?? 0) > 0).map((event) => ({ startSec: event.t, endSec: event.t + event.durationSec! + 0.3 }));
+  const transcribed = sessionSaid.filter((word) => word.speaker === 'cohost' && word.endSec > word.startSec && replying.some((reply) => word.startSec < reply.endSec && word.endSec > reply.startSec)).map((word) => ({ startSec: word.startSec, endSec: word.endSec }));
+  const unheard = unheardWords(captions, { ...heard, cohost: [...heard.cohost, ...transcribed] });
   captions = onlyHeard(captions, unheard);
   const technical = technicalFaults(captions, unheard, heard, cuts, opts.names);
   // A sound, a tick or a picture is only heard or seen inside the cut: one at a moment that was cut away
@@ -1231,7 +1496,7 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   // before mutes were kept, gets no such field, so its record is as it was.
   const muted = mutedIn(editorial.muted, cuts);
   if (muted.direction.length || muted.cohost.length) evidence.muted = muted;
-  return { id: opts.id, title: opts.title, layout: 'speaker', cuts, captions, labels, boards, poses, shots: withReactions, zooms, stamps: keptStamps, pops: keptPops, sounds: keptSounds, hook: opts.hook, names: opts.names, ...(builds.length ? { builds } : {}), ...(corrections.length ? { corrections } : {}), ...(resultsRung.length ? { results: resultsRung } : {}), evidence };
+  return { id: opts.id, title: opts.title, layout: 'speaker', cuts, captions, labels, boards, poses, shots: withReactions, zooms, stamps: keptStamps, pops: keptPops, sounds: keptSounds, hook: opts.hook, names: opts.names, ...(builds.length ? { builds } : {}), ...(corrections.length ? { corrections } : {}), ...(resultsRung.length ? { results: resultsRung } : {}), ...(endingNotes.length ? { ending: endingNotes } : {}), evidence };
 }
 
 /** A reply whose captions go by the audio, because the session's record of it is not what was said. */
@@ -1257,7 +1522,7 @@ export interface ResultRung {
   at: number | null;
 }
 
-export type BuiltEdit = EditDecision & { corrections?: CorrectedLine[]; kind?: ContentKind; evidence?: EditEvidence; packaging?: PackagingCheck[]; results?: ResultRung[] };
+export type BuiltEdit = EditDecision & { corrections?: CorrectedLine[]; kind?: ContentKind; evidence?: EditEvidence; packaging?: PackagingCheck[]; results?: ResultRung[]; /** Why its ending was moved, or left where it was (see endingCuts). */ ending?: string[] };
 
 const UNITS = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
 const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
@@ -1329,6 +1594,31 @@ function matchedWords(record: string[], heard: string[]): [number, number][] {
     else j++;
   }
   return pairs;
+}
+
+/**
+ * The creator's words with the stops their live record puts in. The transcript of the creator's mic often
+ * has none for a minute of talk (fc1d12, 15 Nov: "god damn yes yes I was this close to eSports one more
+ * question away you threw me off..."), while the record of what was said live has them ("I was this close
+ * to esports. One more question away. You threw me off..."). Each record is matched word for word to the
+ * transcript said since the record before it, and a transcribed word the record ends a sentence on gets
+ * the record's stop. Nothing else about the words changes.
+ */
+export function withRecordStops<T extends Timed>(words: T[], events: { t: number; type: string; text?: string }[]): T[] {
+  const records = events.filter((event) => event.type === 'you-text' && event.text).sort((a, b) => a.t - b.t);
+  const stops = new Map<T, string>();
+  const mine = words.filter((word) => word.speaker === 'creator' && word.endSec > word.startSec).sort((a, b) => a.startSec - b.startSec);
+  records.forEach((record, k) => {
+    const from = (records[k - 1]?.t ?? -Infinity) - 1;
+    const heard = mine.filter((word) => word.startSec >= from && word.startSec <= record.t + 0.5);
+    const tokens = record.text!.split(/\s+/).filter(Boolean);
+    const pairs = matchedWords(tokens.map((token) => comparable(token).join('')), heard.map((word) => comparable(word.text ?? '').join('')));
+    for (const [i, j] of pairs) {
+      const stop = tokens[i]!.match(/[.?!]["')\]]*$/)?.[0];
+      if (stop && !endsSentence(heard[j]!)) stops.set(heard[j]!, stop);
+    }
+  });
+  return stops.size ? words.map((word) => (stops.has(word) ? { ...word, text: `${(word.text ?? '').replace(/[,;:]+$/, '')}${stops.get(word)}` } : word)) : words;
 }
 
 /** Words with less silence than this between them are said in one breath. */

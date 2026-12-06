@@ -158,7 +158,10 @@ test("a Short's closing cut that ends where the next word is written ends in the
   assert.deepEqual(closingDip(words, 383.22), [382.92, 383.24]);
   // A cut that ends clear of the next word is left where it is.
   assert.equal(closingDip(words, 382.95), null);
-  // A last word that runs straight on into the next is looked at just around the end, as before.
+  // A last word that runs straight on into the next is looked at just around the end, as before, but no
+  // further into the next word than 0.01 s (b5596f's "now. I" was cut 0.04 s into "I").
   const dip = closingDip(said('creator', ['food.', 10.0, 10.5], ['Are', 10.5, 10.7]), 10.5);
-  assert.ok(Math.abs(dip![0] - 10.42) < 1e-9 && Math.abs(dip![1] - 10.52) < 1e-9);
+  assert.ok(Math.abs(dip![0] - 10.42) < 1e-9 && Math.abs(dip![1] - 10.51) < 1e-9);
+  const late = closingDip(said('cohost', ['now.', 349.5, 350.05], ['I', 350.05, 350.3]), 350.09);
+  assert.ok(late![1] <= 350.06 + 1e-9);
 });
