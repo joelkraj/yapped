@@ -315,6 +315,24 @@ test('a connection opened over a spent budget retires its cohost at once, withou
   assert.equal(retired.length, 1, 'asked once');
 });
 
+test('a cohost that has said nothing has no sign-off line even when its open line has already cost something', async (t) => {
+  // A service billed by the open minute (grok, which a session counts as until its model is set) has spent
+  // a little before any word: a session slow to reach its first look, on a loaded machine, had its silent
+  // cohost asked for a sign-off line and closed only after the grace for it.
+  fresh(t, { YAPPED_BUDGET_VOICE_DAY: '0' });
+  resetShows();
+  const retired: [string, boolean][] = [];
+  const life = startLifespan(new URL('ws://localhost/live?persona=gremlin'), 'conn-open-minute', { pulse: () => 0, spentUsd: () => 0.003, talked: () => false, warn: () => undefined, end: () => assert.fail('nothing ends'), retire: (m, signOff) => retired.push([m, signOff]), everyMs: 60_000, bare: true });
+  t.after(() => life.stop());
+  await Promise.resolve();
+  assert.deepEqual(retired.map(([, signOff]) => signOff), [false]);
+  // And one that has been heard has its line, whatever it has cost.
+  const heard = startLifespan(new URL('ws://localhost/live?persona=gremlin'), 'conn-heard', { pulse: () => 0, spentUsd: () => 0, talked: () => true, warn: () => undefined, end: () => assert.fail('nothing ends'), retire: (m, signOff) => retired.push([m, signOff]), everyMs: 60_000, bare: true });
+  t.after(() => heard.stop());
+  await Promise.resolve();
+  assert.deepEqual(retired.map(([, signOff]) => signOff), [false, true]);
+});
+
 test('the persona\'s words are not written here: the sign-off note only asks for a short line of its own', () => {
   assert.match(SIGN_OFF_NOTE, /of your own/);
   assert.ok(SIGN_OFF_NOTE.length < 220);
@@ -392,7 +410,9 @@ test('a hung-up voice is not counted after it was closed, even on a service bill
   assert.deepEqual(total.cost, { usd: 0.08, from: 'minutes' });
 });
 
-test('a live session whose voice budget is already spent keeps going: the cohost is closed, the creator told, and nothing ends', async (t) => {
+// (The 60 s is the retirement's own wait for a cohost still being opened, budget/retire.ts: past it there
+// is nothing left to close and the test fails. A clock of its own here failed under a loaded machine.)
+test('a live session whose voice budget is already spent keeps going: the cohost is closed, the creator told, and nothing ends', { timeout: 60_000 }, async (t) => {
   const dir = fresh(t, { YAPPED_BUDGET_VOICE_DAY: '1' });
   fs.mkdirSync(path.join(dir, '_live-logs'), { recursive: true });
   fs.writeFileSync(path.join(dir, '_live-logs', 'usage.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), model: 'gemini', cost: { usd: 1.5 } })}\n`);
@@ -417,9 +437,11 @@ test('a live session whose voice budget is already spent keeps going: the cohost
   const studio = new Studio();
   t.after(() => studio.close());
   let closed = 0;
+  let retired!: () => void;
+  const gone = new Promise<void>((resolve) => (retired = resolve));
   const notes: string[] = [];
   const parts = {
-    openCohost: () => ({ appendAudio: () => undefined, sendText: () => undefined, note: (text: string) => void notes.push(text), remember: () => undefined, interject: () => undefined, creatorTalkingFor: () => 0, interrupted: () => undefined, floorBusy: () => false, quietSince: () => 0, close: () => void (closed += 1) }),
+    openCohost: () => ({ appendAudio: () => undefined, sendText: () => undefined, note: (text: string) => void notes.push(text), remember: () => undefined, interject: () => undefined, creatorTalkingFor: () => 0, interrupted: () => undefined, floorBusy: () => false, quietSince: () => 0, close: () => void ((closed += 1), retired()) }),
     createReader: () => ({ voice: 'test', prepare: async (lines: string[]) => ({ ready: lines.length, of: lines.length, failed: null }), get: () => null }),
     openEars: async () => null,
     think: async () => null,
@@ -427,7 +449,7 @@ test('a live session whose voice budget is already spent keeps going: the cohost
     judgeBid: async () => null,
   };
   await handleLiveSocket(studio as unknown as import('ws').WebSocket, new URL('ws://localhost/live?persona=gremlin&memory=off&name=Joel&model=gemini'), parts as never);
-  for (const deadline = Date.now() + 9000; !closed; await new Promise((r) => setTimeout(r, 50))) if (Date.now() > deadline) throw new Error('the cohost was never retired');
+  await gone; // the cohost is retired (closed)
   const told = studio.told();
   const spending = told.find((e) => e.type === 'health' && e.health?.component === 'spending');
   assert.match(spending!.health!.detail, /live voice budget for today is spent \(\$1\.50 of \$1\.00\)/);

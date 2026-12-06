@@ -103,6 +103,10 @@ export class LiveUsage {
   spoke(bytes: number) {
     if (this.hungUpAt === null) this.spokeBytes += bytes;
   }
+  /** Whether any of the cohost's voice has gone out in this connection. */
+  hasSpoken() {
+    return this.spokeBytes > 0;
+  }
   /**
    * The cohost's voice was closed while the session (the recording, the game) carries on. Nothing after
    * this is billed, so the microphone audio and the open line after it are not counted either: a service

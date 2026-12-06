@@ -2575,6 +2575,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     spentUsd: () => used.total(Date.now() - startedAt).cost.usd,
     // (Calls of unknown cost are counted apart, never as $0: the limit's messages say how many.)
     unknownCalls: () => used.total(Date.now() - startedAt).unknownCalls ?? 0,
+    // (Whether it has a line to say on the way out: only if its voice has been heard in this connection.)
+    talked: () => used.hasSpoken(),
     warn: (health) => send({ type: 'health', health }),
     end: (message) => {
       send({ type: 'error', message });

@@ -112,6 +112,12 @@ export interface LifespanParts {
    * `signOff` is whether it has been talking in this connection and so has a line to say on the way out.
    */
   retire?: (message: string, signOff: boolean) => void;
+  /**
+   * Whether the cohost has said anything in this connection. Without it, anything spent is taken for
+   * talk; but a service billed by the open minute (and the session before its model is known, counted as
+   * one) has spent something before a word is said, and its cohost then signed off having said nothing.
+   */
+  talked?: () => boolean;
   log?: (entry: Record<string, unknown>) => void;
   now?: () => number;
   /** How often the idle and cost limits are looked at. */
@@ -238,7 +244,7 @@ export function startLifespan(url: URL, connectionId: string, parts: LifespanPar
     retired = why;
     parts.log?.({ type: 'lifespan-retire', why, message });
     // It has a line to say on the way out only if it has been talking in this connection.
-    parts.retire!(message, parts.spentUsd() > 0);
+    parts.retire!(message, parts.talked ? parts.talked() : parts.spentUsd() > 0);
   };
 
   // The ceiling is a timer of its own, so it ends exactly when it always did; the rest is looked at every
