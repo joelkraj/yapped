@@ -818,6 +818,8 @@ Measured on arms B and C unless marked.
 
 ### What is still wrong
 
+As of the p3 renders, before the last fixes. "After the last fixes" below says which of these are now fixed.
+
 - **`13dad1` "is-jake-paul-actually-a-good-youtuber" (C)** ends mid-sentence on "He's an".
 - **Endings §11 flagged that are still there (C, and B where the same pick exists).** The cut audit passes these because the fragment or lead-in is in the recording, not made by the cut:
   - `0130bf` "is-iron-man-a-superpower-guy-or-not" (C) ends on Joel's sign-off and then Gremlin's cut-off live reply "You really think a s", with a lone "s" caption (1:51.82–1:51.94). This is §11's `0130bf` fault; B's "is-healing-a-superpower…" still ends the same way.
@@ -855,7 +857,7 @@ Also worth a listen to the last two seconds: `evidence/editorial/2026-11-21-01-0
 
 ### After the last fixes
 
-Added 6 Dec 2026, after the endings, render and flow fixes that followed this section. Everything below is on `personal-studio` at `0fce44c`. No model was called after the approved run: the ledger still reads $1.0777 in 327 calls, 0 of unknown cost, its last line at 08:13 UTC on 6 Dec.
+Added 6 Dec 2026, after the endings, render and flow fixes that followed this section. The code below is on `personal-studio` at `0fce44c`. The renders, summaries and READMEs under `evidence/` are not: that folder is left out of git (`.git/info/exclude`), so they exist only in the working folder. No model was called after the approved run: the ledger still reads $1.0777 in 327 calls, 0 of unknown cost, its last line at 08:13 UTC on 6 Dec.
 
 **What changed in the editor** (with fixture tests; `engine/test/short-endings.test.ts` alone has 16):
 - **Endings** (`f631869`, repaired in `ba8dc17`). A Short ends on its last complete line. It never ends inside a word, on a line cut off or left unfinished, on a dangling word, on a question whose answer is left out, or on the reader putting up the next item. Each move is limited:
@@ -866,6 +868,7 @@ Added 6 Dec 2026, after the endings, render and flow fixes that followed this se
   - The reason for each move is stored on the edit.
 - **Captions** (`f631869`, `ba8dc17`, `6e3815c`, `e51f693`).
   - They carry the full stops from Joel's own record, and the next word starts with a capital.
+  - **This makes one false full stop.** Joel's record also keeps an interim line, logged while he was still talking and replaced by the full line 2 s later. In `13dad1` the interim "He did have a serious business, but..." (`session.jsonl` t=20.977) is followed by "He did have a serious business, but I would put him at five." (t=22.999). The captions take a stop from the interim line and break as "He Did have / a serious business, but. / I would put him at": a full stop after "but" and a capital on "Did" mid-sentence. It is in the rendered `p3-final/C/whole-game-tight.speaker.ass` (the card "a serious business, but." at 0:00:03.25), and in the dry edits of `13dad1` whole-game, whole-game-tight and the Ryan's World moment in both arms (6 edits). A scan of all 19 session logs finds one other interim line replaced this way (`b6e509` t=335.9, "…so you're probably..."); no edit of `b6e509` puts a stop there. Not fixed.
   - A word is captioned only when its middle is in the cut.
   - A zero-length word is dropped only when Joel's record put it at the end of an earlier line (`37c146`'s "buddy"). "Yes, sir.", "Holy crap, bruh." and "Am I Wolverine?" keep every word.
   - Bullets and other symbols nobody said are dropped.
@@ -888,6 +891,7 @@ Added 6 Dec 2026, after the endings, render and flow fixes that followed this se
 **How the numbers were made.**
 - The endings audit (`engine/scripts/_endings-audit.ts`, then the stricter `_endings-audit2.ts`; both are scratch scripts, not committed) cut every Short of both arms dry on the scratch copies (`produce({render:false, fresh:true})`, keys unset). Arm C replays its stored model picks. Reports: `scratchpad/endings/` (`base-*`, `r10-*`, `a0-*`, `a2-*`).
 - Every Short whose cuts changed since its p3 render was rendered again on `0fce44c` with no key into `evidence/editorial/<id>/p3-final/B/` or `p3-final/C/`, together with the unchanged Shorts from the earlier watch list. The renderer chose each layout, and the measurements match p3-same. Summary: `evidence/editorial/p3-final-summary.json`.
+- **Shorts whose captions changed but whose cuts did not were not rendered again.** Comparing the dry edits with the p3 edit files: cuts changed in 16 B and 24 C Shorts (the ones rendered). The captions changed with the cuts unchanged in a further 57 of 74 rendered B Shorts and 42 of 71 C Shorts. In 11 B and 10 C of those only the line breaks moved; in 46 B and 32 C the text changed (stops, capitals or words), and in 33 B and 17 C a word itself changed. For example `b6e509` whole-game-tight "Too" becomes "One, $1.", `fc1d12` round-1 "No, uh Kind of" becomes "No.", and `7506d8` "I bet, I bet, uh, 20," becomes "I bet. I bet, uh, 20.". So most videos in `p3-same/` and `p3-model/` still carry the old captions; only the 45 `p3-final/` videos show the new ones. Scratch: `scratchpad/_capdiff.cjs`, `_capdiff2.cjs`.
 - **The dry run makes no colour call, so arm C's fast cuts in `p3-final/C/` are the rule-built fast cuts.** Their cuts are identical to arm B's for all nine sessions that have one (`b6e509`, `d7678f`, `13dad1`, `6b90ef`, `f9340e`, `41a022`, `731f3d`, `b5596f`, `7506d8`). They are shorter than arm C's p3 fast cuts (for example `d7678f` 81.5 s against 94.5 s, `13dad1` 52.3 s against 62.1 s) because of that, not because of the fixes. The model-coloured fast cuts, `b6e509`'s lasagne fix among them, have not been rendered again.
 
 **Audit counts over all Shorts of both arms** (B is the 101 Shorts the November picks give in the dry run, 74 of them rendered in p3; C is 71):
@@ -895,8 +899,8 @@ Added 6 Dec 2026, after the endings, render and flow fixes that followed this se
 | Check | B before | B now | C before | C now |
 |---|---|---|---|---|
 | Endings flagged (first audit) | 53 | 0 | 44 | 0 |
-| … of which a final caption under 3 words that is not a complete reaction | 47 | 0 | 36 | 0 |
-| … next item's lead-in / cut off / unfinished / dangling / setup | 5 / 5 / 1 / 2 / 1 | 0 | 8 / 4 / 1 / 1 / 2 | 0 |
+| Kind: a final caption under 3 words that is not a complete reaction | 47 | 0 | 36 | 0 |
+| Kind: next item's lead-in / cut off / unfinished / dangling / setup | 5 / 5 / 1 / 2 / 1 | 0 | 8 / 4 / 1 / 1 / 2 | 0 |
 | Flagged by the stricter audit (captions losing a heard word, a whole game leaving out logged moves), on the edits before the review repair | 10 | 0 | 9 | 0 |
 | Cut edges inside a word | 0 | 1 | 1 | 1 |
 | Sentence splits (transcript only) | 1 | 1 | 1 | 2 |
@@ -905,6 +909,10 @@ Added 6 Dec 2026, after the endings, render and flow fixes that followed this se
 | Ends more than 1.5 s after the last word | 4 | 3 | 4 | 4 |
 
 The stricter audit was not run on the edits from before this round, so its "before" column is the edits after the first endings fix.
+
+The kind rows overlap: a flagged Short can carry several kinds (7 in each arm do), so the kinds add up to 61 in B and 52 in C, more than the 53 and 44 Shorts flagged.
+
+The "before" columns are a dry run of the edits as they stood before this round, not the rendered arms. For C that dry run makes no colour call, so it holds the rule-built fast cuts, not the model-coloured ones that were rendered in `p3-model/`. That is why its results row reads 165 kept and 163 rung, against the 162 of 165 given for arm C earlier in this section: the dry baseline has the rule-built `b6e509` tight cut (79.5 s, 7 of 7 rung), not the model-coloured one that misses the item-2 sale.
 
 Reading the table:
 - **The one cut edge inside a word** in each arm is the same ending, `0130bf` is-healing (B) and is-iron-man (C). The Short now ends on Joel's sign-off "…where you will be retuned" at 338.20 s. The transcript starts Gremlin's overlapping "You" at 338.13 s, so the cut holds its first 0.07 s. The other choice was clipping "retuned". `13dad1`'s "He's an" is gone.
@@ -923,7 +931,7 @@ Reading the table:
   - 11 of the speaker ones have no studio board for the format.
   - 7 lose the shoulders in the cut-out. Every one of those 7 was decided by the 24-frame sample.
   - 1 is `7506d8`, "the camera was off for the whole session".
-- Endings changed by this round, from the files' last captions; the last-3-second strips of the iron-man, karate-guy, Jake Paul and who-1 Shorts were looked at:
+- Endings changed by this round, from the files' last captions; the last-3-second strips of four Shorts, all arm C (iron-man, karate-guy, Jake Paul and who-1), were looked at:
   - `0130bf` iron-man / healing: "…you will be retuned" (was "You really think a s").
   - `0130bf` who-1-creator: "Yeah, it was pretty easy." (was Joel's lead-in "All right, let's see what you have").
   - `b5596f` karate-guy: "I'm gonna shoot your karate guy in the face." (was "before you even clear your", then "Next: A flamethrower.").
@@ -933,23 +941,26 @@ Reading the table:
 
 **Still wrong, or not shown:**
 - The model-coloured fast cuts (and `b6e509`'s lasagne fix in one) were not rendered again. A real arm C produce with the colour step would show them.
+- Shorts whose captions changed but whose cuts did not (57 in B, 42 in C) were not rendered again, so most of `p3-same/` and `p3-model/` shows the old captions.
+- The full stops from Joel's record make one false stop: `13dad1`'s "He Did have / a serious business, but." (rendered in `p3-final/C/whole-game-tight`, and in 6 dry edits), from an interim line his record later replaced.
+- The last ~0.6–0.8 s of a Short whose last word ends close to the edge is a hold of quiet taken from a nearby point in the recording (the post-roll design in `autoedit.ts`), so the picture jumps at the hold. In `13dad1` Jake Paul it comes from 154.48–155.26 s, 4.5 s later, after Joel's "possibly higher"; its last 0.4 s measures a mean of −51 dB (room sound). In `0130bf` iron-man it comes from 339.22–340.00 s, after Gremlin's cut-off "s", and its last 0.4 s is digital silence (−91 dB). `0130bf` who-1 takes 85.06–85.64 s, 5.7 s after its last line.
 - `0130bf` iron-man / healing keeps 0.07 s of Gremlin's "You" after Joel's sign-off. Whether that is heard needs a spectrogram of 338.1–338.2 s, or Joel's ears.
 - `5718f1`'s duplicate lock event still leaves one lock unrung (4 of 5).
 - `b5596f` "i-have-20x-the-food" captions "for 1 .5 times the price" as the transcript heard it.
 - 29 of 39 model moments are still below the reviewer's bar and are rendered anyway.
 - The studio matte is still avoided, not fixed. The early check only decides sooner.
 - `7506d8`'s layout decision still reads only `event.format`, so an auction logged by budgets alone never tries the studio. Only the reason given is now true.
-- Re-running produce with keys set now redoes each edit's face calls (about 227 Haiku calls, $0.088 for these 19 sessions, unless `YAPPED_EDIT_FACES=off`) and each episode's caption-model step, because the stage versions moved.
+- Re-running produce with keys set now redoes each edit's face calls (about 215 Haiku calls, about $0.083 for these 19 sessions, unless `YAPPED_EDIT_FACES=off`; the ledger's 227 calls and $0.088 include 12 calls, $0.005, from `b5596f`'s failed first pick run, which a re-produce would not repeat) and each episode's caption-model step, because the stage versions moved.
 - Nobody has watched or listened to any p3-final video. The audit and the frame strips show where cuts land, not whether a Short is worth watching.
 
 ### Watch these first (after the last fixes)
 
 This list replaces the one above. All are arm C, the pipeline Joel will run, and all paths are from the repo root. Items 1–4 are this round's ending fixes. Items 5–8 are the open questions that remain.
 
-1. `evidence/editorial/2026-11-21-01-07-14-0130bf/p3-final/C/is-iron-man-a-superpower-guy-or-not.studio.mp4` (111.7 s, model pick). It now ends on Joel's sign-off "…where you will be retuned", not on Gremlin's cut-off "You really think a s". Listen to the last second: is the 0.07 s of Gremlin's "You" heard as a blip?
+1. `evidence/editorial/2026-11-21-01-07-14-0130bf/p3-final/C/is-iron-man-a-superpower-guy-or-not.studio.mp4` (111.7 s, model pick). It now ends on Joel's sign-off "…where you will be retuned", not on Gremlin's cut-off "You really think a s". Listen to the last second: is the 0.07 s of Gremlin's "You" heard as a blip? The last 0.78 s is a separate hold of silence from 339.22 s, after Gremlin's cut-off "s": does the picture jump there?
 2. `evidence/editorial/2026-11-17-16-56-36-b5596f/p3-final/C/is-a-karate-guy-better-than-knowing-kara.studio.mp4` (38.4 s, model moment). It now ends on "I'm gonna shoot your karate guy in the face." instead of a half line and the next lot's card. Does that land as an ending?
-3. `evidence/editorial/2026-11-19-02-44-39-13dad1/p3-final/C/is-jake-paul-actually-a-good-youtuber.speaker.mp4` (51.1 s, model pick below the reviewer's bar). This was the one clipped ending. It now ends after "entertainer." and before Joel's "So". Does the last word sound whole?
-4. `evidence/editorial/2026-11-21-01-07-14-0130bf/p3-final/C/who-1-creator.studio.mp4` (55.1 s, one Who Am I round). It now ends on "Yeah, it was pretty easy." instead of Joel's lead-in to the next round. Does one round stand on its own?
+3. `evidence/editorial/2026-11-19-02-44-39-13dad1/p3-final/C/is-jake-paul-actually-a-good-youtuber.speaker.mp4` (51.1 s, model pick below the reviewer's bar). This was the one clipped ending. It now ends after "entertainer." and before Joel's "So". Does the last word sound whole? The last 0.78 s is a hold of room sound taken from 4.5 s later in the recording, after Joel's "possibly higher": does the picture jump there?
+4. `evidence/editorial/2026-11-21-01-07-14-0130bf/p3-final/C/who-1-creator.studio.mp4` (55.1 s, one Who Am I round). It now ends on "Yeah, it was pretty easy." instead of Joel's lead-in to the next round. Does one round stand on its own? Its last 0.58 s is a hold taken from 5.7 s later.
 5. `evidence/editorial/2026-11-25-03-20-26-d7678f/p3-final/C/whole-game.studio.mp4` (168.7 s, extended challenge). It ends on "No! I'm not eating the dog!", with 7 of 7 sales. Then watch `evidence/editorial/2026-11-25-03-20-26-d7678f/p3-final/C/whole-game-tight.studio.mp4` (81.5 s, the rule-built fast cut). Which length holds?
 6. `evidence/editorial/2026-11-18-22-16-51-b6e509/p3-final/C/whole-game.speaker.mp4` (174.6 s, mystery draft). The 24-frame check sent it to the speaker layout. Is the dark speaker shot better than a floating head?
 7. `evidence/editorial/2026-11-19-03-32-16-5718f1/p3-final/C/list-1.speaker.mp4` (77.1 s, top ten by rule). The stray "•" is gone and one lock is still unrung. Can the one-column board be read on a phone? Joel's shots are mostly hair.
@@ -957,4 +968,6 @@ This list replaces the one above. All are arm C, the pipeline Joel will run, and
 
 Also worth a listen with the sound on: `evidence/editorial/2026-11-21-01-07-14-0130bf/p3-final/C/who-2-cohost.studio.mp4` (111.3 s). Do the ding and buzzer sit right under speech? Its captions now keep "Am I Wolverine?".
 
-**Judgement (awaiting Joel's review).** By the audit, every Short in both arms now ends on a complete line, and the four endings this section listed as wrong now end on a whole sentence. One trade-off is left: 0.07 s of Gremlin's word after a sign-off. The largest unshown change is the model-coloured fast cut, which has not been rendered again. Whether any of these videos is worth watching, holds a viewer or reads on a phone is still not established by anything here.
+Also look at `evidence/editorial/2026-11-19-02-44-39-13dad1/p3-final/C/whole-game-tight.speaker.mp4` at 0:02–0:06: the false full stop, "He Did have / a serious business, but. / I would put him at five."
+
+**Judgement (awaiting Joel's review).** By the audit, every Short in both arms now ends on a complete line, and the four endings this section listed as wrong now end on a whole sentence. One trade-off is left: 0.07 s of Gremlin's word after a sign-off. The new caption stops bring one false stop (`13dad1`). The largest unshown changes are the model-coloured fast cut and the new captions of Shorts whose cuts did not change, which have not been rendered again. Whether any of these videos is worth watching, holds a viewer or reads on a phone is still not established by anything here.
