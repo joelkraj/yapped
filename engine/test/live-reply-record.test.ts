@@ -33,7 +33,9 @@ type SessionParts = import('../src/live/socket.js').SessionParts;
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-async function until<T>(what: string, probe: () => T | undefined | null | false, ms = 10_000): Promise<T> {
+// Each wait returns as soon as what it waits for is there; the deadline is only when to give up: 60 s,
+// because under a loaded machine 10 and 20 s were beaten by the load, not by anything missing.
+async function until<T>(what: string, probe: () => T | undefined | null | false, ms = 60_000): Promise<T> {
   const deadline = Date.now() + ms;
   for (;;) {
     const found = probe();
@@ -138,7 +140,7 @@ async function replay(t: import('node:test').TestContext, lines: Line[], firstBe
   }
 
   studio.command({ type: 'finalize' });
-  await until('the saved event', () => studio.told().find((event) => event.type === 'saved'), 20_000);
+  await until('the saved event', () => studio.told().find((event) => event.type === 'saved'));
   const read = (file: string) =>
     fs
       .readFileSync(file, 'utf8')

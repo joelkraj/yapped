@@ -26,7 +26,9 @@ type SessionParts = import('../src/live/socket.js').SessionParts;
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-async function until<T>(what: string, probe: () => T | undefined | null | false, ms = 10_000): Promise<T> {
+// Each wait returns as soon as what it waits for is there. Its deadline is only how long to give up after:
+// 60 s, because under a loaded machine 5, 10 and 20 s were beaten by the load, not by anything missing.
+async function until<T>(what: string, probe: () => T | undefined | null | false, ms = 60_000): Promise<T> {
   const deadline = Date.now() + ms;
   for (;;) {
     const found = probe();
@@ -122,13 +124,13 @@ test('a live connection writes its own lane while the session runs, and finalize
   studio.command({ type: 'text', text: 'Okay that was fair.' });
 
   // While the session runs the lane is on disk, not only in memory.
-  await until('the first flush', () => fs.existsSync(path.join(laneDir, 'segments.jsonl')) && fs.readFileSync(path.join(laneDir, 'segments.jsonl'), 'utf8').includes('"held"'), 5_000);
+  await until('the first flush', () => fs.existsSync(path.join(laneDir, 'segments.jsonl')) && fs.readFileSync(path.join(laneDir, 'segments.jsonl'), 'utf8').includes('"held"'));
   const running = JSON.parse(fs.readFileSync(path.join(laneDir, 'manifest.json'), 'utf8'));
   assert.equal(running.sealed, false);
   assert.equal(running.lane, connectionId);
   // The reply is marked done in the lane once all its sound is there, after that sound: recovery takes a
   // last reply with no done line as one a crash may have cut (see recoverLane).
-  await until('the done line', () => fs.readFileSync(path.join(laneDir, 'segments.jsonl'), 'utf8').includes('"done"'), 5_000);
+  await until('the done line', () => fs.readFileSync(path.join(laneDir, 'segments.jsonl'), 'utf8').includes('"done"'));
   const facts = fs.readFileSync(path.join(laneDir, 'segments.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { kind: string; reply: number; bytes?: number });
   const doneAt = facts.findIndex((fact) => fact.kind === 'done' && fact.reply === 1);
   assert.ok(doneAt >= 0, 'reply 1 is marked done');
@@ -136,7 +138,7 @@ test('a live connection writes its own lane while the session runs, and finalize
   assert.ok(facts.every((fact, i) => fact.kind !== 'audio' || fact.reply !== 1 || i < doneAt), 'all of its sound comes before its done line');
 
   studio.command({ type: 'finalize' });
-  const saved = await until('the saved event', () => studio.told().find((event) => event.type === 'saved'), 20_000);
+  const saved = await until('the saved event', () => studio.told().find((event) => event.type === 'saved'));
   assert.equal(saved.projectDir, capture.dir);
   assert.equal(saved.onTimeline, true);
   assert.equal(saved.preview, null);
@@ -173,7 +175,8 @@ test('a live connection writes its own lane while the session runs, and finalize
   const timeline = JSON.parse(fs.readFileSync(path.join(capture.dir, 'timeline.json'), 'utf8'));
   assert.equal(timeline.events, 'events/session.jsonl');
   assert.ok(timeline.tracks.some((track: { id: string; file: string }) => track.id === 'cohost-voice' && track.file === 'tracks/cohost-voice.wav'));
-  assert.ok(Date.now() - opened < 20_000);
+  // (Well short of the 45 s a save would wait for a camera's timeline, live/recording.ts: it found this one there.)
+  assert.ok(Date.now() - opened < 40_000, `took ${Date.now() - opened} ms`);
 });
 
 test('a chain reply cut off part way: the studio learns where each sentence sounds, and the record and the log keep only the sentences heard', async (t) => {
@@ -256,7 +259,7 @@ test('a chain reply cut off part way: the studio learns where each sentence soun
   assert.ok(log().some((line) => line.type === 'trace' && /cut off part way through "Then let's see how you handle it\."/.test(String(line.what))));
 
   studio.command({ type: 'finalize' });
-  await until('the saved event', () => studio.told().find((event) => event.type === 'saved'), 20_000);
+  await until('the saved event', () => studio.told().find((event) => event.type === 'saved'));
   const lines = fs
     .readFileSync(path.join(capture.dir, 'events', 'session.jsonl'), 'utf8')
     .trim()

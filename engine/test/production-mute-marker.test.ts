@@ -126,7 +126,9 @@ class Studio extends EventEmitter {
 
 /** Wait, in real time, for a file written in the background to hold this; its text. */
 async function written(file: string, holds: RegExp) {
-  const until = performance.now() + 5_000;
+  // (It returns as soon as the file holds it. 60 s, not 5: under a loaded machine the save took longer
+  // than 5 s and the test then read an empty file, which said nothing about the product.)
+  const until = performance.now() + 60_000;
   const read = () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
   while (!holds.test(read()) && performance.now() < until) await new Promise<void>((resolve) => setImmediate(resolve));
   return read();

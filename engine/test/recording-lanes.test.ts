@@ -318,7 +318,7 @@ test('composing a long lane holds a window of the track in memory, never the tra
   assert.ok(got.equals(line));
 });
 
-test('a connection killed in the middle of writing leaves its finished chunks and events, and the recovery says what is missing', async (t) => {
+test('a connection killed in the middle of writing leaves its finished chunks and events, and the recovery says what is missing', { timeout: 180_000 }, async (t) => {
   const dir = await project('killed');
   const start = Date.now();
   const child = spawn(process.execPath, ['--import', 'tsx', path.join(here, 'fixtures', 'lane-writer-child.ts'), dir, String(start)], { cwd: path.join(here, '..'), stdio: ['ignore', 'pipe', 'pipe'] });
@@ -327,6 +327,10 @@ test('a connection killed in the middle of writing leaves its finished chunks an
   const exited = new Promise((resolve) => child.on('exit', resolve));
   t.after(() => void child.kill('SIGKILL'));
   const manifestFile = path.join(dir, 'lanes', 'killed-connection', 'manifest.json');
+  // The writer says when it is recording. Starting a node process with tsx took more than the 30 s below
+  // on a loaded machine, so the 30 s for its chunks counts from there, not from the spawn.
+  const attached = new Promise<void>((resolve) => child.stdout.on('data', (data) => void (String(data).includes('attached') && resolve())));
+  await Promise.race([attached, exited]);
   let sealedBefore = 0;
   for (const deadline = Date.now() + 30_000; Date.now() < deadline; ) {
     const manifest = await fsp.readFile(manifestFile, 'utf8').then((raw) => JSON.parse(raw) as LaneManifest, () => null);

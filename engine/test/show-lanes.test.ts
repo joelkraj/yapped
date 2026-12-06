@@ -101,7 +101,9 @@ async function segment(showId: string, segmentId: string, capture: { id: string;
   studio.say({ type: 'played', reply: 1, atEpochMs: capture.startedAtEpochMs + line.atSec * 1000 });
   const began = Date.now();
   studio.say({ type: 'finalize' });
-  for (let i = 0; i < 200 && !studio.received.some((e) => e.type === 'saved'); i++) await sleep(10);
+  // Up to 30 s, still well short of the 45 s a save waits for a camera's timeline (live/recording.ts): a
+  // 2 s clock here was beaten by a loaded machine, not by any wait for the camera.
+  for (const deadline = Date.now() + 30_000; Date.now() < deadline && !studio.received.some((e) => e.type === 'saved'); ) await sleep(10);
   const saved = studio.received.find((e): e is Extract<LiveEvent, { type: 'saved' }> => e.type === 'saved');
   studio.close();
   await settle();
@@ -124,7 +126,7 @@ test("a show's connections each record a lane without waiting for the camera, an
   for (const one of [first, second]) {
     assert.ok(one.saved, 'each connection said where its part went');
     assert.equal(one.saved!.onTimeline, false);
-    assert.ok(one.tookMs < 2000, `finished without waiting for the camera (${one.tookMs} ms)`);
+    assert.ok(one.tookMs < 30_000, `finished without waiting for the camera's 45 s (${one.tookMs} ms)`);
   }
   assert.equal(lanesOf(session.dir).length, 2, 'two lanes, neither overwriting the other');
 
