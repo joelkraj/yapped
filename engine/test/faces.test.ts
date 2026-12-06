@@ -53,3 +53,40 @@ test('with the faces off, or quick with no Gemini key, no model is asked and the
     restore();
   }
 });
+
+test('the edit build reads YAPPED_EDIT_FACES: "off" asks nothing and every turn takes the rule, blank still asks', async () => {
+  const { choosePoses } = await import('../src/render/autoedit.js');
+  const restore = keep(['YAPPED_EDIT_FACES', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'FAL_KEY']);
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls++;
+    throw new Error('no calls in this test');
+  }) as typeof fetch;
+  const turns = [
+    { speaker: 'cohost' as const, startSec: 1, endSec: 2 },
+    { speaker: 'creator' as const, startSec: 2.5, endSec: 4 },
+  ];
+  const words = [
+    { text: 'Mine.', startSec: 1.1, endSec: 1.5, speaker: 'cohost' as const },
+    { text: 'No', startSec: 2.6, endSec: 2.9, speaker: 'creator' as const },
+  ];
+  const names = { creator: 'Joel', cohost: 'Gremlin' };
+  try {
+    process.env.OPENROUTER_API_KEY = 'test-not-a-key';
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GOOGLE_API_KEY;
+    process.env.YAPPED_EDIT_FACES = 'off';
+    const off = await choosePoses(turns, words, ['smug', 'suspicious', 'shocked'], names, 'petty');
+    assert.deepEqual(off.map((change) => change.pose), ['smug', 'suspicious']);
+    assert.equal(calls, 0);
+    // (Blank: the router is asked, and its failure here leaves the same rule.)
+    process.env.YAPPED_EDIT_FACES = '';
+    const asked = await choosePoses(turns, words, ['smug', 'suspicious', 'shocked'], names, 'petty');
+    assert.deepEqual(asked.map((change) => change.pose), ['smug', 'suspicious']);
+    assert.ok(calls > 0, 'blank still asks the model');
+  } finally {
+    globalThis.fetch = realFetch;
+    restore();
+  }
+});

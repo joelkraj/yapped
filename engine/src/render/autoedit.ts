@@ -1898,7 +1898,7 @@ async function editorialCharacter(avatarDir: string): Promise<string> {
   }
 }
 
-async function choosePoses(turns: Turn[], words: Word[], known: string[], names: { creator: string; cohost: string }, character: string): Promise<PoseChange[]> {
+export async function choosePoses(turns: Turn[], words: Word[], known: string[], names: { creator: string; cohost: string }, character: string): Promise<PoseChange[]> {
   const said = turns.map((turn) => words.filter((word) => word.speaker === turn.speaker && word.startSec >= turn.startSec - 0.2 && word.startSec < turn.endSec).map((word) => word.text).join(' '));
   const fallback = (turn: Turn) => (turn.speaker === 'cohost' ? 'smug' : 'suspicious');
   const picked: (string | undefined)[] = [];
