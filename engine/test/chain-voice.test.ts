@@ -88,7 +88,9 @@ const persona = {
   drive: 'You want to win.', speakingStyle: [], comedyMoves: [], bannedPhrases: [], limits: [], takes: [], emotions: ['neutral'],
 } as Persona;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const until = async (what: () => boolean, ms = 4000) => {
+// (It returns as soon as the thing has happened; the deadline is only when to give up. 30 s, because under
+// a loaded machine 4 s ran out before replies that do come had come.)
+const until = async (what: () => boolean, ms = 30_000) => {
   const from = Date.now();
   while (!what() && Date.now() - from < ms) await pause(5);
   assert.ok(what(), 'waited for something that did not happen');
