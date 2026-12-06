@@ -74,25 +74,46 @@ async function note(state: Restock) {
 }
 
 /**
- * Views each game has drawn on a channel: its posted Shorts' measured views, added up by the deck their
- * session played. A post whose views were never measured is counted apart, never as a post with no views.
+ * A post's own numbers on one channel, per platform: its published accounts of that channel's profile,
+ * each with its own count. The post-level numbers are the newest destination's, whichever profile that was,
+ * so a Short sent to two profiles' accounts gave one profile's views to the other (the same shape as the
+ * slot results fixed in 1d1bab7). An old record with no destinations is its channel's, as before.
+ * `null`: nothing of this post's on this channel; `undefined`: posted there, but never measured.
+ */
+export function channelViews(post: Post, channel: string): Partial<Record<Platform, number>> | undefined | null {
+  if (post.destinations?.length) {
+    const mine = post.destinations.filter((d) => d.profileId === channel && d.state === 'published');
+    if (!mine.length) return null;
+    const out: Partial<Record<Platform, number>> = {};
+    // Per platform: a view on one is not a view on another. Two accounts of one profile on one platform are added.
+    for (const d of mine) if (typeof d.metrics?.views === 'number') out[d.platform as Platform] = (out[d.platform as Platform] ?? 0) + d.metrics.views;
+    return Object.keys(out).length ? out : undefined;
+  }
+  if (post.status !== 'posted' || (post.channel ?? 'main') !== channel) return null;
+  return viewsByPlatform(post);
+}
+
+/**
+ * Views each game has drawn on a channel: its posted Shorts' measured views on that channel's own accounts,
+ * added up by the deck their session played. A post whose views were never measured is counted apart, never
+ * as a post with no views.
  */
 export async function viewsByDeck(posts: Post[], channel: string): Promise<Map<string, { posts: number; views: Partial<Record<Platform, number>>; unmeasured: number }>> {
   const out = new Map<string, { posts: number; views: Partial<Record<Platform, number>>; unmeasured: number }>();
   const decks = new Map<string, string[]>();
   for (const post of posts) {
-    if (post.status !== 'posted' || post.test || (post.channel ?? 'main') !== channel || !SESSION.test(post.sessionId)) continue;
+    if (post.test || !SESSION.test(post.sessionId)) continue;
+    const views = channelViews(post, channel);
+    if (views === null) continue;
     if (!decks.has(post.sessionId)) {
       const files = await fsp.readdir(path.join(projectsDir, post.sessionId, 'deck')).catch(() => [] as string[]);
       decks.set(post.sessionId, files.filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)));
     }
     for (const deck of decks.get(post.sessionId)!) {
       const entry = out.get(deck) ?? { posts: 0, views: {}, unmeasured: 0 };
-      const views = viewsByPlatform(post);
       if (views === undefined) entry.unmeasured += 1;
       else {
         entry.posts += 1;
-        // Per platform: a view on one is not a view on another.
         for (const [platform, n] of Object.entries(views) as [Platform, number][]) entry.views[platform] = (entry.views[platform] ?? 0) + n;
       }
       out.set(deck, entry);

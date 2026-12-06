@@ -717,7 +717,8 @@ test('a number that was never measured is not a zero, and a failed read never to
   const deckDir = path.join(process.env.YAPPED_PROJECTS!, '2026-12-01-10-00-00-abcdef', 'deck');
   fs.mkdirSync(deckDir, { recursive: true });
   fs.writeFileSync(path.join(deckDir, 'would-you-rather.json'), '{}');
-  const decks = await viewsByDeck([{ ...post, channel: 'main' }, { ...onlyTiktok, channel: 'main' }], 'main');
+  // Counted for the profile whose accounts they are (each destination's own numbers), whatever the session's show.
+  const decks = await viewsByDeck([{ ...post, channel: 'main' }, { ...onlyTiktok, channel: 'main' }], 'alpha');
   assert.deepEqual(decks.get('would-you-rather'), { posts: 1, views: { youtube: 0 }, unmeasured: 1 });
 
   // A failed read is a failed read; the number already measured stays, marked stale, and the receipt is untouched.
