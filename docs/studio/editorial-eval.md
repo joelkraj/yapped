@@ -731,3 +731,114 @@ Re-rendered (same scratch copies, keys unset, $0), the old renders moved to `p3-
 | d7678f | 257.1 → 256.5 | −13.8 / −1.4, −14.0 / −1.5 | 0 of 30 |
 
 The other 13 were not re-rendered. Their new plans differ from the renders by 0.2 s or less (frame grid and the sound filter), except for the after-end reason text. Not seen or heard by anyone: the 6b90ef spectrogram at the old cut (edit 136–146 s) shows the line ending in its own decay. That is a measurement, not a listen.
+
+## 13. Phase 3: final pre-recording set (5 Dec 2026)
+
+Added 6 Dec 2026, after the last round before Joel records. Numbered 13 because §12 (the episode edits) was added in the same round.
+
+**Three arms, the same 19 sessions.**
+- **A, old picker and old renderer:** `evidence/editorial/<id>/old/`, what the pipeline made at recording time. Not re-rendered.
+- **B, the same picks through the new editor:** `evidence/editorial/<id>/p3-same/`. The November model picks re-cut and rendered on `ff60331` with every key unset ($0). `fc1d12` and `7506d8` have no November picks and ran stock `produce-session.ts`. Summary: `evidence/editorial/p3-summary-same.json`.
+- **C, the full new AI pipeline:** `evidence/editorial/<id>/p3-model/`. The model picker and reviewer, the whole-game colour and title call, the episode title and the edit's face calls, over fresh copies, then rendered on `ef3c75e` with no key. Summary: `evidence/editorial/p3-summary-model.json`.
+
+**How the numbers were made.**
+- Arms B and C come from the summary files, the cut audit (`engine/scripts/_cut-audit.ts --no-produce`; for C I ran it on the arm's own scratch copy, keys unset) and ffmpeg on the rendered files.
+- For all three arms I re-measured every video the same way: `ebur128` over the whole file, and `silencedetect` at −35 dB / 0.3 s over the last 10 s for the silent tail.
+- Arm A's clipped words are its `old/*.json` cuts checked against today's `events/words.json` with the audit's rule (an edge more than 0.02 s inside a word). The transcript may have changed since recording, so treat A's figure as approximate. Arm A's sounds were not audited the same way.
+- Arm A leaves out the four test renders in `old/` (`builds-test*`, `puppet-test*`).
+- Scratch: `scratchpad/p3report/` (`arms.cjs`, `rows.json`, `tails.json`) and `scratchpad/p3c-audit/`.
+
+Nobody has watched or listened to any of these videos. Contact sheets of `d7678f`, `f77276`, `b6e509`, `5718f1` and `0130bf` (arm C) were looked at.
+
+### The arms side by side
+
+"Short" means a rendered vertical video of any kind: moments, rounds, lists and whole games, not episodes.
+
+**A: old picker, old renderer**
+
+| Measure | Result |
+|---|---|
+| Shorts | 67 in 17 sessions (`fc1d12` and `7506d8` had none) |
+| Strategies | not recorded |
+| Clipped words | 154 cut edges inside a word, in 29 of the 36 Shorts with an edit file |
+| Silent tails | 20 Shorts end in 1.5 s or more of silence (longest 2.63 s) |
+| Missing sounds | not audited this way (§3 and §6 found Shorts where only 1 of 3, 1 of 5 or 1 of 7 results rang) |
+| Loudness | −17.6 to −9.7 LUFS; 35 Shorts peak above −1 dBTP (highest +2.0) |
+| Layout | 61 speaker, 5 studio, 1 other |
+
+**B: the same picks, new editor ($0)**
+
+| Measure | Result |
+|---|---|
+| Shorts | 74 in 19 sessions |
+| Strategies | 44 moments, 20 complete challenges, 10 extended challenges |
+| Clipped words | 0; 1 split sentence (`fc1d12` round 2, known) |
+| Silent tails | none of 1.5 s or more; longest 1.48 s (final-board holds in `d7678f`, `731f3d`) |
+| Missing sounds | 172 of 174 rung. The 2 are one duplicate lock event in `5718f1`'s log |
+| Loudness | −14.5 to −14.0 LUFS, true peak at or under −1.2 dBTP |
+| Layout | 34 studio, 40 speaker: 22 because the studio has no board for the format (rankings, guess the number, scale battle, top ten, `7506d8`), 18 because the cut-out keeps a head without shoulders or body (`37c146`, `b6e509`, `e1f767`, `fc1d12`, one of `b5596f`) |
+
+**C: the full new AI pipeline**
+
+| Measure | Result |
+|---|---|
+| Shorts | 71 in 19 sessions (39 model moments, 32 rule-built rounds, lists and whole games) |
+| Strategies | 39 moments, 22 complete challenges, 10 extended challenges. The picker's own claim was overruled by the game record 7 times (e.g. `b7c11c`'s 71 s pick claimed extended, counted as a moment) |
+| Clipped words | 1: `13dad1` "is-jake-paul-actually-a-good-youtuber" ends on "He's an" inside "entertainer."; 1 split sentence (`fc1d12` round 2) |
+| Silent tails | none of 1.5 s or more; longest 1.47 s (final-board holds) |
+| Missing sounds | 162 of 165 rung: the `5718f1` duplicate lock twice, and `b6e509` whole-game-tight's item-2 sale (142.05 s) never rings. In arm B the same session's tight cut rings 7 of 7; C's tight cut is a different cut (83 s against 79.5 s) |
+| Loudness | −14.5 to −13.9 LUFS, true peak at or under −1.2 dBTP |
+| Layout | 30 studio, 41 speaker: 23 no studio board, 18 cut-out (the same five sessions as B) |
+| Reviewer | 29 of the 39 model moments score under the reviewer's 6.5 bar and were rendered anyway, marked `belowBar` |
+
+Episodes (both new arms): 19 edited episodes, −14.5 to −13.8 LUFS, true peak at or under −1.1 dBTP, no cut inside a word. Arm B's episodes keep 4,302 s of 5,446 s recorded (§12 has the detail).
+
+### What the model run cost (ledger, not estimate)
+
+- Ledger: `scratchpad/p3eval/projects/_budget/spend.jsonl`, a fresh folder used only for this run, 21:48 5 Dec to 08:13 6 Dec UTC. I re-added it: **$1.0777 in 327 calls, 0 calls of unknown cost.** Cap approved by Joel: $3.50; it never came near the run's own guard ($2.90).
+- `anthropic/claude-sonnet-5.5`: 100 calls, $0.989 (picker, one reviewer call per proposal, whole-game colour and title, episode title).
+- `anthropic/claude-haiku-5.5`: 227 calls, $0.088 (the face choice inside every edit; with no Gemini key the quick judge falls back to Haiku, and `produce()` has no switch for it).
+- Per session $0.018 (`ecd0db`) to $0.179 (`b5596f`). `b5596f` was picked twice: the first pick run threw ".for is not iterable" inside the moment picker after $0.078 of calls.
+- §7 estimated $1.90–2.90 and about 165 calls. It cost less and made more calls, because the face calls are many and cheap.
+- Only `ANTHROPIC_API_KEY` was passed. Rendering ran with no key. Nothing was posted.
+
+### What improved since §11
+
+Measured on arms B and C unless marked.
+- **Endings that ran into speech:** `d7678f`'s whole game now ends on "No! I'm not eating the dog!" with a 1.5 s final-board hold; `13dad1` on "Good game, my list is still right"; `b5596f` on "…to outbid me for no reason.". `41a022` keeps its closer, "…and I'm sticking with it.".
+- **Silent tails:** about 15 Shorts in §11 ended in 1.5–3 s of digital silence; now none does.
+- **Clipped words:** from 154 edges in arm A to 0 (B) and 1 (C).
+- **Result sounds:** `f9340e` 6 of 6, `41a022` 7 of 7, `d7678f` 7 of 7, `13dad1` 5 of 5, `b6e509` whole game 7 of 7 (§11: Snoop Dogg, flamethrower, vending machine, golden retriever, two locks and one sale were silent).
+- **Floating heads:** `e1f767`, `37c146`, `b6e509` and `fc1d12` go to the speaker layout, with the reason in the render log.
+- **Every session gets a Short in arm C** (§11: 7 of 19 had none without a model). The cuts group's no-model dry run (not rendered) gives rule-built Shorts to 17 of 19; `b7c11c` and `ecd0db` never reached a result.
+- **Each Short says what it is:** moment, complete or extended challenge, checked against the game record.
+- **Text:** captions and board names are meant to be at least 34 px and inside the phone's safe frame. The drawing group checked this with a fixture test and an audit of nine rendered scripts in `<id>/p3-check/`; I did not re-check it, and nobody has looked on a phone.
+
+### What is still wrong
+
+- **`13dad1` "is-jake-paul-actually-a-good-youtuber" (C)** ends mid-sentence on "He's an".
+- **`b6e509` whole-game-tight (C)**: the item-2 sale does not ring.
+- **`fc1d12` round 2**: Joel's 18 s run-on is split. It has no full stop to end on; Joel's call.
+- **`5718f1`**: a duplicate lock event leaves one lock unrung in each list Short, and a Gremlin caption starts with a stray "•" ("• Missed Montana at number 4").
+- **Below-bar picks are rendered:** 29 of 39 model moments. Whether they should reach the review queue is Joel's call.
+- **The studio matte is avoided, not fixed:** 18 Shorts in five sessions now use the speaker layout. In `b6e509` (seen) that means a dark camera above the board.
+- **Empty lower frame in the studio (seen):** in `f77276` round 1, `d7678f`'s whole game and `0130bf` who-2, the lower 35–40% of the frame is desk under a thin title-and-score strip.
+- **Framing at recording (seen):** in `5718f1` and many `f77276` shots Joel looks down and the close camera shows mostly hair. That is the camera position, not the edit.
+- **Labels:** `7506d8`'s Shorts fall back with "no game was played", although its auction is cut as a whole game (the camera was off, so autopilot holds them anyway). The Review tab still calls every whole Short "The whole game in one Short" (`studio/src/Shorts.tsx:204`), including rounds, lists and tight cuts. `editing/long-select.ts` drops the picker's strategy.
+- **Picker crash:** the ".for is not iterable" throw in `b5596f`'s first pick run cost paid calls; it was not traced.
+- **Not established by any of this:** whether a single video is funny, holds a viewer, or reads on a phone.
+
+### Watch these first
+
+All in arm C, the pipeline Joel will actually run. Paths are from the repo root.
+
+1. `evidence/editorial/2026-11-25-03-20-26-d7678f/p3-model/whole-game.studio.mp4` (169 s, bunker, extended challenge). §11's worst ending, now "No! I'm not eating the dog!" and a 1.5 s board hold, 7 of 7 sales. Then `whole-game-tight.studio.mp4` (94.5 s), same ending: which length holds?
+2. `evidence/editorial/2026-11-19-02-44-39-13dad1/p3-model/whole-game-tight.speaker.mp4` (62 s, blind ranking, complete challenge). Ends on "Good game, my list is still right", 5 of 5 locks. Can you read the board on a phone?
+3. `evidence/editorial/2026-11-15-18-08-40-f77276/p3-model/round-1.studio.mp4` (66 s, a Who Am I round cut by rule). Ends on "Gauntlet. He doesn't need wings." Does one round stand on its own? Look at the empty desk in the lower frame.
+4. `evidence/editorial/2026-11-18-22-16-51-b6e509/p3-model/whole-game.speaker.mp4` (175 s, mystery draft). Sent to the speaker layout by the new shoulder check. Is a dark speaker shot better than §11's floating head?
+5. `evidence/editorial/2026-11-21-01-07-14-0130bf/p3-model/who-2-cohost.studio.mp4` (111 s, Who Am I). Sound off first: ticks, crosses, score, the IRON MAN reveal. Then sound on: do the ding and buzzer sit right under speech?
+6. `evidence/editorial/2026-11-19-03-32-16-5718f1/p3-model/list-1.speaker.mp4` (77 s, top ten, by rule). One-column board at 34 px; a stray "•" in the last caption; Joel's shots are mostly hair.
+7. `evidence/editorial/2026-11-19-02-44-39-13dad1/p3-model/is-jake-paul-actually-a-good-youtuber.speaker.mp4` (50 s, model pick). The one clipped ending the audit finds ("He's an"). Does it sound as cut as the numbers say?
+8. `evidence/editorial/2026-11-18-21-43-16-b7c11c/p3-model/can-the-ai-guess-his-salary-from-a-used.speaker.mp4` (71 s, model pick the reviewer scored 5.75, under its 6.5 bar). Should picks like this be offered at all?
+
+**Judgement (awaiting Joel's review).** By the numbers the edges are now clean: no silent tails, one clipped word, nearly every result rings, loudness is even. What is left is mostly what a measurement cannot judge: whether the picks are worth watching (the reviewer itself scores most of them under its bar), whether the speaker fallback looks better than the matte it avoids, and how the studio uses the lower frame.

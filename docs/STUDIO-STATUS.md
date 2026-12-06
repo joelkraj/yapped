@@ -13,7 +13,7 @@ Evidence labels used throughout:
 
 ## Start here: setup and first use
 
-Everything is on branch `personal-studio`. It is not merged to `main`. Nothing has met a real device or provider yet; the M0–M7 sections and "Phase 2" at the end say exactly what was tested how. Phase 2 (production quality, the showrunner, Today, review, gameplay, operations) is summarised in "Phase 2" below.
+Everything is on branch `personal-studio`. It is not merged to `main`. Nothing has met a real device yet, and the only provider call was the approved model run of the editorial evaluation ($1.08); the M0–M7 sections, "Phase 2" and "Phase 3" at the end say exactly what was tested how. Phase 3 is the last round before recording: "Phase 3: ready to record" below ends with the decisions waiting for Joel and a first-recording checklist.
 
 ### Setup, once
 
@@ -31,22 +31,32 @@ Everything is on branch `personal-studio`. It is not merged to `main`. Nothing h
      - `YAPPED_BRIEF_MODEL`, the model that writes a brief (default `anthropic/claude-sonnet-5.5`; with no model, plain rules write it);
      - `YAPPED_DIRECTOR_REWORD=on`, if the quick model should reword cues;
      - `YAPPED_SHOWRUNNER_MODEL=on`, if "Make a new batch" may use a model to prepare challenges (blank: plain rules, free).
+   - **Gremlin's version and language:**
+     - `YAPPED_PERSONA_VERSION`: blank runs Gremlin v2 (grudging credit, questions about your picks, an opinion when a game stalls, lines rested across decks, a beat before a reluctant reply); `v1` is Gremlin exactly as before. Each session's log and `session.json` say which ran. See `docs/studio/persona-v2.md`.
+     - `YAPPED_LANGUAGE`: blank is the persona's own (stand-in swears, about once a game); `clean` is no swearing at all, for a family profile; `soft` turns real swears into stand-ins. Other channels set `"language"` in `channels/<id>.json`.
+   - **Pictures:** `YAPPED_PICTURE_DOWNLOAD=licensed` lets Yapped download deck pictures, only openly licensed ones (CC0, public domain, CC BY, CC BY-SA) from Wikimedia Commons and Openverse, with one Gemini vision call per item. Each picture's source, author, licence and credit line go in `games/decks/pictures/<deck>/provenance.json`, and the Publish tab suggests the credit lines. Blank (the default): nothing is downloaded; items get name cards. `YAPPED_PICTURES_WEB` no longer does anything.
+   - **Costs you cannot see in dollars:**
+     - `YAPPED_BUDGET_MODELS_UNKNOWN_CALLS_DAY`: model calls with no price (Gemini's, until priced) have their own daily count, 1000 when blank, `off` for none. Past it, model calls wait like a spent budget. It never applies while a live session is open.
+     - `YAPPED_PRICE_GEMINI_IN_PER_M` and `YAPPED_PRICE_GEMINI_OUT_PER_M`: dollars per million tokens in and out. Until both are set, Gemini calls show as "+ N calls of unknown cost", never as $0.
    - **Review tab:** `YAPPED_REVIEW_FACES` and `YAPPED_REVIEW_PAINT`, the two paid switches for a trim. Blank: a trim is rebuilt for free.
    - **Editing:**
      - `YAPPED_EDIT_STYLE` (`tight` or `moment`);
      - `YAPPED_LONG*`, the window-at-a-time editing of long recordings. Set `YAPPED_LONG=off` for the old way.
+     - No setting: every Short is labelled a **moment** (15–45 s), a **complete challenge** (60–100 s) or an **extended challenge** (100–175 s), checked against the game's record. A finished game longer than 100 s gets both an extended whole game and a complete "fast cut". The bands are targets: nothing is cut or padded to meet one, and a Short outside its band says so.
+     - No setting: the public `episode/episode.mp4` is an edit (long silences tightened, housekeeping and left-out stretches taken out). Beside it are `episode.uncut.mp4` (never offered for posting) and `episode.edit.json` (every piece kept and every stretch removed, with its reason). The raw tracks stay in `tracks/`.
    - **Program page:** `YAPPED_PROGRAM_PORT` and `YAPPED_PROGRAM_KEY`. Blank gives port 4748 and a made key.
 3. **OBS** (`docs/studio/sources.md`):
    - Run `pnpm --filter @yapped/engine obs-collection`. Add `--record-path E:/Yapped/obs` to record on E:.
    - In OBS, import `config/obs/Yapped.json` as a scene collection, and import the profile.
    - Your "Just Chatting" collection and the shorts_factory profile are left alone.
    - Then run the 11-step device test in `sources.md`, with recording only and nothing streaming.
-4. **Publishing profiles.**
+4. **New decks from a folder (optional).** `pnpm --filter @yapped/engine import-decks <full path of the folder>` checks every JSON deck in it and writes nothing; add `--apply` to keep the good ones as drafts. They wait on Today under new decks to accept or discard; nothing joins `games/decks` until you accept it. Free.
+5. **Publishing profiles.**
    - Run `cd engine && pnpm publish-discover`. It is read-only: it reaches Upload-Post with your key and lists which accounts each profile can post to. It writes nothing unless you add `--record`.
    - Then check the five profiles' account mappings in the Publish tab.
    - This is the first real call to Upload-Post; nothing has posted.
-5. **Devices.** Pick the camera and mic in the studio. Today's step 1, "Check camera and mic", must come back with nothing unknown.
-6. **Prove each real piece once**, free steps first: `docs/studio/first-use-checklist.md`. `pnpm --filter @yapped/engine check-setup` says where you stand without spending anything.
+6. **Devices.** Pick the camera and mic in the studio. Today's step 1, "Check camera and mic", must come back with nothing unknown.
+7. **Prove each real piece once**, free steps first: `docs/studio/first-use-checklist.md`. `pnpm --filter @yapped/engine check-setup` says where you stand without spending anything.
 
 ### First use (the Today screen walks through it)
 
@@ -823,3 +833,97 @@ Test: `engine/test/publish-destinations.test.ts` (plus the existing publishing, 
 5. Budget defaults (`.env.example`).
 6. Whether `deck-writer.ts` may download pictures from the web.
 7. Full episodes and hand-cut edits are now in Publishing's review, each in a section of its own (§9). Whether they should be there at all is still Joel's call.
+
+## Phase 3: ready to record (5 Dec 2026)
+
+Joel's decisions of 5 Dec set this round: the paid editorial evaluation (up to $3.50), Gremlin v2 beside an unchanged v1, the adaptive close on, three kinds of Short, edited public episodes with the raw kept, licensed picture downloads only on opt-in, no unknown cost shown as zero, and one video to several accounts without a second copy to the same account. After this round the plan is to record, not to keep building. The branch is still `personal-studio`, not merged to `main`, not pushed.
+
+**Four kinds of testing, kept apart in every subsection below:**
+- **Offline recording evaluations:** Joel's 19 eval sessions (or other real logs), copied to a scratch folder and re-edited or replayed with every key unset, `YAPPED_STT=local`, $0.
+- **Model tests:** the one paid run, the editorial evaluation's model picks: $1.08 on Anthropic (Sonnet 5.5 and Haiku 5.5), described under Editorial.
+- **Provider tests:** none. No voice, Gemini, fal, ElevenLabs, xAI, OpenAI, Upload-Post, Restream or OBS call was made.
+- **Hardware tests:** none. No camera, mic, phone or OBS was used.
+
+Fixture tests sit under each subsection too. **None of this establishes that anything is entertaining.** Software tests and measurements show that cuts land on word boundaries, sounds ring and text fits; whether a Short is funny, a pause feels real or Gremlin is good company needs Joel watching and playing.
+
+### Editorial
+
+What changed: Shorts are labelled moment / complete challenge / extended challenge from the game record (`326dd4b`); a finished long game also gets a complete "fast cut"; rounds, top-ten lists and the first format-less auction get Shorts by rule; cuts never split a word or (with one exception) a sentence, never end on a question answered straight after, and drop slivers of a few frames (`1f1bcc3`, `f24d705`, `e3d12c0`); a kept round's result always rings (`1a2545f`); the first frame shows the right board (`7d2ea84`); captions and board text stay in the phone's safe frame at 34 px or more (`6ee4682`, `2eb3f4e`); a cut-out that keeps a head without shoulders sends the Short to the speaker layout (`2eb3f4e`); every cut fades its sound in and out (`14fe991`); the public episode is an edit (`1e6e482`, `59ce2b1`, `ff60331`). Full report: `docs/studio/editorial-eval.md` §12 (episodes) and §13 (this set).
+- **Offline recording evaluations:** all 19 sessions rendered twice: the November picks through the new editor (74 Shorts, $0) and the full new pipeline (71 Shorts). Against the old output: silent tails of 1.5 s or more 20 → 0; cut edges inside a word 154 → 0 and 1; result sounds 172 of 174 and 162 of 165 rung; every Short −14.5 to −13.9 LUFS. Still wrong: one model pick ends on "He's an" (`13dad1`), one fast cut misses a sale sound (`b6e509`), `fc1d12` round 2 splits a run-on sentence, and the studio matte is avoided (18 Shorts moved to the speaker layout) rather than fixed.
+- **Model tests:** the paid run picked and reviewed Shorts for all 19 sessions: **$1.0777 in 327 calls, 0 of unknown cost** (ledger re-added; cap $3.50). 29 of the 39 model moments score under the reviewer's own bar and were rendered anyway; the picker's claimed kind was overruled by the game record 7 times. One pick run (`b5596f`) threw ".for is not iterable" after its paid calls and was run again.
+- **Provider and hardware tests:** none. Nobody has watched or listened to any video.
+
+### Gremlin v2
+
+`76f3339`, `d2875ba`, `e29c1ce`, `7d8ae9b`; `docs/studio/persona-v2.md`. v2 (the default) gives grudging credit now and then, asks about Joel's picks, offers an opinion when a game stalls, rests catchphrases across decks, and holds a reluctant reply up to 1 s on the chain voice. v1 is the old file, byte for byte; `YAPPED_PERSONA_VERSION=v1` brings it back. A studio edit that no longer fits v2 runs v1 instead of failing, and the studio's pickers show which version will run. `YAPPED_LANGUAGE=clean` is checked, not only asked for.
+- **Fixtures:** `persona-v2.test.ts`, `persona-v2-live.test.ts`, `persona-version-status.test.ts`: v1 unchanged, version choice, prompts for every game on both voice kinds, the roast and the soreness kept, clean language enforced, the timing hint never held over a move.
+- **Offline recording evaluations:** the cross-deck rest replayed over 192 real Gremlin sessions (1,404 lines): lines leaning on a known run 37 (v1) and 39 (v2). Only two lines were caught by the cross-deck part alone.
+- **Model, provider and hardware tests:** none. No live conversation has run on v2. Whether the credit is rare and grudging enough, the questions sound like a friend, and a 0.6–1.0 s held reply reads as reluctance rather than lag needs a real game.
+
+### Auction close
+
+`fd3fae6`, `7ae1227`, `2425e35`, `2f307d5`. The adaptive close is the default; `YAPPED_CLOSE_ADAPTIVE=off` gives the fixed 8 s / 5 s. The gavel never comes down over a bid being said or still being written down, Gremlin's reply being made, either of them talking, or a pending referee ruling. A bid of Joel's that Gremlin cannot beat now waits for a break too. Backstops still sell over talk that never stops. Each session's log records which close ran, its timings and its holds.
+- **Fixtures:** `close-guarantees.test.ts` (12 tests, one per guarantee and backstop), `adaptive-close.test.ts`, `auction-close.test.ts`.
+- **Offline recording evaluations:** the phase 2 replay over 87 lots of Joel's auctions (no late bid of his lost) still stands; `close-replay.ts` was updated for the new holds, and no new figure was recorded this round.
+- **Model, provider and hardware tests:** none. How it feels in the room is Joel's call.
+
+### Showrunner and decks
+
+`e64f7ae`, `a69585f`, `ef878c6`, `3733ab7`, `8221b6d`. The showrunner drafts new decks for topics no deck covers, plans each challenge's ifs, surprise and likely Short, and shares running bits across a batch. `import-decks` brings a folder of JSON decks in exactly (a hidden category or answer that does not come through refuses the file). New decks wait on Today to be accepted or discarded; nothing enters `games/decks` before that. An imported mystery deck never says its category.
+- **Fixtures:** `production-drafts.test.ts` and the existing showrunner tests.
+- **Offline recording evaluations, model, provider and hardware tests:** none this round. The drafting model path has not run (`YAPPED_SHOWRUNNER_MODEL` stays off unless set).
+
+### Publishing and destinations
+
+`3a7449f`, `d4c015b`, `949c68f`, `1d1bab7`, `43ae68a`, `6730d0d`, `917fb23`, `4c4022f`. One video can go to two accounts on one platform through two profiles; the same account through a second profile gets nothing. Approving a cut (editorial) is separate from choosing destinations and sending. The schedule, the posting-time figures and cancelling are now per profile and per account. A Short, episode or segment whose camera shows the off card is never sent by a rule. Descriptions carry the CC BY / BY-SA credit lines of the deck pictures shown.
+- **Fixtures:** `publish-destinations.test.ts`, `publish-holds-camera.test.ts`, `picture-credits.test.ts`.
+- **Offline walkthrough** (below) with the Upload-Post stand-in and three made-up profiles, two of them on one YouTube account.
+- **Provider and hardware tests:** none. Upload-Post has never been called; account ids are only known after `publish-discover --record`.
+
+### Pictures and metering
+
+`4aa7b7c`, `35e8fdd`, `70db956`, `c90fbf0`, `36e8732`, `af3524d`. Pictures download only with `YAPPED_PICTURE_DOWNLOAD=licensed`, only openly licensed ones, with provenance kept. Every paid model call is counted. A call whose cost is not known (Gemini until priced, a live voice call cut off part way, an OpenAI reply missing a count) is shown as "+ N calls of unknown cost", never $0, and unpriced model calls have a daily count.
+- **Fixtures:** `licensed-pictures.test.ts`, `budget-unknown.test.ts`, `voice-unknown-cost.test.ts`.
+- **Model tests:** the editorial run's ledger shows the metering working on real calls: 327 calls priced, 0 unknown, totals adding up per session.
+- **Provider and hardware tests:** no picture was downloaded; Commons and Openverse were not called. Gemini's price is still unset, so its calls will show as unknown cost.
+
+### Walkthrough
+
+`ef3c75e`: `engine/scripts/standin-engine.ts` starts a private engine on scratch folders with every key removed and Upload-Post replaced by the in-process stand-in. Any other call leaving the computer is refused and counted.
+- **Offline walkthrough** (`scratchpad/walkthrough-p3/`): a scripted bunker draft through the studio (deck checks, a plain-rules brief with the order committed before recording, cues, 5 sales, 346 program snapshots, 30 private strings checked, 0 outside calls), then produce (a whole game, a fast cut, the edited episode at −14.1 LUFS / −1.5 dBTP beside its uncut render), a hand-cut Short, and publishing to the stand-in's main, clips and alias profiles. It found the three per-profile scheduling bugs fixed in `949c68f`, `1d1bab7`, `43ae68a`.
+- The voice check in preflight failed there by design (no key). No real camera, mic, OBS, Gremlin voice or Upload-Post took part.
+
+### Boundary
+
+What the studio does without Joel stays as before: nothing posts, publishes, broadcasts, turns on autopilot or changes billing by itself. Editorial approval never sends. A camera-off cut is held from autopilot. A spent budget stops paid work, never a recording. Pictures are not downloaded unless switched on. Private deck facts stay with the producer (checked in the walkthrough).
+- **Fixtures and offline walkthrough** as above. **Provider and hardware tests:** none.
+
+### Tests and build
+
+On `ef3c75e`, with every key unset, `YAPPED_STT=local`, `HF_HUB_OFFLINE=1`:
+- `pnpm -s typecheck`: exit 0.
+- core: 62 of 62 pass.
+- engine: 1,670 of 1,678 passed in the full run while other renders were loading the machine. The 8 that failed (in `chain-voice`, `live-reply-record`, `memory`, `production-direction-session`, `production-mute-marker`, `recording-socket` and `show-lanes`) are timing tests ("timed out waiting for the saved event"); run again on their own, those 7 files pass 95 of 95. Earlier runs this round failed different timing tests the same way. They need a look by their owners before they hide a real failure.
+- studio: `vite build` succeeds.
+
+### Decisions waiting for Joel
+
+1. **Watch the eight videos** at the top of `evidence/editorial/README.md` (also §13 of `editorial-eval.md`). Nothing has been heard or seen at speed.
+2. **Below-bar picks:** 29 of 39 model moments score under the reviewer's bar. Offer them in Review, or hold them back?
+3. **Fast cut or whole game:** finished long games now get both (about 80–100 s and 160–175 s). Keep both, or one? Is "<deck>: every item, the fast cut" the right title? Which of the new kinds (rounds, lists, fast cuts) autopilot may post is also yours to set.
+4. **Studio or speaker** for sessions whose cut-out loses the body (`37c146`, `b6e509`, `e1f767`, `fc1d12`): the speaker layout is now automatic. Better light or framing at recording would let more stay in the studio.
+5. **Studio captions** are now on by default (`YAPPED_CAPTIONS=off` removes them).
+6. **Gremlin v2** after the first real game: keep, tune, or `YAPPED_PERSONA_VERSION=v1`.
+7. **Gemini price:** set `YAPPED_PRICE_GEMINI_IN_PER_M` and `_OUT_PER_M`, or accept "unknown cost" lines.
+8. **`fc1d12` round 2** (where Joel's run-on ends) and **round 3** (195 s, too long for a Short): cut by hand or leave.
+
+### First recording checklist
+
+1. `git switch personal-studio`, `pnpm install`, `pnpm --filter @yapped/studio build`.
+2. `.env`: leave `YAPPED_PERSONA_VERSION` and `YAPPED_CLOSE_ADAPTIVE` blank (v2, adaptive close) unless you want the old ones. Keep `YAPPED_PICTURE_DOWNLOAD` blank unless you want licensed downloads.
+3. `pnpm --filter @yapped/engine check-setup`: nothing it lists as missing should be something you need.
+4. OBS: the Yapped collection (never "Just Chatting"), recording only, nothing streaming. Frame the camera so your shoulders show when you lean in and your face shows when you look down at the screen.
+5. Today, "Check the set": camera, mic and voice all OK.
+6. Record one prepared challenge (an auction draft is the best tested). Use Mark and Leave-out as you go.
+7. Afterwards, in Review: check the session log says `personaVersion` v2 and the adaptive close, then watch the moments, the fast cut, the whole game and the edited episode. Approve nothing you have not watched.
+8. Tell Claude what felt wrong in the room (the close, Gremlin's timing, the cues). That is the test this document cannot do.
