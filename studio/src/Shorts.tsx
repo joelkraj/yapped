@@ -14,11 +14,17 @@ interface ShortVideo {
   channel?: string;
   belowBar?: boolean;
   whole?: boolean;
+  /** Which kind of Short it is: a moment, a complete challenge or an extended one. */
+  strategy?: 'moment' | 'complete-challenge' | 'extended-challenge';
   why?: string;
   copyOf?: string;
   rank?: number;
   score?: number;
 }
+
+/** What a Short cut from the whole game is: the strategy it was made as, not always the whole game. */
+const wholeLabel = (strategy: ShortVideo['strategy']) =>
+  strategy === 'moment' ? 'A moment from the game' : strategy === 'complete-challenge' ? 'A complete challenge in one Short' : strategy === 'extended-challenge' ? 'An extended challenge in one Short' : 'The whole game in one Short';
 
 type Platform = 'tiktok' | 'youtube' | 'instagram' | 'facebook';
 interface Captions {
@@ -201,7 +207,7 @@ export function ShortsFeed({ close, channel }: { close(): void; channel?: string
               <strong>{v.title}</strong>
               {v.belowBar && <em className="short-doubt">The reviewer's doubt: {v.why || 'it scored below the bar'}</em>}
               <span>
-                {v.kind === 'preview' ? 'Full session preview' : v.kind === 'episode' ? 'Full episode for YouTube' : v.whole ? 'The whole game in one Short' : v.rank ? `Pick ${v.rank} of its session` : v.layout} · {when(v.madeAt)} · {(v.bytes / 1e6).toFixed(1)} MB
+                {v.kind === 'preview' ? 'Full session preview' : v.kind === 'episode' ? 'Full episode for YouTube' : v.whole ? wholeLabel(v.strategy) : v.rank ? `Pick ${v.rank} of its session` : v.layout} · {when(v.madeAt)} · {(v.bytes / 1e6).toFixed(1)} MB
               </span>
             </div>
           </section>

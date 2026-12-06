@@ -55,3 +55,16 @@ test('a Short that mostly repeats a better one of its session is marked as its c
   ]);
   assert.deepEqual([...copies].sort(), [['old-thanos', 'new-thanos'], ['older-thanos', 'new-thanos']]);
 });
+
+test('a Short cut from the whole game carries the strategy it was made as', async () => {
+  // Every whole kind had been labelled "The whole game in one Short", a moment and a challenge alike.
+  const other = '2026-11-18-22-16-51-b6e509';
+  const dir = path.join(projects, other, 'edits');
+  fs.mkdirSync(path.join(dir, 'whole-game-tight'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'whole-game-tight.json'), JSON.stringify({ id: 'whole-game-tight', title: 'The lasagne went for five', cuts: [{ startSec: 1, endSec: 50 }] }));
+  fs.writeFileSync(path.join(dir, 'whole-game-tight', 'speaker.mp4'), 'video');
+  fs.writeFileSync(path.join(projects, other, 'produce.json'), JSON.stringify({ shorts: [{ id: 'whole-game-tight', rank: 1, score: 7, whole: true, strategy: 'complete-challenge' }] }));
+  const short = (await listShorts(KEY)).find((s) => s.sessionId === other && s.id === 'whole-game-tight')!;
+  assert.equal(short.whole, true);
+  assert.equal(short.strategy, 'complete-challenge');
+});

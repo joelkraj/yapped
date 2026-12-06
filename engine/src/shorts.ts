@@ -37,6 +37,8 @@ export interface ShortVideo {
   why?: string;
   /** The whole game cut down to one Short, not a moment out of it. */
   whole?: boolean;
+  /** Which kind of Short it is, from the game's record and how long it plays (see strategyOf in produce.ts). */
+  strategy?: 'moment' | 'complete-challenge' | 'extended-challenge';
 }
 
 const LINK_HOURS = 6;
@@ -116,7 +118,7 @@ export async function renderOf(sessionDir: string, editId: string) {
   return renders.sort((a, b) => b.s.mtimeMs - a.s.mtimeMs)[0] ?? null;
 }
 
-type Rank = { rank: number; score: number; belowBar?: boolean; why?: string; whole?: boolean };
+type Rank = { rank: number; score: number; belowBar?: boolean; why?: string; whole?: boolean; strategy?: ShortVideo['strategy'] };
 
 /** What the list uses of an edit file; the file also holds the words, and is not kept whole. */
 const editFacts = (value: unknown) => {
@@ -144,7 +146,7 @@ async function sessionShorts(key: string, root: string, sessionId: string): Prom
   const ranks = new Map<string, Rank>();
   const made = await readJsonCached<{ shorts?: ({ id: string } & Rank)[] }>(path.join(dir, 'produce.json'));
   if (made.state === 'ok')
-    for (const short of made.value?.shorts ?? []) ranks.set(short.id, { rank: short.rank, score: short.score, ...(short.belowBar ? { belowBar: true, why: short.why } : {}), ...(short.whole ? { whole: true } : {}) } as Rank);
+    for (const short of made.value?.shorts ?? []) ranks.set(short.id, { rank: short.rank, score: short.score, ...(short.belowBar ? { belowBar: true, why: short.why } : {}), ...(short.whole ? { whole: true } : {}), ...(short.strategy === 'moment' || short.strategy === 'complete-challenge' || short.strategy === 'extended-challenge' ? { strategy: short.strategy } : {}) } as Rank);
   const mine: { id: string; cuts: Span[]; rank?: number; madeAt: string }[] = [];
   const found = await Promise.all(
     edits.map(async (name) => {
