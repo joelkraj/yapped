@@ -244,10 +244,19 @@ function decide(decision: Record<string, unknown> & { what: string }, vary: stri
   lastDecisionAt = now;
   const line = { at: iso(config.now()), pid: process.pid, ...decision };
   if (!config.quiet) console.log(`[studio] ${decision.what}`);
-  void fsp
-    .mkdir(leaseDir(), { recursive: true })
-    .then(() => fsp.appendFile(path.join(leaseDir(), 'decisions.jsonl'), JSON.stringify(line) + '\n'))
+  // One after another, so the lines are in the order they were decided (two appends in flight need not be).
+  const dir = leaseDir();
+  decisionsWriting = decisionsWriting
+    .then(() => fsp.mkdir(dir, { recursive: true }))
+    .then(() => fsp.appendFile(path.join(dir, 'decisions.jsonl'), JSON.stringify(line) + '\n'))
     .catch(() => undefined);
+}
+
+let decisionsWriting: Promise<void> = Promise.resolve();
+
+/** Settles once every decision written down so far is in decisions.jsonl. */
+export function decisionsWritten(): Promise<void> {
+  return decisionsWriting;
 }
 
 /**

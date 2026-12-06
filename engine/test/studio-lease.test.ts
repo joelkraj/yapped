@@ -135,7 +135,7 @@ test('a stale lease whose process is still running is given a few ttls, and the 
     assert.match(verdict.why, /still running/);
     clock.at += 5000;
   }
-  await sleep(30);
+  await lease.decisionsWritten();
   assert.deepEqual(
     decisions().map((one) => one.decision),
     ['wait'],
@@ -165,7 +165,7 @@ test('a process id in use is not proof the lease is held: past three ttls the fi
   assert.equal(verdict.free, true, verdict.why);
   assert.equal(read().releasedBy, 'recovery');
   assert.match(read().why ?? '', /process id 999005 is in use/);
-  await sleep(30);
+  await lease.decisionsWritten();
   assert.deepEqual(
     decisions().map((one) => one.decision),
     ['wait', 'reclaim'],
@@ -248,7 +248,7 @@ test('a stale lease of a dead process is reclaimed only once its capture files h
   const reclaimed = read();
   assert.equal(reclaimed.releasedBy, 'recovery');
   assert.match(reclaimed.why ?? '', /pid 999003\) is not running and nothing is still recording/);
-  await sleep(30);
+  await lease.decisionsWritten();
   assert.deepEqual(
     decisions().map((one) => one.decision),
     ['wait', 'reclaim'],
