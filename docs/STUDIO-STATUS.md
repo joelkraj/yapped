@@ -42,6 +42,9 @@ Everything is on branch `personal-studio`. It is not merged to `main`. Nothing h
    - **Editing:**
      - `YAPPED_EDIT_STYLE` (`tight` or `moment`);
      - `YAPPED_LONG*`, the window-at-a-time editing of long recordings. Set `YAPPED_LONG=off` for the old way.
+     - `YAPPED_EDIT_FACES`, who picks the cohost's face for each turn of a Short. Blank asks the quick model (Gemini, then Haiku when there is no Gemini key or it fails; 227 Haiku calls, $0.088 over the 19 evaluation sessions). `quick` asks Gemini only. `off` asks nothing: smug while the cohost talks, suspicious while it listens.
+     - `YAPPED_CUTOUT_SAMPLE`, the frames cut out before the full studio cut-out to decide early whether a Short goes to the speaker layout. Blank is 24 frames; `0` turns the early check off.
+     - No setting: the audience's busy hours come from Upload-Post only when you press "Ask Upload-Post" on Today. Opening Today or the schedule asks nothing; the last answer is kept and shown with its age.
      - No setting: every Short is labelled a **moment** (15–45 s), a **complete challenge** (60–100 s) or an **extended challenge** (100–175 s), checked against the game's record. A finished game longer than 100 s gets both an extended whole game and a complete "fast cut". The bands are targets: nothing is cut or padded to meet one, and a Short outside its band says so.
      - No setting: the public `episode/episode.mp4` is an edit (long silences tightened, housekeeping and left-out stretches taken out). Beside it are `episode.uncut.mp4` (never offered for posting) and `episode.edit.json` (every piece kept and every stretch removed, with its reason). The raw tracks stay in `tracks/`.
    - **Program page:** `YAPPED_PROGRAM_PORT` and `YAPPED_PROGRAM_KEY`. Blank gives port 4748 and a made key.
@@ -853,6 +856,27 @@ What changed: Shorts are labelled moment / complete challenge / extended challen
 - **Model tests:** the paid run picked and reviewed Shorts for all 19 sessions: **$1.0777 in 327 calls, 0 of unknown cost** (ledger re-added; cap $3.50). 29 of the 39 model moments fall below the reviewer's own bar (25 score under 6.5 overall, 4 score 6.5 but fail one criterion) and were rendered anyway; the picker's claimed kind was overruled by the game record 7 times. One pick run (`b5596f`) threw ".for is not iterable" after 18 paid calls ($0.083) and was run again ($0.085); both are in the total.
 - **Provider and hardware tests:** none. Nobody has watched or listened to any video.
 
+**After the last fixes (6 Dec, `0fce44c`).** Report: `editorial-eval.md` §13, "After the last fixes".
+- **What changed:**
+  - **Endings** (`f631869`, `ba8dc17`). A Short ends on its last complete line: never inside a word, on a cut-off or unfinished line, on a dangling word, on a question whose answer is left out, or on the reader's next-item line. An ending never moves back more than 15 s in all or past a result, and a game's last unfinished item stays in.
+  - **Captions** (`f631869`, `ba8dc17`, `6e3815c`, `e51f693`). They take Joel's record's full stops, drop symbols nobody said (`5718f1`'s "•"), and correct "a bit 3" to "I bid 3" while an auction takes bids.
+  - **Fast cuts** (`02851cd`). A fast cut keeps the line where an item's result is said (`b6e509`'s lasagne sale).
+  - **Paid answers** (`fc25159`). A malformed proposal in a paid answer is dropped on its own, so the rest of the answer is kept.
+  - **Labels** (`bbd77ce`, `ebef0f7`, `0fce44c`). The Shorts list labels whole-game Shorts by strategy, and `7506d8`'s speaker fallback now says the camera was off.
+  - **Early cut-out check** (`d02e3db`, `0cde55f`).
+  - **Face-call switch** (`9b10fe5`).
+  - **Stage versions** (`e51f693`). Edit and episode stage versions moved, so stored edits and episodes are made again; paid picks are not.
+- **Offline recording evaluations:** every Short of both arms was cut dry again: 101 from the November picks, 71 from the model picks replayed with no call.
+  - Endings flagged by the endings audit: 53 → 0 (November picks) and 44 → 0 (model picks).
+  - The stricter audit, which adds heard words lost from captions and game moves left out, went 10 → 0 and 9 → 0, run against the first fix.
+  - Cut edges inside a word: 1 in each arm. Both are the same `0130bf` ending, which now keeps Joel's sign-off and with it the first 0.07 s of Gremlin's overlapping "You". `13dad1`'s "He's an" is gone.
+  - The four endings listed above as wrong now end on a whole line.
+  - 45 changed or watch-list Shorts were rendered again into `evidence/editorial/<id>/p3-final/`, with no key. They measure −14.4 to −14.0 LUFS, at or under −1.2 dBTP, with no trailing silence over 1.48 s.
+  - **Not shown:** these dry runs make no colour call, so the model-coloured fast cuts, `b6e509`'s lasagne fix included, were not rendered again. The fast cuts in `p3-final/C/` are the rule-built ones, the same cuts as the November-picks arm.
+  - **Early cut-out check:** it agrees with the full check on 100 of 102 studio mattes and never sends away a Short the full check would seat. The 2 it lets through still go to the speaker layout after the full check.
+- **Model tests:** none since the approved run. The ledger still reads $1.0777, 327 calls, 0 unknown.
+- **Provider and hardware tests:** none. Nobody has watched or listened to any p3-final video; strips of the last 3 s of five were looked at.
+
 ### Gremlin v2
 
 `76f3339`, `d2875ba`, `e29c1ce`, `7d8ae9b`; `docs/studio/persona-v2.md`. v2 (the default) gives grudging credit now and then, asks about Joel's picks, offers an opinion when a game stalls, rests catchphrases across decks, and holds a reluctant reply up to 1 s on the chain voice. v1 is the old file, byte for byte; `YAPPED_PERSONA_VERSION=v1` brings it back. A studio edit that no longer fits v2 runs v1 instead of failing, and the studio's pickers show which version will run. `YAPPED_LANGUAGE=clean` is checked, not only asked for.
@@ -892,6 +916,12 @@ What changed: Shorts are labelled moment / complete challenge / extended challen
 `ef3c75e`: `engine/scripts/standin-engine.ts` starts a private engine on scratch folders with every key removed and Upload-Post replaced by the in-process stand-in. Any other call leaving the computer is refused and counted.
 - **Offline walkthrough** (`scratchpad/walkthrough-p3/`): a scripted bunker draft through the studio (deck checks, a plain-rules brief with the order committed before recording, cues, 5 sales, 346 program snapshots, 30 private strings checked, 0 outside calls), then produce (a whole game, a fast cut, the edited episode at −14.1 LUFS / −1.5 dBTP beside its uncut render), a hand-cut Short, and publishing to the stand-in's main, clips and alias profiles. It found the three per-profile scheduling bugs fixed in `949c68f`, `1d1bab7`, `43ae68a`.
 - The voice check in preflight failed there by design (no key). No real camera, mic, OBS, Gremlin voice or Upload-Post took part.
+- **Walkthrough leftovers, now fixed** (fixture tests; the walkthrough itself was not run again):
+  - **Start with no voice.** Starting a game with no cohost voice ready is refused before any project, camera or connection opens, so no empty 0-second recording is left behind (`6d41f50`, `live-start-voice.test.ts`).
+  - **Typed words kept.** The caption, title and description typed on a Publish or Review card stay through a send, a reload and a tab change, until the card is sent with other words (`c8f169e`, `c1ed050`, `717bb42`, `publish-typed-words.test.ts`).
+  - **Busy hours on a press.** Opening Today or the schedule no longer asks Upload-Post for the audience's busy hours. Only "Ask Upload-Post" does (`4a0fd07`, `af4e15f`, `schedule-best-times-ask.test.ts`).
+  - **Views per profile.** The planner counts a channel's views from its own published accounts, so a Short sent through two profiles no longer gives one profile's views to the other (`e04b562`, `0fb00f4`, `plan-views-per-destination.test.ts`).
+  - **One account, one copy.** A destination behind another profile's account (Alias's YouTube) says it is the same account as Main's and gets no second copy. Two boxes on one card for the same account say to choose one (`43dd298`, `32aec3d`, `publish-alias-wording.test.ts`).
 
 ### Boundary
 
@@ -900,30 +930,36 @@ What the studio does without Joel stays as before: nothing posts, publishes, bro
 
 ### Tests and build
 
-On `ef3c75e`, with every key unset, `YAPPED_STT=local`, `HF_HUB_OFFLINE=1`:
-- `pnpm -s typecheck`: exit 0.
-- core: 62 of 62 pass.
-- engine: 1,670 of 1,678 passed in the full run while other renders were loading the machine. The 8 that failed (in `chain-voice`, `live-reply-record`, `memory`, `production-direction-session`, `production-mute-marker`, `recording-socket` and `show-lanes`) look like load-related flakes but are not all timeouts: three timed out ("timed out waiting for the saved event", "…for the first flush", "waited for something that did not happen") and five were plain assertion failures (an empty recording, a missing connection record, a `memory.test.ts` count of 0 against 1 after 58 ms, a missing "held-back" marker, an empty mute list). Run again on their own, those 7 files pass 95 of 95, which points to flakiness under load but does not show every failure was about timing. Earlier runs this round failed different tests. They need a look by their owners before they hide a real failure.
-- studio: `vite build` succeeds.
+On `0fce44c` (6 Dec), with every key unset, `YAPPED_STT=local`, `HF_HUB_OFFLINE=1`:
+- **Typecheck:** `tsc --noEmit` is clean on shared, core, studio and all committed engine code. `pnpm typecheck` itself exits 2, but only because of two uncommitted scratch scripts in `engine/scripts/` (`_early-agree.ts`, `_early-loso.ts`).
+- **core:** 62 of 62 pass.
+- **engine:** 1,740 of 1,740 pass in one full run (`npx tsx --test test/*.test.ts`, 59 s). The fix groups' own full runs this round passed everything (1,724, 1,731 and 1,735 tests) except one, where 3 of 1,740 failed (`chain-voice`, `recording-lanes`, `show-lanes`); those files passed when run on their own.
+- **Earlier run.** On `ef3c75e`, 8 tests failed, and five of them were assertion failures, not timeouts. Since then:
+  - the memory desk's table writes, the studio lease's decision log and the retired cohost's sign-off were fixed (`bc8854c`, `5b3e353`, `f53b7b8`, `a32292e`, `e3d2c74`, `ff7c1f8`);
+  - the live recording and chain tests were given waits a loaded machine can meet (`0940d78`, `cc84117`).
+- **Flakiness:** this one clean run does not prove the load-related flakes are gone.
+- **studio:** `vite build` succeeds.
 
 ### Decisions waiting for Joel
 
-1. **Watch the eight videos** at the top of `evidence/editorial/README.md` (also §13 of `editorial-eval.md`). Nothing has been heard or seen at speed.
+1. **Watch the eight videos** at the top of `evidence/editorial/README.md` (also §13 of `editorial-eval.md`, "Watch these first (after the last fixes)"), mostly the `p3-final` renders. Nothing has been heard or seen at speed.
 2. **Below-bar picks:** 29 of 39 model moments fall below the reviewer's bar (25 score under 6.5, 4 fail one criterion). Offer them in Review, or hold them back?
-3. **Fast cut or whole game:** finished long games now get both (about 80–100 s and 160–175 s). Keep both, or one? Is "<deck>: every item, the fast cut" the right title? Which of the new kinds (rounds, lists, fast cuts) autopilot may post is also yours to set.
-4. **Studio or speaker** for sessions whose cut-out loses the body (`37c146`, `b6e509`, `e1f767`, `fc1d12`, and one Short of `b5596f`): the speaker layout is now automatic. Better light or framing at recording would let more stay in the studio.
-5. **Studio captions** are now on by default (`YAPPED_CAPTIONS=off` removes them).
-6. **Gremlin v2** after the first real game: keep, tune, or `YAPPED_PERSONA_VERSION=v1`.
-7. **Gemini price:** set `YAPPED_PRICE_GEMINI_IN_PER_M` and `_OUT_PER_M`, or accept "unknown cost" lines.
-8. **`fc1d12` round 2** (where Joel's run-on ends) and **round 3** (195 s, too long for a Short): cut by hand or leave.
+3. **Fast cut or whole game:** finished long games now get both (about 50–100 s and 160–175 s). Keep both, or one? Is "<deck>: every item, the fast cut" the right title? Which of the new kinds (rounds, lists, fast cuts) autopilot may post is also yours to set.
+4. **Studio or speaker** for sessions whose cut-out loses the body (`37c146`, `b6e509`, `e1f767`, `fc1d12`, and some Shorts of `b5596f`): the speaker layout is now automatic, and decided early for most. `b5596f`'s close camera is about half and half frame by frame, so its Shorts are close calls either way. Better light or framing at recording would let more stay in the studio.
+5. **`0130bf` sign-off:** the Short now keeps Joel's sign-off and the first 0.07 s of Gremlin's overlapping "You". The other choice is clipping the end of "retuned". Listen to the last second of `is-iron-man…` in `p3-final/C/`.
+6. **Face calls on the next produce:** the edit stage version moved, so the next produce with keys set redoes every edit's face calls. That was 227 Haiku calls and $0.088 for the 19 evaluation sessions. `YAPPED_EDIT_FACES=off` makes them free, with faces chosen by rule. Each episode's caption-model step runs again too.
+7. **Studio captions** are now on by default (`YAPPED_CAPTIONS=off` removes them).
+8. **Gremlin v2** after the first real game: keep, tune, or `YAPPED_PERSONA_VERSION=v1`.
+9. **Gemini price:** set `YAPPED_PRICE_GEMINI_IN_PER_M` and `_OUT_PER_M`, or accept "unknown cost" lines.
+10. **`fc1d12` round 2** (it now ends on "One more question away.", a full stop in Joel's record, while he goes straight on talking) and **round 3** (195 s, too long for a Short): cut by hand or leave.
 
 ### First recording checklist
 
 1. `git switch personal-studio`, `pnpm install`, `pnpm --filter @yapped/studio build`.
-2. `.env`: leave `YAPPED_PERSONA_VERSION` and `YAPPED_CLOSE_ADAPTIVE` blank (v2, adaptive close) unless you want the old ones. Keep `YAPPED_PICTURE_DOWNLOAD` blank unless you want licensed downloads.
+2. `.env`: leave `YAPPED_PERSONA_VERSION` and `YAPPED_CLOSE_ADAPTIVE` blank (v2, adaptive close) unless you want the old ones. Keep `YAPPED_PICTURE_DOWNLOAD` blank unless you want licensed downloads. Decide `YAPPED_EDIT_FACES`: blank keeps the model's faces at a small cost (decision 6), `off` is free. Leave `YAPPED_CUTOUT_SAMPLE` blank.
 3. `pnpm --filter @yapped/engine check-setup`: nothing it lists as missing should be something you need.
 4. OBS: the Yapped collection (never "Just Chatting"), recording only, nothing streaming. Frame the camera so your shoulders show when you lean in and your face shows when you look down at the screen.
-5. Today, "Check the set": camera, mic and voice all OK.
+5. Today, "Check the set": camera, mic and voice all OK. With no cohost voice ready, Start now refuses before anything is recorded, so fix the voice first.
 6. Record one prepared challenge (an auction draft is the best tested). Use Mark and Leave-out as you go.
-7. Afterwards, in Review: check the session log says `personaVersion` v2 and the adaptive close, then watch the moments, the fast cut, the whole game and the edited episode. Approve nothing you have not watched.
+7. Afterwards, in Review: check the session log says `personaVersion` v2 and the adaptive close, then watch the moments, the fast cut, the whole game and the edited episode. Listen to the last second of each Short: endings are the part this round changed most. Approve nothing you have not watched. Busy hours for the schedule come only when you press "Ask Upload-Post" on Today.
 8. Tell Claude what felt wrong in the room (the close, Gremlin's timing, the cues). That is the test this document cannot do.
