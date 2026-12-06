@@ -681,7 +681,26 @@ export class MemoryDesk {
     private say: (text: string) => void = (text) => note(text, true),
   ) {
     // (The whole table, as it writes the whole table back: what may be brought up is sorted in `safe`.)
-    void readTable(persona).then((rows) => (this.rows = rows));
+    // A row kept before the table is read (a line said in the first moments) is added to it, not lost.
+    this.ready = readTable(persona).then((rows) => void (this.rows = [...rows, ...this.rows]));
+  }
+
+  /** Settles once the table has been read: until then nothing is brought up. */
+  readonly ready: Promise<void>;
+  private writing: Promise<void> = Promise.resolve();
+
+  /**
+   * Write the table back. Writes go one after another, and only once it has been read: two in flight at
+   * once could land out of order (an older copy last), and one before the read would write a table of
+   * only this session's rows over the creator's.
+   */
+  private saveTable() {
+    this.writing = this.writing.then(() => this.ready).then(() => saveMemories(this.persona, this.rows)).catch(() => undefined);
+  }
+
+  /** Settles once every write of the table asked for so far is on disk. */
+  written(): Promise<void> {
+    return this.writing;
   }
 
   /**
@@ -766,7 +785,7 @@ export class MemoryDesk {
     const kept = this.rows.find((row) => row.asSaid && row.text.endsWith(`"${line}"`));
     if (kept) {
       kept.open = true;
-      void saveMemories(this.persona, this.rows).catch(() => undefined);
+      this.saveTable();
       return kept;
     }
     if (this.lifeKept >= LIFE_KEPT_A_SESSION) return null;
@@ -776,7 +795,7 @@ export class MemoryDesk {
     const row: Memory = { id: newId(at), kind: 'about-creator', text: `${this.names.creator} brought this up about their own day while you two were ${this.inGame ? 'playing' : 'talking'}: "${line}"`, at, uses: 0, open: true, asSaid: true, ...this.deckTag };
     this.rows.push(row);
     this.used.add(row.id);
-    void saveMemories(this.persona, this.rows).catch(() => undefined);
+    this.saveTable();
     this.log({ type: 'memory-life', id: row.id, text: row.text });
     return row;
   }
@@ -802,7 +821,7 @@ export class MemoryDesk {
     const row: Memory = { id: newId(at), kind: 'about-creator', text: `You asked ${this.names.creator}${thing ? ` about ${thing}` : ''} "${asked}" and they said: "${line}"`, at, uses: 0, asSaid: true, ...this.deckTag };
     this.rows.push(row);
     this.used.add(row.id);
-    void saveMemories(this.persona, this.rows).catch(() => undefined);
+    this.saveTable();
     this.log({ type: 'memory-answer', id: row.id, text: row.text });
     return row;
   }
@@ -852,6 +871,8 @@ export class MemoryDesk {
    * ever been brought up (study of 2026-11-25). With no game on it is the latest, as before.
    */
   async opening(about = '', now = Date.now(), deck = ''): Promise<string> {
+    // (After the first read has landed, so that one cannot put back a table older than this one.)
+    await this.ready;
     this.rows = await readTable(this.persona);
     // (In a game whose deck hides something, nothing that gives it away: see keepDeck. Which deck an
     // older row came from is looked up once, here.)
@@ -952,7 +973,7 @@ export class MemoryDesk {
     this.used.add(row.id);
     row.uses += 1;
     row.lastUsedAt = new Date(now).toISOString();
-    void saveMemories(this.persona, this.rows).catch(() => undefined);
+    this.saveTable();
   }
 
   /** Everything said so far, as lines, for writing memories when the session ends. */

@@ -48,7 +48,7 @@ test('the desk whispers once, not too soon and not too often', async () => {
   const notes: string[] = [];
   const start = Date.parse('2026-11-16T12:00:00Z');
   const desk = new MemoryDesk('gremlin', { creator: 'Joel', cohost: 'Gremlin' }, (text) => notes.push(text), () => undefined, start);
-  await new Promise((r) => setTimeout(r, 50)); // the table loads
+  await desk.ready; // the table loads
   desk.creatorSaid('seriously, can Thanos fly', start + 30_000);
   assert.equal(notes.length, 1);
   assert.match(notes[0]!, /still your position/);
@@ -58,7 +58,7 @@ test('the desk whispers once, not too soon and not too often', async () => {
   assert.equal(notes.length, 1);
   desk.creatorSaid('I paid for anchovies again', start + 210_000);
   assert.equal(notes.length, 2);
-  await new Promise((r) => setTimeout(r, 50));
+  await desk.written();
   const kept = await loadMemories('gremlin');
   assert.equal(kept.find((r) => r.id === 'thanos')!.uses, 1);
   assert.equal(desk.transcript.length, 4);
@@ -205,7 +205,7 @@ test('someone the cohost knows is greeted once when they turn up, and asked afte
   );
   const said: string[] = [];
   const desk = new MemoryDesk('streamer', { creator: 'Joel', cohost: 'Gremlin' }, () => undefined, () => undefined, start, false, (text) => said.push(text));
-  await new Promise((r) => setTimeout(r, 50));
+  await desk.ready;
   desk.personSpoke('newbie42', 'first time here, hi', start + 60_000);
   assert.equal(said.length, 0); // nobody it knows
   desk.personSpoke('LeetGamer5', 'yo I am back', start + 120_000);
@@ -218,13 +218,13 @@ test('someone the cohost knows is greeted once when they turn up, and asked afte
   assert.equal(desk.idle(start + 400_000), true);
   assert.match(said[1]!, /A quiet moment, and leetgamer5 is in the chat\..*exams this week.*Ask them how it went, by name/);
   assert.equal(desk.idle(start + 2_000_000), false);
-  await new Promise((r) => setTimeout(r, 50));
+  await desk.written();
   assert.equal((await loadMemories('streamer')).find((r) => r.id === 'leet-exam')!.open, false);
   // What they said is in the record the session's memories are written from.
   assert.ok(desk.transcript.some((line) => line === 'CHAT LeetGamer5: yo I am back'));
   // Someone who is not here is not asked after.
   const later = new MemoryDesk('streamer', { creator: 'Joel', cohost: 'Gremlin' }, () => undefined, () => undefined, start, false, (text) => said.push(text));
-  await new Promise((r) => setTimeout(r, 50));
+  await later.ready;
   assert.equal(later.idle(start + 400_000), false);
 });
 
@@ -234,7 +234,7 @@ test('in a game a chatter is not greeted, but someone who sends money is', async
   const dir = path.join(process.env.YAPPED_PROJECTS!, '_memory');
   fs.writeFileSync(path.join(dir, 'gamer.table.jsonl'), JSON.stringify(row('d', 'bigdonor sent ten dollars last stream and asked for the bunker game.', { kind: 'about-person', who: 'bigdonor', at: '2026-11-19T20:00:00Z' })) + '\n');
   const desk = new MemoryDesk('gamer', { creator: 'Joel', cohost: 'Gremlin' }, () => undefined, () => undefined, start, true, (text) => said.push(text));
-  await new Promise((r) => setTimeout(r, 50));
+  await desk.ready;
   desk.personSpoke('bigdonor', 'hello again', start + 10_000);
   assert.equal(said.length, 0);
   desk.personSpoke('bigdonor', 'play the bunker one', start + 20_000, '$5');
@@ -247,7 +247,7 @@ test('"earlier" is answered from what was said in this session, hours back, not 
   const start = Date.parse('2026-11-22T18:00:00Z');
   const notes: { text: string; urgent?: boolean }[] = [];
   const desk = new MemoryDesk('nobody', { creator: 'Joel', cohost: 'Gremlin' }, (text, urgent) => notes.push({ text, urgent }), () => undefined, start, true);
-  await new Promise((r) => setTimeout(r, 50));
+  await desk.ready;
   desk.creatorSaid('I am never paying more than five dollars for a flamethrower.', start + 60_000);
   desk.cohostSaid('Bold words from a man with no fire insurance.', start + 65_000);
   for (let i = 0; i < 30; i++) desk.creatorSaid(`filler line number ${i} about nothing in particular`, start + 120_000 + i * 60_000);
@@ -291,7 +291,7 @@ test('what they committed themselves to earlier is thrown back when it comes up 
   const notes: string[] = [];
   const logged: Record<string, unknown>[] = [];
   const desk = new MemoryDesk('nobody-here', { creator: 'Joel', cohost: 'Gremlin' }, (text) => notes.push(text), (entry) => logged.push(entry), start, true);
-  await new Promise((r) => setTimeout(r, 50));
+  await desk.ready;
   desk.creatorSaid('I am never paying more than five dollars for a flamethrower.', start + 10_000);
   desk.creatorSaid('That is a nice shirt you have on.', start + 12_000); // not a commitment to anything
   desk.creatorSaid('Would I never pay for a doctor?', start + 14_000); // a question is not one either
@@ -379,7 +379,7 @@ test('what they bring in from their own day is kept as it is said, left open, an
   assert.equal(desk.lifeSaid('My son.', start + 70_000), null);
   assert.ok(desk.lifeSaid('No, that is my son in the background', start + 80_000), 'a second one is kept');
   assert.equal(desk.lifeSaid('He has a football game on Saturday morning', start + 90_000), null);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await desk.written();
   const saved = await loadMemories('finch');
   assert.equal(saved.filter((r) => r.open).length, 2);
 
@@ -389,7 +389,7 @@ test('what they bring in from their own day is kept as it is said, left open, an
   const opening = await later.opening('', next);
   assert.match(opening, /- \(2 days ago\) Joel brought this up about their own day while you two were playing: "No, that is my son in the background" \(It was left there\. Ask them about it once, in a few words of your own, when there is a gap\.\)/);
   assert.doesNotMatch(opening, /french fries/);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await later.written();
   // Asked once, then closed: the session after gets the one before it, and a week on nothing is asked after.
   const third = new MemoryDesk('finch', { creator: 'Joel', cohost: 'Finch' }, () => undefined, () => undefined, next + 3_600_000, true);
   const again = await third.opening('', next + 3_600_000);
@@ -483,7 +483,7 @@ test('their answer to a real question of the cohost is kept as said, and somethi
   const logged: Record<string, unknown>[] = [];
   const notes: string[] = [];
   const desk = new MemoryDesk('wagtail', { creator: 'Joel', cohost: 'Wagtail' }, (text) => notes.push(text), (entry) => logged.push(entry), start, false);
-  await new Promise((resolve) => setTimeout(resolve, 50)); // the table loads
+  await desk.ready; // the table loads
 
   const kept = desk.answered('What did you  have for lunch, you animal?', 'I had a burrito the size of my "head".', start + 60_000);
   assert.equal(kept?.text, `You asked Joel "What did you have for lunch, you animal?" and they said: "I had a burrito the size of my 'head'."`);
@@ -516,7 +516,7 @@ test('their answer to a real question of the cohost is kept as said, and somethi
   assert.equal(desk.bitFromBefore(start + 600_000)?.text, rows[4]!.text);
   assert.equal(desk.bitFromBefore(start + 700_000)?.text, rows[3]!.text);
   assert.equal(desk.bitFromBefore(start + 800_000), null);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await desk.written();
   const saved = await loadMemories('wagtail');
   assert.equal(saved.find((r) => r.id === 'fries')!.open, false);
   assert.equal(saved.find((r) => r.id === 'app')!.uses, 1);
@@ -571,7 +571,7 @@ test('a row from before the creator\'s decisions of 2026-11-25 that keeps the ol
   assert.match(opening, /conceded Joel was right/);
   assert.doesNotMatch(said, /smarter one|outgrown|hardware|refused to concede that|refuse to concede a lost|refused to admit/);
   // The table itself is the creator's: every row is still in it after the desk has written it back.
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await desk.written();
   const kept = fs.readFileSync(tablePath, 'utf8').split('\n').filter(Boolean).map((line) => (JSON.parse(line) as Memory).id);
   assert.deepEqual([...kept].sort(), rows.map((r) => r.id).sort());
 });
