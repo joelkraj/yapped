@@ -474,7 +474,7 @@ export function settledEnd(words: Timed[], cut: Cut): number | null {
 /** What a Short's ending is checked against, from the session's record (see endingCuts). */
 export interface EndingContext {
   /** The reader's lines, and whether each opens an item, a round or a turn ("Next: A flamethrower."). */
-  readerLines?: { startSec: number; endSec: number; text: string; opens: boolean }[];
+  readerLines?: { startSec: number; endSec: number; text: string; opens: boolean; /** For a line that opens one: when the game logged a move for what it put up (a bid, a placing), when that never had a result (the game stopped in the middle of it). */ unresolvedMoves?: number[] }[];
   /** When the game logged a result (a sale, a lock, a win, a reveal, an item sold or placed) or its end. */
   results?: number[];
   /** The words as they are captioned (the cohost's replies with their record's stops, see cohostLines), when they differ from the transcript's. */
@@ -498,6 +498,18 @@ export function endingContext(events: SessionEvent[]): EndingContext {
     });
   // (An item can be logged sold with no sound: 37c146's doctor, 112.76 s.)
   const results = [...events.filter((event) => event.type === 'sound' && ['sale', 'lock', 'win', 'reveal'].includes(event.name ?? '')).map((event) => event.t), ...game.filter((event) => ['sold', 'placed', 'solved', 'finished', 'over'].includes(event.phase ?? '')).map((event) => event.t)];
+  // What a line opening an item put up, when the game stopped before its result: the moves made on it.
+  // (cae512's "Glowing in the dark", ranked by both and never logged placed; 37c146's home cinema, bid
+  // on and never sold: the game's last item, played out, is its whole game's ending, not a lead-in.)
+  const opening = readerLines.filter((line) => line.opens);
+  for (const [k, line] of opening.entries()) {
+    const until = opening[k + 1]?.startSec ?? Infinity;
+    if (results.some((t) => t > line.startSec - 0.5 && t < until)) continue;
+    const first = game.find((event) => event.t >= line.startSec - 0.5 && event.t <= line.startSec + 2);
+    if (!first) continue;
+    const moves = game.filter((event) => event !== first && event.t > line.startSec && event.t < until && which(event) === which(first) && event.phase !== 'finished').map((event) => event.t);
+    if (moves.length) Object.assign(line, { unresolvedMoves: moves });
+  }
   return { readerLines, results };
 }
 
@@ -515,6 +527,8 @@ const ENDING_BACK_MAX_SEC = 15;
 const ANSWER_WITHIN_SEC = 2.5;
 /** And the answer is taken in when its sentence is finished this soon after the question. */
 const ANSWER_TAKEN_SEC = 6;
+/** How far another voice's word may start before a word ends, for a cut there to still be clean. */
+const CLEAN_OVERLAP_SEC = 0.08;
 /** An unfinished last line whose speaker carries straight on is finished instead, when that takes this little more. */
 const FINISH_LINE_SEC = 2.5;
 
@@ -561,7 +575,9 @@ export function endingCuts(cutsIn: Cut[], wordsIn: Timed[], ctx: EndingContext, 
     return !words.some((other) => other.speaker !== word.speaker && other.startSec >= word.endSec - 0.02 && other.startSec <= word.endSec + 0.3 && !theirs(other).some((before) => before !== other && before.endSec > other.startSec - 0.3 && before.startSec < other.startSec));
   };
   // Whether a cut can end just after this word without ending inside anyone's.
-  const clean = (word: Timed) => !words.some((other) => other !== word && other.startSec < word.endSec - 0.02 && other.endSec > word.endSec + 0.02);
+  // (A word of another voice starting up to CLEAN_OVERLAP_SEC before it ends is the transcript's timing,
+  // not speech cut into: 0130bf's "...where you will be retuned" ends 0.05 s after Gremlin's "You" starts.)
+  const clean = (word: Timed) => !words.some((other) => other !== word && other.startSec < word.endSec - (other.speaker === word.speaker ? 0.02 : CLEAN_OVERLAP_SEC) && other.endSec > word.endSec + 0.02);
   const sentenceStart = (word: Timed) => {
     const list = theirs(word);
     let i = list.indexOf(word);
@@ -605,7 +621,10 @@ export function endingCuts(cutsIn: Cut[], wordsIn: Timed[], ctx: EndingContext, 
     // (Only at the end: a Short that opens on the reader putting up the item it is about is another thing.)
     const playedAfter = (t: number) => cuts.reduce((sum, cut) => sum + Math.max(0, cut.endSec - Math.max(cut.startSec, t)), 0);
     // (A line is in the Short when any of it is: the log's time for it can be before its first word.)
-    const opening = readers.filter((line) => line.opens && playedAfter(line.startSec) <= LEAD_IN_TAIL_SEC && cuts.some((cut) => cut.startSec < line.endSec && cut.endSec > line.startSec + 0.1) && !results.some((t) => t > line.startSec - 0.5 && t <= end + RESULT_REACH_SEC)).sort((a, b) => a.startSec - b.startSec)[0];
+    // (Nor is a line putting up an item the game stopped in the middle of, when a move made on it is in the
+    // Short: there is no result to leave out.)
+    const playing = (line: (typeof readers)[number]) => line.unresolvedMoves?.some((t) => cuts.some((cut) => t >= cut.startSec && t <= cut.endSec)) ?? false;
+    const opening = readers.filter((line) => line.opens && !playing(line) && playedAfter(line.startSec) <= LEAD_IN_TAIL_SEC && cuts.some((cut) => cut.startSec < line.endSec && cut.endSec > line.startSec + 0.1) && !results.some((t) => t > line.startSec - 0.5 && t <= end + RESULT_REACH_SEC)).sort((a, b) => a.startSec - b.startSec)[0];
     if (opening) {
       from = opening.startSec;
       why = `the reader puts up what comes next ("${opening.text}") and its result is not in the Short`;
@@ -645,7 +664,7 @@ export function endingCuts(cutsIn: Cut[], wordsIn: Timed[], ctx: EndingContext, 
     }
     if (from === null) break;
     // The last complete line before it, that a cut can end clean after.
-    const back = said.filter((w) => w.endSec <= from! + 0.02 && w.speaker !== undefined && complete(w) && clean(w) && w.endSec > cuts[0]!.startSec + 1).sort((a, b) => b.endSec - a.endSec)[0];
+    const back = said.filter((w) => w.endSec <= from! + (w.speaker === last.speaker ? 0.02 : CLEAN_OVERLAP_SEC) && w.speaker !== undefined && complete(w) && clean(w) && w.endSec > cuts[0]!.startSec + 1).sort((a, b) => b.endSec - a.endSec)[0];
     // (A reply laid on the voice from its record, where the transcript heard other words for the same sound
     // (cae512's "不客气。", transcribed "book a T"), ends where the transcript's words of it end.)
     let last2 = back;
@@ -655,7 +674,8 @@ export function endingCuts(cutsIn: Cut[], wordsIn: Timed[], ctx: EndingContext, 
       }
     }
     const to = last2 ? endAfter(last2) : null;
-    const lost = to === null ? Infinity : played(cuts) - played(endAt(to));
+    // (Counted from the ending it was given, over every move: never more than ENDING_BACK_MAX_SEC in all.)
+    const lost = to === null ? Infinity : Math.max(played(cuts), played(cutsIn)) - played(endAt(to));
     const payoff = to === null ? undefined : results.find((t) => t > to + RESULT_REACH_SEC && t <= end + 0.05 && cuts.some((cut) => cut.startSec <= t + 0.05));
     if (to === null || lost > ENDING_BACK_MAX_SEC || payoff !== undefined) {
       notes.push(`the ending was left as it is, though ${why}: ${to === null ? 'there is no complete line before it' : payoff !== undefined ? `ending earlier would lose the result at ${payoff.toFixed(2)} s` : `ending earlier would lose ${lost.toFixed(1)} s`}`);
@@ -1315,12 +1335,11 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   if (labels[0] && cuts[0]!.startSec < labels[0].startSec) labels[0].startSec = 0;
 
   // Captions: a few words at a time. Their word timings drive the active-word highlight in the renderer.
-  // (Joel's words carry his record's stops, as Gremlin's do (cohostLines). A word with no length is shown only
-  // inside a run of its speaker's words: alone, the transcript could not place it, and 37c146's "buddy" at
-  // 88.65 s, six seconds after the line it ends, was the last caption of two Shorts. A word is kept when its
-  // middle is: b5596f's "I" was captioned from its first 0.04 s.)
-  const own = (word: Word) => said.words.filter((other) => other !== word && other.speaker === word.speaker && other.endSec > other.startSec);
-  const stray = (word: Word) => word.endSec <= word.startSec && !(own(word).some((other) => other.endSec <= word.startSec + 0.01 && other.endSec > word.startSec - 0.3) && own(word).some((other) => other.startSec >= word.endSec - 0.01 && other.startSec < word.endSec + 0.3));
+  // (Joel's words carry his record's stops, as Gremlin's do (cohostLines). A word with no length the
+  // transcript put out of place is not shown (see misplacedWord): 37c146's "buddy" at 88.65 s, six seconds
+  // after the line it ends, was the last caption of two Shorts. A word is kept when its middle is: b5596f's
+  // "I" was captioned from its first 0.04 s.)
+  const stray = misplacedWord(said.words, events);
   const words = withRecordStops(said.words, events).filter((word) => kept((word.startSec + word.endSec) / 2) && !word.text.endsWith('-') && !stray(word));
   // The replies in this cut that are captioned from the audio, because their record says something else.
   const corrections = said.corrected.filter((line) => cuts.some((cut) => line.atSec < cut.endSec && line.atSec + line.durationSec > cut.startSec));
@@ -1597,6 +1616,32 @@ function matchedWords(record: string[], heard: string[]): [number, number][] {
 }
 
 /**
+ * Whether a word of the creator's with no length is one the transcript put out of place: alone (none of
+ * their words within MISPLACED_GAP_SEC either side), and the end of a line their record logged before it,
+ * right after the word before it. 37c146's "buddy" at 88.65 s ends "No one's sleeping here, buddy.", logged
+ * at 82.10 s, whose "here," was heard at 80.72 s. Every other word with no length is kept: one beside its
+ * speaker's words, or one no record places elsewhere, is heard where it is ("Yes, sir.", "Fourteen for
+ * pizza, bro.", "Am I Wolverine?"); the cohost's words are laid from its record already (cohostLines).
+ */
+export function misplacedWord(words: Timed[], events: { t: number; type: string; text?: string }[]): (word: Timed) => boolean {
+  const mine = words.filter((word) => word.speaker === 'creator' && word.endSec > word.startSec).sort((a, b) => a.startSec - b.startSec);
+  const records = events.filter((event) => event.type === 'you-text' && event.text).map((event) => ({ t: event.t, words: comparable(event.text!) }));
+  return (word) => {
+    if (word.speaker !== 'creator' || word.endSec > word.startSec) return false;
+    const before = mine.filter((other) => other.endSec <= word.startSec + 0.01).at(-1);
+    const after = mine.find((other) => other.startSec >= word.endSec - 0.01);
+    if (!before || word.startSec - before.endSec <= MISPLACED_GAP_SEC || (after && after.startSec - word.endSec <= MISPLACED_GAP_SEC)) return false;
+    const prev = comparable(before.text ?? '').at(-1);
+    const self = comparable(word.text ?? '')[0];
+    if (!prev || !self) return false;
+    return records.some((record) => record.t < word.startSec && record.t > before.startSec && record.words.some((each, i) => each === prev && record.words[i + 1] === self));
+  };
+}
+
+/** A word with no length this near its speaker's others is heard where it is. */
+const MISPLACED_GAP_SEC = 0.3;
+
+/**
  * The creator's words with the stops their live record puts in. The transcript of the creator's mic often
  * has none for a minute of talk (fc1d12, 15 Nov: "god damn yes yes I was this close to eSports one more
  * question away you threw me off..."), while the record of what was said live has them ("I was this close
@@ -1618,7 +1663,21 @@ export function withRecordStops<T extends Timed>(words: T[], events: { t: number
       if (stop && !endsSentence(heard[j]!)) stops.set(heard[j]!, stop);
     }
   });
-  return stops.size ? words.map((word) => (stops.has(word) ? { ...word, text: `${(word.text ?? '').replace(/[,;:]+$/, '')}${stops.get(word)}` } : word)) : words;
+  // (The word after a stop the record puts in opens a sentence, as the record writes it: "...this close to
+  // eSports. One more question away.")
+  const opens = new Set<T>();
+  for (const word of stops.keys()) {
+    const next = mine[mine.indexOf(word) + 1];
+    if (next && /^[a-z]/.test(next.text ?? '')) opens.add(next);
+  }
+  if (!stops.size) return words;
+  return words.map((word) => {
+    if (!stops.has(word) && !opens.has(word)) return word;
+    let text = word.text ?? '';
+    if (opens.has(word)) text = text.charAt(0).toUpperCase() + text.slice(1);
+    if (stops.has(word)) text = `${text.replace(/[,;:]+$/, '')}${stops.get(word)}`;
+    return { ...word, text };
+  });
 }
 
 /** Words with less silence than this between them are said in one breath. */
