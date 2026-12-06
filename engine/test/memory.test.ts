@@ -575,3 +575,56 @@ test('a row from before the creator\'s decisions of 2026-11-25 that keeps the ol
   const kept = fs.readFileSync(tablePath, 'utf8').split('\n').filter(Boolean).map((line) => (JSON.parse(line) as Memory).id);
   assert.deepEqual([...kept].sort(), rows.map((r) => r.id).sort());
 });
+
+test('a desk opened at once after a line was kept keeps the creator\'s table and that line, through the writes after it', async () => {
+  // socket.ts opens a desk straight after making it: the row kept before the read was being written as
+  // the opening read the table, which then read as empty and was written back as this session's rows only.
+  const dir = path.join(process.env.YAPPED_PROJECTS!, '_memory');
+  fs.mkdirSync(dir, { recursive: true });
+  const start = Date.parse('2026-11-25T20:00:00Z');
+  const old = row('old-pizza', 'Joel likes pizza more than anything else he eats.', { kind: 'about-creator' });
+  for (let i = 0; i < 8; i++) {
+    const persona = `opening-race-${i}`;
+    fs.writeFileSync(path.join(dir, `${persona}.table.jsonl`), JSON.stringify(old) + '\n');
+    const desk = new MemoryDesk(persona, { creator: 'Joel', cohost: 'G' }, () => undefined, () => undefined, start, true);
+    const life = desk.lifeSaid('No, that is my son in the background there', start + 80_000);
+    assert.ok(life);
+    await desk.opening('', start + 90_000);
+    const answer = desk.answered('What did you have for lunch, you animal?', 'I had a burrito the size of my head.', start + 120_000);
+    assert.ok(answer);
+    await desk.written();
+    const ids = (await loadMemories(persona)).map((r) => r.id).sort();
+    assert.deepEqual(ids, [old.id, life.id, answer.id].sort(), `run ${i}`);
+  }
+});
+
+test('the table on disk is the old one or the new one while it is written, never empty or half, and nothing is left beside it', async () => {
+  const dir = path.join(process.env.YAPPED_PROJECTS!, '_memory');
+  fs.mkdirSync(dir, { recursive: true });
+  const persona = 'written-whole';
+  const seed = table.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  fs.writeFileSync(path.join(dir, `${persona}.table.jsonl`), seed);
+  const start = Date.parse('2026-11-25T20:00:00Z');
+  const desk = new MemoryDesk(persona, { creator: 'Joel', cohost: 'G' }, () => undefined, () => undefined, start, true);
+  await desk.ready;
+  const life = desk.lifeSaid('My sister is visiting from Leeds this weekend', start + 60_000)!;
+  // The same line judged again leaves the row open and writes the table again: forty writes asked at once.
+  for (let i = 0; i < 40; i++) desk.lifeSaid('My sister is visiting from Leeds this weekend', start + 61_000 + i);
+  let done = false;
+  const writes = desk.written().then(() => void (done = true));
+  let reads = 0;
+  while (!done) {
+    const text = fs.readFileSync(path.join(dir, `${persona}.table.jsonl`), 'utf8');
+    const rows = text.split('\n').filter(Boolean).map((line) => JSON.parse(line) as Memory);
+    assert.ok(rows.length >= table.length, `a read in the middle of the writes found ${rows.length} rows`);
+    reads += 1;
+    // (A few ms apart, as a reader is: one reading without a break would hold every rename off on Windows.)
+    await new Promise((resolve) => setTimeout(resolve, 3));
+  }
+  await writes;
+  assert.ok(reads > 0);
+  const kept = await loadMemories(persona);
+  assert.equal(kept.length, table.length + 1);
+  assert.ok(kept.some((r) => r.id === life.id && r.open));
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => f.startsWith(persona) && f.endsWith('.part')), []);
+});

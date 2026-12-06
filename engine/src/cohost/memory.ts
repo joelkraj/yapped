@@ -3,6 +3,7 @@ import path from 'node:path';
 import { projectsDir } from '../config.js';
 import { think } from '../game/think.js';
 import { UserError } from '../http-util.js';
+import { renameRetrying } from '../live/lane.js';
 import { getLlm } from '../llm/llm.js';
 
 /**
@@ -199,9 +200,21 @@ export async function decksOfRows(rows: Memory[], root = projectsDir): Promise<M
   return out;
 }
 
+/**
+ * The table is written whole to a file beside it and then put in its place, so a reader (a desk opening
+ * while a write lands, the Memory tab) finds the old table or the new one, never an empty or half file:
+ * read as no rows, that would be written back as only one session's rows over the creator's.
+ */
 async function saveMemories(persona: string, rows: Memory[]) {
-  await fsp.mkdir(path.dirname(file(persona)), { recursive: true });
-  await fsp.writeFile(file(persona), rows.map((row) => JSON.stringify(row)).join('\n') + (rows.length ? '\n' : ''));
+  const target = file(persona);
+  await fsp.mkdir(path.dirname(target), { recursive: true });
+  const part = `${target}.${process.pid}-${Math.random().toString(36).slice(2, 8)}.part`;
+  await fsp.writeFile(part, rows.map((row) => JSON.stringify(row)).join('\n') + (rows.length ? '\n' : ''));
+  // (On Windows a rename over a file being read fails for a moment, and is tried again: see renameRetrying.)
+  await renameRetrying(part, target).catch(async (err) => {
+    await fsp.unlink(part).catch(() => undefined);
+    throw err;
+  });
 }
 
 /** Take a memory out of the table for good. Returns false if it was not there. */
@@ -873,7 +886,16 @@ export class MemoryDesk {
   async opening(about = '', now = Date.now(), deck = ''): Promise<string> {
     // (After the first read has landed, so that one cannot put back a table older than this one.)
     await this.ready;
-    this.rows = await readTable(this.persona);
+    // (And after every write asked for so far: a row kept before now is then in the file it reads.)
+    for (let pending = this.writing; ; pending = this.writing) {
+      await pending;
+      if (pending === this.writing) break;
+    }
+    const before = new Set(this.rows.map((row) => row.id));
+    const table = await readTable(this.persona);
+    // A row kept while it was reading is added to it, not lost; the next write puts it in the file.
+    const inTable = new Set(table.map((row) => row.id));
+    this.rows = [...table, ...this.rows.filter((row) => !before.has(row.id) && !inTable.has(row.id))];
     // (In a game whose deck hides something, nothing that gives it away: see keepDeck. Which deck an
     // older row came from is looked up once, here.)
     if (this.seal) {
