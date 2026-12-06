@@ -20,7 +20,7 @@ import { UserError } from './http-util.js';
 import { getLlm, spending, type Tally } from './llm/llm.js';
 import { buildEdit, editStyle, type BuiltEdit, type SessionEvent } from './render/autoedit.js';
 import { pickMoments, PICKER_MODEL, STRATEGY_SEC, type Moment, type ShortStrategy } from './render/moments.js';
-import { renderShort, type Layout } from './render/layout.js';
+import { renderShort, trueFallback, type Layout } from './render/layout.js';
 import { challengeIn, challengesOf, challengeStrategy, formatOf, hasRuleBuiltShort, tightGameMoment, turnMoments, WHOLE_GAME_RULES, wholeGameMoment, type Challenge } from './render/whole-game.js';
 import { SESSION } from './shorts.js';
 
@@ -256,19 +256,8 @@ async function readEvents(projectDir: string, timeline: Timeline): Promise<Sessi
  * with no Short made by rule (or one that stopped too early) has no whole game to offer. (2026-12-05: 7
  * sessions said "nothing worth a Short" for want of a key, or for a format the rules do not cut.)
  */
-/**
- * The renderer's reason for the speaker layout, made true. It reads which game was played from the
- * `format` the game's events carry, and 7506d8's auction (14 Nov) logged only its budgets and lineups, so
- * its Shorts were said to fall back because "no game was played", of a blind auction played in full, on a
- * camera that was off the whole time. A game the record does hold is never said not to have been played.
- */
-export async function trueFallback(reason: string, events: SessionEvent[], cameraOff: () => Promise<boolean>): Promise<string> {
-  if (reason !== 'no game was played') return reason;
-  const formats = [...new Set(events.filter((event) => event.type === 'game').map(formatOf).filter((format): format is string => !!format))];
-  if (!formats.length) return reason;
-  if (await cameraOff()) return 'the camera was off for the whole session';
-  return `the renderer did not read the ${formats.join(' and ')} game from the session's record`;
-}
+// (The renderer's reason for the speaker layout is made true where it is given: see trueFallback.)
+export { trueFallback };
 
 export function noShorts(hasModel: boolean, events: SessionEvent[], wholeNotes: string[] = []): string {
   type Game = SessionEvent & { format?: string; guesser?: unknown; style?: string };

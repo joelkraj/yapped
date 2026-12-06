@@ -4,9 +4,11 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { EditDecision, Timeline } from '@yapped/shared';
 import { repoRoot } from '../config.js';
+import { cameraWasOff, lookAtCamera } from '../episode.js';
 import type { SessionEvent } from './autoedit.js';
 import { renderSpeakerShort } from './speaker.js';
 import { renderStudioShort } from './studio.js';
+import { formatOf } from './whole-game.js';
 
 /**
  * Which layout a Short is rendered in.
@@ -100,6 +102,43 @@ export interface ShortRenderOptions {
   say?: (line: string) => void;
 }
 
+/**
+ * The reason for the speaker layout, made true. Which game was played is read from the `format` the game's
+ * events carry, and 7506d8's auction (14 Nov) logged only its budgets and lineups, so its Shorts were said
+ * to fall back because "no game was played", of a blind auction played in full, on a camera that was off
+ * the whole time. A game the record does hold is never said not to have been played: the reason is the
+ * camera, when it was off, or else that the record's game was not read.
+ */
+export async function trueFallback(reason: string, events: SessionEvent[], cameraOff: () => Promise<boolean>): Promise<string> {
+  if (reason !== 'no game was played') return reason;
+  const formats = [...new Set(events.filter((event) => event.type === 'game').map(formatOf).filter((format): format is string => !!format))];
+  if (!formats.length) return reason;
+  if (await cameraOff()) return 'the camera was off for the whole session';
+  return `the renderer did not read the ${formats.join(' and ')} game from the session's record`;
+}
+
+/** Whether the creator's camera showed only its "camera off" card for the whole session (false when it cannot tell). */
+async function cameraOffAll(projectDir: string, timeline: Timeline): Promise<boolean> {
+  const cam = timeline.tracks.find((track) => track.id === 'creator-cam');
+  if (!cam) return false;
+  return cameraWasOff(await lookAtCamera(path.join(projectDir, cam.file), 0, timeline.durationSec, true));
+}
+
+/** The session's record, every line that reads. */
+async function sessionEvents(projectDir: string, timeline: Timeline): Promise<SessionEvent[]> {
+  const text = await fsp.readFile(path.join(projectDir, timeline.events ?? 'events/session.jsonl'), 'utf8').catch(() => '');
+  const events: SessionEvent[] = [];
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    try {
+      events.push(JSON.parse(line) as SessionEvent);
+    } catch {
+      // A line cut off by a crash: the rest of the record still counts.
+    }
+  }
+  return events;
+}
+
 async function gameFormats(projectDir: string, timeline: Timeline): Promise<string[]> {
   const text = await fsp.readFile(path.join(projectDir, timeline.events ?? 'events/session.jsonl'), 'utf8').catch(() => '');
   const formats = new Set<string>();
@@ -133,7 +172,7 @@ export async function renderShort(opts: ShortRenderOptions): Promise<{ file: str
     hasRoom: fs.existsSync(path.join(studioDir, 'plate.png')),
     asked: process.env.YAPPED_LAYOUT,
   });
-  if (not) return speaker(not);
+  if (not) return speaker(await trueFallback(not, await sessionEvents(projectDir, timeline), () => cameraOffAll(projectDir, timeline).catch(() => false)));
   try {
     const file = await renderStudioShort({ projectDir, timeline, edit, shape: 'vertical', avatarDir: puppetDir, studioDir, soundDir: opts.soundDir, say });
     return { file, layout: 'studio' };
