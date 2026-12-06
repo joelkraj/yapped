@@ -45,37 +45,76 @@ export interface Captions {
   youtubeDescription: string;
 }
 
-/** Where the words typed on review cards are kept on this device, so a send, a reload or another tab does not blank them. */
-export const TYPED_WORDS_KEY = 'publishTypedWordsV1';
+/**
+ * Where the words typed on review cards are kept on this device, so a reload or another tab does not
+ * blank them. V2: each entry remembers the words the engine had for the card when they were typed.
+ */
+export const TYPED_WORDS_KEY = 'publishTypedWordsV2';
 
-/** The words typed on each card, as kept on this device; anything unreadable is left out. */
-export function readTypedWords(raw: string | null): Record<string, Captions> {
+/** Words typed on a card, with the words the engine had sent it with when they were typed (`base`). */
+export interface TypedWords {
+  words: Captions;
+  base: Captions | null;
+}
+
+const isCaptions = (c: unknown): c is Captions => {
+  const w = c as Partial<Captions> | null;
+  return !!w && typeof w.caption === 'string' && typeof w.youtubeTitle === 'string' && typeof w.youtubeDescription === 'string';
+};
+const plain = (c: Captions): Captions => ({ caption: c.caption, youtubeTitle: c.youtubeTitle, youtubeDescription: c.youtubeDescription });
+const sameWords = (a: Captions | null | undefined, b: Captions | null | undefined) =>
+  (!a && !b) || (!!a && !!b && a.caption === b.caption && a.youtubeTitle === b.youtubeTitle && a.youtubeDescription === b.youtubeDescription);
+
+/** The words typed on each card, as kept on this device; anything unreadable (or from V1) is left out. */
+export function readTypedWords(raw: string | null): Record<string, TypedWords> {
   let got: unknown;
   try {
     got = JSON.parse(raw ?? '{}');
   } catch {
     return {};
   }
-  const out: Record<string, Captions> = {};
+  const out: Record<string, TypedWords> = {};
   if (!got || typeof got !== 'object') return out;
-  for (const [key, w] of Object.entries(got as Record<string, unknown>)) {
-    const c = w as Partial<Captions> | null;
-    if (c && typeof c.caption === 'string' && typeof c.youtubeTitle === 'string' && typeof c.youtubeDescription === 'string') out[key] = { caption: c.caption, youtubeTitle: c.youtubeTitle, youtubeDescription: c.youtubeDescription };
+  for (const [key, entry] of Object.entries(got as Record<string, unknown>)) {
+    const e = entry as Partial<TypedWords> | null;
+    if (e && isCaptions(e.words) && (e.base === null || isCaptions(e.base))) out[key] = { words: plain(e.words), base: e.base ? plain(e.base) : null };
   }
   return out;
 }
 
+/** Words just typed on a card whose engine words are `sent`. */
+export const typedOn = (words: Captions, sent: Captions | undefined): TypedWords => ({ words, base: sent ? plain(sent) : null });
+
 /**
- * The words a card's fields show: those typed for it, else those it was last sent with. Typed words are
- * kept through a send (retrying one destination needs the same caption and title, not a blank field);
- * only cards no longer waiting drop theirs, so the kept list does not grow without end.
+ * The typed words, while they are still the newest: once the card has been sent with other words (from this
+ * tab or another), the engine's words are newer and the typed ones are stale, so they give way.
  */
-export function wordsFor(card: Pick<ReviewCard, 'key' | 'captions'>, typed: Record<string, Captions>): Captions {
-  return typed[card.key] ?? card.captions;
+export function stillTyped(entry: TypedWords | undefined, sent: Captions | undefined): Captions | undefined {
+  return entry && sameWords(entry.base, sent ?? null) ? entry.words : undefined;
 }
-export function keptTypedWords(typed: Record<string, Captions>, waiting: Pick<ReviewCard, 'key'>[]): Record<string, Captions> {
-  const keys = new Set(waiting.map((c) => c.key));
-  return Object.fromEntries(Object.entries(typed).filter(([key]) => keys.has(key)));
+
+/**
+ * The words a card's fields show: those typed for it since it was last sent, else those it was last sent
+ * with. A send leaves the fields holding the words it went with (the engine's), so retrying one destination
+ * needs no typing; words typed and not sent outlive a reload and a tab change.
+ */
+export function wordsFor(card: Pick<ReviewCard, 'key' | 'captions'>, typed: Record<string, TypedWords>): Captions {
+  return stillTyped(typed[card.key], card.captions) ?? card.captions;
+}
+
+/**
+ * The typed words worth keeping: a waiting card's, still the newest. A card no longer waiting, or sent
+ * since with other words, drops them, so the kept list does not grow without end or go stale. `keep`
+ * spares entries that name no card (the Review tab's words on a clip not yet sendable, for its own show).
+ */
+export function keptTypedWords(typed: Record<string, TypedWords>, waiting: Pick<ReviewCard, 'key' | 'captions'>[], keep: (key: string) => boolean = () => false): Record<string, TypedWords> {
+  const cards = new Map(waiting.map((c) => [c.key, c]));
+  return Object.fromEntries(
+    Object.entries(typed).filter(([key, entry]) => {
+      const card = cards.get(key);
+      return card ? !!stillTyped(entry, card.captions) : keep(key);
+    }),
+  );
 }
 
 /**

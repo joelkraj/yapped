@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ApprovalResult, ReviewCard } from '@yapped/shared';
 import { engineFetch } from '../engine';
-import { editorialLabel, readTypedWords, resultLine, targetNote } from '../publish-view';
+import { editorialLabel, keptTypedWords, readTypedWords, resultLine, stillTyped, targetNote, typedOn, type TypedWords } from '../publish-view';
 import { clipBounds, clock, currentRevision, lengthWith, nudge, reviewChoices, setFromPlayhead, startingWords, STATE_WORD, steadyLink, type Captions, type ClipView, type ShowSummary, type ShowView, type Span } from './review-view';
 import './review.css';
 
-const REVIEW_WORDS_KEY = 'reviewTypedWordsV1';
+const REVIEW_WORDS_KEY = 'reviewTypedWordsV2';
+/**
+ * Where a clip's typed words are kept: under the Short or segment video it sends (session/edit, unique
+ * across shows), or, before it can be sent, under its show and clip.
+ */
+const wordsKey = (sessionId: string, clip: Pick<ClipView, 'entry' | 'approveKey'>) => clip.approveKey ?? `${sessionId}#${clip.entry.id}`;
 /** The profiles a card's targets name, for saying which profile's account another destination is. */
 const profilesOf = (targets: ReviewCard['targets']) => targets.map((t) => ({ id: t.profileId, name: t.profileName ?? t.profileId }));
 
@@ -47,8 +52,8 @@ export function Review() {
   const [filter, setFilter] = useState<Filter>('suggested');
   const [segmentFilter, setSegmentFilter] = useState('');
   const [chosen, setChosen] = useState<Record<string, string[]>>({});
-  // Typed words stay on this device through a send, a reload and a tab change, as on the Publishing tab.
-  const [words, setWords] = useState<Record<string, Captions>>(() => readTypedWords(sessionStorage.getItem(REVIEW_WORDS_KEY)));
+  // Typed words stay on this device through a reload and a tab change, until a send makes the engine's newer, as on the Publishing tab.
+  const [words, setWords] = useState<Record<string, TypedWords>>(() => readTypedWords(sessionStorage.getItem(REVIEW_WORDS_KEY)));
   useEffect(() => {
     try {
       sessionStorage.setItem(REVIEW_WORDS_KEY, JSON.stringify(words));
@@ -74,6 +79,9 @@ export function Review() {
       const [view, review] = await Promise.all([call<ShowView>(`/api/review/show?session=${encodeURIComponent(sessionId)}`), call<ReviewCard[]>('/api/publishing/review')]);
       setShow(view);
       setCards(review);
+      // Words sent since with other words go. Of the rest, this show's clips keep theirs (a clip not on the
+      // waiting list may be rendering); other shows' clips keep theirs only while they wait to be sent.
+      setWords((typed) => keptTypedWords(typed, review, (key) => key.startsWith(`${sessionId}#`) || key.startsWith(`${sessionId}/`)));
       setProblem('');
     } catch (err) {
       setProblem(err instanceof Error ? err.message : String(err));
@@ -120,7 +128,11 @@ export function Review() {
     }
   };
 
-  const batch = show ? reviewChoices(show.clips, cards, chosen, Object.fromEntries(show.clips.map((c) => [c.entry.id, words[c.entry.id] ?? startingWords(c, cards.find((k) => k.key === c.approveKey))]))) : [];
+  const shownWords = (clip: ClipView): Captions => {
+    const card = cards.find((k) => k.key === clip.approveKey);
+    return stillTyped(words[wordsKey(sessionId, clip)], card?.captions) ?? startingWords(clip, card);
+  };
+  const batch = show ? reviewChoices(show.clips, cards, chosen, Object.fromEntries(show.clips.map((c) => [c.entry.id, shownWords(c)]))) : [];
   const approve = () =>
     act('approve', async () => {
       const got = await call<{ results: ApprovalResult[] }>('/api/publishing/approve', { items: batch });
@@ -216,8 +228,8 @@ export function Review() {
               card={cards.find((k) => k.key === clip.approveKey)}
               chosen={chosen[clip.entry.id] ?? []}
               setChosen={(ids) => setChosen((all) => ({ ...all, [clip.entry.id]: ids }))}
-              words={words[clip.entry.id] ?? startingWords(clip, cards.find((k) => k.key === clip.approveKey))}
-              setWords={(w) => setWords((all) => ({ ...all, [clip.entry.id]: w }))}
+              words={shownWords(clip)}
+              setWords={(w) => setWords((all) => ({ ...all, [wordsKey(sessionId, clip)]: typedOn(w, cards.find((k) => k.key === clip.approveKey)?.captions) }))}
               busy={busy}
               act={act}
             />

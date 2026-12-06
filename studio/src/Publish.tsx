@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ApprovalResult, OutboxRow, OutboxView, ProfileView, ReviewCard, StopState } from '@yapped/shared';
 import { engineFetch } from './engine';
-import { batchFrom, blockingIssues, destinationWords, editorialLabel, healthTone, inSection, resultLine, reviewCounts, rowWhen, SECTIONS, keptTypedWords, readTypedWords, splitOutbox, targetNote, TONE_WORD, TYPED_WORDS_KEY, whenLabel, withCredits, wordsFor, type Captions } from './publish-view';
+import { batchFrom, blockingIssues, destinationWords, editorialLabel, healthTone, inSection, resultLine, reviewCounts, rowWhen, SECTIONS, keptTypedWords, readTypedWords, splitOutbox, targetNote, TONE_WORD, TYPED_WORDS_KEY, typedOn, whenLabel, withCredits, wordsFor, type Captions, type TypedWords } from './publish-view';
 
 /**
  * Publishing: the profiles and their accounts, the cuts waiting for review (Shorts, hand-cut edits, full
@@ -32,8 +32,8 @@ export function Publish() {
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState('');
   const [chosen, setChosen] = useState<Record<string, string[]>>({});
-  // Typed words stay on this device through a send, a reload and a tab change (see wordsFor).
-  const [words, setWords] = useState<Record<string, Captions>>(() => readTypedWords(sessionStorage.getItem(TYPED_WORDS_KEY)));
+  // Typed words stay on this device through a reload and a tab change, until a send makes the engine's newer (see wordsFor).
+  const [words, setWords] = useState<Record<string, TypedWords>>(() => readTypedWords(sessionStorage.getItem(TYPED_WORDS_KEY)));
   useEffect(() => {
     try {
       sessionStorage.setItem(TYPED_WORDS_KEY, JSON.stringify(words));
@@ -72,7 +72,7 @@ export function Publish() {
     }
   };
 
-  const batch = batchFrom(cards, chosen, words);
+  const batch = batchFrom(cards, chosen, Object.fromEntries(cards.map((card) => [card.key, wordsFor(card, words)])));
   const counts = reviewCounts(cards);
   const approve = () =>
     act('approve', async () => {
@@ -185,7 +185,7 @@ export function Publish() {
                     card={card}
                     busy={!!busy}
                     words={wordsFor(card, words)}
-                    setWords={(w) => setWords((all) => ({ ...all, [card.key]: w }))}
+                    setWords={(w) => setWords((all) => ({ ...all, [card.key]: typedOn(w, card.captions) }))}
                     chosen={chosen[card.key] ?? []}
                     setChosen={(ids) => setChosen((all) => ({ ...all, [card.key]: ids }))}
                     setEditorial={(approved) => void setEditorial(card, approved)}
