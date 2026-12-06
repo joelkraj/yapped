@@ -59,3 +59,22 @@ test('the session words come back tidied, and the kept transcript is left as it 
   assert.deepEqual(words.map((x) => x.text), ['I', 'bid', '3', 'Next']);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'events', 'words.json'), 'utf8')), heard);
 });
+
+test('"a bet" is left as said, and so is "bit 3" with no "a" before it, even while bids are taken', () => {
+  assert.deepEqual(tidyWords([w('I', 20), w('bet', 20.2), w('5', 20.5), w('he', 20.8)], auction).map((x) => x.text), ['I', 'bet', '5', 'he']);
+  assert.deepEqual(tidyWords([w('a', 20), w('bet', 20.2), w('2', 20.5)], auction).map((x) => x.text), ['a', 'bet', '2']);
+  assert.deepEqual(tidyWords([w('the', 20), w('bit', 20.2), w('3', 20.5)], auction).map((x) => x.text), ['the', 'bit', '3']);
+});
+
+test('accents written as a separate mark and the modifier apostrophe stay in the word', () => {
+  assert.equal(wordText('cafe\u0301'), 'caf\u00e9');
+  assert.equal(wordText('don\u02bct'), 'don\u02bct');
+  assert.equal(wordText('\u0301'), '');
+});
+
+test('an edit or episode made before captions were tidied is made again', async () => {
+  const { STAGE_VERSIONS } = await import('../src/produce.js');
+  // (edit 3 and episode 4 carried "a bit 3" and the reply's "•" into b5596f's and 5718f1's captions.)
+  assert.ok(Number(STAGE_VERSIONS.edit) >= 4);
+  assert.ok(Number(STAGE_VERSIONS.episode) >= 5);
+});

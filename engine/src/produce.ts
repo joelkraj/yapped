@@ -131,7 +131,10 @@ const MIN_SESSION_SEC = 45;
  * The versions of the code each stage runs. Change one when a change to that code should make finished
  * work be done again; leave it when old results are still good.
  */
-export const STAGE_VERSIONS = { select: '1', edit: '3', render: '2', episode: '4', segment: '2' } as const;
+// (edit 4 and episode 5, 6 Dec: captions take their words through tidyWords, so an edit or episode made
+// before still says "a bit 3" or carries a reply's "•"; select is left: what it picks is not changed by
+// a caption's text.)
+export const STAGE_VERSIONS = { select: '1', edit: '4', render: '2', episode: '5', segment: '2' } as const;
 
 const fileOf = (sessionId: string) => path.join(projectsDir, sessionId, 'produce.json');
 

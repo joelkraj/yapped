@@ -11,13 +11,14 @@
 /**
  * Punctuation a caption keeps. Everything else that is not a Latin letter, a digit, a currency sign or a
  * space goes: bullets, dots used as separators, arrows, marks, emoji, other scripts. (cae512's Gremlin said
- * "不客气。" live; the captions are English.)
+ * "不客气。" live; the captions are English.) Accents written as a separate mark ("cafe" + U+0301) and the
+ * modifier-letter apostrophe ("donʼt") are part of the word and are kept; the word is composed first.
  */
-const KEPT = /[^\p{Script=Latin}\p{N}\p{Sc}\s.,!?;:'’‘"“”()\-–—…/&%#*@+°]/gu;
+const KEPT = /[^\p{Script=Latin}\p{M}\p{N}\p{Sc}\s.,!?;:'’‘ʼ"“”()\-–—…/&%#*@+°]/gu;
 
 /** A word as captions show it, or '' when nothing in it is a word (a lone "•" or "-"). */
 export function wordText(text: string): string {
-  const kept = text.replace(KEPT, '').replace(/\s+/g, ' ').trim();
+  const kept = text.normalize('NFC').replace(KEPT, '').replace(/\s+/g, ' ').trim();
   return /[\p{Script=Latin}\p{N}]/u.test(kept) ? kept : '';
 }
 
@@ -37,7 +38,8 @@ interface GameState {
 }
 
 const NUMBER = /^\$?(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)[.,!?]*$/i;
-const MISHEARD_BID = /^(bit|bed|bet)$/i;
+/** What "bid" was heard as. ("bet" is not here: "I bet 5 he folds" is said during bidding.) */
+const MISHEARD_BID = /^(bit|bed)$/i;
 
 /**
  * Whether the game was taking bids at `at`: an auction, in its bidding phase, by the last game state
@@ -56,9 +58,10 @@ function biddingAt(states: GameState[], at: number): boolean {
 
 /**
  * Every word as captions show it: what nobody said taken out (`wordText`), and words with nothing left
- * dropped. While an auction is taking bids, the creator's "bit", "bed" or "bet" straight before a number
- * is "bid", and an "a" straight before that is "I": the record shows a bid was being made then, and "a bid
- * three" is not something anyone says. Nothing else is changed: a word that was said stays as it was heard.
+ * dropped. While an auction is taking bids, the creator's "a bit" or "a bed" straight before a number is
+ * "I bid": the record shows a bid was being made then, and "a bit three" is not something anyone says.
+ * Nothing else is changed: a word that was said stays as it was heard, and a lone number is a number said
+ * (b5596f's lone "3" and "5" were the bids, said again).
  */
 export function tidyWords<T extends Timed>(words: T[], events: { t: number; type: string }[] = []): T[] {
   const states = (events as GameState[]).filter((event) => event.type === 'game').sort((a, b) => a.t - b.t);
@@ -69,10 +72,12 @@ export function tidyWords<T extends Timed>(words: T[], events: { t: number; type
   creator.forEach((word, i) => {
     const next = creator[i + 1];
     if (!MISHEARD_BID.test(word.text) || !next || !NUMBER.test(next.text) || next.startSec - word.endSec > 1) return;
+    // (Only after "a": "a bit 3" and "a bed 5" are not said, where "bit 3" on its own might be a count.)
+    const before = creator[i - 1];
+    if (!before || !/^a$/i.test(before.text) || word.startSec - before.endSec >= 0.6) return;
     if (!biddingAt(states, word.startSec)) return;
     word.text = 'bid';
-    const before = creator[i - 1];
-    if (before && /^a$/i.test(before.text) && word.startSec - before.endSec < 0.6) before.text = 'I';
+    before.text = 'I';
   });
   return out;
 }
