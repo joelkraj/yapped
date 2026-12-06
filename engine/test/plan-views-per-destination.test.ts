@@ -57,3 +57,17 @@ test('a published account with no number yet is unmeasured, not zero; an old rec
   assert.deepEqual((await viewsByDeck([old], 'main')).get('doomsday-bunker'), { posts: 1, views: { youtube: 321 }, unmeasured: 0 });
   assert.equal((await viewsByDeck([old], 'clips')).size, 0);
 });
+
+test('a profile made by hand under another id that takes the show has its views counted for that show', async () => {
+  const { channelProfiles, channelViews, viewsByDeck } = await import('../src/plan.js');
+  const { publishing } = await import('../src/publish/service.js');
+  const { defaultPolicy } = await import('../src/publish/profiles.js');
+  // No profile takes "kitchen" yet: the channel's own id, as the old records used.
+  assert.deepEqual(await channelProfiles('kitchen'), ['kitchen']);
+  const pub = await publishing();
+  await pub.profiles.save({ id: 'studio-joel', name: 'Joel', timezone: 'America/New_York', policy: defaultPolicy(), channels: ['kitchen'] });
+  assert.deepEqual(await channelProfiles('kitchen'), ['studio-joel']);
+  const handMade = { ...post, destinations: [{ id: 'a', platform: 'youtube', profileId: 'studio-joel', state: 'published', metrics: { views: 75 } }, { id: 'b', platform: 'youtube', profileId: 'clips', state: 'published', metrics: { views: 321 } }] } as unknown as Post;
+  assert.equal(channelViews(handMade, 'kitchen'), null, 'matched by the channel id alone, it was counted nowhere');
+  assert.deepEqual((await viewsByDeck([handMade], 'kitchen', await channelProfiles('kitchen'))).get('doomsday-bunker'), { posts: 1, views: { youtube: 75 }, unmeasured: 0 });
+});

@@ -8,6 +8,7 @@ import { writeDeck } from './game/deck-writer.js';
 import { UserError } from './http-util.js';
 import { getLlm } from './llm/llm.js';
 import { listPosts, viewsByPlatform, type Platform, type Post } from './posting.js';
+import { publishing } from './publish/service.js';
 import { SESSION } from './shorts.js';
 import { currentTrends, trendFor, trendLines, trendNotes } from './trends.js';
 
@@ -78,11 +79,13 @@ async function note(state: Restock) {
  * each with its own count. The post-level numbers are the newest destination's, whichever profile that was,
  * so a Short sent to two profiles' accounts gave one profile's views to the other (the same shape as the
  * slot results fixed in 1d1bab7). An old record with no destinations is its channel's, as before.
+ * `profiles` are the ids of the publishing profiles that take the channel (`channelProfiles`): a profile's id
+ * need not be its channel's, so a destination is matched by its profile, never by the channel's id.
  * `null`: nothing of this post's on this channel; `undefined`: posted there, but never measured.
  */
-export function channelViews(post: Post, channel: string): Partial<Record<Platform, number>> | undefined | null {
+export function channelViews(post: Post, channel: string, profiles: readonly string[] = [channel]): Partial<Record<Platform, number>> | undefined | null {
   if (post.destinations?.length) {
-    const mine = post.destinations.filter((d) => d.profileId === channel && d.state === 'published');
+    const mine = post.destinations.filter((d) => profiles.includes(d.profileId) && d.state === 'published');
     if (!mine.length) return null;
     const out: Partial<Record<Platform, number>> = {};
     // Per platform: a view on one is not a view on another. Two accounts of one profile on one platform are added.
@@ -94,16 +97,26 @@ export function channelViews(post: Post, channel: string): Partial<Record<Platfo
 }
 
 /**
+ * The publishing profiles that take a channel, as posting resolves them (`resolveProfile` matches
+ * `profile.channels`, not the profile's id). With none set up, the channel's own id, as old records used.
+ */
+export async function channelProfiles(channel: string): Promise<string[]> {
+  const all = await (await publishing()).profiles.list().catch(() => []);
+  const ids = all.filter((p) => p.channels.includes(channel)).map((p) => p.id);
+  return ids.length ? ids : [channel];
+}
+
+/**
  * Views each game has drawn on a channel: its posted Shorts' measured views on that channel's own accounts,
  * added up by the deck their session played. A post whose views were never measured is counted apart, never
  * as a post with no views.
  */
-export async function viewsByDeck(posts: Post[], channel: string): Promise<Map<string, { posts: number; views: Partial<Record<Platform, number>>; unmeasured: number }>> {
+export async function viewsByDeck(posts: Post[], channel: string, profiles: readonly string[] = [channel]): Promise<Map<string, { posts: number; views: Partial<Record<Platform, number>>; unmeasured: number }>> {
   const out = new Map<string, { posts: number; views: Partial<Record<Platform, number>>; unmeasured: number }>();
   const decks = new Map<string, string[]>();
   for (const post of posts) {
     if (post.test || !SESSION.test(post.sessionId)) continue;
-    const views = channelViews(post, channel);
+    const views = channelViews(post, channel, profiles);
     if (views === null) continue;
     if (!decks.has(post.sessionId)) {
       const files = await fsp.readdir(path.join(projectsDir, post.sessionId, 'deck')).catch(() => [] as string[]);
@@ -159,7 +172,7 @@ export async function pickThemes(channel: Channel, count: number): Promise<Pick[
   const [decks, posting] = await Promise.all([listDecks(), listPosts()]);
   const formats = FORMATS.filter((format) => !channel.formats?.length || channel.formats.includes(format));
   if (!formats.length) throw new UserError('This channel plays no kind of game a new one can be written for.');
-  const drawn = await viewsByDeck(posting.posts, channel.id);
+  const drawn = await viewsByDeck(posting.posts, channel.id, await channelProfiles(channel.id));
   const have = decks.map((deck) => {
     const result = drawn.get(deck.id);
     const measured = result?.posts ? `${result.posts} posts, ${(Object.entries(result.views) as [string, number][]).map(([platform, n]) => `${n.toLocaleString()} ${platform} views`).join(', ')}` : '';
