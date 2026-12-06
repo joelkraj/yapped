@@ -3,6 +3,7 @@ import type { AuctionState, CaptureReport, DeckSummary, DuelState, GameAction, G
 import { LIVE_VOICES } from '@yapped/shared';
 import { engineFetch } from './engine';
 import { startCapture, type CaptureHandle } from './capture';
+import { voiceToStart } from './live-voice';
 import { ChatSource } from './Chat';
 import { DEFAULT_TALK_OVER_EASE, startLive, type LiveHandle, type SavedRecording } from './live-session';
 import { NEW_GAMES, PhoneLive, deckLabel, usePhone } from './Phone';
@@ -269,6 +270,13 @@ export function Live() {
     setResult(null);
     setLines([]);
     setGame(null);
+    // The voice is checked before anything is made: with none ready, no project, camera or connection is opened.
+    const voiceCheck = voiceToStart(models, model);
+    if ('refusal' in voiceCheck) {
+      setError(voiceCheck.refusal);
+      setStatus('idle');
+      return;
+    }
     setStatus('connecting');
 
     // Recording comes first so the session clock is already running when the cohost connects.
@@ -317,7 +325,9 @@ export function Live() {
       setNote('No microphone available here, so this session is typed only. Allow the microphone for this page to talk.');
     }
     try {
-      handle.current = await startLive(personaId, setup, deck, { model: models.some((m) => m.id === model && m.ready) ? model : (models.find((m) => m.ready)?.id ?? 'grok'), voice: model === 'grok' ? voice : '', pace, name: creatorName, reads, who: whoStyle, channel: channelId, chat: chatSource, murmurs: murmurs === 'on', sees: cohostSees === 'on' && model === 'gemini' ? (stageRef.current?.getVideoTracks()[0] ?? null) : null, recording: recordingInfo }, mic, onEvent, () => {
+      const voiceCheck = voiceToStart(models, model);
+      if ('refusal' in voiceCheck) throw new Error(voiceCheck.refusal);
+      handle.current = await startLive(personaId, setup, deck, { model: voiceCheck.model, voice: model === 'grok' ? voice : '', pace, name: creatorName, reads, who: whoStyle, channel: channelId, chat: chatSource, murmurs: murmurs === 'on', sees: cohostSees === 'on' && model === 'gemini' ? (stageRef.current?.getVideoTracks()[0] ?? null) : null, recording: recordingInfo }, mic, onEvent, () => {
         handle.current = null;
         // A show changing segment, or opening a dropped connection again, keeps the capture running.
         if (showFlow.closed()) return;
