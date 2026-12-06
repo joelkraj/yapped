@@ -150,11 +150,21 @@ export function destinationWords(id: string, known: { id: string; name: string }
   return platform ? `"${name}" on ${PLATFORM_WORDS[platform] ?? platform}` : `"${name}"`;
 }
 
-/** What a destination checkbox says about the account behind it. `known` names the profiles (the card's own targets will do). */
-export function targetNote(t: Pick<ReviewTarget, 'sameAccountAs' | 'other' | 'profileName' | 'profileId'>, known: { id: string; name: string }[] = []): string {
+/**
+ * What a destination checkbox says about the account behind it and what it already has. `known` names the
+ * profiles (the card's own targets will do). A destination behind the same account as another (Alias's
+ * YouTube is Main's) carries that other destination's state: it is said to be Main's, and that this one
+ * will not get a second copy, never "already scheduled" as if Alias had scheduled a copy of its own.
+ */
+export function targetNote(t: Pick<ReviewTarget, 'sameAccountAs' | 'other' | 'profileName' | 'profileId' | 'existing'>, known: { id: string; name: string }[] = []): string {
   const parts: string[] = [];
+  if (t.existing && !t.sameAccountAs) parts.push(`already ${t.existing}`);
   if (t.other) parts.push(`through "${t.profileName ?? t.profileId}"`);
-  if (t.sameAccountAs) parts.push(`same account as ${destinationWords(t.sameAccountAs, known)}: never posted twice`);
+  if (t.sameAccountAs) {
+    const other = destinationWords(t.sameAccountAs, known);
+    const has = !t.existing ? '' : t.existing === 'published' ? ', which already has it' : `, which is already getting it (${t.existing})`;
+    parts.push(`the same account as ${other}${has}: this one will not get a second copy`);
+  }
   return parts.join(' · ');
 }
 

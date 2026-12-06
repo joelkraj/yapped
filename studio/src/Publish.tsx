@@ -339,7 +339,6 @@ function ReviewEntry(props: { card: ReviewCard; busy: boolean; words: Captions; 
       </label>
       <span>
         {t.visibility} · {whenLabel(t)}
-        {t.existing ? ` · already ${t.existing}` : ''}
         {t.health !== 'connected' ? ` · ${t.health}` : ''}
         {targetNote(t, known) ? ` · ${targetNote(t, known)}` : ''}
       </span>
