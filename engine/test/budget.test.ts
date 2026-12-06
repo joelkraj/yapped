@@ -466,3 +466,77 @@ test('a live session whose voice budget is already spent keeps going: the cohost
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(lastShow()?.state?.participation, 'offstage', 'still offstage');
 });
+
+/**
+ * A live session that goes over the day's voice budget part way through: the cohost makes one sound
+ * (muted or not), then a report from the voice service puts the day over, and a later look retires it.
+ * Returns the notes it was sent and what the studio was told.
+ */
+async function retiredMidSession(t: TestContext, muted: boolean) {
+  const dir = fresh(t, { YAPPED_BUDGET_VOICE_DAY: '1' });
+  fs.mkdirSync(path.join(dir, '_live-logs'), { recursive: true });
+  // Just under the day's budget when it opens: what this connection costs puts it over, at a later look.
+  fs.writeFileSync(path.join(dir, '_live-logs', 'usage.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), model: 'gemini', cost: { usd: 0.995 } })}\n`);
+  const { EventEmitter } = await import('node:events');
+  const { handleLiveSocket } = await import('../src/live/socket.js');
+  const lease = await import('../src/live/open.js');
+  lease.resetStudioLease();
+  class Studio extends EventEmitter {
+    readonly OPEN = 1;
+    readyState = 1;
+    received: string[] = [];
+    send(data: unknown) {
+      if (typeof data === 'string') this.received.push(data);
+    }
+    close() {
+      if (this.readyState === 3) return;
+      this.readyState = 3;
+      this.emit('close');
+    }
+    told = () => this.received.map((d) => JSON.parse(d) as { type: string; health?: HealthState; message?: string });
+  }
+  const studio = new Studio();
+  t.after(() => studio.close());
+  let retired!: () => void;
+  const gone = new Promise<void>((resolve) => (retired = resolve));
+  const notes: string[] = [];
+  let made!: () => void;
+  const voiceMade = new Promise<void>((resolve) => (made = resolve));
+  type Handlers = { onUsage: (usage: Record<string, unknown>) => void; onAudio: (pcm: Buffer, recordedLaugh?: boolean) => void };
+  const parts = {
+    openCohost: (_model: string, _persona: unknown, _setup: unknown, handlers: Handlers) => {
+      setImmediate(() => {
+        // Muted (the emergency mute) before it makes a sound: what it makes then is not played.
+        if (muted) studio.emit('message', Buffer.from(JSON.stringify({ type: 'cohost-mute', on: true })), false);
+        handlers.onAudio(Buffer.alloc(48_000), false);
+        // Only then the cost that puts the day over its budget, so the sign-off is decided after that sound.
+        handlers.onUsage({ promptTokenCount: 200_000, responseTokenCount: 2_000 });
+        made();
+      });
+      return { appendAudio: () => undefined, sendText: () => undefined, note: (text: string) => void notes.push(text), remember: () => undefined, interject: () => undefined, creatorTalkingFor: () => 0, interrupted: () => undefined, floorBusy: () => false, quietSince: () => 0, close: () => retired() };
+    },
+    createReader: () => ({ voice: 'test', prepare: async (lines: string[]) => ({ ready: lines.length, of: lines.length, failed: null }), get: () => null }),
+    openEars: async () => null,
+    think: async () => null,
+    thinkWell: async () => null,
+    judgeBid: async () => null,
+  };
+  await handleLiveSocket(studio as unknown as import('ws').WebSocket, new URL('ws://localhost/live?persona=gremlin&memory=off&name=Joel&model=gemini'), parts as never);
+  await voiceMade;
+  await gone; // the cohost is retired (closed)
+  const spending = studio.told().find((e) => e.type === 'health' && e.health?.component === 'spending' && e.health.state === 'down');
+  assert.match(spending?.health?.detail ?? '', /live voice budget for today is spent/);
+  assert.equal(studio.readyState, 1, 'the live connection, and the recording with it, carries on');
+  return { signedOff: notes.some((n) => n.includes('voice time for today is used up')) };
+}
+
+// (60 s: the budget is looked at every 5 s, and a loaded machine is slower still.)
+test('a cohost retired over a spent voice budget leaves without a sign-off when it has cost something but none of its voice was heard', { timeout: 60_000 }, async (t) => {
+  // Its open line has cost something (a report from the voice service), and the voice it made came while
+  // it was muted, so it was never played: it has said nothing anyone heard, and has nothing to sign off.
+  assert.equal((await retiredMidSession(t, true)).signedOff, false);
+});
+
+test('a cohost retired over a spent voice budget whose voice was heard says a line on the way out', { timeout: 60_000 }, async (t) => {
+  assert.equal((await retiredMidSession(t, false)).signedOff, true);
+});

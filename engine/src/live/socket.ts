@@ -1800,6 +1800,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   let pace = 1;
   let readerUntil = 0; // the reader is speaking until then
   let micLoudAt = 0; // when the creator's mic last carried a voice
+  // Whether any of the cohost's voice has been played in this connection: not muted, not while it was
+  // offstage, a recorded laugh included. (What was billed is counted apart, in `used`.)
+  let voiceHeard = false;
   const mic = micVoice(); // whether it does: speech above the room, not the room (see mic-voice.ts)
   let micLoudMs = 0;
   const trail = voiceTrail(); // where it did, for the last while: a short word's own stretch is looked up in it (see heardLocally)
@@ -2576,7 +2579,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     // (Calls of unknown cost are counted apart, never as $0: the limit's messages say how many.)
     unknownCalls: () => used.total(Date.now() - startedAt).unknownCalls ?? 0,
     // (Whether it has a line to say on the way out: only if its voice has been heard in this connection.)
-    talked: () => used.hasSpoken(),
+    talked: () => voiceHeard,
     warn: (health) => send({ type: 'health', health }),
     end: (message) => {
       send({ type: 'error', message });
@@ -3274,6 +3277,7 @@ ${storyTold}`;
             if (replyOpen && currentReply === mutedCut) replyAudioMs += ms;
             return;
           }
+          voiceHeard = true;
           replyAudioMs += ms;
           queuedAudioMs += ms;
           afterReader(() => {
