@@ -739,7 +739,7 @@ Added 6 Dec 2026, after the last round before Joel records. Numbered 13 because 
 **Three arms, the same 19 sessions.**
 - **A, old picker and old renderer:** `evidence/editorial/<id>/old/`, what the pipeline made at recording time. Not re-rendered.
 - **B, the same picks through the new editor:** `evidence/editorial/<id>/p3-same/`. The November model picks re-cut and rendered on `ff60331` with every key unset ($0). `fc1d12` and `7506d8` have no November picks and ran stock `produce-session.ts`. Summary: `evidence/editorial/p3-summary-same.json`.
-- **C, the full new AI pipeline:** `evidence/editorial/<id>/p3-model/`. The model picker and reviewer, the whole-game colour and title call, the episode title and the edit's face calls, over fresh copies, then rendered on `ef3c75e` with no key. Summary: `evidence/editorial/p3-summary-model.json`.
+- **C, the full new AI pipeline:** `evidence/editorial/<id>/p3-model/`. The model picker and reviewer, the whole-game colour and title call, the episode title and the edit's face calls, over fresh copies, then rendered with no key. Summary: `evidence/editorial/p3-summary-model.json`. The summary's `commit` field says `ef3c75e`, but it was set by hand (`P3_COMMIT`): every pick, which is what builds the edits, and the renders of `f9340e`, `13dad1`, `b6e509` and `b5596f` started before `ef3c75e` was committed (18:25 local, 5 Dec), on a checkout shared with other agents. The `ff60331..ef3c75e` diff touches only scheduling, posting and the stand-in script, not editing or rendering, so the output is most likely the same as a render on `ef3c75e`, but that was not re-run to check. The render logs of `6b90ef`, `424877` and `b7c11c` are from a 0-second reuse run at 03:16 on 6 Dec; their original render logs were overwritten.
 
 **How the numbers were made.**
 - Arms B and C come from the summary files, the cut audit (`engine/scripts/_cut-audit.ts --no-produce`; for C I ran it on the arm's own scratch copy, keys unset) and ffmpeg on the rendered files.
@@ -772,7 +772,8 @@ Nobody has watched or listened to any of these videos. Contact sheets of `d7678f
 |---|---|
 | Shorts | 74 in 19 sessions |
 | Strategies | 44 moments, 20 complete challenges, 10 extended challenges |
-| Clipped words | 0; 1 split sentence (`fc1d12` round 2, known) |
+| Clipped words | 0 cut edges inside a word; 1 split sentence (`fc1d12` round 2, known) |
+| Endings the audit cannot see | some Shorts end on a fragment that is in the recording itself, so the word and sentence audit passes them: `0130bf` "is-healing-a-superpower…" still ends on Gremlin's cut-off "You really think a s" with a lone "s" caption, as in §11. B was not checked Short by Short for this |
 | Silent tails | none of 1.5 s or more; longest 1.48 s (final-board holds in `d7678f`, `731f3d`) |
 | Missing sounds | 172 of 174 rung. The 2 are one duplicate lock event in `5718f1`'s log |
 | Loudness | −14.5 to −14.0 LUFS, true peak at or under −1.2 dBTP |
@@ -785,11 +786,12 @@ Nobody has watched or listened to any of these videos. Contact sheets of `d7678f
 | Shorts | 71 in 19 sessions (39 model moments, 32 rule-built rounds, lists and whole games) |
 | Strategies | 39 moments, 22 complete challenges, 10 extended challenges. The picker's own claim was overruled by the game record 7 times (e.g. `b7c11c`'s 71 s pick claimed extended, counted as a moment) |
 | Clipped words | 1: `13dad1` "is-jake-paul-actually-a-good-youtuber" ends on "He's an" inside "entertainer."; 1 split sentence (`fc1d12` round 2) |
+| Endings the audit cannot see | at least 4 Shorts end on a fragment or on the next item's lead-in, all in the recording itself (see "What is still wrong"): `0130bf` "is-iron-man-a-superpower-guy-or-not" (Gremlin's cut-off "You really think a s"), `0130bf` who-1-creator (Joel's lead-in "All right, let's see what you have"), `b5596f` "is-a-karate-guy-better-than-knowing-kara" ("before you even clear your", then "Next: A flamethrower.") and `41a022` "is-a-flamethrower-the-best-bunker-door-g" ("Next: A vending machine."). Found by reading the last captions of a few Shorts, not by a full pass |
 | Silent tails | none of 1.5 s or more; longest 1.47 s (final-board holds) |
 | Missing sounds | 162 of 165 rung: the `5718f1` duplicate lock twice, and `b6e509` whole-game-tight's item-2 sale (142.05 s) never rings. In arm B the same session's tight cut rings 7 of 7; C's tight cut is a different cut (83 s against 79.5 s) |
 | Loudness | −14.5 to −13.9 LUFS, true peak at or under −1.2 dBTP |
 | Layout | 30 studio, 41 speaker: 23 no studio board, 18 cut-out (the same five sessions as B) |
-| Reviewer | 29 of the 39 model moments score under the reviewer's 6.5 bar and were rendered anyway, marked `belowBar` |
+| Reviewer | 29 of the 39 model moments fall below the reviewer's bar and were rendered anyway, marked `belowBar`: 25 score under 6.5 overall, and 4 score exactly 6.5 but fail on one criterion scored 5 of 10 (`fc1d12` is-roblox, `5718f1` can-joel-name, `424877` is-allen-iverson, `d7678f` can-you-survive) |
 
 Episodes (both new arms): 19 edited episodes, −14.5 to −13.8 LUFS, true peak at or under −1.1 dBTP, no cut inside a word. Arm B's episodes keep 4,302 s of 5,446 s recorded (§12 has the detail).
 
@@ -798,7 +800,7 @@ Episodes (both new arms): 19 edited episodes, −14.5 to −13.8 LUFS, true peak
 - Ledger: `scratchpad/p3eval/projects/_budget/spend.jsonl`, a fresh folder used only for this run, 21:48 5 Dec to 08:13 6 Dec UTC. I re-added it: **$1.0777 in 327 calls, 0 calls of unknown cost.** Cap approved by Joel: $3.50; it never came near the run's own guard ($2.90).
 - `anthropic/claude-sonnet-5.5`: 100 calls, $0.989 (picker, one reviewer call per proposal, whole-game colour and title, episode title).
 - `anthropic/claude-haiku-5.5`: 227 calls, $0.088 (the face choice inside every edit; with no Gemini key the quick judge falls back to Haiku, and `produce()` has no switch for it).
-- Per session $0.018 (`ecd0db`) to $0.179 (`b5596f`). `b5596f` was picked twice: the first pick run threw ".for is not iterable" inside the moment picker after $0.078 of calls.
+- Per session $0.018 (`ecd0db`) to $0.179 (`b5596f`). `b5596f` was picked twice: the first pick run threw ".for is not iterable" inside the moment picker after 18 calls costing $0.083 (6 Sonnet, $0.078; 12 Haiku, $0.005). The second run, the one rendered, made 26 calls for $0.085. Together $0.168, the session's pick total.
 - §7 estimated $1.90–2.90 and about 165 calls. It cost less and made more calls, because the face calls are many and cheap.
 - Only `ANTHROPIC_API_KEY` was passed. Rendering ran with no key. Nothing was posted.
 
@@ -817,15 +819,21 @@ Measured on arms B and C unless marked.
 ### What is still wrong
 
 - **`13dad1` "is-jake-paul-actually-a-good-youtuber" (C)** ends mid-sentence on "He's an".
+- **Endings §11 flagged that are still there (C, and B where the same pick exists).** The cut audit passes these because the fragment or lead-in is in the recording, not made by the cut:
+  - `0130bf` "is-iron-man-a-superpower-guy-or-not" (C) ends on Joel's sign-off and then Gremlin's cut-off live reply "You really think a s", with a lone "s" caption (1:51.82–1:51.94). This is §11's `0130bf` fault; B's "is-healing-a-superpower…" still ends the same way.
+  - `0130bf` who-1-creator (C), a complete challenge, ends on Joel's lead-in to the next round, "All right, let's see what you have" (§11 flagged the same).
+  - `b5596f` "is-a-karate-guy-better-than-knowing-kara" (C) ends on Gremlin's unfinished "before you even clear your" and then the next lot's card, "Next: A flamethrower." Same class as §11's "20x food ends mid-sentence".
+  - `41a022` "is-a-flamethrower-the-best-bunker-door-g" (C) ends on "Next: A vending machine."
+  - These come from reading the last captions of a handful of Shorts; nobody has checked all 145 new Shorts this way, so there may be more.
 - **`b6e509` whole-game-tight (C)**: the item-2 sale does not ring.
 - **`fc1d12` round 2**: Joel's 18 s run-on is split. It has no full stop to end on; Joel's call.
 - **`5718f1`**: a duplicate lock event leaves one lock unrung in each list Short, and a Gremlin caption starts with a stray "•" ("• Missed Montana at number 4").
-- **Below-bar picks are rendered:** 29 of 39 model moments. Whether they should reach the review queue is Joel's call.
+- **Below-bar picks are rendered:** 29 of 39 model moments fall below the reviewer's bar (25 score under 6.5 overall, 4 fail a single criterion). Whether they should reach the review queue is Joel's call.
 - **The studio matte is avoided, not fixed:** 18 Shorts in five sessions now use the speaker layout. In `b6e509` (seen) that means a dark camera above the board.
 - **Empty lower frame in the studio (seen):** in `f77276` round 1, `d7678f`'s whole game and `0130bf` who-2, the lower 35–40% of the frame is desk under a thin title-and-score strip.
 - **Framing at recording (seen):** in `5718f1` and many `f77276` shots Joel looks down and the close camera shows mostly hair. That is the camera position, not the edit.
 - **Labels:** `7506d8`'s Shorts fall back with "no game was played", although its auction is cut as a whole game (the camera was off, so autopilot holds them anyway). The Review tab still calls every whole Short "The whole game in one Short" (`studio/src/Shorts.tsx:204`), including rounds, lists and tight cuts. `editing/long-select.ts` drops the picker's strategy.
-- **Picker crash:** the ".for is not iterable" throw in `b5596f`'s first pick run cost paid calls; it was not traced.
+- **Picker crash:** the ".for is not iterable" throw in `b5596f`'s first pick run cost $0.083 of paid calls; it was not traced.
 - **Not established by any of this:** whether a single video is funny, holds a viewer, or reads on a phone.
 
 ### Watch these first
@@ -841,4 +849,6 @@ All in arm C, the pipeline Joel will actually run. Paths are from the repo root.
 7. `evidence/editorial/2026-11-19-02-44-39-13dad1/p3-model/is-jake-paul-actually-a-good-youtuber.speaker.mp4` (50 s, model pick). The one clipped ending the audit finds ("He's an"). Does it sound as cut as the numbers say?
 8. `evidence/editorial/2026-11-18-21-43-16-b7c11c/p3-model/can-the-ai-guess-his-salary-from-a-used.speaker.mp4` (71 s, model pick the reviewer scored 5.75, under its 6.5 bar). Should picks like this be offered at all?
 
-**Judgement (awaiting Joel's review).** By the numbers the edges are now clean: no silent tails, one clipped word, nearly every result rings, loudness is even. What is left is mostly what a measurement cannot judge: whether the picks are worth watching (the reviewer itself scores most of them under its bar), whether the speaker fallback looks better than the matte it avoids, and how the studio uses the lower frame.
+Also worth a listen to the last two seconds: `evidence/editorial/2026-11-21-01-07-14-0130bf/p3-model/is-iron-man-a-superpower-guy-or-not.studio.mp4` (ends on "You really think a s") and `evidence/editorial/2026-11-17-16-56-36-b5596f/p3-model/is-a-karate-guy-better-than-knowing-kara.studio.mp4` (ends on "before you even clear your" and the next lot's card).
+
+**Judgement (awaiting Joel's review).** By the audit's numbers the cuts themselves are much cleaner: no silent tails, one clipped word, nearly every result rings, loudness is even. The endings are not all clean: at least four Shorts in C still end on a fragment or on the next item's lead-in that sits in the recording, which the audit cannot see (above). Beyond that, what is left is mostly what a measurement cannot judge: whether the picks are worth watching (the reviewer itself scores most of them under its bar), whether the speaker fallback looks better than the matte it avoids, and how the studio uses the lower frame.
