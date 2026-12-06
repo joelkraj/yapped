@@ -162,12 +162,17 @@ test("the matte's own rules hold over lost frames, firm up the model's grey and 
   assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
 });
 
-test('the early check sends a Short away only when two thirds of the sampled frames fail, and leaves the rest to the full check', () => {
+test('the early check sends a Short away only when more than two thirds of the sampled frames fail, and leaves the rest to the full check', () => {
   // (b6e509, e1f767, 37c146 and fc1d12, 2026-12-06: 75% or more of 24 sampled frames fail where the full
   // check fails; b5596f's close camera fails on 29 to 58% of them and its full check goes either way.)
   const sample = (heads: number, bodies: number) => [...Array.from({ length: heads }, () => headFrame(64)), ...Array.from({ length: bodies }, bodyFrame)];
   assert.match(whyNotSeatedEarly(sample(24, 0), SIDE, wide, 799) ?? '', /not their shoulders/);
   assert.match(whyNotSeatedEarly(sample(18, 6), SIDE, wide, 799) ?? '', /not their shoulders/);
+  // More than two thirds (17 of 24, 3 of 3) is sent away; exactly two thirds (16 of 24, 2 of 3) is not.
+  assert.match(whyNotSeatedEarly(sample(17, 7), SIDE, wide, 799) ?? '', /not their shoulders/);
+  assert.equal(whyNotSeatedEarly(sample(16, 8), SIDE, wide, 799), null);
+  assert.match(whyNotSeatedEarly(sample(3, 0), SIDE, wide, 799) ?? '', /not their shoulders/);
+  assert.equal(whyNotSeatedEarly(sample(2, 1), SIDE, wide, 799), null);
   // 14 of 24 (58%, b5596f's does-10-years Short, which the full check seats): no early answer.
   assert.equal(whyNotSeatedEarly(sample(14, 10), SIDE, wide, 799), null);
   assert.equal(whyNotSeatedEarly(sample(0, 24), SIDE, wide, 799), null);

@@ -207,26 +207,39 @@ export function creatorShotTop(designed: number, seat: Seat, shape: MatteShape, 
 export const SAMPLE_FRAMES = 24;
 
 /**
- * The share of the sampled frames that must fail for the early check to send a Short to the speaker layout.
- * Measured 2026-12-06 on the 102 studio mattes of the Phase 3 scratch copies, 24 frames each: where the
- * full check fails on b6e509, e1f767, 37c146 and fc1d12 (36 mattes), 75% or more of the sampled frames
- * fail; where it passes (64 mattes), at most 58% do. b5596f's close camera swings between shoulders kept
- * and lost from moment to moment (46% of the sample fails on both of the 2 of its 12 mattes the full
- * check fails), so its full check is near a coin toss: taken by the middle frame, as the full check is,
- * the sample sent one of its passing Shorts away; at two thirds it sends none, and leaves those 2 to the
- * full check.
+ * The early check sends a Short away when more than this share of the sampled frames fail (17 of 24).
+ *
+ * Why there: the full check goes by the middle frame of the full matte, so it fails when more than half
+ * of the full matte's frames fail. If exactly half did, 17 or more of 24 frames picked from them would
+ * fail 3% of the time by chance (16 or more: 8%), so a sample this bad is a full check that fails, not a
+ * coin toss that landed badly. (Frames close in time fail together, which makes chance runs likelier; the
+ * margin is kept for that.)
+ *
+ * Measured 2026-12-06 on the 102 studio mattes of the Phase 3 scratch copies, 24 frames each, counting
+ * each frame failed or not by the same rules: where the full check fails on b6e509, e1f767, 37c146 and
+ * fc1d12 (36 mattes) 75% or more of the sampled frames fail, and where it passes outside b5596f at most
+ * 38% do. b5596f's close camera swings between shoulders kept and lost from moment to moment, and its
+ * full mattes are themselves near half and half: does-10-years passes with 50% of the full matte's frames
+ * failing (58% of the sample), i-just-wanted-you-to-overpay fails with 52% (46% of the sample) and
+ * did-gremlin-just-hand fails with 60% (46%). No share of a sample can tell those apart, so the early
+ * check leaves them to the full check, which still runs. Picked without b5596f, any share from 0.38 to
+ * 0.75 fitted the rest, and a share just above the passing ones would have sent does-10-years away: that
+ * is why the share is set by the chance argument above and not by the measured gap.
  */
 export const EARLY_SHARE = 2 / 3;
 
 /**
  * The same check made on a few frames matted before the full cut-out (scripts/cutout.py --sample): null
  * when nothing is clearly wrong with them, so the full cut-out is made and checked again, or why the
- * creator cannot be seated, so the Short goes to the speaker layout without it. It speaks only when two
- * thirds of the frames fail (`EARLY_SHARE`), where the full check goes by the middle frame: a Short it
+ * creator cannot be seated, so the Short goes to the speaker layout without it. It speaks only when more
+ * than two thirds of the frames fail (`EARLY_SHARE`), where the full check goes by the middle frame: a Short it
  * lets through is still checked in full. The sample has no frames the model lost and had covered, so
  * only where the cut-out stops and how wide its bottom is are judged.
  */
 export function whyNotSeatedEarly(frames: Uint8Array[], side: number, seat: Seat, deskRow: number): string | null {
   if (!frames.length) return null;
-  return whyNotSeated(matteShape(frames, side, EARLY_SHARE), seat, deskRow, null);
+  // (More than two thirds: 17 of 24, 3 of 3. Judged by the value of the 17th worst frame, which is below
+  // the bar exactly when 17 or more frames are.)
+  const failing = Math.floor(frames.length * EARLY_SHARE) + 1;
+  return whyNotSeated(matteShape(frames, side, (failing - 0.5) / frames.length), seat, deskRow, null);
 }
