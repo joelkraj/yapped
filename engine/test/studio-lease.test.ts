@@ -283,3 +283,22 @@ test('while the disk is below its hard limit heavy work waits, and nothing is de
   free = 200e9;
   assert.equal((await lease.studioVerdict()).free, true);
 });
+
+test('decisions made one straight after another are written down in the order they were made', async (t) => {
+  const { dir, clock, decisions } = setup(t);
+  await leftBehind(dir, clock.at - 120_000, { pid: 999_009, sessionId: 'many-checks', kind: 'live' });
+  // A check that says something new each time it is asked, so each look is a decision of its own.
+  let asked = 0;
+  const stop = lease.watchStudioState('order', () => `check ${asked++} says busy`);
+  t.after(stop);
+  // Thirty looks at once: their decisions are made a moment apart, and appended while earlier ones are still on their way.
+  const verdicts = await Promise.all(Array.from({ length: 30 }, () => lease.studioVerdict()));
+  assert.ok(verdicts.every((verdict) => !verdict.free));
+  const said = verdicts.map((verdict) => verdict.why);
+  await lease.decisionsWritten();
+  const written = decisions().map((one) => (one as unknown as { busy: string }).busy);
+  assert.equal(written.length, 30);
+  // In the order they were decided, which is the order the check was asked in.
+  assert.deepEqual(written, Array.from({ length: 30 }, (_, i) => `check ${i} says busy`));
+  assert.deepEqual([...said].sort(), [...written].sort());
+});
