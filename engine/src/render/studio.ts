@@ -11,7 +11,7 @@ import { graphFromFile } from '../editing/graph.js';
 import { writeAvatarFrames } from './avatar.js';
 import { assTime, audioSegment, captionsOnOutputClock, finishLoudness, fitText, fittedAss, MIX_AUDIO, shortMix, type RenderOptions } from './render.js';
 import { matteCoverage, matteIsClean, NoCleanCutout } from './layout.js';
-import { cameraShape, creatorShotTop, CUTOUT_VERSION, cutoutReport, matteFrames, matteShape, whyNotSeated } from './cutout.js';
+import { cameraShape, creatorShotTop, CUTOUT_VERSION, cutoutReport, matteFrames, matteShape, SAMPLE_FRAMES, whyNotSeated, whyNotSeatedEarly, type Seat } from './cutout.js';
 import { buildAss, captionChunks, captionText, cleanCaption, during, onOutput, soundFiles, stackCaptions, stampAss } from './speaker.js';
 import { MIN_TEXT_PX, SAFE } from './safe-zone.js';
 
@@ -578,6 +578,30 @@ export function studioAss(input: { edit: EditDecision; events: SessionEvent[]; d
   return { ass: `${styled}\n${[...lines, ...captions].join('\n')}\n`, onBlock, whoReveals };
 }
 
+/** Where the creator's cut-out sits in the wide shot, from the camera's upright shape: a wide camera low in the middle, a tall one at the left. */
+export function creatorSeat(shape: { width: number; height: number }): Seat {
+  if (shape.width > shape.height) {
+    const h = Math.round((WIDE_SEAT.w * (shape.height || 9)) / (shape.width || 16) / 2) * 2;
+    return { x: WIDE_SEAT.middleX - WIDE_SEAT.w / 2, y: WALL_H + WIDE_SEAT.below - h, w: WIDE_SEAT.w, h };
+  }
+  return { x: SEAT.creator.x, y: SEAT.creator.y, w: SEAT.creator.w, h: Math.round((SEAT.creator.w * 1920) / 1080) };
+}
+
+/** The row of the room the creator's desk is at: Who Am I seats them lower, under the card. */
+export const deskRowOf = (whoAmI: boolean) => (whoAmI ? WHO_DESK : WALL_H);
+
+/**
+ * How many frames of the camera the early cut-out check mattes (YAPPED_CUTOUT_SAMPLE, 24 when blank, 0 for
+ * no early check). b6e509's 38 s Short, 2026-12-06: 24 frames in 6 s on an idle machine against 243 s for the
+ * full cut-out; under load the 24 took up to 2.5 minutes.
+ */
+export function sampleFrames(): number {
+  const raw = process.env.YAPPED_CUTOUT_SAMPLE?.trim();
+  if (!raw) return SAMPLE_FRAMES;
+  const n = Math.round(Number(raw));
+  return Number.isFinite(n) && n >= 0 ? n : SAMPLE_FRAMES;
+}
+
 export async function renderStudioShort(opts: RenderOptions & { soundDir: string; studioDir: string; say?: (line: string) => void }): Promise<string> {
   const { projectDir, timeline, edit } = opts;
   const say = opts.say ?? (() => undefined);
@@ -604,7 +628,9 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   // was taken for a wide camera, drawn three times too tall, so the desk showed only the top of the picture.)
   const shape = cameraShape(path.join(projectDir, cam.file));
   const wide = shape.width > shape.height;
-  const wideH = wide ? Math.round((WIDE_SEAT.w * (shape.height || 9)) / (shape.width || 16) / 2) * 2 : 0;
+  const seat = creatorSeat(shape);
+  const { x: meX, y: meY, w: meW } = seat;
+  const deskRow = deskRowOf(Boolean(whoAmI));
 
   // 1. The camera, cut to the Short's own stretches, and nothing else: this is what gets cut out.
   const camCut = path.join(outDir, 'studio.cam.mp4');
@@ -615,6 +641,18 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   if (!fresh) {
     const parts = edit.cuts.map((cut, i) => `[0:v]trim=start=${Math.max(0, cut.startSec - cam.offsetSec).toFixed(4)}:end=${Math.max(0, cut.endSec - cam.offsetSec).toFixed(4)},setpts=PTS-STARTPTS,fps=${FPS},scale=${wide ? '1920:-2' : '1080:1920:force_original_aspect_ratio=increase,crop=1080:1920'},setsar=1[v${i}]`);
     await ffmpeg(['-i', path.join(projectDir, cam.file), ...(await graphFromFile([...parts, `${edit.cuts.map((_, i) => `[v${i}]`).join('')}concat=n=${edit.cuts.length}:v=1:a=0[v]`], path.join(outDir, 'studio.cam.graph.txt'))), '-map', '[v]', '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-r', String(FPS), camCut]);
+    // A few frames are cut out first and judged by the same rules: a cut-out that already fails on them
+    // goes to the speaker layout now, not after the full cut-out (minutes for a Short, hours for a whole
+    // game under load: b6e509's took 3 hours in the 5 Dec evaluation before it fell back).
+    if (process.env.YAPPED_CUTOUT !== 'any' && sampleFrames() > 0) {
+      const sample = path.join(outDir, 'studio.sample.mp4');
+      const began = Date.now();
+      await run('python', [path.join(repoRoot, 'engine', 'scripts', 'cutout.py'), camCut, sample, '--sample', String(sampleFrames())]);
+      const frames = await matteFrames(sample, 64);
+      const early = whyNotSeatedEarly(frames, 64, seat, deskRow);
+      say(`cut-out sample check (${frames.length} frames in ${Math.round((Date.now() - began) / 1000)} s): ${early ?? 'nothing wrong yet, cutting out the whole camera'}`);
+      if (early) throw new NoCleanCutout(`${early} (seen in ${frames.length} frames sampled before the full cut-out)`);
+    }
     say(`cutting the creator out of ${total.toFixed(0)} seconds of camera (on this machine: a few minutes)`);
     await run('python', [path.join(repoRoot, 'engine', 'scripts', 'cutout.py'), camCut, matte]);
     await fsp.writeFile(keyFile, key);
@@ -623,13 +661,7 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   // let whoever asked fall back to the layout that needs no cut-out.
   const cutout = matteIsClean(await matteCoverage(matte));
   if (!cutout.clean && process.env.YAPPED_CUTOUT !== 'any') throw new NoCleanCutout(cutout.why);
-  const meW = wide ? WIDE_SEAT.w : SEAT.creator.w;
-  const meH = wide ? wideH : Math.round((meW * 1920) / 1080);
-  const meX = wide ? WIDE_SEAT.middleX - WIDE_SEAT.w / 2 : SEAT.creator.x;
-  const meY = wide ? WALL_H + WIDE_SEAT.below - wideH : SEAT.creator.y;
-  const seat = { x: meX, y: meY, w: meW, h: meH };
   const where = matteShape(await matteFrames(matte), 64);
-  const deskRow = whoAmI ? WHO_DESK : WALL_H;
   const unseated = whyNotSeated(where, seat, deskRow, cutoutReport(matte));
   // (Said whether it passes or not, so a render's log shows the check was made and by how much.)
   say(`cut-out check: it stops ${Math.max(0, Math.round(deskRow - (seat.y + where.bottom * seat.h)))} px above the desk, its lowest part ${Math.round((where.shoulders ?? 0) * 100)}% as wide as its widest${unseated ? '' : ': seated'}`);

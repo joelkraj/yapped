@@ -6,6 +6,11 @@ with (alphamerge). Beside it, <matte>.json says how many frames the model lost t
 be covered with the last good one, for the studio to decide whether the cut-out is fit to show.
 
   python cutout.py <video> <matte.mp4> [start seconds] [length seconds] [model]
+  python cutout.py <video> <sample.mp4> --sample <frames> [model]
+
+With --sample it mattes only that many frames, spread evenly over the video, with the same model and the
+same firming, and writes them small, two a second, for the studio to judge the cut-out before it spends
+half an hour or more on the full matte (b6e509's whole game took 3 hours before it fell back).
 """
 import json, os, subprocess, sys, tempfile
 
@@ -105,7 +110,62 @@ class Steady:
         return {'frames': self.frames, 'covered': self.covered, 'longestHeld': self.longest}
 
 
+def sample(src, out, count, model):
+    """A few frames of the matte, spread over the video, small: judged as the full matte is, minus the
+    frames held over (there are no neighbours to hold from) and the smoothing between frames."""
+    cap = cv2.VideoCapture(src)
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    w, h = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    wanted = sorted({min(total - 1, int((i + 0.5) * total / count)) for i in range(count)}) if total > 0 else []
+    session = None
+    # (Whether the camera keyed its own background is told from the first frame, as the full matte tells it.)
+    ok, first = cap.read()
+    keyed = False
+    if ok:
+        g0 = cv2.cvtColor(first, cv2.COLOR_BGR2GRAY)
+        keyed = bool((g0 <= 4).mean() > 0.2 and all(c.max() <= 8 for c in [g0[:40, :40], g0[:40, -40:]]))
+    if ok and not keyed:
+        from rembg import new_session
+        session = new_session(model)
+    small = (512, int(512 * h / w) // 2 * 2) if w >= h else (int(512 * w / h) // 2 * 2, 512)
+    # (Written small: the studio reads mattes at 64 by 64 to judge them.)
+    side = (256, int(256 * h / w) // 2 * 2) if w >= h else (int(256 * w / h) // 2 * 2, 256)
+    writer = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', f'{side[0]}x{side[1]}', '-r', '2', '-i', '-', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '14', '-pix_fmt', 'yuv420p', '-r', '2', out], stdin=subprocess.PIPE)
+    index = 1
+    done = 0
+    for want in (wanted if ok else []):
+        if want == 0:
+            frame = first
+        else:
+            # (Read through rather than seek: a seek in H.264 lands on a key frame, not the frame asked for.)
+            while index < want:
+                if not cap.grab():
+                    break
+                index += 1
+            got, frame = cap.read()
+            index += 1
+            if not got:
+                break
+        if keyed:
+            mask = black_key(frame).astype(np.float32)
+        else:
+            from rembg import remove
+            mask = remove(cv2.resize(frame, small, interpolation=cv2.INTER_AREA), session=session, only_mask=True)
+            mask = firm(np.asarray(mask).astype(np.float32))
+        mask = np.clip(fade_top(cv2.resize(mask, side, interpolation=cv2.INTER_AREA)), 0, 255)
+        writer.stdin.write(mask.astype(np.uint8).tobytes())
+        done += 1
+    writer.stdin.close()
+    writer.wait()
+    with open(out + '.json', 'w') as f:
+        json.dump({'sample': True, 'keyed': bool(keyed), 'frames': done, 'of': total}, f)
+    print(f'matte sample: {done} of {total} frames -> {out}')
+
+
 def main():
+    if len(sys.argv) > 4 and sys.argv[3] == '--sample':
+        sample(sys.argv[1], sys.argv[2], int(sys.argv[4]), sys.argv[5] if len(sys.argv) > 5 else 'u2net')
+        return
     src, out = sys.argv[1], sys.argv[2]
     start = float(sys.argv[3]) if len(sys.argv) > 3 else 0.0
     length = float(sys.argv[4]) if len(sys.argv) > 4 else 0.0

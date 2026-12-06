@@ -58,14 +58,18 @@ export interface MatteShape {
 /** How much of a row has to be the person for the row to count as theirs. */
 const ROW_KEPT = 0.04;
 
-const median = (values: number[]) => {
+/** The value `share` of the way up the values (0.5 the middle one), 0 for none. */
+const atShare = (values: number[], share: number) => {
   if (!values.length) return 0;
   const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)]!;
+  return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))]!;
 };
 
-/** Where the person is, from frames of the matte at `side` by `side` (one byte a pixel, 0 to 255). */
-export function matteShape(frames: Uint8Array[], side: number): MatteShape {
+/**
+ * Where the person is, from frames of the matte at `side` by `side` (one byte a pixel, 0 to 255): the
+ * middle frame's value of each measure, or the value `share` of the way up them.
+ */
+export function matteShape(frames: Uint8Array[], side: number, share = 0.5): MatteShape {
   const tops: number[] = [];
   const bottoms: number[] = [];
   const middles: number[] = [];
@@ -102,7 +106,7 @@ export function matteShape(frames: Uint8Array[], side: number): MatteShape {
     const tail = rows.slice(-Math.max(2, Math.round(rows.length / 4)));
     shoulders.push(widest ? tail.reduce((sum, n) => sum + n, 0) / tail.length / widest : 0);
   }
-  return { cutAtTop: frames.length ? cut / frames.length : 0, top: median(tops), bottom: median(bottoms), middle: median(middles), ...(shoulders.length ? { shoulders: median(shoulders) } : {}) };
+  return { cutAtTop: frames.length ? cut / frames.length : 0, top: atShare(tops, share), bottom: atShare(bottoms, share), middle: atShare(middles, share), ...(shoulders.length ? { shoulders: atShare(shoulders, share) } : {}) };
 }
 
 /** How many frames of the matte a second the studio looks at to judge where the person is. */
@@ -197,4 +201,32 @@ export function whyNotSeated(shape: MatteShape, seat: Seat, deskRow: number, rep
 export function creatorShotTop(designed: number, seat: Seat, shape: MatteShape, headCard?: { y: number }): number {
   if (headCard || shape.cutAtTop < 0.5) return designed;
   return Math.max(designed, Math.round(seat.y));
+}
+
+/** How many frames of the camera the early check mattes, spread evenly over the Short, when nothing says otherwise. */
+export const SAMPLE_FRAMES = 24;
+
+/**
+ * The share of the sampled frames that must fail for the early check to send a Short to the speaker layout.
+ * Measured 2026-12-06 on the 102 studio mattes of the Phase 3 scratch copies, 24 frames each: where the
+ * full check fails on b6e509, e1f767, 37c146 and fc1d12 (36 mattes), 75% or more of the sampled frames
+ * fail; where it passes (64 mattes), at most 58% do. b5596f's close camera swings between shoulders kept
+ * and lost from moment to moment (46% of the sample fails on both of the 2 of its 12 mattes the full
+ * check fails), so its full check is near a coin toss: taken by the middle frame, as the full check is,
+ * the sample sent one of its passing Shorts away; at two thirds it sends none, and leaves those 2 to the
+ * full check.
+ */
+export const EARLY_SHARE = 2 / 3;
+
+/**
+ * The same check made on a few frames matted before the full cut-out (scripts/cutout.py --sample): null
+ * when nothing is clearly wrong with them, so the full cut-out is made and checked again, or why the
+ * creator cannot be seated, so the Short goes to the speaker layout without it. It speaks only when two
+ * thirds of the frames fail (`EARLY_SHARE`), where the full check goes by the middle frame: a Short it
+ * lets through is still checked in full. The sample has no frames the model lost and had covered, so
+ * only where the cut-out stops and how wide its bottom is are judged.
+ */
+export function whyNotSeatedEarly(frames: Uint8Array[], side: number, seat: Seat, deskRow: number): string | null {
+  if (!frames.length) return null;
+  return whyNotSeated(matteShape(frames, side, EARLY_SHARE), seat, deskRow, null);
 }

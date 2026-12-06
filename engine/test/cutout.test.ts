@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { creatorShotTop, FLOAT_ALLOWED, SHOULDERS_NEEDED, matteFrames, matteShape, MATTE_SAMPLES_A_SECOND, shownShape, whyNotSeated, type MatteShape } from '../src/render/cutout.js';
+import { creatorShotTop, EARLY_SHARE, FLOAT_ALLOWED, SAMPLE_FRAMES, SHOULDERS_NEEDED, matteFrames, matteShape, MATTE_SAMPLES_A_SECOND, shownShape, whyNotSeated, whyNotSeatedEarly, type MatteShape } from '../src/render/cutout.js';
+import { creatorSeat, sampleFrames } from '../src/render/studio.js';
 
 const SIDE = 64;
 /** A matte frame with the person filling rows `from` to `to` (exclusive), columns `left` to `right`. */
@@ -159,4 +160,68 @@ test("the matte's own rules hold over lost frames, firm up the model's grey and 
   }
   const run = spawnSync('python', [script], { encoding: 'utf8', cwd: path.dirname(script) });
   assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+});
+
+test('the early check sends a Short away only when two thirds of the sampled frames fail, and leaves the rest to the full check', () => {
+  // (b6e509, e1f767, 37c146 and fc1d12, 2026-12-06: 75% or more of 24 sampled frames fail where the full
+  // check fails; b5596f's close camera fails on 29 to 58% of them and its full check goes either way.)
+  const sample = (heads: number, bodies: number) => [...Array.from({ length: heads }, () => headFrame(64)), ...Array.from({ length: bodies }, bodyFrame)];
+  assert.match(whyNotSeatedEarly(sample(24, 0), SIDE, wide, 799) ?? '', /not their shoulders/);
+  assert.match(whyNotSeatedEarly(sample(18, 6), SIDE, wide, 799) ?? '', /not their shoulders/);
+  // 14 of 24 (58%, b5596f's does-10-years Short, which the full check seats): no early answer.
+  assert.equal(whyNotSeatedEarly(sample(14, 10), SIDE, wide, 799), null);
+  assert.equal(whyNotSeatedEarly(sample(0, 24), SIDE, wide, 799), null);
+  // Nothing sampled is no answer either: the full check decides.
+  assert.equal(whyNotSeatedEarly([], SIDE, wide, 799), null);
+  // A head floating well above the desk in most frames.
+  const floating = Array.from({ length: 24 }, (_, i) => (i < 20 ? frame(12, 40, 10, 54) : bodyFrame()));
+  assert.match(whyNotSeatedEarly(floating, SIDE, portrait, 850) ?? '', /float/);
+  assert.ok(EARLY_SHARE > 0.58 && EARLY_SHARE < 0.75);
+});
+
+test('the early check samples YAPPED_CUTOUT_SAMPLE frames, 24 when blank, none when 0', () => {
+  const before = process.env.YAPPED_CUTOUT_SAMPLE;
+  try {
+    delete process.env.YAPPED_CUTOUT_SAMPLE;
+    assert.equal(sampleFrames(), SAMPLE_FRAMES);
+    process.env.YAPPED_CUTOUT_SAMPLE = '0';
+    assert.equal(sampleFrames(), 0);
+    process.env.YAPPED_CUTOUT_SAMPLE = '40';
+    assert.equal(sampleFrames(), 40);
+    process.env.YAPPED_CUTOUT_SAMPLE = 'lots';
+    assert.equal(sampleFrames(), SAMPLE_FRAMES);
+  } finally {
+    if (before === undefined) delete process.env.YAPPED_CUTOUT_SAMPLE;
+    else process.env.YAPPED_CUTOUT_SAMPLE = before;
+  }
+  // The seat the early and full checks share: a wide camera low in the middle, a tall one at the left.
+  assert.deepEqual(creatorSeat({ width: 1920, height: 1080 }), wide);
+  assert.deepEqual(creatorSeat({ width: 1080, height: 1920 }), portrait);
+});
+
+test('cutout.py --sample mattes that many frames spread over the video, small and two a second, for the early check', async (t) => {
+  const probe = spawnSync('python', ['-c', 'import cv2, numpy'], { encoding: 'utf8' });
+  if (probe.status !== 0 || spawnSync('ffmpeg', ['-version']).status !== 0) {
+    t.skip('python with cv2 and numpy, or ffmpeg, is not on this machine');
+    return;
+  }
+  // A camera that keys its own background to black (so no model is loaded): a grey person on black, 4 s.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sample-'));
+  const cam = path.join(dir, 'cam.mp4');
+  const made = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=black:s=640x360:r=30:d=4', '-vf', 'drawbox=x=220:y=60:w=200:h=300:color=0x808080:t=fill', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', cam]);
+  assert.equal(made.status, 0, String(made.stderr));
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const out = path.join(dir, 'sample.mp4');
+  const run = spawnSync('python', [path.join(here, '..', 'scripts', 'cutout.py'), cam, out, '--sample', '6'], { encoding: 'utf8' });
+  assert.equal(run.status, 0, `${run.stdout}
+${run.stderr}`);
+  const report = JSON.parse(fs.readFileSync(`${out}.json`, 'utf8'));
+  assert.deepEqual(report, { sample: true, keyed: true, frames: 6, of: 120 });
+  const size = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height,r_frame_rate', '-of', 'csv=p=0', out], { encoding: 'utf8' }).stdout.trim();
+  assert.equal(size, '256,144,2/1');
+  const frames = await matteFrames(out, 64);
+  assert.equal(frames.length, 6);
+  // The person is kept, down to the bottom of the picture, in every frame.
+  const where = matteShape(frames, 64);
+  assert.ok(where.bottom > 0.95 && where.top > 0.1 && where.top < 0.25, JSON.stringify(where));
 });
