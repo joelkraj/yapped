@@ -18,8 +18,10 @@ test("a destination behind another's account says whose it is and that it will n
   assert.equal(note, 'through "Alias" · the same account as "Main" on YouTube, which is already getting it (remotely-scheduled): this one will not get a second copy');
   assert.doesNotMatch(note, /^already/);
   assert.match(targetNote({ ...alias, existing: 'published' as const }, known), /"Main" on YouTube, which already has it: this one will not get a second copy/);
-  // Two boxes on the card behind one account, nothing sent yet.
-  assert.equal(targetNote({ ...alias, existing: undefined }, known), 'through "Alias" · the same account as "Main" on YouTube: this one will not get a second copy');
+  // Two boxes on the card behind one account, nothing sent yet: there is no first copy to speak of, so choose one (engine/src/publish/views.ts).
+  const twin = targetNote({ ...alias, existing: undefined }, known);
+  assert.equal(twin, 'through "Alias" · the same account as "Main" on YouTube: choose one of them, it gets one copy');
+  assert.doesNotMatch(twin, /second copy/);
 });
 
 test("a destination's own post is still said as its own", () => {

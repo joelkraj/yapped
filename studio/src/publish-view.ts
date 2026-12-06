@@ -162,8 +162,9 @@ export function targetNote(t: Pick<ReviewTarget, 'sameAccountAs' | 'other' | 'pr
   if (t.other) parts.push(`through "${t.profileName ?? t.profileId}"`);
   if (t.sameAccountAs) {
     const other = destinationWords(t.sameAccountAs, known);
-    const has = !t.existing ? '' : t.existing === 'published' ? ', which already has it' : `, which is already getting it (${t.existing})`;
-    parts.push(`the same account as ${other}${has}: this one will not get a second copy`);
+    // With nothing sent to that account yet, the two boxes are one account: pick one, as the engine says.
+    if (!t.existing) parts.push(`the same account as ${other}: choose one of them, it gets one copy`);
+    else parts.push(`the same account as ${other}, which ${t.existing === 'published' ? 'already has it' : `is already getting it (${t.existing})`}: this one will not get a second copy`);
   }
   return parts.join(' · ');
 }
