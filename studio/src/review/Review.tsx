@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ApprovalResult, ReviewCard } from '@yapped/shared';
 import { engineFetch } from '../engine';
-import { editorialLabel, resultLine, targetNote } from '../publish-view';
+import { editorialLabel, readTypedWords, resultLine, targetNote } from '../publish-view';
 import { clipBounds, clock, currentRevision, lengthWith, nudge, reviewChoices, setFromPlayhead, startingWords, STATE_WORD, steadyLink, type Captions, type ClipView, type ShowSummary, type ShowView, type Span } from './review-view';
 import './review.css';
+
+const REVIEW_WORDS_KEY = 'reviewTypedWordsV1';
+/** The profiles a card's targets name, for saying which profile's account another destination is. */
+const profilesOf = (targets: ReviewCard['targets']) => targets.map((t) => ({ id: t.profileId, name: t.profileName ?? t.profileId }));
 
 /**
  * The long-show review: a show's segments and chapters, the Shorts and segment videos the producer
@@ -43,7 +47,15 @@ export function Review() {
   const [filter, setFilter] = useState<Filter>('suggested');
   const [segmentFilter, setSegmentFilter] = useState('');
   const [chosen, setChosen] = useState<Record<string, string[]>>({});
-  const [words, setWords] = useState<Record<string, Captions>>({});
+  // Typed words stay on this device through a send, a reload and a tab change, as on the Publishing tab.
+  const [words, setWords] = useState<Record<string, Captions>>(() => readTypedWords(sessionStorage.getItem(REVIEW_WORDS_KEY)));
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(REVIEW_WORDS_KEY, JSON.stringify(words));
+    } catch {
+      // A full or blocked storage only means a reload forgets them.
+    }
+  }, [words]);
   const [results, setResults] = useState<ApprovalResult[]>([]);
   const [busy, setBusy] = useState('');
 
@@ -531,9 +543,8 @@ function ClipDetail({
                 <span>
                   {t.visibility}
                   {t.intendedAt ? ` · ${t.localTime ?? t.intendedAt} ${t.timezone}` : ' · straight away'}
-                  {t.existing ? ` · already ${t.existing}` : ''}
                   {t.health !== 'connected' ? ` · ${t.health}` : ''}
-                  {targetNote(t) ? ` · ${targetNote(t)}` : ''}
+                  {targetNote(t, profilesOf(card.targets)) ? ` · ${targetNote(t, profilesOf(card.targets))}` : ''}
                 </span>
               </li>
             ))}
