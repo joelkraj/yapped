@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Timeline } from '@yapped/shared';
 import { getLlm, type LlmProvider } from '../llm/llm.js';
 import type { SessionEvent } from '../render/autoedit.js';
-import { beatsFor, memoryNotes, parse, passesEditorialGate, PICK, PICKER_MODEL, repair, REVIEW, taste, type Moment, type Unit } from '../render/moments.js';
+import { beatsFor, memoryNotes, parse, passesEditorialGate, PICK, PICKER_MODEL, proposedShorts, repair, REVIEW, reviewVerdict, taste, withVerdict, type Moment, type ShortStrategy, type Unit } from '../render/moments.js';
 import { ledgerLines, markedCount, type Editorial, type Span } from './evidence.js';
 import { sameExchanges, type Link } from './lineage.js';
 import { notesIn, type IndexSegment, type IndexWindow, type LongIndex } from './long-index.js';
@@ -50,6 +50,8 @@ export interface WindowProposal {
   title: string;
   stake: string;
   why: string;
+  /** What kind of Short the picker meant it as (a moment, a complete or an extended challenge). */
+  strategy?: ShortStrategy;
   /** The window's own sentence numbers. */
   units: number[];
   review?: Moment['review'];
@@ -220,6 +222,7 @@ export function candidatesOf(index: LongIndex, units: Unit[], selection: Selecti
           title,
           stake: (proposal.stake ?? '').slice(0, 30),
           why: proposal.why ?? '',
+          ...(proposal.strategy ? { strategy: proposal.strategy } : {}),
           ...(review ? { review } : {}),
           post: proposal.post === true,
           ...(marked ? { marked } : {}),
@@ -263,30 +266,31 @@ export function modelChooser(llm: LlmProvider, model = PICKER_MODEL): WindowChoo
       { role: 'system', content: PICK + WINDOW_NOTE + taste(input.channel) },
       { role: 'user', content: `${names.creator} is the creator, ${names.cohost} is the AI cohost, and PRODUCER is the off-camera game conductor. This is ${where}. Propose up to ${PER_WINDOW} Shorts, or none.\n\nCONTEXT\n${context.join('\n') || '(the segment starts here)'}\n\nTHE WINDOW\n${script.join('\n')}\n\nWHAT HAPPENED\n${input.happened.join('\n') || '(nothing the game could observe)'}` },
     ]);
-    const proposed = parse<{ shorts?: { title?: string; stake?: string; why?: string; ranges?: [number, number][] }[] }>(first.text);
-    if (!proposed) throw new Error(`the picker did not answer with JSON: ${first.text.slice(0, 200)}`);
+    const answer = parse<unknown>(first.text);
+    if (!answer) throw new Error(`the picker did not answer with JSON: ${first.text.slice(0, 200)}`);
+    // (Each proposal and verdict is checked on its own: a malformed one is left out and logged, the rest kept.)
+    const say = (line: string) => console.log(`   ${input.window.id}: ${line}`);
     const out: WindowProposal[] = [];
-    for (const short of (proposed.shorts ?? []).slice(0, PER_WINDOW)) {
+    for (const short of proposedShorts(answer, units.length, say).slice(0, PER_WINDOW)) {
       const chosen: number[] = [];
-      for (const [from, to] of short.ranges ?? []) for (let i = Math.min(from, to); i <= Math.max(from, to); i++) chosen.push(i);
+      for (const [from, to] of short.ranges) for (let i = from; i <= to; i++) chosen.push(i);
       let kept = repair(units, chosen);
       if (kept.length < 2) continue;
       const reviewed = await llm.complete(model, [
         { role: 'system', content: REVIEW },
         { role: 'user', content: `THE OPENING TITLE\n${input.segment.title}\n${(short.stake ?? '').slice(0, 30) || '(no line under it)'}\n\nTHE CUT ("${short.title ?? ''}")\n${kept.map((i) => `[${i}] ${who(units[i]!)}: ${units[i]!.text}`).join('\n')}\n\nTHE WHOLE SESSION (here: one window of a long show, with what came just before it as context)\nCONTEXT\n${context.join('\n') || '(none)'}\n\n${script.join('\n')}` },
       ]);
-      const verdict = parse<{ hook?: number; payoff?: number; clarity?: number; conflict?: number; premise?: number; coherent?: number; end_at?: number | null; setup?: [number, number] | null; drop?: [number, number][]; post?: boolean; note?: string }>(reviewed.text);
-      if (!verdict) continue;
-      const next = new Set(kept);
-      if (typeof verdict.end_at === 'number' && next.has(verdict.end_at)) for (const i of kept) if (i > verdict.end_at) next.delete(i);
-      for (const [from, to] of verdict.drop ?? []) for (let i = Math.min(from, to); i <= Math.max(from, to); i++) next.delete(i);
-      if (verdict.setup && verdict.setup[1] < kept[0]! && verdict.setup[0] >= 0 && verdict.setup[1] - verdict.setup[0] < 8) for (let i = verdict.setup[0]; i <= verdict.setup[1]; i++) next.add(i);
-      kept = repair(units, [...next]);
+      const verdict = reviewVerdict(parse<unknown>(reviewed.text), units.length, `"${short.title}"`, say);
+      if (!verdict) {
+        say(`left out "${short.title}": the reviewer returned no usable verdict`);
+        continue;
+      }
+      kept = repair(units, withVerdict(kept, verdict));
       if (kept.length < 2) continue;
       // Two cuts from one window never share a sentence: the first, the better one, keeps it.
       if (out.some((other) => other.units.some((i) => kept.includes(i)))) continue;
-      const review = { hook: verdict.hook ?? 0, payoff: verdict.payoff ?? 0, clarity: verdict.clarity ?? 0, conflict: verdict.conflict ?? 0, ...(typeof verdict.premise === 'number' ? { premise: verdict.premise } : {}), ...(typeof verdict.coherent === 'number' ? { coherent: verdict.coherent } : {}), note: verdict.note ?? '' };
-      out.push({ title: short.title ?? 'Untitled', stake: short.stake ?? '', why: short.why ?? '', units: kept, review, post: verdict.post === true });
+      const review = { hook: verdict.hook, payoff: verdict.payoff, clarity: verdict.clarity, conflict: verdict.conflict, ...(verdict.premise !== undefined ? { premise: verdict.premise } : {}), ...(verdict.coherent !== undefined ? { coherent: verdict.coherent } : {}), note: verdict.note };
+      out.push({ title: short.title, stake: short.stake, why: short.why, ...(short.strategy ? { strategy: short.strategy } : {}), units: kept, review, post: verdict.post });
     }
     return out;
   };

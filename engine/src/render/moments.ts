@@ -464,6 +464,146 @@ export function parse<T>(text: string): T | null {
   }
 }
 
+/** A Short the picker proposed, as the rest of the step can use it (see proposedShorts). */
+export interface ProposedShort {
+  title: string;
+  stake: string;
+  why: string;
+  strategy?: ShortStrategy;
+  /** Sentence numbers, each pair from and to (inclusive), all inside the script. */
+  ranges: [number, number][];
+}
+
+/** What the second reader made of a cut, as the rest of the step can use it (see reviewVerdict). */
+export interface ReviewVerdict {
+  hook: number;
+  payoff: number;
+  clarity: number;
+  conflict: number;
+  premise?: number;
+  coherent?: number;
+  endAt: number | null;
+  setup: [number, number] | null;
+  drop: [number, number][];
+  post: boolean;
+  note: string;
+}
+
+/** A whole number written as a number or as digits ("12"), or null. */
+const wholeNumber = (value: unknown): number | null => {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && /^\s*-?\d+\s*$/.test(value) ? Number(value) : NaN;
+  return Number.isInteger(n) ? n : null;
+};
+
+/**
+ * Sentence ranges as a model wrote them, checked against a script of `count` sentences: a pair of whole
+ * numbers ([3, 7]) or one number (5, read as [5, 5]). A range reaching past the script is cut back to it;
+ * one wholly outside it, or anything else, is left out and said why (`log`).
+ */
+export function sentenceRanges(value: unknown, count: number, what: string, log: (line: string) => void): [number, number][] {
+  if (value === undefined || value === null) return [];
+  // One pair written on its own ([3, 7]) rather than in a list of them.
+  const list: unknown[] = Array.isArray(value) ? (value.length === 2 && value.every((each) => wholeNumber(each) !== null) ? [value] : value) : [value];
+  const out: [number, number][] = [];
+  for (const entry of list) {
+    const pair = Array.isArray(entry) ? entry.map(wholeNumber) : [wholeNumber(entry), wholeNumber(entry)];
+    if (pair.length !== 2 || pair[0] === null || pair[1] === null) {
+      log(`${what}: left out ${JSON.stringify(entry)?.slice(0, 60)}, not a sentence range`);
+      continue;
+    }
+    const from = Math.max(0, Math.min(pair[0]!, pair[1]!));
+    const to = Math.min(count - 1, Math.max(pair[0]!, pair[1]!));
+    if (from > to) {
+      log(`${what}: left out ${JSON.stringify(entry)}, outside the ${count} sentences`);
+      continue;
+    }
+    out.push([from, to]);
+  }
+  return out;
+}
+
+/**
+ * The picker's proposals, checked one by one against a script of `count` sentences. A proposal that is
+ * not an object, or has no range left once its ranges are checked, is left out with the reason logged;
+ * the rest are kept, so one malformed proposal never costs the others (b5596f's answer had thrown on
+ * one, and the whole paid answer was lost).
+ */
+export function proposedShorts(raw: unknown, count: number, log: (line: string) => void): ProposedShort[] {
+  const shorts = raw && typeof raw === 'object' ? (raw as { shorts?: unknown }).shorts : undefined;
+  if (shorts === undefined || shorts === null) return [];
+  if (!Array.isArray(shorts)) {
+    log(`the picker's "shorts" was not a list: ${JSON.stringify(shorts)?.slice(0, 80)}`);
+    return [];
+  }
+  const text = (value: unknown) => (typeof value === 'string' ? value : typeof value === 'number' ? String(value) : '');
+  const out: ProposedShort[] = [];
+  shorts.forEach((short, n) => {
+    if (!short || typeof short !== 'object' || Array.isArray(short)) {
+      log(`left out proposal ${n + 1}: not a Short (${JSON.stringify(short)?.slice(0, 60)})`);
+      return;
+    }
+    const entry = short as Record<string, unknown>;
+    const title = text(entry.title) || 'Untitled';
+    const ranges = sentenceRanges(entry.ranges, count, `"${title}"`, log);
+    if (!ranges.length) {
+      log(`left out "${title}": no sentence range in it`);
+      return;
+    }
+    out.push({ title, stake: text(entry.stake), why: text(entry.why), ...(isStrategy(entry.strategy) ? { strategy: entry.strategy } : {}), ranges });
+  });
+  return out;
+}
+
+/**
+ * The second reader's verdict, checked against a script of `count` sentences. A mark that is not a
+ * number from 0 to 10 counts as 0, an end or a setup that is not in the script is ignored, and a drop
+ * keeps the ranges that are; each is logged. Null only when the answer is not an object at all.
+ */
+export function reviewVerdict(raw: unknown, count: number, what: string, log: (line: string) => void): ReviewVerdict | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const v = raw as Record<string, unknown>;
+  const mark = (key: string): number | undefined => {
+    if (v[key] === undefined || v[key] === null) return undefined;
+    const n = typeof v[key] === 'number' ? (v[key] as number) : typeof v[key] === 'string' ? Number(v[key]) : NaN;
+    if (Number.isFinite(n) && n >= 0 && n <= 10) return n;
+    log(`${what}: the mark for ${key} (${JSON.stringify(v[key])?.slice(0, 30)}) is not 0 to 10, so counts as 0`);
+    return 0;
+  };
+  let endAt = v.end_at === undefined || v.end_at === null ? null : wholeNumber(v.end_at);
+  if (endAt !== null && (endAt < 0 || endAt >= count)) endAt = null;
+  if (endAt === null && v.end_at !== undefined && v.end_at !== null) log(`${what}: ignored end_at ${JSON.stringify(v.end_at)?.slice(0, 30)}, not a sentence`);
+  let setup: [number, number] | null = null;
+  if (v.setup !== undefined && v.setup !== null) {
+    const ranges = sentenceRanges(Array.isArray(v.setup) && v.setup.length === 2 && !Array.isArray(v.setup[0]) ? [v.setup] : v.setup, count, `${what} setup`, log);
+    if (ranges.length === 1) setup = ranges[0]!;
+    else log(`${what}: ignored setup ${JSON.stringify(v.setup)?.slice(0, 40)}, not one sentence range`);
+  }
+  const post = v.post === true || v.post === 'true';
+  return {
+    hook: mark('hook') ?? 0,
+    payoff: mark('payoff') ?? 0,
+    clarity: mark('clarity') ?? 0,
+    conflict: mark('conflict') ?? 0,
+    ...(mark('premise') !== undefined ? { premise: mark('premise')! } : {}),
+    ...(mark('coherent') !== undefined ? { coherent: mark('coherent')! } : {}),
+    endAt,
+    setup,
+    drop: sentenceRanges(v.drop, count, `${what} drop`, log),
+    post,
+    note: typeof v.note === 'string' ? v.note : '',
+  };
+}
+
+/** A cut with a verdict's changes made: ended early, sentences dropped, a short setup from before it put back. */
+export function withVerdict(kept: number[], verdict: ReviewVerdict): number[] {
+  const next = new Set(kept);
+  if (verdict.endAt !== null && next.has(verdict.endAt)) for (const i of kept) if (i > verdict.endAt) next.delete(i);
+  for (const [from, to] of verdict.drop) for (let i = from; i <= to; i++) next.delete(i);
+  // A setup is a short run from before the cut, not a second Short stapled on.
+  if (verdict.setup && verdict.setup[1] < kept[0]! && verdict.setup[1] - verdict.setup[0] < 8) for (let i = verdict.setup[0]; i <= verdict.setup[1]; i++) next.add(i);
+  return [...next];
+}
+
 /**
  * Find the Shorts in a session, best first.
  *
@@ -515,8 +655,10 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
     { role: 'system', content: PICK + taste(channel) },
     { role: 'user', content: `${names.creator} is the creator, ${names.cohost} is the AI cohost, and PRODUCER is the off-camera game conductor. Propose up to ${count + 1} Shorts.\n\n${script.join('\n')}\n\nWHAT HAPPENED\n${happened.join('\n') || '(nothing the game could observe)'}` },
   ]);
-  const proposed = parse<{ shorts?: { title?: string; stake?: string; why?: string; strategy?: string; ranges?: [number, number][] }[] }>(first.text);
-  if (!proposed) throw new Error(`the picker did not answer with JSON: ${first.text.slice(0, 200)}`);
+  const answer = parse<unknown>(first.text);
+  if (!answer) throw new Error(`the picker did not answer with JSON: ${first.text.slice(0, 200)}`);
+  const say = (line: string) => console.log(`   ${line}`);
+  const proposed = proposedShorts(answer, units.length, say);
 
   // What the opening title will say: the deck's own name for the game.
   const deckDir = path.join(projectDir, 'deck');
@@ -524,9 +666,9 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
   const gameName = deckFile ? ((JSON.parse(fs.readFileSync(path.join(deckDir, deckFile), 'utf8')) as { title?: string }).title ?? '') : '';
 
   const moments: Moment[] = [];
-  for (const short of proposed.shorts ?? []) {
+  for (const short of proposed) {
     const chosen: number[] = [];
-    for (const [from, to] of short.ranges ?? []) for (let i = Math.min(from, to); i <= Math.max(from, to); i++) chosen.push(i);
+    for (const [from, to] of short.ranges) for (let i = from; i <= to; i++) chosen.push(i);
     let kept = repair(units, chosen);
     if (kept.length < 2) continue;
 
@@ -536,18 +678,13 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
       { role: 'system', content: REVIEW },
       { role: 'user', content: `THE OPENING TITLE\n${gameName || 'the name of the game'}\n${(short.stake ?? '').slice(0, 30) || '(no line under it)'}\n\nTHE CUT ("${short.title ?? ''}")\n${kept.map((i) => `[${i}] ${who(units[i]!)}: ${units[i]!.text}`).join('\n')}\n\nTHE WHOLE SESSION\n${around.join('\n')}` },
     ]);
-    const verdict = parse<{ hook?: number; payoff?: number; clarity?: number; conflict?: number; premise?: number; coherent?: number; end_at?: number | null; setup?: [number, number] | null; drop?: [number, number][]; post?: boolean; note?: string }>(reviewed.text);
+    const verdict = reviewVerdict(parse<unknown>(reviewed.text), units.length, `"${short.title}"`, say);
     if (!verdict) {
       console.log(`   dropped "${short.title}": reviewer returned no usable verdict`);
       continue;
     }
-    const next = new Set(kept);
-    if (typeof verdict.end_at === 'number' && next.has(verdict.end_at)) for (const i of kept) if (i > verdict.end_at) next.delete(i);
-    for (const [from, to] of verdict.drop ?? []) for (let i = Math.min(from, to); i <= Math.max(from, to); i++) next.delete(i);
-    // A setup is a short run from before the cut, not a second Short stapled on.
-    if (verdict.setup && verdict.setup[1] < kept[0]! && verdict.setup[1] - verdict.setup[0] < 8) for (let i = verdict.setup[0]; i <= verdict.setup[1]; i++) next.add(i);
-    kept = repair(units, [...next]);
-    const review: EditorialReview = { hook: verdict.hook ?? 0, payoff: verdict.payoff ?? 0, clarity: verdict.clarity ?? 0, conflict: verdict.conflict ?? 0, ...(typeof verdict.premise === 'number' ? { premise: verdict.premise } : {}), ...(typeof verdict.coherent === 'number' ? { coherent: verdict.coherent } : {}), note: verdict.note ?? '' };
+    kept = repair(units, withVerdict(kept, verdict));
+    const review: EditorialReview = { hook: verdict.hook, payoff: verdict.payoff, clarity: verdict.clarity, conflict: verdict.conflict, ...(verdict.premise !== undefined ? { premise: verdict.premise } : {}), ...(verdict.coherent !== undefined ? { coherent: verdict.coherent } : {}), note: verdict.note };
     const mark = (review.hook + review.payoff + review.clarity + review.conflict) / 4;
     // The bar marks a cut, it does not remove it: the creator chooses from all of them, and their Post
     // and Skip are what teach the picker. Only a cut with nothing left in it is dropped.
@@ -560,12 +697,12 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
     // Two cuts never share a sentence: the better one, which came first, keeps it.
     if (moments.some((moment) => moment.units.some((i) => kept.includes(i)))) continue;
 
-    const title = (short.title ?? 'Untitled').slice(0, 80);
+    const title = short.title.slice(0, 80);
     let id = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40).replace(/-$/, '') || `short-${moments.length + 1}`;
     while (moments.some((moment) => moment.id === id) || fs.existsSync(path.join(projectDir, 'edits', `${id}.json`))) id = `${id}-${moments.length + 2}`;
     const memories = memoriesIn(units, kept, reminders);
     const marked = markedCount(kept.map((i) => units[i]!), editorial.marks);
-    moments.push({ id, title, stake: (short.stake ?? '').slice(0, 30), why: short.why ?? '', review, post: verdict.post === true, ...(marked ? { marked } : {}), ...(belowBar ? { belowBar } : {}), ...(memories.length ? { memories } : {}), ...(isStrategy(short.strategy) ? { strategy: short.strategy } : {}), units: kept, hot: kept.filter((i) => heat(signals[i]!) >= 2).length, beats: beatsFor(units, kept, timeline) });
+    moments.push({ id, title, stake: short.stake.slice(0, 30), why: short.why, review, post: verdict.post, ...(marked ? { marked } : {}), ...(belowBar ? { belowBar } : {}), ...(memories.length ? { memories } : {}), ...(short.strategy ? { strategy: short.strategy } : {}), units: kept, hot: kept.filter((i) => heat(signals[i]!) >= 2).length, beats: beatsFor(units, kept, timeline) });
   }
   // The order is the first reader's, who saw the whole session. The second reader's marks are shown, not
   // ranked on: marking the same cut twice gives different numbers.
