@@ -1,6 +1,6 @@
 import type { Cut, Timeline } from '@yapped/shared';
 import { getLlm } from '../llm/llm.js';
-import { editStyle, inOrder, planCuts, speechIn, splitGlued, unwrittenLines, type SessionEvent } from './autoedit.js';
+import { editStyle, inOrder, planCuts, RESULT_ROUND_REACH_SEC, speechIn, splitGlued, unwrittenLines, type SessionEvent } from './autoedit.js';
 import { beatsFor, COMPLETE_CHALLENGE_SEC, sessionUnits, type Moment, type ShortStrategy, type Unit } from './moments.js';
 import { sessionWords } from './words.js';
 
@@ -514,6 +514,12 @@ export function planWholeGame(units: Unit[], events: SessionEvent[], colour: Rec
     const chosen = (colour[item.number] ?? []).filter((i) => all.some((entry) => entry.i === i && entry.unit.speaker !== 'producer' && !FILLER.test(entry.unit.text.trim()) && !NOT_A_LINE.test(entry.unit.text.trim())));
     const reactions = chosen.length ? chosen : (['cohost', 'creator'] as const).map((who) => after.find((entry) => entry.unit.speaker === who)?.i).filter((i): i is number => i !== undefined).sort((a, b) => a - b);
     take(reactions[0]);
+    // The item's result is in the cut: when nothing kept is near the moment it goes, the first thing said
+    // once it has gone is kept, so the result rings and the board's change is seen. b6e509's lasagne was
+    // given up at 102.5 s ("Take it for five.") and logged sold at 142.05 s; the reader's lines for it were
+    // both from before 115 s, and the tight cut (5 Dec, arm C) jumped from there to the next item with the
+    // sale never rung. (Without a reader's choice the first line once it goes is the reaction anyway.)
+    if (item.settled && !Number.isNaN(item.settledSec) && ![...kept].some((i) => units[i]!.endSec >= item.settledSec - RESULT_ROUND_REACH_SEC && units[i]!.startSec < item.settledSec + REACTION_WITHIN_SEC)) take(after[0]?.i, true);
     for (const move of moves.slice(1, -2).reverse()) take(move.i);
     take(reactions[1]);
     spare = Math.max(0, Math.min(room, ITEM_CEILING_SEC - each));

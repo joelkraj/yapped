@@ -358,3 +358,16 @@ test('a card it gets on its first question is still a Short of its own', () => {
   assert.ok(hulk, cards.map((card) => `${card.card} ${(card.endSec - card.startSec).toFixed(1)}s`).join(', '));
   assert.deepEqual(hulk.units.map((i) => units[i]!.text), ['Am I Hulk?', 'What? Yes!', 'First try, baby.', 'No way.']);
 });
+
+test("an item's result is kept in the cut when the lines chosen for it are all from before it went", () => {
+  // b6e509 (5 Dec, arm C): the lasagne was given up at 102.5 s and logged sold at 142.05 s; both lines
+  // chosen for it were from before 115 s, and the tight cut went to the next item with the sale never rung.
+  const { events, units } = auction();
+  for (const event of events) if (event.t === 22 && (event.type === 'sound' || event.phase === 'sold')) event.t = 50;
+  units.push({ speaker: 'cohost', startSec: 50.6, endSec: 51.6, text: 'Fine. It is yours.' });
+  units.sort((a, b) => a.startSec - b.startSec);
+  const find = (text: string) => units.findIndex((unit) => unit.text === text);
+  const plan = planWholeGame(units, events, { 1: [find("Let's go.")] }, 30)!;
+  const first = plan.items[0]!.kept.map((i) => units[i]!);
+  assert.ok(first.some((unit) => unit.endSec >= 47 && unit.startSec < 55), first.map((unit) => `${unit.startSec} ${unit.text}`).join(' | '));
+});
