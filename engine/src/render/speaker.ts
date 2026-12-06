@@ -7,6 +7,7 @@ import { picturePath } from '../game/pictures.js';
 import { POP_SEC } from './autoedit.js';
 import { boardGeometry, boardRow, ROW_TEXT, settleBoards, slotMeta } from './board.js';
 import { MIN_TEXT_PX } from './safe-zone.js';
+import { wordText } from './word-text.js';
 import { graphFromFile } from '../editing/graph.js';
 import { writeAvatarFrames } from './avatar.js';
 import { assTime, audioSegment, captionsOnOutputClock, finishLoudness, fitText, fittedAss, MIX_AUDIO, shortMix, textWidth, type RenderOptions } from './render.js';
@@ -120,8 +121,7 @@ export function during(spans: { startSec: number; endSec: number }[]): string {
  * said "不客气。" live, and the Short burned it; the captions are English).
  */
 export function captionWord(text: string): string {
-  const latin = text.replace(/[^\p{Script=Latin}\p{N}\p{P}\p{Sc}\s'’-]/gu, '').replace(/[•·●▪◦]/g, '').trim();
-  return /[\p{Script=Latin}\p{N}]/u.test(latin) ? latin : '';
+  return wordText(text);
 }
 
 /** A caption with only its words: each word as `captionWord` draws it, and none at all if nothing is left. */

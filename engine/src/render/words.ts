@@ -9,6 +9,7 @@ import { ffmpeg, run } from '../ffmpeg.js';
 import { studioFree } from '../live/open.js';
 import { loudness } from './avatar.js';
 import { paid } from '../budget/budget.js';
+import { tidyWords } from './word-text.js';
 
 /** One spoken word, on the session clock. */
 export interface Word {
@@ -153,8 +154,26 @@ async function trackWords(projectDir: string, track: TrackRef, speaker: Exclude<
  * It is done on this computer when it has faster-whisper, and nothing leaves it. Otherwise, or if that
  * fails, the audio is sent to a paid speech-to-text service. The local one does not hear laughs as
  * sounds, only as words ("ha ha"), which the moment picker reads as laughs anyway.
+ *
+ * The words come back as captions show them (`tidyWords`): separators from the cohost's reply text taken
+ * out, and a bid the record shows being made put right. The kept transcript is left as it was heard.
  */
 export async function sessionWords(projectDir: string, timeline: Timeline): Promise<Word[]> {
+  const words = await transcribedWords(projectDir, timeline);
+  const record = await fsp.readFile(path.join(projectDir, timeline.events ?? 'events/session.jsonl'), 'utf8').catch(() => '');
+  const events: { t: number; type: string }[] = [];
+  for (const line of record.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      events.push(JSON.parse(line));
+    } catch {
+      // A line cut off by a crash: the rest of the record still counts.
+    }
+  }
+  return tidyWords(words, events);
+}
+
+async function transcribedWords(projectDir: string, timeline: Timeline): Promise<Word[]> {
   const cache = path.join(projectDir, 'events', 'words.json');
   try {
     return JSON.parse(await fsp.readFile(cache, 'utf8')) as Word[];
