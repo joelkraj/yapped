@@ -143,7 +143,7 @@ export function cameraWasOff(looks: CameraLook[]): boolean {
   return still >= 0.9 && steady;
 }
 
-async function lookAtCamera(file: string, fromSec: number, forSec: number, keyframesOnly: boolean): Promise<CameraLook[]> {
+export async function lookAtCamera(file: string, fromSec: number, forSec: number, keyframesOnly: boolean): Promise<CameraLook[]> {
   const args = [
     ...(keyframesOnly ? ['-skip_frame', 'nokey'] : []),
     '-ss', fromSec.toFixed(3), '-t', forSec.toFixed(3), '-i', file, '-an',

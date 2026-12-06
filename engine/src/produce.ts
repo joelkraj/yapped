@@ -14,7 +14,7 @@ import { isLong, longConfig } from './editing/long-index.js';
 import { LONG_DIR, longOutputs, pickLong, reviewQueue, writeQueue } from './editing/long.js';
 import { realChooser, type WindowChooser } from './editing/long-select.js';
 import { renderSegment } from './editing/long-segments.js';
-import { makeEpisode, type Episode } from './episode.js';
+import { cameraWasOff, lookAtCamera, makeEpisode, type Episode } from './episode.js';
 import { notify } from './push.js';
 import { UserError } from './http-util.js';
 import { getLlm, spending, type Tally } from './llm/llm.js';
@@ -253,6 +253,20 @@ async function readEvents(projectDir: string, timeline: Timeline): Promise<Sessi
  * with no Short made by rule (or one that stopped too early) has no whole game to offer. (2026-12-05: 7
  * sessions said "nothing worth a Short" for want of a key, or for a format the rules do not cut.)
  */
+/**
+ * The renderer's reason for the speaker layout, made true. It reads which game was played from the
+ * `format` the game's events carry, and 7506d8's auction (14 Nov) logged only its budgets and lineups, so
+ * its Shorts were said to fall back because "no game was played", of a blind auction played in full, on a
+ * camera that was off the whole time. A game the record does hold is never said not to have been played.
+ */
+export async function trueFallback(reason: string, events: SessionEvent[], cameraOff: () => Promise<boolean>): Promise<string> {
+  if (reason !== 'no game was played') return reason;
+  const formats = [...new Set(events.filter((event) => event.type === 'game').map(formatOf).filter((format): format is string => !!format))];
+  if (!formats.length) return reason;
+  if (await cameraOff()) return 'the camera was off for the whole session';
+  return `the renderer did not read the ${formats.join(' and ')} game from the session's record`;
+}
+
 export function noShorts(hasModel: boolean, events: SessionEvent[], wholeNotes: string[] = []): string {
   type Game = SessionEvent & { format?: string; guesser?: unknown; style?: string };
   const game = (events as Game[]).filter((event) => event.type === 'game' && typeof formatOf(event) === 'string');
@@ -414,6 +428,15 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
     const out = leftOut(editorial);
     // Which kind each is, as planned; the edit's own length decides it once the edit is built.
     const challenges = challengesOf(events);
+    // Whether the camera showed only its "camera off" card, looked at once and only if a reason needs it.
+    let off: Promise<boolean> | undefined;
+    const cameraOff = () =>
+      (off ??= (async () => {
+        const cam = timeline.tracks.find((track) => track.id === 'creator-cam');
+        if (!cam) return false;
+        return cameraWasOff(await lookAtCamera(path.join(projectDir, cam.file), 0, timeline.durationSec, true));
+      })().catch(() => false));
+    const fallbackOf = async (reason: string | undefined) => (reason ? { fellBack: await trueFallback(reason, events, cameraOff) } : {});
     const plannedSec = (moment: Moment) => moment.playedSec ?? subtract(moment.beats, out).reduce((sum, beat) => sum + beat.endSec - beat.startSec, 0);
     const kindNow = (short: ProducedShort, moment: Moment, playedSec: number) => {
       const { strategy, note } = strategyOf({ ...moment, beats: subtract(moment.beats, out) }, challenges, playedSec);
@@ -531,7 +554,7 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
         const done = stages.usable(renderStage, key);
         if (done && done.editId === edit.id) {
           reused.push(renderStage);
-          Object.assign(short, { rendered: true, ...(done.result?.layout ? { layout: done.result.layout as Layout } : {}), ...(done.result?.fellBack ? { fellBack: done.result.fellBack } : {}) });
+          Object.assign(short, { rendered: true, ...(done.result?.layout ? { layout: done.result.layout as Layout } : {}), ...(await fallbackOf(done.result?.fellBack as string | undefined)) });
           continue;
         }
         const was = stages.get(renderStage);
@@ -548,7 +571,7 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
         await stages.begin(renderStage, { kind: 'render', candidate, editId: edit.id, contentKind: kind, inputs: { edit: stages.get(editStage)!.outputs[0]?.sha256 ?? 'none', source }, config });
         const made = await steps.render({ projectDir, timeline, edit, persona, soundDir: path.join(projectsDir, '_sounds'), say: log });
         await stages.done(renderStage, [await outputOf(projectDir, made.file)], { result: { layout: made.layout, ...(made.fellBack ? { fellBack: made.fellBack } : {}) } });
-        Object.assign(short, { rendered: true, layout: made.layout, ...(made.fellBack ? { fellBack: made.fellBack } : {}) });
+        Object.assign(short, { rendered: true, layout: made.layout, ...(await fallbackOf(made.fellBack)) });
       } catch (err) {
         if (stages.get(renderStage)?.status === 'running') await stages.failed(renderStage, err);
         short.error = `Could not render it: ${errorOf(err)}`;
