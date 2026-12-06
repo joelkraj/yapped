@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Caption, ContentKind, Cut, Deck, EditDecision, GameBoardFrame, GameBoardSlot, GameItem, Label, Persona, PicturePop, Player, PoseChange, Shot, SoundCue, Stamp, Timeline, TrackRef } from '@yapped/shared';
 import { LeftOutError, ledgerIn, leftOut, markedCount, mutedIn, onlyHeard, readEditorial, rejectsCut, subtract, technicalFaults, unheardWords, type EditEvidence, type PackagingCheck } from '../editing/evidence.js';
 import { getDeck } from '../game/decks.js';
-import { think } from '../game/think.js';
+import { askFaces, facesMode } from './faces.js';
 import { loudness, posesIn } from './avatar.js';
 import { ensureBuilds, sessionBuilds } from './builds.js';
 import { sessionWords, type Word } from './words.js';
@@ -1613,13 +1613,16 @@ async function choosePoses(turns: Turn[], words: Word[], known: string[], names:
   const fallback = (turn: Turn) => (turn.speaker === 'cohost' ? 'smug' : 'suspicious');
   const picked: (string | undefined)[] = [];
   const BATCH = 10;
-  // With no art there is no face to choose: nothing is asked, and every turn takes the fallback.
-  for (let from = 0; known.length && from < turns.length; from += BATCH) {
+  // With no art there is no face to choose, and with YAPPED_EDIT_FACES=off none is asked for (faces.ts):
+  // nothing is asked, and every turn takes the fallback.
+  const mode = facesMode();
+  for (let from = 0; known.length && mode !== 'off' && from < turns.length; from += BATCH) {
     const lines = turns.slice(from, from + BATCH).map((turn, i) => `${from + i}. ${turn.speaker === 'cohost' ? names.cohost : names.creator}: ${said[from + i] || '(inaudible)'}`);
-    const reply = await think(
+    const reply = await askFaces(
       `${names.cohost}'s actual character is: ${character}. ${names.cohost} is playing a game against ${names.creator}. For each numbered line, choose the face ${names.cohost} is pulling: while saying its own lines, and while LISTENING to ${names.creator}'s lines. The faces: ${known.join(', ')}. Stay inside this character instead of assuming every cohost is smug or petty. Use a range of faces; the same face three lines running is dull. Reply with JSON only: an object mapping each line number to one face, like {"0":"smug","1":"shocked"}.`,
       lines.join('\n'),
       8000,
+      mode,
     );
     const json = reply?.match(/\{[\s\S]*\}/)?.[0];
     try {
