@@ -220,7 +220,12 @@ export function startEngine(port: number): Promise<Engine> {
         return sendJson(res, 202, await restock(body.channel, Number(body.count) || 3));
       }
       // The schedule: what is waiting to go out, whether the posting times are good ones, and taking a post back.
+      // Reading it asks Upload-Post nothing about the audience's busy hours: only the press below does.
       if (req.method === 'GET' && url.pathname === '/api/schedule') return sendJson(res, 200, await schedule());
+      if (req.method === 'POST' && url.pathname === '/api/schedule/best-times') {
+        if (guard.tooMany('best-times', 2)) return sendJson(res, 429, { error: 'Upload-Post was asked a moment ago. Wait a minute.' });
+        return sendJson(res, 200, await schedule(fetch, { askBestTimes: true }));
+      }
       if (req.method === 'POST' && url.pathname === '/api/posts/cancel') {
         const body = await readJson<{ key?: string; profileId?: string }>(req);
         await cancelScheduled(String(body.key ?? ''), fetch, typeof body.profileId === 'string' && body.profileId ? { profileId: body.profileId } : {});

@@ -25,8 +25,8 @@ export interface BestTimes {
 }
 
 const API = 'https://api.upload-post.com/api';
+/** Where the last answer is kept. */
 const cacheFile = path.join(projectsDir, '_posting', 'best-times.json');
-const CACHE_MS = 12 * 3_600_000;
 
 async function fetchBestTimes(profile: string, platform: string, timezone: string, doFetch: typeof fetch): Promise<BestTimes> {
   const query = new URLSearchParams({ platform, profile_username: profile, timezone, top: '5' });
@@ -41,9 +41,19 @@ async function fetchBestTimes(profile: string, platform: string, timezone: strin
   return { platform, source: known ? body.source! : 'none', byHour: known ? byHour.map((v) => Math.round((v / top) * 100) / 100) : [] };
 }
 
-/** What each platform says about when this channel's audience is around. Asked at most twice a day. */
-export async function bestTimes(channel: Channel, doFetch: typeof fetch = fetch, now = Date.now(), timezone = defaultTimezone(env('YAPPED_TIMEZONE'))): Promise<BestTimes[]> {
-  if (!channel.posting.profile || !env('UPLOAD_POST_API_KEY')) return [];
+/**
+ * What each platform says about when this channel's audience is around, and when that was asked. Upload-Post
+ * is asked only when `ask` is set, which only an explicit press in the studio does (nothing leaves the
+ * machine without being asked for); otherwise the last answer kept on this computer is given, whatever its
+ * age, with its time so the studio can show how old it is. None kept: nothing, and `at` is null.
+ */
+export async function bestTimes(
+  channel: Channel,
+  doFetch: typeof fetch = fetch,
+  now = Date.now(),
+  timezone = defaultTimezone(env('YAPPED_TIMEZONE')),
+  opts: { ask?: boolean } = {},
+): Promise<{ times: BestTimes[]; at: string | null }> {
   let cache: Record<string, { at: number; times: BestTimes[] }> = {};
   try {
     cache = JSON.parse(await fsp.readFile(cacheFile, 'utf8')) as typeof cache;
@@ -51,12 +61,13 @@ export async function bestTimes(channel: Channel, doFetch: typeof fetch = fetch,
     // Not asked yet.
   }
   const kept = cache[channel.id];
-  if (kept && now - kept.at < CACHE_MS) return kept.times;
+  const keptAnswer = { times: kept?.times ?? [], at: kept ? new Date(kept.at).toISOString() : null };
+  if (!opts.ask || !channel.posting.profile || !env('UPLOAD_POST_API_KEY')) return keptAnswer;
   const times = await Promise.all(channel.posting.platforms.map((platform) => fetchBestTimes(channel.posting.profile!, platform, timezone, doFetch).catch((): BestTimes => ({ platform, source: 'none', byHour: [] }))));
   cache[channel.id] = { at: now, times };
   await fsp.mkdir(path.dirname(cacheFile), { recursive: true });
   await fsp.writeFile(cacheFile, JSON.stringify(cache, null, 2)).catch(() => undefined);
-  return times;
+  return { times, at: new Date(now).toISOString() };
 }
 
 /**
@@ -147,6 +158,8 @@ export interface ChannelSchedule {
   suggested: string[];
   /** Which platforms the suggestion rests on. */
   basedOn: string[];
+  /** When Upload-Post was last asked for the audience's busy hours (only on a press), or null: never. */
+  bestTimesAt: string | null;
   /** The timezone the times are read in. */
   timezone: string;
   /**
@@ -187,13 +200,18 @@ export function scheduledFor(channelId: string, posts: Post[], now: number, time
   return out.sort((a, b) => a.at.localeCompare(b.at));
 }
 
-export async function schedule(doFetch: typeof fetch = fetch): Promise<{ channels: ChannelSchedule[] }> {
+/**
+ * Each channel's times, what is waiting and how each time did. Reading it sends nothing anywhere for the
+ * busy hours: `askBestTimes` (an explicit press in the studio) is the only thing that asks Upload-Post.
+ */
+export async function schedule(doFetch: typeof fetch = fetch, opts: { askBestTimes?: boolean } = {}): Promise<{ channels: ChannelSchedule[] }> {
   const [channels, posting] = await Promise.all([listChannels(), listPosts(doFetch)]);
   return {
     channels: await Promise.all(
       channels.map(async (channel) => {
         const timezone = posting.channels.find((c) => c.id === channel.id)?.timezone ?? defaultTimezone(env('YAPPED_TIMEZONE'));
-        const best = await bestTimes(channel, doFetch, Date.now(), timezone).catch(() => [] as BestTimes[]);
+        const answer = await bestTimes(channel, doFetch, Date.now(), timezone, { ask: !!opts.askBestTimes }).catch(() => ({ times: [] as BestTimes[], at: null }));
+        const best = answer.times;
         const suggested = suggestTimes(best, Math.max(1, channel.posting.times.length || 3));
         const same = suggested.length === channel.posting.times.length && suggested.every((t) => channel.posting.times.map((time) => time.padStart(5, '0')).includes(t));
         return {
@@ -202,6 +220,7 @@ export async function schedule(doFetch: typeof fetch = fetch): Promise<{ channel
           times: channel.posting.times.map((time) => ({ time, busy: busyAt(best, time) })),
           suggested: same ? [] : suggested,
           basedOn: best.filter((t) => t.byHour.length === 24).map((t) => t.platform),
+          bestTimesAt: answer.at,
           timezone,
           scheduled: scheduledFor(channel.id, posting.posts, Date.now(), timezone),
           // A missed time is the profile's whose account it was for, whichever show the session was recorded for.

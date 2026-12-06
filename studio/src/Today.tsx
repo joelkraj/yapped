@@ -6,6 +6,7 @@ import { engineFetch } from './engine';
 import { FirstUse } from './learning/FirstUse';
 import { armNextSession } from './learning/prepared';
 import { PhonePlan } from './today/PhonePlan';
+import { bestTimesAge } from './today/view';
 
 interface TodayChannel {
   id: string;
@@ -65,6 +66,8 @@ interface ChannelSchedule {
   times: { time: string; busy: number | null }[];
   suggested: string[];
   basedOn: string[];
+  /** When Upload-Post was last asked for the busy hours (only on a press), or null. */
+  bestTimesAt?: string | null;
   scheduled: { key: string; title: string; at: string; platforms: string[]; auto: boolean; episode: boolean }[];
   results: { time: string; platform: string; posts: number; averageViews: number }[];
 }
@@ -155,6 +158,20 @@ export function TodaySheet({
       .then((body: { channels?: ChannelSchedule[] }) => Array.isArray(body.channels) && setPlans(body.channels))
       .catch(() => undefined);
   }, [reload]);
+  // The audience's busy hours come from Upload-Post only on this press: opening Today sends nothing.
+  const [asking, setAsking] = useState(false);
+  const askBestTimes = async () => {
+    setAsking(true);
+    setPlanProblem('');
+    try {
+      const res = await engineFetch('/api/schedule/best-times', { method: 'POST' });
+      const body = (await res.json().catch(() => ({}))) as { channels?: ChannelSchedule[]; error?: string };
+      if (!res.ok) setPlanProblem(body.error || 'That did not work.');
+      else if (Array.isArray(body.channels)) setPlans(body.channels);
+    } finally {
+      setAsking(false);
+    }
+  };
   const act = async (path: string, body: unknown) => {
     setPlanProblem('');
     const res = await engineFetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -299,6 +316,12 @@ export function TodaySheet({
                     Posts go out at {plan.times.map((t) => `${t.time}${busy(t.busy)}`).join(', ') || 'no set times'}
                     {plan.basedOn.length ? ` (how busy your ${plan.basedOn.map(nice).join(' and ')} audience is then)` : '. No platform has told us yet when your audience is around'}.
                   </p>
+                  <div className="post-row">
+                    <span className="today-note">Busy hours: {bestTimesAge(plan.bestTimesAt ?? null)}</span>
+                    <button className="pill" disabled={asking} onClick={() => void askBestTimes()} title="Asks Upload-Post when your audience is online. Nothing is posted or changed.">
+                      {asking ? 'Asking…' : 'Ask Upload-Post'}
+                    </button>
+                  </div>
                   {plan.suggested.length > 0 && channel && (
                     <button className="today-row" onClick={() => void act('/api/channels', { ...channel, posting: { ...channel.posting, times: plan.suggested } })}>
                       <strong>Switch to {plan.suggested.join(', ')}</strong>

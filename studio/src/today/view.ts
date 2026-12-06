@@ -349,3 +349,20 @@ export function startTab(hash: string, search: string, phone: boolean): Tab {
   if (['live', 'today', 'publish', 'learning', 'lab'].includes(named)) return named as Tab;
   return phone ? 'live' : 'today';
 }
+
+/**
+ * How old the audience's busy hours are, for the line beside "Ask Upload-Post": they are only asked for on
+ * that press (nothing leaves the machine on opening Today), so the answer shown may be days old.
+ */
+export function bestTimesAge(at: string | null, now = Date.now()): string {
+  if (!at) return 'Never asked.';
+  const ms = now - Date.parse(at);
+  if (!Number.isFinite(ms)) return 'Never asked.';
+  const minutes = Math.max(0, Math.round(ms / 60_000));
+  if (minutes < 1) return 'Asked just now.';
+  if (minutes < 60) return `Asked ${minutes} minute${minutes === 1 ? '' : 's'} ago.`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `Asked ${hours} hour${hours === 1 ? '' : 's'} ago.`;
+  const days = Math.round(hours / 24);
+  return `Asked ${days} days ago.`;
+}
