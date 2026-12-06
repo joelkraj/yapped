@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ApprovalResult, OutboxRow, OutboxView, ProfileView, ReviewCard, StopState } from '@yapped/shared';
 import { engineFetch } from './engine';
-import { batchFrom, blockingIssues, destinationWords, editorialLabel, healthTone, inSection, resultLine, reviewCounts, rowWhen, SECTIONS, splitOutbox, targetNote, TONE_WORD, whenLabel, withCredits, type Captions } from './publish-view';
+import { batchFrom, blockingIssues, destinationWords, editorialLabel, healthTone, inSection, resultLine, reviewCounts, rowWhen, SECTIONS, keptTypedWords, readTypedWords, splitOutbox, targetNote, TONE_WORD, TYPED_WORDS_KEY, whenLabel, withCredits, wordsFor, type Captions } from './publish-view';
 
 /**
  * Publishing: the profiles and their accounts, the cuts waiting for review (Shorts, hand-cut edits, full
@@ -32,7 +32,15 @@ export function Publish() {
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState('');
   const [chosen, setChosen] = useState<Record<string, string[]>>({});
-  const [words, setWords] = useState<Record<string, Captions>>({});
+  // Typed words stay on this device through a send, a reload and a tab change (see wordsFor).
+  const [words, setWords] = useState<Record<string, Captions>>(() => readTypedWords(sessionStorage.getItem(TYPED_WORDS_KEY)));
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(TYPED_WORDS_KEY, JSON.stringify(words));
+    } catch {
+      // A full or blocked storage only means a reload forgets them.
+    }
+  }, [words]);
   const [results, setResults] = useState<ApprovalResult[]>([]);
   const [cancelNote, setCancelNote] = useState<string[]>([]);
   const [drawer, setDrawer] = useState<{ id?: string; body: unknown } | null>(null);
@@ -42,6 +50,7 @@ export function Publish() {
       const [p, r, o] = await Promise.all([call<ProfileView[]>('/api/publishing/profiles'), call<ReviewCard[]>('/api/publishing/review'), call<OutboxView>('/api/publishing/outbox')]);
       setProfiles(p);
       setCards(r);
+      setWords((typed) => keptTypedWords(typed, r));
       setOutbox(o);
       setProblem('');
     } catch (err) {
@@ -69,6 +78,7 @@ export function Publish() {
     act('approve', async () => {
       const got = await call<{ results: ApprovalResult[] }>('/api/publishing/approve', { items: batch });
       setResults(got.results);
+      // The ticks go (each sent destination now shows its state); the caption and title stay for a retry.
       setChosen({});
     });
   const setPaused = (paused: boolean) => act('dispatch', async () => void (await call<StopState>('/api/publishing/dispatch', { paused })));
@@ -174,7 +184,7 @@ export function Publish() {
                     key={card.key}
                     card={card}
                     busy={!!busy}
-                    words={words[card.key] ?? card.captions}
+                    words={wordsFor(card, words)}
                     setWords={(w) => setWords((all) => ({ ...all, [card.key]: w }))}
                     chosen={chosen[card.key] ?? []}
                     setChosen={(ids) => setChosen((all) => ({ ...all, [card.key]: ids }))}

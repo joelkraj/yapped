@@ -45,6 +45,39 @@ export interface Captions {
   youtubeDescription: string;
 }
 
+/** Where the words typed on review cards are kept on this device, so a send, a reload or another tab does not blank them. */
+export const TYPED_WORDS_KEY = 'publishTypedWordsV1';
+
+/** The words typed on each card, as kept on this device; anything unreadable is left out. */
+export function readTypedWords(raw: string | null): Record<string, Captions> {
+  let got: unknown;
+  try {
+    got = JSON.parse(raw ?? '{}');
+  } catch {
+    return {};
+  }
+  const out: Record<string, Captions> = {};
+  if (!got || typeof got !== 'object') return out;
+  for (const [key, w] of Object.entries(got as Record<string, unknown>)) {
+    const c = w as Partial<Captions> | null;
+    if (c && typeof c.caption === 'string' && typeof c.youtubeTitle === 'string' && typeof c.youtubeDescription === 'string') out[key] = { caption: c.caption, youtubeTitle: c.youtubeTitle, youtubeDescription: c.youtubeDescription };
+  }
+  return out;
+}
+
+/**
+ * The words a card's fields show: those typed for it, else those it was last sent with. Typed words are
+ * kept through a send (retrying one destination needs the same caption and title, not a blank field);
+ * only cards no longer waiting drop theirs, so the kept list does not grow without end.
+ */
+export function wordsFor(card: Pick<ReviewCard, 'key' | 'captions'>, typed: Record<string, Captions>): Captions {
+  return typed[card.key] ?? card.captions;
+}
+export function keptTypedWords(typed: Record<string, Captions>, waiting: Pick<ReviewCard, 'key'>[]): Record<string, Captions> {
+  const keys = new Set(waiting.map((c) => c.key));
+  return Object.fromEntries(Object.entries(typed).filter(([key]) => keys.has(key)));
+}
+
 /**
  * What a batch approval (publication authorization) sends: only cards whose cut is editorially approved,
  * with at least one destination chosen, and only destinations that card offers as approvable.
