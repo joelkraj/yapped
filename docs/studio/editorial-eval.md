@@ -971,3 +971,27 @@ Also worth a listen with the sound on: `evidence/editorial/2026-11-21-01-07-14-0
 Also look at `evidence/editorial/2026-11-19-02-44-39-13dad1/p3-final/C/whole-game-tight.speaker.mp4` at 0:02–0:06: the false full stop, "He Did have / a serious business, but. / I would put him at five."
 
 **Judgement (awaiting Joel's review).** By the audit, every Short in both arms now ends on a complete line, and the four endings this section listed as wrong now end on a whole sentence. One trade-off is left: 0.07 s of Gremlin's word after a sign-off. The new caption stops bring one false stop (`13dad1`). The largest unshown changes are the model-coloured fast cut and the new captions of Shorts whose cuts did not change, which have not been rendered again. Whether any of these videos is worth watching, holds a viewer or reads on a phone is still not established by anything here.
+
+## 14. The game is the Short; nothing below the bar is offered (7 Dec 2026)
+
+Joel's verdict after the Phase 3 samples: "Don't offer below-bar picks; speaker layout over floating head", "the banter or specific part of the game can make sol[o] edits if it is absolutely a great clip". Measured by a dry produce of fresh copies of both arms with their stored picks (no model asked, nothing rendered; `YAPPED_EDIT_FACES=off`), and by judging again every cut-out matte already in the scratch copies. The numbers count what is offered, held and laid out. They say nothing about whether a video entertains.
+
+**What is offered.**
+
+| | arm C (model picks, with marks) | arm B (November picks, no marks) |
+|---|---|---|
+| Picked moments | 39 | 69 |
+| Offered before (built, rendered, listed) | 39 (10 above the release gate, 29 below it, marked below the bar) | 69 |
+| Offered now | 0 | 0 |
+| Held now, with the reason in `produce.json` | 39: 29 under the release gate, 10 over it but with hook 6 (none reaches the 8 and 8 a solo Short needs) | 69: no reviewer marks |
+| Game Shorts (whole game, parts, rounds, cards, lists) | 31 in 17 sessions | 31 in 17 sessions |
+| Sessions with a game whose rank 1 is the game or its part 1 | 17 of 17 | 17 of 17 |
+| Fast cuts made | 0 | 0 |
+| Held candidates built, rendered or listed | 0 | 0 |
+| Below-bar edits left in `edits/` | 0 (moved to `production/superseded/`) | 0 |
+
+The ten moments over the old gate are all marked hook 6 (payoff 6 to 8): the reviewer's own marks say none would hold alone. So these 19 sessions offer only their games. Autopilot's dry run takes the game first in every session with one, and parts in order (part 1 before part 2 in all seven split games and fc1d12's round 3).
+
+**Layout, judged again on 127 existing mattes** (the same Shorts recur across copies). 88 were seated under the old check and 62 are now. The 26 that now go to the speaker layout are all `f77276` (shoulders 49 to 75% as wide as the head, 10 to 45% of frames unseated) and `b5596f` (14 to 49% unseated). None of the 62 still seated has more than 5% of its frames unseated, and none of the old speaker ones turns studio. On the 29 early samples in `final3`, 13 now send the Short to the speaker layout before the full cut-out (6 before), all `b5596f` and `f77276` round 1. Seated footage (`0130bf`, `41a022`, `d7678f`, `f9340e`, `6b90ef`) keeps the studio everywhere. Joel will reframe and record new footage. The new limits (90% of frames seated, 70 px, 0.8 shoulders, 5% missed frames) should be checked on that footage.
+
+**Not changed:** long recordings (their picks, review queue and `postAfter`), the long-form `PICK` and `REVIEW` prompts (their hashes are pinned in a test), the select stage version (no model is asked again), endings, holds, loudness and captions.
