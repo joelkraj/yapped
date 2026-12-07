@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { engineFetch } from './engine';
+import { shortLabel } from './short-label';
 
 /** One finished video, as the engine lists it. The url is a signed link a <video> can load without headers. */
 interface ShortVideo {
@@ -22,14 +23,11 @@ interface ShortVideo {
   copyOf?: string;
   rank?: number;
   score?: number;
+  /** A long recording's Short, and, for those only, whether the reviewer put it below the bar. */
+  long?: boolean;
+  belowBar?: boolean;
 }
 
-/**
- * What a Short is (2026-12-07: the game is the Short): the whole game, a part of it, a whole round, card or
- * list, or a great moment offered beside them with its setup. Nothing below the bar is listed.
- */
-const shortLabel = (v: Pick<ShortVideo, 'id' | 'whole' | 'part' | 'parts' | 'rank' | 'layout'>) =>
-  v.whole ? (v.part && v.parts ? `Part ${v.part} of ${v.parts} of the game` : v.id.startsWith('whole-game') ? 'The whole game' : 'A whole round') : v.rank ? 'A great moment, with its setup' : v.layout;
 
 type Platform = 'tiktok' | 'youtube' | 'instagram' | 'facebook';
 interface Captions {
