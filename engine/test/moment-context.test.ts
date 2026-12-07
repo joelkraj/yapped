@@ -54,6 +54,28 @@ test('a moment opening on an answer opens on the question it answers', () => {
   assert.ok(!textOf(units, out.units).includes('This is taking forever, man.'));
 });
 
+test('a moment opening on a guess said straight after its own bare answer opens on the question that answer answers (f77276, 2026-12-07 review)', () => {
+  // The real pick opened on Joel's "Am I Black Widow?", 0.3 s after his "No." to Gremlin's "Am I Thanos?";
+  // the edit took the "No." in and the Short opened on it without the question.
+  const units = unitsOf([
+    ['cohost', 402.56, 'No.', 0.3],
+    ['cohost', 403.32, 'Am I human?', 0.76],
+    ['creator', 406.19, 'No.', 0.18],
+    ['creator', 407.13, 'Am I Hawkeye?', 0.76],
+    ['cohost', 410.06, 'No.', 0.28],
+    ['cohost', 410.8, 'Am I Thanos?', 0.98],
+    ['creator', 412.43, 'No.', 0.14],
+    ['creator', 412.91, 'Am I Black Widow?', 1.42],
+    ['cohost', 416.98, 'Yes.', 0.36],
+    ['cohost', 417.68, 'You got really lucky with that guess.', 1.8],
+  ]);
+  const out = withContext(momentOf(units, [7, 8, 9]), units, noEvents, 500);
+  assert.deepEqual(textOf(units, out.units).slice(0, 3), ['Am I Thanos?', 'No.', 'Am I Black Widow?']);
+  assert.deepEqual(out.context!.opened.map((i) => units[i]!.text), ['Am I Thanos?', 'No.']);
+  // ...and no further: Gremlin's "No." before "Am I Thanos?" answers a question asked 2.2 s before it.
+  assert.ok(!textOf(units, out.units).includes('Am I Hawkeye?'));
+});
+
 test("a reaction keeps the reader's line it reacts to, and a moment in an item opens on that item's read", () => {
   // b6e509: "Two dollars." kept without "$3?" and the lasagne read.
   const units = unitsOf([

@@ -63,7 +63,7 @@ test('a game under the limit is one Short, one stretch, keeping every line but t
   assert.equal(whole!.beats.length, 2);
 });
 
-test('a game over the limit gives up whole exchanges between items, longest first, and nothing from an item, the setup or the ending', () => {
+test('a game over the limit gives up whole exchanges between items, and nothing from an item, the setup or the ending', () => {
   const { events, units, durationSec } = auction(6);
   const played = measure(units);
   const full = fitGame(units, events, played, timeline(durationSec), { capSec: 1000 })![0]!;
@@ -76,8 +76,9 @@ test('a game over the limit gives up whole exchanges between items, longest firs
   assert.equal(parts.length, 1, 'it still fits as one Short');
   const [one] = parts;
   assert.ok(one!.playedSec <= cap);
+  // Two exchanges, each whole (which two is pinned below: the fewest words that make it fit).
   assert.equal(one!.dropped.length, 2);
-  assert.deepEqual(new Set(one!.dropped.flat()), new Set([...longest[0]!.lines, ...longest[1]!.lines]));
+  for (const lines of one!.dropped) assert.ok(asides.some((aside) => aside.lines.join() === lines.join()), 'a whole exchange');
   const said = textOf(units, one!.kept);
   for (const text of ['First up: Thing 1.', 'Three.', 'Four.', 'Damn it, I wanted that one badly.', 'Too slow for me, buddy.', "That's the auction.", 'No chance, mine wins easily.']) assert.ok(said.includes(text), text);
   assert.equal(said.filter((text) => text === 'Four.').length, 6, 'every move stays');
@@ -100,10 +101,11 @@ test('a game still over the limit is cut into the fewest parts of whole items, a
   const read = units.findIndex((unit) => unit.text === `Next: Thing ${parts[1]!.from + 1}.`);
   assert.ok(parts[1]!.beats[0]!.startSec <= units[read]!.startSec && parts[1]!.beats[0]!.startSec > units[read - 1]!.endSec, 'it starts just before the read, never in the line before');
   assert.ok(second.includes("That's the auction.") && second.at(-1) === 'No chance, mine wins easily.');
-  // Part 1 opens with the setup and ends on its last item's reaction.
+  // Part 1 opens with the setup and ends on the talk after its last item, which fits in it.
   const first = textOf(units, parts[0]!.kept);
   assert.equal(first[0], 'First up: Thing 1.');
-  assert.equal(first.at(-1), 'Too slow for me, buddy.');
+  assert.equal(first.at(-1), 'You always talk about lunch.');
+  assert.equal(parts[0]!.dropped.length, 0);
   // Every item is in one part or the other, whole.
   assert.equal([...first, ...second].filter((text) => text === 'Four.').length, 7);
 });
@@ -152,4 +154,146 @@ test('a round over the limit is cut into parts of whole questions, not left with
   assert.equal(textOf(units, parts.at(-1)!.kept).at(-1), 'Yes, finally, Pac-Man.');
   // Each later part opens on a question.
   for (const part of parts.slice(1)) assert.match(textOf(units, part.kept)[0]!, /\?$/);
+});
+
+/** Every line from the game's first read to its end that is in no part and was not given up as a whole exchange or as set talk. */
+function inNoPart(units: Unit[], parts: PartFit[]) {
+  const kept = new Set(parts.flatMap((part) => [...part.kept, ...part.dropped.flat()]));
+  const from = units.findIndex((unit) => unit.text === 'First up: Thing 1.');
+  return units.map((unit, i) => ({ unit, i })).filter(({ unit, i }) => i >= from && !kept.has(i) && !/mic is acting up/.test(unit.text)).map(({ unit }) => unit.text);
+}
+
+test('nothing said between two parts is left out of both (2026-12-07 review: 13dad1 lost its whole Jake Paul argument there)', () => {
+  const { events, units, durationSec } = auction(7);
+  const played = measure(units);
+  const full = fitGame(units, events, played, timeline(durationSec), { capSec: 1000 })![0]!;
+  for (const share of [0.4, 0.5, 0.6]) {
+    const parts = fitGame(units, events, played, timeline(durationSec), { capSec: full.playedSec * share })!;
+    assert.ok(parts.length >= 2, `${parts.length} part at ${share}`);
+    assert.deepEqual(inNoPart(units, parts), [], `at ${share} of the game`);
+  }
+});
+
+test('talk between parts that does not fit at the end of one part opens the next', () => {
+  // Two items, the first long and the second short; the first part fits only without the talk after it.
+  const lines: Line[] = [['producer', 1, 'First up: Thing 1.']];
+  for (let k = 0; k < 10; k++) lines.push(['cohost', 3 + k * 2.5, `${k + 3}.`, 0.5], ['creator', 4 + k * 2.5, `I want it, ${k + 4}.`, 1]);
+  lines.push(['cohost', 30, 'Damn it, I wanted that one badly.', 1.6], ['creator', 32, 'Too slow for me, buddy.', 1.4]);
+  lines.push(['creator', 40, 'So what did you have for lunch today, honestly?', 3], ['cohost', 43.5, 'A sandwich, the same as every day.', 3]);
+  lines.push(['producer', 52, 'Next: Thing 2.'], ['cohost', 54, 'Five.', 0.5], ['creator', 55, 'Six.', 0.5]);
+  lines.push(['creator', 59, 'Yes, I got it.', 1.2], ['producer', 63, "That's the auction."], ['cohost', 65, 'I still won.', 1.2]);
+  const units = unitsOf(lines);
+  const events = [
+    { t: 0.5, type: 'game', format: 'blind-auction', phase: 'bidding', itemNumber: 1, item: 'Thing 1' },
+    { t: 29, type: 'game', format: 'blind-auction', phase: 'sold', itemNumber: 1, item: 'Thing 1' },
+    { t: 51.5, type: 'game', format: 'blind-auction', phase: 'bidding', itemNumber: 2, item: 'Thing 2' },
+    { t: 58, type: 'game', format: 'blind-auction', phase: 'sold', itemNumber: 2, item: 'Thing 2' },
+    { t: 62.5, type: 'game', format: 'blind-auction', phase: 'finished' },
+  ] as unknown as SessionEvent[];
+  const played = measure(units);
+  const p1 = played([{ startSec: 0.5, endSec: 33.6 }]);
+  // Room for part 1 without the lunch talk (and for part 2 with it); not with it, nor for both items in one.
+  const cap = p1 + 1;
+  assert.ok(played([{ startSec: 0.5, endSec: 46.7 }]) > cap && played([{ startSec: 39.5, endSec: 67 }]) <= cap);
+  const parts = fitGame(units, events, played, timeline(70), { capSec: cap })!;
+  assert.equal(parts.length, 2);
+  assert.equal(textOf(units, parts[0]!.kept).at(-1), 'Too slow for me, buddy.');
+  assert.equal(textOf(units, parts[1]!.kept)[0], 'So what did you have for lunch today, honestly?');
+  assert.deepEqual(inNoPart(units, parts), []);
+});
+
+test('a game just over the limit gives up the fewest words that bring it in, not its longest talk (2026-12-07 review: 731f3d lost 46 words to save a second)', () => {
+  const { events, units, durationSec } = auction(6);
+  const played = measure(units);
+  const full = fitGame(units, events, played, timeline(durationSec), { capSec: 1000 })![0]!;
+  const asides = asidesOf(units, events).filter((aside) => aside.droppable);
+  const shortest = [...asides].sort((a, b) => a.endSec - a.startSec - (b.endSec - b.startSec))[0]!;
+  const parts = fitGame(units, events, played, timeline(durationSec), { capSec: full.playedSec - 1 })!;
+  assert.equal(parts.length, 1);
+  assert.deepEqual(parts[0]!.dropped, [shortest.lines], 'one exchange, the shortest that does it');
+});
+
+test("the talk between the game's end and its sign-off is kept when there is room for it, and jumped over when not (13dad1, 2026-12-07 review)", () => {
+  const { events, units: base, durationSec } = auction(3);
+  const end = Math.max(...base.map((unit) => unit.endSec));
+  const units = [
+    ...base,
+    ...unitsOf([
+      ['creator', end + 6, 'Mark Rober is nice and all, but PewDiePie entertained way more people.', 3],
+      ['cohost', end + 10, 'He builds incredible things that actually educate and inspire.', 3],
+      ['creator', end + 20, 'all', 0.3],
+      ['creator', end + 21, "right let's get on to the next game, see ya", 2.5],
+      ['cohost', end + 25, 'Good game.', 0.8],
+      ['cohost', end + 26, 'My list is still right!', 1.2],
+    ]),
+  ];
+  const played = measure(units);
+  const roomy = fitGame(units, events, played, timeline(durationSec + 40), { capSec: 1000 })!;
+  assert.equal(roomy.length, 1);
+  const said = textOf(units, roomy[0]!.kept);
+  assert.ok(said.includes('He builds incredible things that actually educate and inspire.'), 'the argument before the sign-off stays');
+  assert.ok(!said.some((text) => /next game|^all$/.test(text)), 'moving on to the next game does not');
+  assert.equal(said.at(-1), 'My list is still right!');
+  // With no room for the argument, the Short jumps to the sign-off as before.
+  const jumped = played(fitGame(units, events, played, timeline(durationSec + 40), { capSec: 1000 })![0]!.beats) - 4;
+  const tight = fitGame(units, events, played, timeline(durationSec + 40), { capSec: jumped })!;
+  const tightSaid = tight.flatMap((part) => textOf(units, part.kept));
+  assert.ok(!tightSaid.includes('He builds incredible things that actually educate and inspire.'));
+  assert.equal(tightSaid.at(-1), 'My list is still right!');
+});
+
+test('a question nobody answers is not a turn of a round: no part opens on it (2026-12-07 review)', () => {
+  const lines: Line[] = [['cohost', 1, 'Guess your video game. Fewest questions wins.', 2.5]];
+  for (let k = 0; k < 8; k++) {
+    const t = 5 + k * 20;
+    lines.push(['creator', t, `Am I game number ${k + 1}?`, 1.5], ['cohost', t + 2, 'No, not even close.', 1.2]);
+    // A rhetorical question in the talk after each answer, nobody answering it.
+    lines.push(['creator', t + 6, 'Why do you keep saying the same thing over and over again?', 2.5], ['creator', t + 12, 'Okay, fine, next one.', 1.5]);
+  }
+  lines.push(['creator', 170, 'Am I Pac-Man?', 1.2], ['cohost', 171.5, 'Yes, finally, Pac-Man.', 1.5]);
+  const units = unitsOf(lines);
+  const round: RoundShort = { id: 'round-3', label: 'Round 3', startSec: 0.5, endSec: 174, units: units.map((_, i) => i), creatorCard: 'Pac-Man', cohostCard: 'Skyrim' };
+  const played = measure(units);
+  const whole = played([{ startSec: round.startSec, endSec: round.endSec }]);
+  for (const share of [0.4, 0.55, 0.7]) {
+    const parts = fitRound(units, round, played, 200, whole * share)!;
+    assert.ok(parts.length >= 2);
+    for (const part of parts.slice(1)) assert.match(textOf(units, part.kept)[0]!, /^Am I /, `at ${share}`);
+  }
+});
+
+test('a game whose first read has a line said across it opens on the exchange that line ends (b5596f, 2026-12-07 review)', () => {
+  const lines: Line[] = [
+    ['creator', 0, 'Can you hear me now?', 1.2],
+    ['cohost', 3.54, 'Your bunker is going to be trash.', 2.2],
+    ['creator', 5.8, "No, there's no way with you.", 1.45],
+    ['creator', 8.39, "You're just an AI", 0.9],
+    ['cohost', 11.32, 'You built me to outperform you, buddy.', 2.1],
+    ['producer', 12.52, 'First up: A water purifier.', 1.8],
+    ['cohost', 15, 'Two.', 0.5], ['creator', 16, 'Three.', 0.5],
+    ['cohost', 20, 'Take it, I do not want it.', 1.5],
+    ['producer', 30, 'Next: A flamethrower.', 1.5], ['creator', 32, 'Five.', 0.5], ['cohost', 33, 'Six.', 0.5],
+    ['creator', 37, 'Fine, you win that one.', 1.5],
+    ['producer', 45, 'Next: A dog.', 1.2], ['creator', 47, 'Seven.', 0.5],
+    ['cohost', 50, 'Enjoy your dog.', 1.2], ['producer', 55, "That's the auction.", 1.2], ['cohost', 57, 'I built the better bunker.', 1.5],
+  ];
+  const units = unitsOf(lines);
+  const events = [
+    { t: 12, type: 'game', format: 'blind-auction', phase: 'bidding', itemNumber: 1, item: 'A water purifier' },
+    { t: 18, type: 'game', format: 'blind-auction', phase: 'sold', itemNumber: 1, item: 'A water purifier' },
+    { t: 29.5, type: 'game', format: 'blind-auction', phase: 'bidding', itemNumber: 2, item: 'A flamethrower' },
+    { t: 35, type: 'game', format: 'blind-auction', phase: 'sold', itemNumber: 2, item: 'A flamethrower' },
+    { t: 44.5, type: 'game', format: 'blind-auction', phase: 'bidding', itemNumber: 3, item: 'A dog' },
+    { t: 48, type: 'game', format: 'blind-auction', phase: 'sold', itemNumber: 3, item: 'A dog' },
+    { t: 54.5, type: 'game', format: 'blind-auction', phase: 'finished' },
+  ] as unknown as SessionEvent[];
+  const [whole] = fitGame(units, events, measure(units), timeline(70), { capSec: 1000 })!;
+  const said = textOf(units, whole!.kept);
+  assert.equal(said[0], 'Your bunker is going to be trash.');
+  assert.ok(said.includes("You're just an AI"));
+  assert.ok(!said.includes('Can you hear me now?'), 'the mic check before it stays out');
+  // A game with nothing said across its first read still opens on the read.
+  const plain = units.filter((unit) => unit.text !== 'You built me to outperform you, buddy.');
+  const [read] = fitGame(plain, events, measure(plain), timeline(70), { capSec: 1000 })!;
+  assert.equal(textOf(plain, read!.kept)[0], 'First up: A water purifier.');
 });

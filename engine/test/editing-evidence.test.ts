@@ -295,6 +295,10 @@ test('the producer replaces a title the evidence does not back, and keeps techni
   const cuts = (edit as unknown as { cuts: Cut[] }).cuts;
   assert.ok(!cuts.some((cut) => cut.startSec < 24 && cut.endSec > 20), JSON.stringify(cuts));
   assert.equal(edit.evidence?.production.preset, 'produced-challenge');
+  // What withContext built it from is on record beside the stored pick (2026-12-07 review).
+  const record = JSON.parse(await fsp.readFile(path.join(dir, 'production', 'moments-in-context.json'), 'utf8')) as { moment: { id: string; context?: { playedSec: number } } }[];
+  assert.equal(record[0]!.moment.id, 'caves');
+  assert.ok(record[0]!.moment.context && record[0]!.moment.context.playedSec > 0);
 });
 
 test('the moment style lets a pause before a result keep its time; the tight style does not', async () => {

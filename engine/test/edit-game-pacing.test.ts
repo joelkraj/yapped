@@ -90,3 +90,42 @@ test('a whole game over three minutes keeps its pauses: the game style never squ
   assert.ok(played(tight) < played(game) - 30, String(played(tight)));
   assert.ok(PACING.game.squeeze.every((gap) => gap >= 0.5));
 });
+
+test('a Short opening just after a finished sentence does not open on it (f77276, 2026-12-07 review)', () => {
+  // Joel's "No." (to a question the Short leaves out) ends 0.2 s before the beat, inside one stretch of his
+  // sound with the "Am I Black Widow?" the Short opens on.
+  const words = [
+    { text: 'No.', startSec: 412.43, endSec: 412.57, speaker: 'creator' as const },
+    ...line('creator', 412.91, 'Am I Black Widow?', 0.35),
+    ...line('cohost', 416.98, 'Yes.'),
+  ];
+  const spoke = { creator: [{ startSec: 412.4, endSec: 414.33 }], cohost: [{ startSec: 416.98, endSec: 417.34 }] };
+  for (const style of ['game', 'tight'] as const) {
+    const cuts = planCuts([{ startSec: 412.76, endSec: 417.6 }], spoke, [], 500, { words, style });
+    assert.ok(!covered(cuts, 412.5), `${style}: it opens on "No." at ${cuts[0]!.startSec}`);
+    assert.ok(covered(cuts, 412.95), `${style}: "Am" is kept`);
+  }
+  // A line still being said where the beat opens is still taken in from its start.
+  const going = [...line('creator', 411.9, 'I think I am Black Widow?', 0.3), ...line('cohost', 416.98, 'Yes.')];
+  const cuts = planCuts([{ startSec: 412.76, endSec: 417.6 }], { creator: [{ startSec: 411.9, endSec: 413.7 }], cohost: [{ startSec: 416.98, endSec: 417.34 }] }, [], 500, { words: going, style: 'game' });
+  assert.ok(covered(cuts, 411.95), 'the line in progress opens from its first word');
+});
+
+test("a part opening on the reader's line does not take in the cohost's line just before it on the same track (b5596f, 2026-12-07 review)", () => {
+  // Gremlin's jab runs right up to the read, on his own voice track, with no stop written between them.
+  const words = [...line('cohost', 189.86, "You're just jealous of my superior line", 0.32), ...line('cohost', 192.17, 'Next, a ten-year food supply.', 0.28), ...line('creator', 194.14, 'Ten-year food supply.', 0.4)];
+  const spoke = { creator: [{ startSec: 194.14, endSec: 195.4 }], cohost: [{ startSec: 189.8, endSec: 193.7 }] };
+  // (In the recording the reader's span began 0.2 s early, inside Gremlin's last word, so that word and the
+  // read were one "sentence", and finishing it took the jab in.)
+  for (const readerFrom of [192.17, 191.9]) {
+    const reader = [{ startSec: readerFrom, endSec: 193.61 }];
+    for (const style of ['game', 'tight'] as const) {
+      const cuts = planCuts([{ startSec: 192.16, endSec: 196 }], spoke, reader, 400, { words, style });
+      assert.ok(!covered(cuts, 191.5), `${style}, reader from ${readerFrom}: it opens at ${cuts[0]!.startSec}, in Gremlin's line before the part`);
+      assert.ok(covered(cuts, 192.3), `${style}: the read is kept`);
+    }
+  }
+  // A beat that opens well into a sentence still gets the start of it.
+  const mid = planCuts([{ startSec: 191.2, endSec: 196 }], spoke, [{ startSec: 192.17, endSec: 193.61 }], 400, { words, style: 'game' });
+  assert.ok(covered(mid, 189.95), `it opens at ${mid[0]!.startSec}`);
+});

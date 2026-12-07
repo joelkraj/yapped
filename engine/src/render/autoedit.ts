@@ -289,7 +289,15 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
   sorted.forEach((beat, i) => {
     let { startSec, endSec } = beat;
     const before = everyone.find((span) => span.startSec < startSec - 0.08 && span.endSec > startSec + 0.05);
-    if (before) {
+    // (Not back into someone else's line that is over by the time the beat's own first word starts: a part
+    // of b5596f's whole game opened on the read "Next: A ten-year food supply." and took in Gremlin's
+    // "You're just jealous of my superior lineup strategy." before it, from the line before the part,
+    // because his voice and the reader's are one track, 2026-12-07 review.)
+    const opener = words.find((word) => word.startSec >= startSec - 0.02);
+    const inProgress = words.filter((word) => word.startSec < startSec - 0.02 && word.endSec > startSec - 0.6);
+    // (A reader's line is always a line of its own: whatever its span's edge says of the word before it.)
+    const theirs = !!opener && inProgress.length > 0 && inProgress.every((word) => (voiceOf(opener, readerSpans) === 'producer' || voiceOf(word, readerSpans) !== voiceOf(opener, readerSpans)) && word.endSec <= opener.startSec + 0.05);
+    if (before && !theirs) {
       // Back to where the line in progress began, never further than a second and a half, and only to a
       // word: the samurai Short (27 Nov) widened back a second and a half into a stretch with no words,
       // and opened on three seconds of an empty desk.
@@ -301,7 +309,10 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
     // just before a word, inside that speaker's own stretch of sound, opens where the sound does (when that
     // is close: the creator's mic can carry the room for a minute, and that is no word's onset).
     const first = words.find((word) => word.startSec >= startSec - 0.02 && word.startSec <= startSec + 0.5);
-    const onset = first && spoke[first.speaker as OnCameraSpeaker]?.find((span) => span.startSec < startSec - 0.05 && span.endSec > first.startSec);
+    // (Unless that sound is another word, already written before it: f77276's Short opened on Joel's "No.",
+    // a finished answer 0.3 s before the "Am I Black Widow?" it was cut from, in one stretch of his sound,
+    // 2026-12-07 review.)
+    const onset = first && spoke[first.speaker as OnCameraSpeaker]?.find((span) => span.startSec < startSec - 0.05 && span.endSec > first.startSec && !words.some((word) => word !== first && word.endSec > span.startSec && word.endSec <= first.startSec + 0.02));
     if (onset && startSec - onset.startSec <= 0.6) startSec = Math.min(startSec, Math.max(onset.startSec - 0.05, beats.at(-1)?.endSec ?? 0));
     const going = everyone.find((span) => span.startSec < endSec - 0.05 && span.endSec > endSec + 0.08);
     if (going) {
@@ -358,6 +369,18 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
   if (words.length) cuts = inOrder(wholeWords(cuts, words, durationSec));
   if (words.length) cuts = inOrder(wholeWords(wholeSentences(cuts, sentencesOf(words, readerSpans), pace.out ?? [], durationSec, { finishSec: style.finishSec, keep: pace.style === 'game' }), words, durationSec));
   if (words.length) cuts = withoutSlivers(cuts, words);
+  // A Short opens where its first beat does: finishing a sentence never reaches back into a line that was
+  // over before it (2026-12-07 review: a part of b5596f's whole game opened on the read, the reader's span
+  // began inside Gremlin's last word before it, and finishing that "sentence" took in his whole jab, from
+  // the part before). A beat that opens well into a sentence still gets the sentence's start.
+  if (words.length && beats.length) {
+    const opening = beats[0]!.startSec;
+    const own = words.find((word) => word.startSec >= opening - 0.02);
+    const sentence = own ? sentencesOf(words, readerSpans).find((each) => each.includes(own)) : undefined;
+    const intoSentence = !!sentence && opening - sentence[0]!.startSec >= INTO_SENTENCE_SEC;
+    const over = words.filter((word) => word.endSec <= opening + 0.02).reduce((most, word) => Math.max(most, word.endSec + 0.02), -Infinity);
+    if (!intoSentence && cuts[0]!.startSec < over - 0.02 && cuts[0]!.endSec > over + 0.1) cuts = [{ ...cuts[0]!, startSec: Math.min(over, opening) }, ...cuts.slice(1)];
+  }
   // The hold must not run into whatever was said next, and stops before the next word, whoever says it.
   // The Jake Paul Short (19 Nov) was cut at the end of its beat in the middle of a breath; the hold looked
   // only for speech starting after that, and ran four seconds on to end inside "Ryan". Speech that
@@ -892,13 +915,16 @@ export const SENTENCE_JOIN_SEC = 0.9;
 /** A word cut off by the speaker ("th-") ends what they were saying. */
 const breaksOff = (word: Timed) => endsSentence(word) || /-$/.test(word.text ?? '');
 
+/** Who says a word: the cohost's track carries the reader's lines too. */
+const voiceOf = (word: Timed, readerSpans: Span[]) => (word.speaker === 'cohost' && readerSpans.some((span) => (word.startSec + word.endSec) / 2 >= span.startSec && (word.startSec + word.endSec) / 2 <= span.endSec) ? 'producer' : (word.speaker ?? ''));
+
 /**
  * The session's sentences, each a run of one speaker's words in order. The reader shares the cohost's
  * track: its words (inside `readerSpans`) are a speaker of their own, so a reader's line and a reply said
  * straight after it are never one sentence.
  */
 export function sentencesOf(words: Timed[], readerSpans: Span[] = []): Timed[][] {
-  const who = (word: Timed) => (word.speaker === 'cohost' && readerSpans.some((span) => (word.startSec + word.endSec) / 2 >= span.startSec && (word.startSec + word.endSec) / 2 <= span.endSec) ? 'producer' : (word.speaker ?? ''));
+  const who = (word: Timed) => voiceOf(word, readerSpans);
   const by = new Map<string, Timed[]>();
   for (const word of words) if (word.endSec > word.startSec) by.set(who(word), [...(by.get(who(word)) ?? []), word]);
   const out: Timed[][] = [];
@@ -925,6 +951,9 @@ const keptIn = (cuts: Cut[], word: Timed) => cuts.some((cut) => (word.startSec +
 export function splitSentences(cuts: Cut[], sentences: Timed[][]): Timed[][] {
   return sentences.filter((sentence) => sentence.length > 1 && sentence.some((word) => keptIn(cuts, word)) && !sentence.every((word) => keptIn(cuts, word)));
 }
+
+/** A beat that opens this far into a sentence opens in the middle of it, and the sentence is finished back to its start. */
+const INTO_SENTENCE_SEC = 0.5;
 
 /** A split sentence is finished when that takes at most this much more of it (the game style's is PACING.game.finishSec, 4 s). */
 const FINISH_SENTENCE_SEC = 2.5;
@@ -1009,6 +1038,10 @@ export function wholeSentences(cutsIn: Cut[], sentences: Timed[][], out: Span[] 
 export function lineStart(words: Timed[], at: number, floor: number): number | null {
   const said = words.filter((word) => word.startSec < at - 0.02 && word.endSec > floor);
   if (!said.length || said.at(-1)!.endSec < at - 0.6) return null;
+  // (A sentence already finished before `at` is not a line in progress: f77276's "Am I Black Widow?" Short
+  // opened on Joel's "No." said 0.2 s before it, the answer to a question the Short left out, 2026-12-07
+  // review.)
+  if (!said.some((word) => word.endSec > at + 0.02) && endsSentence(said.at(-1)!)) return null;
   let first = said.length - 1;
   while (first > 0 && !endsSentence(said[first - 1]!) && said[first - 1]!.startSec >= floor) first--;
   return said[first]!.startSec;

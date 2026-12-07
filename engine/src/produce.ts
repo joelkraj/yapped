@@ -24,6 +24,9 @@ import { renderShort, trueFallback, type Layout } from './render/layout.js';
 import { challengeIn, challengesOf, challengeStrategy, formatOf, hasRuleBuiltShort, playedBy, playedFromLines, tightGameMoment, turnMoments, WHOLE_GAME_RULES, wholeGameMoments, withContext, type Challenge } from './render/whole-game.js';
 import { SESSION } from './shorts.js';
 
+/** The picked moments with the context they are built with (see withContext), as a record. */
+export const IN_CONTEXT_FILE = path.join('production', 'moments-in-context.json');
+
 /**
  * Turning a recorded session into ranked, rendered Shorts, with nobody asking.
  *
@@ -141,7 +144,9 @@ const MIN_SESSION_SEC = 45;
 // moment is one stretch with its context (withContext), so every edit is built again. select is left on
 // purpose: raising it would ask the picker again, a paid call, for every stored session; what changes in a
 // moment is made after it, from the stored picks.)
-export const STAGE_VERSIONS = { select: '1', edit: '5', render: '2', episode: '5', segment: '2' } as const;
+// (edit 6, 7 Dec review: a Short does not open on a finished line said just before it, or on another
+// speaker's line over before its first word, and a pick opening on a guess gets the question before it.)
+export const STAGE_VERSIONS = { select: '1', edit: '6', render: '2', episode: '5', segment: '2' } as const;
 
 const fileOf = (sessionId: string) => path.join(projectsDir, sessionId, 'produce.json');
 
@@ -381,7 +386,7 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       if (!picked.some(({ moment }) => !moment.whole)) return picked;
       const { units, events: said } = await sessionUnits(projectDir, timeline);
       const played = (await playedBy(projectDir, timeline, said)) ?? playedFromLines(units);
-      return picked.map((candidate) => {
+      const out = picked.map((candidate) => {
         if (candidate.moment.whole) return candidate;
         const moment = withContext(candidate.moment, units, said, timeline.durationSec, played);
         const added = (moment.context?.restored.length ?? 0) + (moment.context?.opened.length ?? 0);
@@ -389,6 +394,11 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
         if (moment.context?.tooLong) log(`"${moment.title}" plays ${Math.round(moment.context.playedSec)} s with the context it needs: it does not stand within three minutes`);
         return { ...candidate, moment };
       });
+      // The moments as they are built, beside the stored picks (candidates-moments.json, which stays as the
+      // model chose): what was put back, and what each opens on, is on record (2026-12-07 review).
+      await fsp.mkdir(path.join(projectDir, 'production'), { recursive: true });
+      await fsp.writeFile(path.join(projectDir, IN_CONTEXT_FILE), JSON.stringify(out, null, 2));
+      return out;
     };
 
     const count = options.count ?? channel.shortsPerSession;
