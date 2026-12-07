@@ -19,9 +19,9 @@ import { notify } from './push.js';
 import { UserError } from './http-util.js';
 import { getLlm, spending, type Tally } from './llm/llm.js';
 import { buildEdit, editStyle, type BuiltEdit, type SessionEvent } from './render/autoedit.js';
-import { pickMoments, PICKER_MODEL, STRATEGY_SEC, type Moment, type ShortStrategy } from './render/moments.js';
+import { pickMoments, PICKER_MODEL, sessionUnits, STRATEGY_SEC, type Moment, type ShortStrategy } from './render/moments.js';
 import { renderShort, trueFallback, type Layout } from './render/layout.js';
-import { challengeIn, challengesOf, challengeStrategy, formatOf, hasRuleBuiltShort, tightGameMoment, turnMoments, WHOLE_GAME_RULES, wholeGameMoment, type Challenge } from './render/whole-game.js';
+import { challengeIn, challengesOf, challengeStrategy, formatOf, hasRuleBuiltShort, playedBy, playedFromLines, tightGameMoment, turnMoments, WHOLE_GAME_RULES, wholeGameMoments, withContext, type Challenge } from './render/whole-game.js';
 import { SESSION } from './shorts.js';
 
 /**
@@ -69,6 +69,9 @@ export interface ProducedShort {
   titleWas?: string;
   /** The whole game as one Short: the kind the channel to beat posts. Listed after the moments, and never posted by autopilot. */
   whole?: boolean;
+  /** A game or round too long for one Short is cut into parts of whole items: this is part `part` of `parts`. */
+  part?: number;
+  parts?: number;
   /** Which of the three kinds of Short it is (see ShortStrategy in render/moments.ts), checked against the game's record. */
   strategy?: ShortStrategy;
   /** How long it plays: the edit's cuts once it is built, the planned beats before. */
@@ -134,7 +137,11 @@ const MIN_SESSION_SEC = 45;
 // (edit 4 and episode 5, 6 Dec: captions take their words through tidyWords, so an edit or episode made
 // before still says "a bit 3" or carries a reply's "•"; select is left: what it picks is not changed by
 // a caption's text.)
-export const STAGE_VERSIONS = { select: '1', edit: '4', render: '2', episode: '5', segment: '2' } as const;
+// (edit 5, 7 Dec: the game pacing is the default, words are padded and sentences finished, and a picked
+// moment is one stretch with its context (withContext), so every edit is built again. select is left on
+// purpose: raising it would ask the picker again, a paid call, for every stored session; what changes in a
+// moment is made after it, from the stored picks.)
+export const STAGE_VERSIONS = { select: '1', edit: '5', render: '2', episode: '5', segment: '2' } as const;
 
 const fileOf = (sessionId: string) => path.join(projectsDir, sessionId, 'produce.json');
 
@@ -191,7 +198,8 @@ export function strategyOf(moment: Pick<Moment, 'beats' | 'strategy' | 'complete
 /** The work produce() hands out, replaceable so tests can run it without models, a GPU or ffmpeg. */
 export interface ProduceSteps {
   pick: typeof pickMoments;
-  whole: typeof wholeGameMoment;
+  /** The whole game as Shorts: one, or its parts in order (see wholeGameMoments). A single Moment is taken as one. */
+  whole: (projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }) => Promise<Moment | Moment[] | null>;
   turns: typeof turnMoments;
   /** The complete challenge beside a whole game that plays past 100 s (see tightGameMoment). */
   tight: typeof tightGameMoment;
@@ -209,7 +217,7 @@ export interface ProduceSteps {
 
 const realSteps: ProduceSteps = {
   pick: pickMoments,
-  whole: wholeGameMoment,
+  whole: wholeGameMoments,
   turns: turnMoments,
   tight: tightGameMoment,
   build: buildEdit,
@@ -236,6 +244,9 @@ interface Candidate {
   score: number;
   kind: ContentKind;
 }
+
+/** Whether the 85 s fast cut of a long game is made beside the whole game: YAPPED_FAST_CUT=on (off by default since 2026-12-07). */
+const fastCut = () => process.env.YAPPED_FAST_CUT === 'on';
 
 const errorOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -366,6 +377,20 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       return got.candidates;
     };
 
+    const inContext = async (picked: Candidate[]): Promise<Candidate[]> => {
+      if (!picked.some(({ moment }) => !moment.whole)) return picked;
+      const { units, events: said } = await sessionUnits(projectDir, timeline);
+      const played = (await playedBy(projectDir, timeline, said)) ?? playedFromLines(units);
+      return picked.map((candidate) => {
+        if (candidate.moment.whole) return candidate;
+        const moment = withContext(candidate.moment, units, said, timeline.durationSec, played);
+        const added = (moment.context?.restored.length ?? 0) + (moment.context?.opened.length ?? 0);
+        if (added) log(`"${moment.title}": ${moment.context!.restored.length} line(s) put back inside it and ${moment.context!.opened.length} of context before it`);
+        if (moment.context?.tooLong) log(`"${moment.title}" plays ${Math.round(moment.context.playedSec)} s with the context it needs: it does not stand within three minutes`);
+        return { ...candidate, moment };
+      });
+    };
+
     const count = options.count ?? channel.shortsPerSession;
     const moments = await select('select:moments', 'Picking the best moments', { version: STAGE_VERSIONS.select, model, count, channel: channel.id, ...(long ? { windowed: `${windows.windowSec}/${windows.overlapSec}` } : {}) }, async () => {
       try {
@@ -391,27 +416,32 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
         throw err;
       }
     });
-    const whole = await select('select:whole', 'Cutting the whole game', { version: STAGE_VERSIONS.select, model, whole: process.env.YAPPED_WHOLE ?? '', rules: WHOLE_GAME_RULES }, async () => {
+    const whole = await select('select:whole', 'Cutting the whole game', { version: STAGE_VERSIONS.select, model, whole: process.env.YAPPED_WHOLE ?? '', rules: WHOLE_GAME_RULES, ...(fastCut() ? { fastCut: 'on' } : {}) }, async () => {
       const notes: string[] = [];
-      // The whole game as one Short goes after the moments: it is a different kind of video, not a rival for their rank.
-      const one = await spending.run(production.spend, () => steps.whole(projectDir, timeline, names)).catch((err: unknown) => {
+      // The whole game as one Short, or its parts in order, goes after the moments: it is a different kind of video, not a rival for their rank.
+      const got = await spending.run(production.spend, () => steps.whole(projectDir, timeline, names)).catch((err: unknown) => {
         notes.push(`No whole-game Short: ${errorOf(err)}`);
         return null;
       });
-      // A finished game that plays past 100 s whole is an extended challenge; the complete challenge, its
-      // moves and its ending inside 100 s, is offered beside it.
-      const tight = one?.strategy === 'extended-challenge' && one.complete ? await spending.run(production.spend, () => steps.tight(projectDir, timeline, names)).catch((err: unknown) => {
+      const ones = Array.isArray(got) ? got : got ? [got] : [];
+      // The fast cut beside a finished game that plays past 100 s (its moves and its ending inside 100 s) is
+      // made only when asked for, YAPPED_FAST_CUT=on (2026-12-07: the game kept whole is the Short).
+      const longGame = ones.length > 1 || ones[0]?.strategy === 'extended-challenge';
+      const tight = fastCut() && longGame && ones.every((one) => one.complete) ? await spending.run(production.spend, () => steps.tight(projectDir, timeline, names)).catch((err: unknown) => {
         notes.push(`No complete challenge beside the whole game: ${errorOf(err)}`);
         return null;
       }) : null;
       // Who Am I, and a top-ten list, have no whole game to post: each card, round or list is a Short of its own, whole.
-      const turns = one ? [] : await steps.turns(projectDir, timeline, names, notes).catch(() => []);
-      return { candidates: [...(one ? [one] : []), ...(tight ? [tight] : []), ...turns].map((moment) => ({ moment, score: 0, kind: kindOf(moment) })), notes };
+      const turns = ones.length ? [] : await steps.turns(projectDir, timeline, names, notes).catch(() => []);
+      return { candidates: [...ones, ...(tight ? [tight] : []), ...turns].map((moment) => ({ moment, score: 0, kind: kindOf(moment) })), notes };
     });
     for (const note of stages.get('select:whole')?.notes ?? []) log(note);
     for (const note of stages.get('select:moments')?.notes ?? []) if (stages.get('select:moments')?.inputs.incomplete) log(note);
-    const ranked = [...moments, ...whole];
-    production.shorts = ranked.map(({ moment, score, kind }, i) => ({ id: moment.id, candidate: moment.id, title: moment.title, rank: i + 1, score, kind, why: moment.review?.note || moment.why, rendered: false, ...(moment.belowBar ? { belowBar: true } : {}), ...(moment.whole ? { whole: true } : {}), ...(moment.memories?.length ? { memories: moment.memories } : {}), ...(moment.source ? { source: moment.source } : {}) }));
+    // A picked moment is one stretch with the context it needs, made from the stored pick without asking a
+    // model again (see withContext; 2026-12-07). A long recording's windows are long-form's and stay as they were.
+    const contexted = long ? moments : await inContext(moments);
+    const ranked = [...contexted, ...whole];
+    production.shorts = ranked.map(({ moment, score, kind }, i) => ({ id: moment.id, candidate: moment.id, title: moment.title, rank: i + 1, score, kind, why: moment.review?.note || moment.why, rendered: false, ...(moment.belowBar ? { belowBar: true } : {}), ...(moment.whole ? { whole: true } : {}), ...(moment.part ? { part: moment.part, parts: moment.parts } : {}), ...(moment.memories?.length ? { memories: moment.memories } : {}), ...(moment.source ? { source: moment.source } : {}) }));
 
     // What the packaging may claim: the ledger of what was observed, the board, and the production mode.
     const events = await readEvents(projectDir, timeline);

@@ -289,7 +289,11 @@ test('the producer replaces a title the evidence does not back, and keeps techni
   const edit = JSON.parse(await fsp.readFile(path.join(dir, 'edits', 'caves.json'), 'utf8')) as { title: string; packaging?: { field: string }[]; evidence?: { leftOut: Cut[]; production: { preset: string } } };
   assert.equal(edit.title, short.title);
   assert.equal(edit.packaging?.[0]?.field, 'title');
-  assert.deepEqual(edit.evidence?.leftOut, [{ startSec: 18, endSec: 25 }]);
+  // The pick is rebuilt from its lines (withContext), and a stretch the creator left out has none, so the
+  // edit's beats never reach it: nothing to report as left out, and nothing of it in the cut.
+  assert.deepEqual(edit.evidence?.leftOut, []);
+  const cuts = (edit as unknown as { cuts: Cut[] }).cuts;
+  assert.ok(!cuts.some((cut) => cut.startSec < 24 && cut.endSec > 20), JSON.stringify(cuts));
   assert.equal(edit.evidence?.production.preset, 'produced-challenge');
 });
 
