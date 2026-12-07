@@ -33,8 +33,9 @@ export interface ShortVideo {
   /** Another Short of the same session that covers mostly the same moments and is the one to look at instead. */
   copyOf?: string;
   /**
-   * Kept for old records' shape: a Short the producer put below the bar is not listed at all since
-   * 2026-12-07 (see sessionShorts), so this is never set on a listed one.
+   * A Short of a long recording that the reviewer put below its bar: long-form's review queue still offers
+   * those to the creator, with the reason. A Short session's below-bar picks are not listed at all since
+   * 2026-12-07 (see sessionShorts), so this is never set on one of theirs.
    */
   belowBar?: boolean;
   why?: string;
@@ -45,6 +46,8 @@ export interface ShortVideo {
   parts?: number;
   /** Which kind of Short it is, from the game's record and how long it plays (see strategyOf in produce.ts). */
   strategy?: 'moment' | 'complete-challenge' | 'extended-challenge';
+  /** A Short of a long recording (a show): picked a window at a time for its review queue, not held to the solo bar. */
+  long?: boolean;
 }
 
 const LINK_HOURS = 6;
@@ -150,7 +153,10 @@ async function sessionShorts(key: string, root: string, sessionId: string): Prom
   const channel = (info.state === 'ok' ? info.value?.channel : undefined) ?? 'main';
   // How the picker ranked this session's Shorts, if it was cut automatically.
   const ranks = new Map<string, Rank>();
-  const made = await readJsonCached<{ shorts?: ({ id: string } & Rank)[] }>(path.join(dir, 'produce.json'));
+  const made = await readJsonCached<{ shorts?: ({ id: string } & Rank)[]; long?: unknown }>(path.join(dir, 'produce.json'));
+  // A long recording's Shorts are long-form's: its review queue offers its below-bar ones to the creator,
+  // with the reason, as it did before 2026-12-07 (only a Short session's picks are held to the solo bar).
+  const long = made.state === 'ok' && !!made.value?.long;
   if (made.state === 'ok')
     for (const short of made.value?.shorts ?? []) ranks.set(short.id, { rank: short.rank, score: short.score, ...(short.belowBar ? { belowBar: true, why: short.why } : {}), ...(short.held ? { held: true } : {}), ...(short.whole ? { whole: true } : {}), ...(typeof short.part === 'number' && typeof short.parts === 'number' ? { part: short.part, parts: short.parts } : {}), ...(short.strategy === 'moment' || short.strategy === 'complete-challenge' || short.strategy === 'extended-challenge' ? { strategy: short.strategy } : {}) } as Rank);
   const mine: { id: string; cuts: Span[]; rank?: number; madeAt: string }[] = [];
@@ -161,8 +167,9 @@ async function sessionShorts(key: string, root: string, sessionId: string): Prom
       // Below the bar is never offered (2026-12-07, Joel: "Don't offer below-bar picks"): whatever the
       // producer held, or put below the bar, is in its record only. Every list of videos (the feed, Today,
       // the publishing review, headquarters) reads this one, so this is where it is kept out of all of them.
+      // (A long recording's below-bar Shorts stay in its review queue, which is long-form's and unchanged.)
       const rank = ranks.get(id);
-      if (rank?.belowBar || rank?.held) return null;
+      if (rank?.held || (rank?.belowBar && !long)) return null;
       const edit = await readJsonCached(path.join(editsDir, name), 'short-edit', editFacts);
       if (edit.state !== 'ok') return null;
       const render = await renderOf(dir, id);
@@ -185,8 +192,8 @@ async function sessionShorts(key: string, root: string, sessionId: string): Prom
       madeAt: render.s.mtime.toISOString(),
       url: mediaLink(key, sessionId, `edits/${id}/${render.layout}.mp4`),
       ...(() => {
-        const { held: _held, belowBar: _below, ...rest } = ranks.get(id) ?? ({} as Partial<Rank>);
-        return rest;
+        const { held: _held, belowBar, why, ...rest } = ranks.get(id) ?? ({} as Partial<Rank>);
+        return { ...rest, ...(long ? { long: true, ...(belowBar ? { belowBar: true, why } : {}) } : {}) };
       })(),
     });
   }

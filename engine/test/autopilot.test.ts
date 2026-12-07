@@ -26,6 +26,16 @@ test('autopilot posts the game kept whole first, and a game in parts in order', 
   // A revision of part 1 (a new edit id) still counts as part 1.
   const revised = parts.map((p) => (p.id === 'whole-game-p1' ? { ...p, id: 'whole-game-p1-r2' } : p));
   assert.deepEqual(autoPicks(revised, 0, 2), ['whole-game-p1-r2', 'whole-game-p2']);
+  // Part 1 posted in an earlier run, then forked into a new revision by a re-produce (a post names part 1):
+  // the revision is not posted again, and part 2 goes next.
+  assert.deepEqual(autoPicks(revised, 0, 9, new Set(['whole-game-p1'])), ['whole-game-p2', 'whole-game-p3', 'great']);
+  assert.deepEqual(autoPicks(parts, 0, 9, new Set(['whole-game-p1-r2'])), ['whole-game-p2', 'whole-game-p3', 'great']);
+  // A moment posted before and revised since is not posted again either.
+  assert.deepEqual(autoPicks([short('great-r3', 1)], 0, 9, new Set(['great'])), []);
+  // Only the kinds the show's autopilot covers: a moments-only profile takes no part of the game, so part 2
+  // never goes ahead of a part 1 it did not take.
+  assert.deepEqual(autoPicks(parts, 0, 9, new Set(), (kind) => kind === 'moment'), ['great']);
+  assert.deepEqual(autoPicks(parts, 0, 9, new Set(), (kind) => kind === 'whole-game'), ['whole-game-p1', 'whole-game-p2', 'whole-game-p3']);
   // Nothing held below the bar is ever taken, whatever its rank.
   assert.deepEqual(autoPicks([short('held', 1, { held: true, belowBar: true }), short('ok', 2)], 0, 9), ['ok']);
 });

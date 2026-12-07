@@ -297,14 +297,16 @@ export function shareInside(moment: Pick<Moment, 'beats'>, units: Unit[], beats:
  * `context.tooLong`, and missingContext), and is not a near-copy of an offered game Short or part (its lines
  * SAME_STRETCH_SHARE or more inside one). A solo edit of one part of a game is allowed; a copy is not.
  */
-export function soloVerdict(moment: Moment, units: Unit[], games: { title: string; beats: Cut[] }[]): { offered: true } | { offered: false; why: string } {
+export function soloVerdict(moment: Moment, units: Unit[], games: { id?: string; title: string; beats: Cut[] }[]): { offered: true } | { offered: false; why: string; copyOf?: string } {
   const great = whyNotGreat(moment);
   if (great) return { offered: false, why: great };
   if (moment.context?.tooLong) return { offered: false, why: `it does not stand within three minutes with the context it needs (it plays ${Math.round(moment.context.playedSec)} s with it)` };
   const missing = missingContext(moment, units);
   if (missing) return { offered: false, why: missing };
   const copy = games.find((game) => shareInside(moment, units, game.beats) >= SAME_STRETCH_SHARE);
-  if (copy) return { offered: false, why: `it is mostly the same stretch as "${copy.title}", which is offered whole` };
+  // (`copyOf` names the game Short: if that one is held after all, for a technical fault found once it is
+  // built, the moment is no copy of anything offered, and produce() makes it after all.)
+  if (copy) return { offered: false, why: `it is mostly the same stretch as "${copy.title}", which is offered whole`, ...(copy.id ? { copyOf: copy.id } : {}) };
   return { offered: true };
 }
 

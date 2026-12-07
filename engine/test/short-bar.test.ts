@@ -197,3 +197,60 @@ test('the listing keeps out a Short an older record put below the bar, even with
   assert.deepEqual(listed.map((v) => v.id), ['kept']);
   assert.equal(listed[0]!.belowBar, undefined);
 });
+
+test('a whole-game step that fails puts nothing aside: the game Short made before stays listed', async () => {
+  // (2026-12-07 review: a failure of the whole-game step left no candidates, and every game Short of the
+  // last run was put aside as "no longer made", so the game dropped out of the feed until a good run.)
+  const { id, dir } = await session();
+  const run1 = fakes(() => []);
+  await produce(id, { steps: run1.steps });
+  assert.ok(fs.existsSync(path.join(dir, 'edits', 'whole-game', 'speaker.mp4')));
+  for (const failing of ['whole', 'turns'] as const) {
+    const run2 = fakes(() => []);
+    run2.steps!.whole = failing === 'whole' ? async () => { throw new Error('the deck could not be read'); } : async () => null;
+    if (failing === 'turns') run2.steps!.turns = async () => { throw new Error('the rounds could not be read'); };
+    const lines: string[] = [];
+    await produce(id, { steps: run2.steps, fresh: true, log: (line: string) => lines.push(line) } as never);
+    assert.ok(fs.existsSync(path.join(dir, 'edits', 'whole-game.json')), `${failing}: ${lines.join(' | ')}`);
+    assert.ok(fs.existsSync(path.join(dir, 'edits', 'whole-game', 'speaker.mp4')));
+    assert.ok(lines.some((line) => /could not be read/.test(line)), lines.join(' | '));
+    const listed = (await listShorts('k', root)).filter((v) => v.sessionId === id).map((v) => v.id);
+    assert.deepEqual(listed, ['whole-game'], failing);
+  }
+});
+
+test("a long recording's below-bar Shorts stay in its review queue's listing, with the reason; a held one does not", async () => {
+  // Long-form is unchanged by the solo bar (2026-12-07): its below-bar Shorts are still made for the long
+  // Review queue, and Publish review reads this listing, so they must still be there to approve.
+  const { id, dir } = await session();
+  for (const edit of ['proposed', 'below', 'held']) {
+    await fsp.writeFile(path.join(dir, 'edits', `${edit}.json`), JSON.stringify({ title: edit, cuts: [{ startSec: 0, endSec: 5 }] }));
+    await fsp.mkdir(path.join(dir, 'edits', edit), { recursive: true });
+    await fsp.writeFile(path.join(dir, 'edits', edit, 'speaker.mp4'), 'v');
+  }
+  await fsp.writeFile(path.join(dir, 'produce.json'), JSON.stringify({ status: 'done', long: { showId: null, segments: 1, windows: 2 }, shorts: [{ id: 'proposed', rank: 1, score: 8 }, { id: 'below', rank: 2, score: 5, belowBar: true, why: 'weak ending' }, { id: 'held', rank: 3, score: 5, belowBar: true, held: true, why: 'x' }] }));
+  const listed = (await listShorts('k', root)).filter((v) => v.sessionId === id);
+  assert.deepEqual(listed.map((v) => [v.id, !!v.belowBar, v.why ?? null, !!v.long]).sort(), [['below', true, 'weak ending', true], ['proposed', false, null, true]]);
+});
+
+test('a great moment held as a copy of the game is made after all when the game Short itself is held', async () => {
+  // (2026-12-07 review: the copy check ran before anything was built, so a game Short held later for a
+  // technical fault still kept a great moment of the same stretch from being offered.)
+  const copy = () => [moment('same-stretch', [{ startSec: 85, endSec: 110 }], marks(9, 9))];
+  const { id } = await session();
+  const fine = fakes(copy);
+  const got = await produce(id, { steps: fine.steps });
+  const held = got.shorts.find((s) => s.id === 'same-stretch')!;
+  assert.ok(held.held && held.belowBar && !held.rendered);
+  assert.match(held.why, /mostly the same stretch as/);
+  assert.deepEqual(fine.calls.build, ['whole-game']);
+  const { id: id2 } = await session();
+  const faulty = fakes(copy, { rejects: (edit) => edit === 'whole-game' });
+  const got2 = await produce(id2, { steps: faulty.steps });
+  assert.ok(got2.shorts.find((s) => s.id === 'whole-game')!.held);
+  const offered = got2.shorts.find((s) => s.id === 'same-stretch')!;
+  assert.ok(!offered.held && !offered.belowBar && offered.rendered, JSON.stringify(offered));
+  assert.deepEqual(faulty.calls.render, ['same-stretch']);
+  const listed = (await listShorts('k', root)).filter((v) => v.sessionId === id2).map((v) => v.id);
+  assert.deepEqual(listed, ['same-stretch']);
+});

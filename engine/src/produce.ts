@@ -81,7 +81,8 @@ export interface ProducedShort {
   /**
    * A game kept whole: the whole game, a part of it, or a whole round, card or list. These are the session's
    * Shorts first (2026-12-07: the game is the Short), ranked before any moment, never capped by the channel's
-   * Shorts-per-session count, and posted by autopilot like any other, parts in order.
+   * Shorts-per-session count, and posted by autopilot, parts in order, where the show's profile lets its
+   * autopilot post whole games (see autopilot.ts).
    */
   whole?: boolean;
   /** A game or round too long for one Short is cut into parts of whole items: this is part `part` of `parts`. */
@@ -185,6 +186,10 @@ export function scoreOf(moment: Pick<Moment, 'review' | 'hot' | 'marked'>): numb
   // Something the creator marked while recording counts like a line the audio marks hot, once.
   return Math.round((marks + Math.min(moment.hot ?? 0, 2) * 0.5 + (moment.marked ? 0.5 : 0)) * 100) / 100;
 }
+
+/** How the whole-game stage notes that it failed (not that there was no game), so nothing of the game made before is put aside. */
+const NO_WHOLE = 'No whole-game Short: ';
+const NO_ROUNDS = 'No rounds or lists: ';
 
 /** What a candidate is, for the publishing policy. A whole game, or one Who Am I card played whole, is a complete challenge. */
 export const kindOf = (moment: Pick<Moment, 'whole'>): ContentKind => (moment.whole ? 'whole-game' : 'moment');
@@ -448,7 +453,7 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       const notes: string[] = [];
       // The whole game as one Short, or its parts in order: the session's first Shorts (see the ranking below).
       const got = await spending.run(production.spend, () => steps.whole(projectDir, timeline, names)).catch((err: unknown) => {
-        notes.push(`No whole-game Short: ${errorOf(err)}`);
+        notes.push(`${NO_WHOLE}${errorOf(err)}`);
         return null;
       });
       const ones = Array.isArray(got) ? got : got ? [got] : [];
@@ -460,7 +465,10 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
         return null;
       }) : null;
       // Who Am I, and a top-ten list, have no whole game to post: each card, round or list is a Short of its own, whole.
-      const turns = ones.length ? [] : await steps.turns(projectDir, timeline, names, notes).catch(() => []);
+      const turns = ones.length ? [] : await steps.turns(projectDir, timeline, names, notes).catch((err: unknown) => {
+        notes.push(`${NO_ROUNDS}${errorOf(err)}`);
+        return [];
+      });
       return { candidates: [...ones, ...(tight ? [tight] : []), ...turns].map((moment) => ({ moment, score: 0, kind: kindOf(moment) })), notes };
     });
     for (const note of stages.get('select:whole')?.notes ?? []) log(note);
@@ -477,7 +485,10 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
     // are long-form's and go to its review queue as they did.
     const offered: Candidate[] = [];
     const held: { candidate: Candidate; why: string }[] = [];
-    const games = whole.map(({ moment }) => ({ title: moment.title, beats: moment.beats }));
+    // A great moment held only as a copy of a game Short waits for that game: it is made after all when the
+    // game Short is held once built (a technical fault) or cannot be made, and held as a copy otherwise.
+    const copies: { candidate: Candidate; why: string; game: string }[] = [];
+    const games = whole.map(({ moment }) => ({ id: moment.id, title: moment.title, beats: moment.beats }));
     const units = !long && contexted.some(({ moment }) => !moment.whole) ? (await sessionLines()).units : [];
     for (const candidate of contexted) {
       if (long || candidate.moment.whole) {
@@ -486,9 +497,11 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       }
       const verdict = soloVerdict(candidate.moment, units, games);
       if (verdict.offered) offered.push(candidate);
+      else if (verdict.copyOf) copies.push({ candidate, why: verdict.why, game: verdict.copyOf });
       else held.push({ candidate, why: verdict.why });
     }
-    const ranked = [...whole, ...offered];
+    const copyOf = new Map(copies.map(({ candidate, why, game }) => [candidate.moment.id, { why, game }]));
+    const ranked = [...whole, ...offered, ...copies.map(({ candidate }) => candidate)];
     const listed = [...ranked, ...held.map(({ candidate }) => candidate)];
     const heldWhy = new Map(held.map(({ candidate, why }) => [candidate.moment.id, why]));
     production.shorts = listed.map(({ moment, score, kind }, i) => {
@@ -562,7 +575,10 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       const editId = stages.get(`edit:${candidate.moment.id}`)?.editId;
       if (editId) stale.add(editId);
     }
-    for (const short of before?.shorts ?? []) if (!making.has(short.candidate ?? short.id) && (short.belowBar || short.held || short.whole)) stale.add(short.id);
+    // (Only when the whole-game step itself worked: a step that failed made no game Short, which is not the
+    // game Short no longer being made, so what the last run made of the game stays where it is. 2026-12-07 review.)
+    const wholeFailed = (stages.get('select:whole')?.notes ?? []).some((note) => note.startsWith(NO_WHOLE) || note.startsWith(NO_ROUNDS));
+    for (const short of before?.shorts ?? []) if (!making.has(short.candidate ?? short.id) && (short.belowBar || short.held || (short.whole && !wholeFailed))) stale.add(short.id);
     for (const id of stale) {
       if (!onDisk(id)) continue;
       if (named(id)) log(`The edit "${id}" is no longer offered, but a post names it, so it is kept where it is`);
@@ -577,6 +593,23 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
     for (const [i, { moment, kind }] of ranked.entries()) {
       const short = production.shorts[i]!;
       const candidate = moment.id;
+      const copy = copyOf.get(candidate);
+      if (copy) {
+        const game = production.shorts.find((s) => s.candidate === copy.game);
+        if (game && !game.held && !game.error) {
+          // Its game Short is offered: this is a copy of it, held like any pick below the bar.
+          Object.assign(short, { belowBar: true, held: true, why: copy.why });
+          log(`held: "${moment.title}": ${copy.why}`);
+          const editId = stages.get(`edit:${candidate}`)?.editId;
+          for (const id of new Set([candidate, ...(editId ? [editId] : [])]))
+            if (onDisk(id) && !named(id)) {
+              await putAside(id, [editFile(id), path.join(projectDir, 'edits', id)]);
+              log(`The edit "${id}" is not offered (below the bar, or no longer made), so it was put aside`);
+            }
+          continue;
+        }
+        log(`"${moment.title}" is offered after all: the game Short it is mostly the same stretch as is not offered`);
+      }
       const editStage = `edit:${candidate}`;
       const renderStage = `render:${candidate}`;
       let edit: BuiltEdit;
