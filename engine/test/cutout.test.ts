@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { creatorShotTop, EARLY_SHARE, FLOAT_ALLOWED, SAMPLE_FRAMES, SHOULDERS_NEEDED, matteFrames, matteShape, MATTE_SAMPLES_A_SECOND, shownShape, whyNotSeated, whyNotSeatedEarly, type MatteShape } from '../src/render/cutout.js';
+import { creatorShotTop, EARLY_SHARE, FLOAT_ALLOWED, SAMPLE_FRAMES, SEATED_SHARE, SHOULDERS_NEEDED, matteFrames, matteShape, MATTE_SAMPLES_A_SECOND, shownShape, whyNotSeated, whyNotSeatedEarly, whyNotSeatedFull, type MatteShape } from '../src/render/cutout.js';
 import { creatorSeat, sampleFrames } from '../src/render/studio.js';
 
 const SIDE = 64;
@@ -91,10 +91,12 @@ test('a head with no shoulders under it is not seated, even when a loose patch o
   const body = matteShape([bodyFrame(), bodyFrame()], SIDE);
   assert.ok(body.shoulders! >= 1, `${body.shoulders}`);
   assert.equal(whyNotSeated(body, wide, 799, null), null);
-  // The measured mattes (v2, 2 frames a second, 2026-12-05) sit either side of the line with room:
-  // e1f767 0.43 to 0.50, b6e509 0.42 to 0.46, 37c146 0.23 against b5596f 0.78 to 0.90, 0130bf, 41a022,
-  // d7678f, f9340e and 6b90ef 0.90 to 0.96.
-  assert.ok(SHOULDERS_NEEDED - 0.5 >= 0.1 && 0.78 - SHOULDERS_NEEDED >= 0.1);
+  // The measured mattes (v2, 2026-12-05): e1f767 0.4, b6e509 0.35 and 37c146 0.2 fail; b5596f 1.1 and
+  // 0130bf 1.9 pass. Since 2026-12-07 the line is 0.8, speaker when in doubt (it was 0.65): b5596f's
+  // weakest frames (0.78) now count against the studio layout.
+  assert.equal(SHOULDERS_NEEDED, 0.8);
+  for (const failing of [0.4, 0.35, 0.2, 0.78]) assert.match(whyNotSeated(shape({ shoulders: failing }), wide, 799, null) ?? '', /not their shoulders/);
+  for (const passing of [1.1, 1.9]) assert.equal(whyNotSeated(shape({ shoulders: passing }), wide, 799, null), null);
 });
 
 test('the floating-head line sits between the sessions that float and the ones that are seated, with room either side', () => {
@@ -104,10 +106,13 @@ test('the floating-head line sits between the sessions that float and the ones t
   assert.equal(whyNotSeated(shape({ cutAtTop: 1, top: 0, bottom: 0.766 }), wide, 799, null), null);
   // e1f767's closest, 160 px above Who Am I's desk, still floats.
   assert.match(whyNotSeated(shape({ top: 0.19, bottom: 0.844 }), portrait, 850, null) ?? '', /stops 160 px above/);
-  // The line itself: a third of the way into the gap from the seated side, and well short of e1f767.
+  // The line itself, 70 px since 2026-12-07 (speaker when in doubt; it was 100): b6e509's 41 to 65 px
+  // still pass, and anything from about e1f767's 148 px, and well short of it, fails.
+  assert.equal(FLOAT_ALLOWED, 70);
   const seated = 799 - (wide.y + 0.75 * wide.h);
   const floating = 850 - (portrait.y + 0.844 * portrait.h);
-  assert.ok(FLOAT_ALLOWED - seated >= 30 && floating - FLOAT_ALLOWED >= 30, `${seated} / ${FLOAT_ALLOWED} / ${floating}`);
+  assert.ok(seated <= 65 && seated < FLOAT_ALLOWED && floating > FLOAT_ALLOWED, `${seated} / ${FLOAT_ALLOWED} / ${floating}`);
+  assert.match(whyNotSeated(shape({ cutAtTop: 1, top: 0, bottom: 0.68 }), wide, 799, null) ?? '', /stops 100 px above/);
 });
 
 test('a cut-out the model lost the person in too often is not seated either', () => {
@@ -162,26 +167,37 @@ test("the matte's own rules hold over lost frames, firm up the model's grey and 
   assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
 });
 
-test('the early check sends a Short away only when more than two thirds of the sampled frames fail, and leaves the rest to the full check', () => {
-  // (b6e509, e1f767, 37c146 and fc1d12, 2026-12-06: 75% or more of 24 sampled frames fail where the full
-  // check fails; b5596f's close camera fails on 29 to 58% of them and its full check goes either way.)
+test('the early check sends a Short away when more than a sixth of the sampled frames fail, and leaves the rest to the full check', () => {
+  // (2026-12-07, Joel: "speaker layout over floating head". It was more than two thirds; b5596f's close
+  // camera, failing on 29 to 58% of its sampled frames, now goes to the speaker layout from the sample.)
   const sample = (heads: number, bodies: number) => [...Array.from({ length: heads }, () => headFrame(64)), ...Array.from({ length: bodies }, bodyFrame)];
   assert.match(whyNotSeatedEarly(sample(24, 0), SIDE, wide, 799) ?? '', /not their shoulders/);
-  assert.match(whyNotSeatedEarly(sample(18, 6), SIDE, wide, 799) ?? '', /not their shoulders/);
-  // More than two thirds (17 of 24, 3 of 3) is sent away; exactly two thirds (16 of 24, 2 of 3) is not.
-  assert.match(whyNotSeatedEarly(sample(17, 7), SIDE, wide, 799) ?? '', /not their shoulders/);
-  assert.equal(whyNotSeatedEarly(sample(16, 8), SIDE, wide, 799), null);
-  assert.match(whyNotSeatedEarly(sample(3, 0), SIDE, wide, 799) ?? '', /not their shoulders/);
-  assert.equal(whyNotSeatedEarly(sample(2, 1), SIDE, wide, 799), null);
-  // 14 of 24 (58%, b5596f's does-10-years Short, which the full check seats): no early answer.
-  assert.equal(whyNotSeatedEarly(sample(14, 10), SIDE, wide, 799), null);
+  // More than a sixth (5 of 24, 1 of 3) is sent away; 4 of 24 is not.
+  assert.match(whyNotSeatedEarly(sample(5, 19), SIDE, wide, 799) ?? '', /not their shoulders/);
+  assert.equal(whyNotSeatedEarly(sample(4, 20), SIDE, wide, 799), null);
+  assert.match(whyNotSeatedEarly(sample(1, 2), SIDE, wide, 799) ?? '', /not their shoulders/);
+  assert.equal(whyNotSeatedEarly(sample(0, 3), SIDE, wide, 799), null);
+  // 7 of 24 (29%, the least of b5596f's) is sent away now.
+  assert.match(whyNotSeatedEarly(sample(7, 17), SIDE, wide, 799) ?? '', /not their shoulders/);
   assert.equal(whyNotSeatedEarly(sample(0, 24), SIDE, wide, 799), null);
   // Nothing sampled is no answer either: the full check decides.
   assert.equal(whyNotSeatedEarly([], SIDE, wide, 799), null);
-  // A head floating well above the desk in most frames.
-  const floating = Array.from({ length: 24 }, (_, i) => (i < 20 ? frame(12, 40, 10, 54) : bodyFrame()));
+  // A head floating well above the desk in a quarter of the frames.
+  const floating = Array.from({ length: 24 }, (_, i) => (i < 6 ? frame(12, 40, 10, 54) : bodyFrame()));
   assert.match(whyNotSeatedEarly(floating, SIDE, portrait, 850) ?? '', /float/);
-  assert.ok(EARLY_SHARE > 0.58 && EARLY_SHARE < 0.75);
+  assert.ok(EARLY_SHARE >= 0.1 && EARLY_SHARE <= 0.25);
+});
+
+test('the full check seats the creator only when nine frames in ten are seated, not when the middle one is', () => {
+  const frames = (heads: number, bodies: number) => [...Array.from({ length: heads }, () => headFrame(64)), ...Array.from({ length: bodies }, bodyFrame)];
+  assert.equal(SEATED_SHARE, 0.9);
+  // 11 of 24 failing: the middle frame is seated, which the studio took before; now it is the speaker layout.
+  assert.equal(whyNotSeated(matteShape(frames(11, 13), SIDE), wide, 799, null), null);
+  assert.match(whyNotSeatedFull(frames(11, 13), SIDE, wide, 799, null).why ?? '', /not their shoulders/);
+  // 3 of 24 (12.5%) is too many; 2 of 24 (8%) is within the tenth.
+  assert.match(whyNotSeatedFull(frames(3, 21), SIDE, wide, 799, null).why ?? '', /not their shoulders/);
+  assert.equal(whyNotSeatedFull(frames(2, 22), SIDE, wide, 799, null).why, null);
+  assert.equal(whyNotSeatedFull(frames(0, 24), SIDE, wide, 799, null).why, null);
 });
 
 test('the early check samples YAPPED_CUTOUT_SAMPLE frames, 24 when blank, none when 0', () => {

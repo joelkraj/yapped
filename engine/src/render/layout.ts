@@ -48,8 +48,8 @@ export function whyNotStudio(check: StudioCheck): string | null {
 
 /** How much of the picture has to be the creator, at least and at most, for a frame of the matte to count as them. */
 const PERSON = { least: 0.08, most: 0.85 };
-/** The share of frames that may miss before the cut-out is called bad. */
-const MISSES_ALLOWED = 0.1;
+/** The share of frames that may miss before the cut-out is called bad. (0.1 until 2026-12-07; speaker when in doubt since.) */
+export const MISSES_ALLOWED = 0.05;
 
 /**
  * Whether a matte is a clean cut-out, from how much of each sampled frame it calls the creator.

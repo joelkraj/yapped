@@ -148,9 +148,10 @@ const COVERED_ALLOWED = 0.25;
  * How far above the desk the bottom of the cut-out may stop, in the room's rows, before the creator is a
  * head floating over it. (Measured at 2 frames a second, 2026-12-05: b6e509, a close camera whose chin
  * sits on the desk in its renders, stops 41 to 65 px above it; e1f767, a head over an empty desk, stops
- * 148 to 195 px above. 100 sits between, with room either side; it was 60, which b6e509 passed by 3 px.)
+ * 148 to 195 px above. It was 100, between them; 70 since 2026-12-07, when in doubt the speaker layout
+ * (Joel: "speaker layout over floating head"): b6e509's 65 still passes, anything nearer e1f767 does not.)
  */
-export const FLOAT_ALLOWED = 100;
+export const FLOAT_ALLOWED = 70;
 
 /**
  * How wide the bottom of the cut-out must be against its widest row for it to be a body and not a head.
@@ -159,7 +160,22 @@ export const FLOAT_ALLOWED = 100;
  * The float check alone passed 37c146 and b6e509: a loose patch of shirt (37c146's logo) or a close
  * camera's chin reached near enough the desk.)
  */
-export const SHOULDERS_NEEDED = 0.65;
+// (0.65 until 2026-12-07; 0.8 since, speaker when in doubt: b5596f's 1.1 and 0130bf's 1.9 still pass.)
+export const SHOULDERS_NEEDED = 0.8;
+
+/**
+ * The share of a Short's frames that must be seated for the studio layout (2026-12-07, Joel: "speaker
+ * layout over floating head"). The full check judges the frame this far from the worst, not the middle
+ * one: at 0.9 the Short goes to the speaker layout when more than a tenth of its frames would show a
+ * floating head. (It was the middle frame, so a cut-out that failed in 49% of its frames was seated.)
+ */
+export const SEATED_SHARE = 0.9;
+
+/** The full check on a matte's frames: null when at least SEATED_SHARE of them are seated, or why not. */
+export function whyNotSeatedFull(frames: Uint8Array[], side: number, seat: Seat, deskRow: number, report: { frames: number; covered: number } | null): { why: string | null; shape: MatteShape } {
+  const shape = matteShape(frames, side, 1 - SEATED_SHARE);
+  return { why: whyNotSeated(shape, seat, deskRow, report), shape };
+}
 
 /** Where the creator sits in the wide shot: the cut-out's left edge, its top, and its size, in the room's pixels. */
 export interface Seat {
@@ -207,7 +223,13 @@ export function creatorShotTop(designed: number, seat: Seat, shape: MatteShape, 
 export const SAMPLE_FRAMES = 24;
 
 /**
- * The early check sends a Short away when more than this share of the sampled frames fail (17 of 24).
+ * The early check sends a Short away when more than this share of the sampled frames fail: more than 4 of
+ * 24 since 2026-12-07 (it was more than two thirds, 17 of 24).
+ *
+ * Why it changed: the policy is now speaker when in doubt (Joel, 2026-12-07: "speaker layout over floating
+ * head"), and the full check wants 90% of the frames seated (SEATED_SHARE). b5596f's near-half mattes,
+ * which the two-thirds share left to the full check, now go to the speaker layout from the sample. Its
+ * reasoning before is kept below, for the record.
  *
  * Why there: the full check goes by the middle frame of the full matte, so it fails when more than half
  * of the full matte's frames fail. If exactly half did, 17 or more of 24 frames picked from them would
@@ -226,20 +248,20 @@ export const SAMPLE_FRAMES = 24;
  * 0.75 fitted the rest, and a share just above the passing ones would have sent does-10-years away: that
  * is why the share is set by the chance argument above and not by the measured gap.
  */
-export const EARLY_SHARE = 2 / 3;
+export const EARLY_SHARE = 1 / 6;
 
 /**
  * The same check made on a few frames matted before the full cut-out (scripts/cutout.py --sample): null
  * when nothing is clearly wrong with them, so the full cut-out is made and checked again, or why the
  * creator cannot be seated, so the Short goes to the speaker layout without it. It speaks only when more
- * than two thirds of the frames fail (`EARLY_SHARE`), where the full check goes by the middle frame: a Short it
+ * than a sixth of the frames fail (`EARLY_SHARE`), where the full check wants nine in ten seated: a Short it
  * lets through is still checked in full. The sample has no frames the model lost and had covered, so
  * only where the cut-out stops and how wide its bottom is are judged.
  */
 export function whyNotSeatedEarly(frames: Uint8Array[], side: number, seat: Seat, deskRow: number): string | null {
   if (!frames.length) return null;
-  // (More than two thirds: 17 of 24, 3 of 3. Judged by the value of the 17th worst frame, which is below
-  // the bar exactly when 17 or more frames are.)
+  // (More than a sixth: 5 of 24, 1 of 3. Judged by the value of the 5th worst frame, which is below the bar
+  // exactly when 5 or more frames are.)
   const failing = Math.floor(frames.length * EARLY_SHARE) + 1;
   return whyNotSeated(matteShape(frames, side, (failing - 0.5) / frames.length), seat, deskRow, null);
 }

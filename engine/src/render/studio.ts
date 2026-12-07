@@ -11,7 +11,7 @@ import { graphFromFile } from '../editing/graph.js';
 import { writeAvatarFrames } from './avatar.js';
 import { assTime, audioSegment, captionsOnOutputClock, finishLoudness, fitText, fittedAss, MIX_AUDIO, shortMix, type RenderOptions } from './render.js';
 import { matteCoverage, matteIsClean, NoCleanCutout } from './layout.js';
-import { cameraShape, creatorShotTop, CUTOUT_VERSION, cutoutReport, matteFrames, matteShape, SAMPLE_FRAMES, whyNotSeated, whyNotSeatedEarly, type Seat } from './cutout.js';
+import { cameraShape, creatorShotTop, CUTOUT_VERSION, cutoutReport, matteFrames, SAMPLE_FRAMES, whyNotSeatedEarly, whyNotSeatedFull, type Seat } from './cutout.js';
 import { buildAss, captionChunks, captionText, cleanCaption, during, onOutput, soundFiles, stackCaptions, stampAss } from './speaker.js';
 import { MIN_TEXT_PX, SAFE } from './safe-zone.js';
 
@@ -661,8 +661,8 @@ export async function renderStudioShort(opts: RenderOptions & { soundDir: string
   // let whoever asked fall back to the layout that needs no cut-out.
   const cutout = matteIsClean(await matteCoverage(matte));
   if (!cutout.clean && process.env.YAPPED_CUTOUT !== 'any') throw new NoCleanCutout(cutout.why);
-  const where = matteShape(await matteFrames(matte), 64);
-  const unseated = whyNotSeated(where, seat, deskRow, cutoutReport(matte));
+  // (Judged so that nine frames in ten must be seated, not the middle one: see SEATED_SHARE.)
+  const { why: unseated, shape: where } = whyNotSeatedFull(await matteFrames(matte), 64, seat, deskRow, cutoutReport(matte));
   // (Said whether it passes or not, so a render's log shows the check was made and by how much.)
   say(`cut-out check: it stops ${Math.max(0, Math.round(deskRow - (seat.y + where.bottom * seat.h)))} px above the desk, its lowest part ${Math.round((where.shoulders ?? 0) * 100)}% as wide as its widest${unseated ? '' : ': seated'}`);
   if (unseated && process.env.YAPPED_CUTOUT !== 'any') throw new NoCleanCutout(unseated);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { matteIsClean, whyNotStudio } from '../src/render/layout.js';
+import { matteIsClean, MISSES_ALLOWED, whyNotStudio } from '../src/render/layout.js';
 
 const ready = { formats: ['blind-auction'], hasCamera: true, hasPuppet: true, hasRoom: true };
 
@@ -34,4 +34,8 @@ test('a matte the creator comes and goes in is not', () => {
   assert.match(dim.why, /missing from/);
   assert.match(matteIsClean([0.95, 0.97, 0.93, 0.4]).why, /told from the room/);
   assert.equal(matteIsClean([]).clean, false);
+  // Since 2026-12-07 (speaker when in doubt) more than one frame in twenty missing is not clean: two in
+  // twenty (10%) was, and is not now.
+  assert.equal(MISSES_ALLOWED, 0.05);
+  assert.equal(matteIsClean([...Array<number>(18).fill(0.35), 0.01, 0.01]).clean, false);
 });

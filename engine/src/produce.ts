@@ -158,7 +158,9 @@ const MIN_SESSION_SEC = 45;
 // moment is made after it, from the stored picks.)
 // (edit 6, 7 Dec review: a Short does not open on a finished line said just before it, or on another
 // speaker's line over before its first word, and a pick opening on a guess gets the question before it.)
-export const STAGE_VERSIONS = { select: '1', edit: '6', render: '2', episode: '5', segment: '2' } as const;
+// (render 3, 7 Dec: the studio layout needs nine frames in ten seated and the stricter cut-out limits, so a
+// stored studio render is judged again; speaker when in doubt, Joel: "speaker layout over floating head".)
+export const STAGE_VERSIONS = { select: '1', edit: '6', render: '3', episode: '5', segment: '2' } as const;
 
 const fileOf = (sessionId: string) => path.join(projectsDir, sessionId, 'produce.json');
 
