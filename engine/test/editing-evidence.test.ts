@@ -260,9 +260,10 @@ test('the producer replaces a title the evidence does not back, and keeps techni
   await fsp.writeFile(path.join(dir, 'production.json'), JSON.stringify({ v: 1, preset: 'produced-challenge', policy: { v: 1, preset: 'produced-challenge', knowledge: { creator: 'outline', cohost: 'blind' }, reveal: 'seeded', performance: 'directed', cues: { on: true }, participation: 'active' }, brief: { opportunities: [callback] } }));
   const built: { id: string; title: string }[] = [];
   const moment: Moment = { id: 'caves', title: 'Joel caves and buys the sword anyway', stake: 'Human vs AI', why: '', units: [0, 1], beats: [{ startSec: 0, endSec: 32 }], review: { hook: 4, payoff: 7, clarity: 7, conflict: 7, premise: 7, coherent: 7, note: '' }, post: true, belowBar: true };
+  let picked = moment;
   const steps: Steps = {
     hasModel: () => true,
-    pick: async () => [moment],
+    pick: async () => [picked],
     whole: async () => {
       throw new Error('no whole game here');
     },
@@ -277,15 +278,28 @@ test('the producer replaces a title the evidence does not back, and keeps techni
     },
     references: async () => new Set<string>(),
   };
-  const result = await produce(id, { steps });
+  // Below the bar (hook 4): held, in the record with the reviewer's reasons, never built or rendered, and
+  // not listed (2026-12-07, Joel: "Don't offer below-bar picks").
+  const held = await produce(id, { steps });
+  assert.equal(held.status, 'done', held.error);
+  const doubted = held.shorts[0]!;
+  assert.ok(doubted.belowBar && doubted.held);
+  assert.equal(doubted.rendered, false);
+  assert.deepEqual(built, []);
+  assert.ok(!fs.existsSync(path.join(dir, 'edits', 'caves.json')));
+  assert.deepEqual(doubted.rejected?.technical, []);
+  assert.match(doubted.rejected!.editorial.join(' '), /hook not supported/);
+  const { listShorts } = await import('../src/shorts.js');
+  assert.ok(!(await listShorts('k')).some((v) => v.sessionId === id && v.id === 'caves'));
+  // The same pick marked great is made, and its title checked against the evidence.
+  picked = { ...moment, review: { hook: 9, payoff: 9, clarity: 8, conflict: 8, premise: 8, coherent: 8, note: '' }, belowBar: undefined };
+  const result = await produce(id, { steps, fresh: true });
   assert.equal(result.status, 'done', result.error);
   const short = result.shorts[0]!;
   assert.deepEqual(built, [{ id: 'caves', title: short.title }]);
   assert.equal(short.titleWas, 'Joel caves and buys the sword anyway');
   assert.doesNotMatch(short.title, /cave|anyway/i);
-  assert.ok(short.belowBar);
-  assert.deepEqual(short.rejected?.technical, []);
-  assert.match(short.rejected!.editorial.join(' '), /hook not supported/);
+  assert.ok(!short.belowBar);
   const edit = JSON.parse(await fsp.readFile(path.join(dir, 'edits', 'caves.json'), 'utf8')) as { title: string; packaging?: { field: string }[]; evidence?: { leftOut: Cut[]; production: { preset: string } } };
   assert.equal(edit.title, short.title);
   assert.equal(edit.packaging?.[0]?.field, 'title');
@@ -319,7 +333,8 @@ test('the producer checks a title against the cut as it will be, with what was l
     { t: 31.5, type: 'marker', marker: { id: 'k2', kind: 'exclude-end', at: 0, by: 'creator' }, atSessionSec: 31.5 },
   ];
   const { id } = await recorded({ log: [...reversal, ...cutOut] });
-  const moment: Moment = { id: 'paid', title: 'Joel paid $6 for a sword', stake: '', why: '', units: [0, 1], beats: [{ startSec: 0, endSec: 32 }], review: { hook: 7, payoff: 7, clarity: 7, conflict: 7, note: '' }, post: true };
+  // (Marked great: below the bar a pick is held and never built, so its title would not be checked.)
+  const moment: Moment = { id: 'paid', title: 'Joel paid $6 for a sword', stake: '', why: '', units: [0, 1], beats: [{ startSec: 0, endSec: 32 }], review: { hook: 9, payoff: 9, clarity: 8, conflict: 8, note: '' }, post: true };
   const steps: Steps = {
     hasModel: () => true,
     pick: async () => [moment],

@@ -19,7 +19,7 @@ import { notify } from './push.js';
 import { UserError } from './http-util.js';
 import { getLlm, spending, type Tally } from './llm/llm.js';
 import { buildEdit, editStyle, type BuiltEdit, type SessionEvent } from './render/autoedit.js';
-import { pickMoments, PICKER_MODEL, sessionUnits, STRATEGY_SEC, type Moment, type ShortStrategy } from './render/moments.js';
+import { pickMoments, PICKER_MODEL, sessionUnits, soloVerdict, STRATEGY_SEC, type Moment, type ShortStrategy, type Unit } from './render/moments.js';
 import { renderShort, trueFallback, type Layout } from './render/layout.js';
 import { challengeIn, challengesOf, challengeStrategy, formatOf, hasRuleBuiltShort, playedBy, playedFromLines, tightGameMoment, turnMoments, WHOLE_GAME_RULES, wholeGameMoments, withContext, type Challenge } from './render/whole-game.js';
 import { SESSION } from './shorts.js';
@@ -64,13 +64,25 @@ export interface ProducedShort {
   /** The layout it was rendered in, and why it is not the studio when it is not. */
   layout?: Layout;
   fellBack?: string;
-  /** The reviewer did not think it was good enough to post, or the cut has a technical fault. It is still made, for the creator to judge. */
+  /**
+   * Not good enough to offer: a picked moment under the high bar for a solo Short (see soloVerdict in
+   * render/moments.ts), or a cut with a technical fault. Since 2026-12-07 (Joel: "Don't offer below-bar
+   * picks") such a Short is held: never built (or, for a technical fault found once built, never rendered),
+   * never listed, offered or autoposted, and kept here only as the record, with `why`. A long recording's
+   * Shorts are long-form's and are still made, for its review queue.
+   */
   belowBar?: boolean;
+  /** Held below the bar: in the record only, with the reason in `why`. */
+  held?: boolean;
   /** Why it is below the bar, technical (measured in the file) and editorial (the reviewer's, and packaging) apart. */
   rejected?: Rejections;
   /** The title the picker wrote, when it asserted something the evidence does not show and was replaced. */
   titleWas?: string;
-  /** The whole game as one Short: the kind the channel to beat posts. Listed after the moments, and never posted by autopilot. */
+  /**
+   * A game kept whole: the whole game, a part of it, or a whole round, card or list. These are the session's
+   * Shorts first (2026-12-07: the game is the Short), ranked before any moment, never capped by the channel's
+   * Shorts-per-session count, and posted by autopilot like any other, parts in order.
+   */
   whole?: boolean;
   /** A game or round too long for one Short is cut into parts of whole items: this is part `part` of `parts`. */
   part?: number;
@@ -315,6 +327,8 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
   const avatarDir = path.join(repoRoot, 'personas', `${persona}-avatar`);
   const names = { creator: options.creator ?? info.creator ?? channel.creator, cohost: persona[0]!.toUpperCase() + persona.slice(1) };
 
+  // What the last run made, read before this run writes over it: its below-bar Shorts are put aside below.
+  const before = await productionOf(sessionId);
   const production: Production = { status: 'working', step: 'Reading the session', channel: channel.id, startedAt: new Date().toISOString(), shorts: [], spend: { usd: 0, calls: 0, unpriced: 0 } };
   const reused: string[] = [];
   const at = async (step: string) => {
@@ -382,9 +396,11 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       return got.candidates;
     };
 
+    let unitsOf: Promise<{ units: Unit[]; events: SessionEvent[] }> | undefined;
+    const sessionLines = () => (unitsOf ??= sessionUnits(projectDir, timeline));
     const inContext = async (picked: Candidate[]): Promise<Candidate[]> => {
       if (!picked.some(({ moment }) => !moment.whole)) return picked;
-      const { units, events: said } = await sessionUnits(projectDir, timeline);
+      const { units, events: said } = await sessionLines();
       const played = (await playedBy(projectDir, timeline, said)) ?? playedFromLines(units);
       const out = picked.map((candidate) => {
         if (candidate.moment.whole) return candidate;
@@ -428,7 +444,7 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
     });
     const whole = await select('select:whole', 'Cutting the whole game', { version: STAGE_VERSIONS.select, model, whole: process.env.YAPPED_WHOLE ?? '', rules: WHOLE_GAME_RULES, ...(fastCut() ? { fastCut: 'on' } : {}) }, async () => {
       const notes: string[] = [];
-      // The whole game as one Short, or its parts in order, goes after the moments: it is a different kind of video, not a rival for their rank.
+      // The whole game as one Short, or its parts in order: the session's first Shorts (see the ranking below).
       const got = await spending.run(production.spend, () => steps.whole(projectDir, timeline, names)).catch((err: unknown) => {
         notes.push(`No whole-game Short: ${errorOf(err)}`);
         return null;
@@ -450,8 +466,36 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
     // A picked moment is one stretch with the context it needs, made from the stored pick without asking a
     // model again (see withContext; 2026-12-07). A long recording's windows are long-form's and stay as they were.
     const contexted = long ? moments : await inContext(moments);
-    const ranked = [...contexted, ...whole];
-    production.shorts = ranked.map(({ moment, score, kind }, i) => ({ id: moment.id, candidate: moment.id, title: moment.title, rank: i + 1, score, kind, why: moment.review?.note || moment.why, rendered: false, ...(moment.belowBar ? { belowBar: true } : {}), ...(moment.whole ? { whole: true } : {}), ...(moment.part ? { part: moment.part, parts: moment.parts } : {}), ...(moment.memories?.length ? { memories: moment.memories } : {}), ...(moment.source ? { source: moment.source } : {}) }));
+    // The game kept whole comes first: the whole game or its parts in order, then the cards, rounds and
+    // lists as recorded. A picked moment is offered beside it only when it clears the high bar for a Short
+    // of its own (soloVerdict: great marks, standing with its context within three minutes, not a copy of a
+    // game Short); the rest are held, in the record only, never built (2026-12-07, Joel: "Don't offer
+    // below-bar picks", "maybe the banter or specific part of the game can make solo edits if it is
+    // absolutely a great clip"). Judged on the stored marks, so no model is asked. A long recording's picks
+    // are long-form's and go to its review queue as they did.
+    const offered: Candidate[] = [];
+    const held: { candidate: Candidate; why: string }[] = [];
+    const games = whole.map(({ moment }) => ({ title: moment.title, beats: moment.beats }));
+    const units = !long && contexted.some(({ moment }) => !moment.whole) ? (await sessionLines()).units : [];
+    for (const candidate of contexted) {
+      if (long || candidate.moment.whole) {
+        offered.push(candidate);
+        continue;
+      }
+      const verdict = soloVerdict(candidate.moment, units, games);
+      if (verdict.offered) offered.push(candidate);
+      else held.push({ candidate, why: verdict.why });
+    }
+    const ranked = [...whole, ...offered];
+    const listed = [...ranked, ...held.map(({ candidate }) => candidate)];
+    const heldWhy = new Map(held.map(({ candidate, why }) => [candidate.moment.id, why]));
+    production.shorts = listed.map(({ moment, score, kind }, i) => {
+      const why = heldWhy.get(moment.id);
+      // (A held pick keeps the reviewer's own reasons beside the bar's, as a built one does: see rejections.)
+      const rejected = why ? rejections([], editorialReasons(moment.review, moment.post ?? (moment.review ? !moment.belowBar : undefined))) : undefined;
+      return { id: moment.id, candidate: moment.id, title: moment.title, rank: i + 1, score, kind, why: why ?? (moment.review?.note || moment.why), rendered: false, ...(moment.belowBar || why ? { belowBar: true } : {}), ...(why ? { held: true } : {}), ...(rejected ? { rejected } : {}), ...(moment.whole ? { whole: true } : {}), ...(moment.part ? { part: moment.part, parts: moment.parts } : {}), ...(moment.memories?.length ? { memories: moment.memories } : {}), ...(moment.source ? { source: moment.source } : {}) };
+    });
+    for (const { candidate, why } of held) log(`held: "${candidate.moment.title}": ${why}`);
 
     // What the packaging may claim: the ledger of what was observed, the board, and the production mode.
     const events = await readEvents(projectDir, timeline);
@@ -476,7 +520,7 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       if (note) short.strategyNote = note;
       else delete short.strategyNote;
     };
-    ranked.forEach(({ moment }, i) => kindNow(production.shorts[i]!, moment, plannedSec(moment)));
+    listed.forEach(({ moment }, i) => kindNow(production.shorts[i]!, moment, plannedSec(moment)));
 
     await fsp.mkdir(path.join(projectDir, 'edits'), { recursive: true });
     const refs = await steps.references(sessionId).catch((err: unknown) => {
@@ -506,6 +550,25 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
         await fsp.rename(file, path.join(dir, path.basename(file)));
       }
     };
+    // Below-bar Shorts made before are put aside (never deleted) so they are not offered: a held moment's
+    // edit, and what the last run made below the bar, or kept whole, that this run does not make (an old fast
+    // cut, a whole game now in parts). One a post names stays where it is.
+    const making = new Set(ranked.map(({ moment }) => moment.id));
+    const stale = new Set<string>();
+    for (const { candidate } of held) {
+      stale.add(candidate.moment.id);
+      const editId = stages.get(`edit:${candidate.moment.id}`)?.editId;
+      if (editId) stale.add(editId);
+    }
+    for (const short of before?.shorts ?? []) if (!making.has(short.candidate ?? short.id) && (short.belowBar || short.held || short.whole)) stale.add(short.id);
+    for (const id of stale) {
+      if (!onDisk(id)) continue;
+      if (named(id)) log(`The edit "${id}" is no longer offered, but a post names it, so it is kept where it is`);
+      else {
+        await putAside(id, [editFile(id), path.join(projectDir, 'edits', id)]);
+        log(`The edit "${id}" is not offered (below the bar, or no longer made), so it was put aside`);
+      }
+    }
     const poses = sha256((fs.existsSync(avatarDir) ? fs.readdirSync(avatarDir) : []).sort().join('|'));
 
     // 2. Each Short on its own: its edit decision, then its video. A failure stops that Short only.
@@ -576,7 +639,19 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       // as surely as the reviewer's verdict does: autopilot never posts either.
       const rejected = rejections(edit.evidence?.rejects ? edit.evidence.technical : [], editorialFaults);
       if (rejected) short.rejected = rejected;
-      if (edit.evidence?.rejects) short.belowBar = true;
+      if (edit.evidence?.rejects) {
+        short.belowBar = true;
+        if (!long) {
+          // A technical fault: held, and not rendered. The edit's decision stays as the record; a video of it
+          // made before is put aside, unless a post names it.
+          short.held = true;
+          short.why = `a technical fault in the cut: ${edit.evidence.technical.join('; ') || 'rejected by the measured evidence'}`;
+          log(`held: "${short.title}": ${short.why}`);
+          const video = path.join(projectDir, 'edits', edit.id);
+          if (fs.existsSync(video) && !named(edit.id)) await putAside(`${edit.id}-video`, [video]);
+          continue;
+        }
+      }
       if (options.render === false) continue;
 
       try {
@@ -617,19 +692,21 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
     if (long) await longStage(stages, projectDir, timeline, production, steps, named, source, options.render !== false, reused, at, log);
     else if (options.render !== false) await episodeStage(stages, sessionId, projectDir, production, steps, named, source, sessionInputs, reused, at, log);
 
-    const made = production.shorts.filter((short) => !short.error).length;
+    const made = production.shorts.filter((short) => !short.error && !short.held).length;
+    const heldCount = production.shorts.filter((short) => short.held).length;
     const choosing = stages.get('select:moments');
     if (long && choosing?.status === 'failed') {
       // A long recording whose windows could not be read has not been chosen from: it is not "nothing
       // worth a Short", and failing lets it be queued again.
       production.status = 'failed';
       production.error = `The moments could not be chosen: ${choosing.error ?? 'the windows could not be read'}`;
-    } else if (ranked.length && !made) {
+    } else if (ranked.length && !production.shorts.some((short) => !short.error)) {
       production.status = 'failed';
       production.error = `None of the ${ranked.length} Shorts could be made: ${production.shorts[0]?.error ?? ''}`;
     } else production.status = 'done';
-    const failed = production.shorts.length - made;
-    await at(production.status === 'failed' && !ranked.length ? production.error! : ranked.length ? `${made} Shorts ready${failed ? `, ${failed} could not be made` : ''}` : noShorts(model !== 'none', events, stages.get('select:whole')?.notes ?? []));
+    const failed = production.shorts.filter((short) => short.error).length;
+    const heldNote = heldCount ? `, ${heldCount} held below the bar` : '';
+    await at(production.status === 'failed' && !ranked.length ? production.error! : ranked.length ? `${made} Shorts ready${heldNote}${failed ? `, ${failed} could not be made` : ''}` : heldCount ? `No Shorts offered: ${heldCount} picked moment${heldCount === 1 ? ' was' : 's were'} held below the bar (the record says why)` : noShorts(model !== 'none', events, stages.get('select:whole')?.notes ?? []));
   } catch (err) {
     production.status = 'failed';
     production.error = errorOf(err);

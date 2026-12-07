@@ -32,11 +32,17 @@ export interface ShortVideo {
   score?: number;
   /** Another Short of the same session that covers mostly the same moments and is the one to look at instead. */
   copyOf?: string;
-  /** The reviewer did not think it was good enough to post, and why. */
+  /**
+   * Kept for old records' shape: a Short the producer put below the bar is not listed at all since
+   * 2026-12-07 (see sessionShorts), so this is never set on a listed one.
+   */
   belowBar?: boolean;
   why?: string;
-  /** The whole game cut down to one Short, not a moment out of it. */
+  /** A game kept whole: the whole game, a part of it, or a whole round, card or list. */
   whole?: boolean;
+  /** A game too long for one Short is cut into parts of whole items: this is part `part` of `parts`. */
+  part?: number;
+  parts?: number;
   /** Which kind of Short it is, from the game's record and how long it plays (see strategyOf in produce.ts). */
   strategy?: 'moment' | 'complete-challenge' | 'extended-challenge';
 }
@@ -118,7 +124,7 @@ export async function renderOf(sessionDir: string, editId: string) {
   return renders.sort((a, b) => b.s.mtimeMs - a.s.mtimeMs)[0] ?? null;
 }
 
-type Rank = { rank: number; score: number; belowBar?: boolean; why?: string; whole?: boolean; strategy?: ShortVideo['strategy'] };
+type Rank = { rank: number; score: number; belowBar?: boolean; held?: boolean; why?: string; whole?: boolean; part?: number; parts?: number; strategy?: ShortVideo['strategy'] };
 
 /** What the list uses of an edit file; the file also holds the words, and is not kept whole. */
 const editFacts = (value: unknown) => {
@@ -146,12 +152,17 @@ async function sessionShorts(key: string, root: string, sessionId: string): Prom
   const ranks = new Map<string, Rank>();
   const made = await readJsonCached<{ shorts?: ({ id: string } & Rank)[] }>(path.join(dir, 'produce.json'));
   if (made.state === 'ok')
-    for (const short of made.value?.shorts ?? []) ranks.set(short.id, { rank: short.rank, score: short.score, ...(short.belowBar ? { belowBar: true, why: short.why } : {}), ...(short.whole ? { whole: true } : {}), ...(short.strategy === 'moment' || short.strategy === 'complete-challenge' || short.strategy === 'extended-challenge' ? { strategy: short.strategy } : {}) } as Rank);
+    for (const short of made.value?.shorts ?? []) ranks.set(short.id, { rank: short.rank, score: short.score, ...(short.belowBar ? { belowBar: true, why: short.why } : {}), ...(short.held ? { held: true } : {}), ...(short.whole ? { whole: true } : {}), ...(typeof short.part === 'number' && typeof short.parts === 'number' ? { part: short.part, parts: short.parts } : {}), ...(short.strategy === 'moment' || short.strategy === 'complete-challenge' || short.strategy === 'extended-challenge' ? { strategy: short.strategy } : {}) } as Rank);
   const mine: { id: string; cuts: Span[]; rank?: number; madeAt: string }[] = [];
   const found = await Promise.all(
     edits.map(async (name) => {
       const id = name.slice(0, -5);
       if (!PART.test(id)) return null;
+      // Below the bar is never offered (2026-12-07, Joel: "Don't offer below-bar picks"): whatever the
+      // producer held, or put below the bar, is in its record only. Every list of videos (the feed, Today,
+      // the publishing review, headquarters) reads this one, so this is where it is kept out of all of them.
+      const rank = ranks.get(id);
+      if (rank?.belowBar || rank?.held) return null;
       const edit = await readJsonCached(path.join(editsDir, name), 'short-edit', editFacts);
       if (edit.state !== 'ok') return null;
       const render = await renderOf(dir, id);
@@ -173,7 +184,10 @@ async function sessionShorts(key: string, root: string, sessionId: string): Prom
       bytes: render.s.size,
       madeAt: render.s.mtime.toISOString(),
       url: mediaLink(key, sessionId, `edits/${id}/${render.layout}.mp4`),
-      ...ranks.get(id),
+      ...(() => {
+        const { held: _held, belowBar: _below, ...rest } = ranks.get(id) ?? ({} as Partial<Rank>);
+        return rest;
+      })(),
     });
   }
   for (const [id, original] of copiesAmong(mine)) {

@@ -30,7 +30,9 @@ async function session(): Promise<{ id: string; dir: string }> {
   return { id, dir };
 }
 
-const moment = (id: string, beats: Cut[], whole = false): Moment => ({ id, title: id, stake: '', why: 'because', units: [0, 1], beats, ...(whole ? { whole: true } : {}), review: { hook: 7, payoff: 7, clarity: 7, conflict: 7, note: '' } });
+// (Marked great, so they clear the bar for a moment of its own, and apart from the whole game's stretch,
+// so none is a copy of it: below the bar a pick is held and never built, see short-bar.test.ts.)
+const moment = (id: string, beats: Cut[], whole = false): Moment => ({ id, title: id, stake: '', why: 'because', units: [0, 1], beats, ...(whole ? { whole: true } : {}), post: true, review: { hook: 9, payoff: 9, clarity: 8, conflict: 8, note: '' } });
 
 /** Fake work that counts what it was asked to do, and writes small files where the real work would. */
 function fakes(opts: { breakRender?: (id: string) => boolean; breakBuild?: (id: string) => boolean; picks?: () => Moment[] } = {}) {
@@ -44,7 +46,7 @@ function fakes(opts: { breakRender?: (id: string) => boolean; breakBuild?: (id: 
     },
     whole: async () => {
       calls.whole++;
-      return moment('whole-game', [{ startSec: 0, endSec: 100 }], true);
+      return moment('whole-game', [{ startSec: 70, endSec: 118 }], true);
     },
     turns: async () => [],
     build: async (o) => {
@@ -80,8 +82,9 @@ test('one Short failing to render does not stop the others, and a restart does o
   const run1 = fakes({ breakRender: (edit) => broken && edit === 'second' });
   const first = await produce(id, { steps: run1.steps });
   assert.equal(first.status, 'done');
-  assert.deepEqual(first.shorts.map((s) => [s.id, s.rendered]), [['first', true], ['second', false], ['third', true], ['whole-game', true]]);
-  assert.match(first.shorts[1]!.error!, /render/);
+  // The game kept whole is ranked first (2026-12-07), then the moments.
+  assert.deepEqual(first.shorts.map((s) => [s.id, s.rendered]), [['whole-game', true], ['first', true], ['second', false], ['third', true]]);
+  assert.match(first.shorts[2]!.error!, /render/);
   const book = JSON.parse(await fsp.readFile(path.join(dir, 'production', 'stages.json'), 'utf8')) as { stages: Record<string, { status: string; error?: string }> };
   assert.equal(book.stages['render:second']!.status, 'failed');
   assert.match(book.stages['render:second']!.error!, /ffmpeg exited/);
@@ -124,8 +127,8 @@ test('one Short whose edit cannot be built is recorded on its stage and the rest
   const run = fakes({ breakBuild: (edit) => edit === 'first' });
   const made = await produce(id, { steps: run.steps });
   assert.equal(made.status, 'done');
-  assert.match(made.shorts[0]!.error!, /nobody says anything/);
-  assert.deepEqual(run.calls.render, ['second', 'third', 'whole-game']);
+  assert.match(made.shorts[1]!.error!, /nobody says anything/);
+  assert.deepEqual(run.calls.render, ['whole-game', 'second', 'third']);
   const stages = await Stages.open(dir);
   assert.equal(stages.get('edit:first')!.status, 'failed');
   assert.equal(stages.get('render:first'), undefined);
@@ -134,7 +137,7 @@ test('one Short whose edit cannot be built is recorded on its stage and the rest
 test('every Short and the episode say what kind of video they are', async () => {
   const { id, dir } = await session();
   const made = await produce(id, { steps: fakes().steps });
-  assert.deepEqual(made.shorts.map((s) => s.kind), ['moment', 'moment', 'moment', 'whole-game']);
+  assert.deepEqual(made.shorts.map((s) => s.kind), ['whole-game', 'moment', 'moment', 'moment']);
   assert.equal(made.episode?.kind, 'episode');
   const whole = JSON.parse(await fsp.readFile(path.join(dir, 'edits', 'whole-game.json'), 'utf8')) as { kind: string };
   assert.equal(whole.kind, 'whole-game');

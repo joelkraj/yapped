@@ -38,7 +38,11 @@ test("a cut is called a challenge only when it holds a round from its start to i
   assert.equal(stopped.strategy, 'moment');
   assert.match(stopped.note ?? '', /stopped before its result/);
   // A length outside the kind's band is said, never cut to.
-  assert.match(strategyOf({ beats: [{ startSec: 0, endSec: 200 }], whole: true, complete: true }, [], 49).note ?? '', /plays 49 s, outside the 60 to 100 s/);
+  assert.match(strategyOf({ beats: [{ startSec: 0, endSec: 200 }], whole: true, complete: true }, [], 25).note ?? '', /plays 25 s, outside the 30 to 100 s/);
+  // (2026-12-07: a complete challenge from 30 s, and a moment as long as its context needs, up to 175 s.)
+  assert.equal(strategyOf({ beats: [{ startSec: 0, endSec: 200 }], whole: true, complete: true }, [], 49).note, undefined);
+  assert.equal(strategyOf({ beats: [{ startSec: 100, endSec: 220 }] }, [], 120).note, undefined);
+  assert.match(strategyOf({ beats: [{ startSec: 100, endSec: 300 }] }, [], 190).note ?? '', /plays 190 s, outside the 15 to 175 s of a moment/);
 });
 
 test("the first auctions, recorded before the game said its format, are read as auctions", () => {

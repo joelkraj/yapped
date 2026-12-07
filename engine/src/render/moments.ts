@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Cut, Timeline } from '@yapped/shared';
 import { tasteFileFor } from '../channels.js';
 import { leftOut, ledgerLines, markedCount, readEditorial, touchesLeftOut, type Editorial } from '../editing/evidence.js';
-import { ESSENTIAL } from '../editing/review.js';
+import { editorialReasons, ESSENTIAL } from '../editing/review.js';
 import { getLlm } from '../llm/llm.js';
 import { withCohostLines, type SessionEvent } from './autoedit.js';
 import { heat, signalNote, signalsFor, trackLevels } from './signals.js';
@@ -136,16 +136,20 @@ export interface Unit {
 /** A Short the picker proposes. */
 /**
  * The three kinds of Short a session is cut into (2026-12-05). A MOMENT is one exchange that stands on its
- * own, about 15 to 45 s. A COMPLETE CHALLENGE is one round, list or whole game from its start to its result
- * and the reaction to it, about 60 to 100 s, the length of the reference channel's whole-game Shorts. An
- * EXTENDED CHALLENGE is the same with its talk left in, about 100 to 175 s. The seconds are a guide: a
- * challenge is called complete only when its start and its result are both in the cut, whatever it runs
- * to, and no payoff is cut to make a band.
+ * own with what started it. A COMPLETE CHALLENGE is one round, list or whole game from its start to its
+ * result and the reaction to it, up to 100 s, the length of the reference channel's whole-game Shorts. An
+ * EXTENDED CHALLENGE is the same with its talk left in, 100 to 175 s. The seconds are a guide: a challenge
+ * is called complete only when its start and its result are both in the cut, whatever it runs to, and no
+ * payoff is cut to make a band.
+ *
+ * (2026-12-07, Joel: "the clips can run to 3 mins", "we cut context that made the game and banter work".
+ * A moment runs 15 to 175 s, as long as its context needs, and a complete challenge from 30 s: a short
+ * round played whole is one. They were 15 to 45 and 60 to 100.)
  */
 export type ShortStrategy = 'moment' | 'complete-challenge' | 'extended-challenge';
 export const STRATEGY_SEC: Record<ShortStrategy, { fromSec: number; toSec: number }> = {
-  moment: { fromSec: 15, toSec: 45 },
-  'complete-challenge': { fromSec: 60, toSec: 100 },
+  moment: { fromSec: 15, toSec: 175 },
+  'complete-challenge': { fromSec: 30, toSec: 100 },
   'extended-challenge': { fromSec: 100, toSec: 175 },
 };
 /** A challenge that plays longer than this is an extended one. */
@@ -210,6 +214,98 @@ export function passesEditorialGate(review: EditorialReview, post: boolean | und
     // Asked for since 2026-12-04: whether a stranger gets the premise, and whether the exchange holds together.
     && (review.premise === undefined || review.premise >= ESSENTIAL_SCORE)
     && (review.coherent === undefined || review.coherent >= ESSENTIAL_SCORE);
+}
+
+/**
+ * The high bar a picked moment clears to be offered as a Short of its own (2026-12-07, Joel: "the banter
+ * or specific part of the game can make solo edits if it is absolutely a great clip"; "Don't offer
+ * below-bar picks"). The game itself is the Short; a moment out of it is offered beside it only when the
+ * reviewer would post it alone: hook and payoff both GREAT_HOOK / GREAT_PAYOFF or more and the mean of
+ * hook, payoff, clarity and conflict GREAT_MEAN or more; or when the creator marked it while recording and
+ * hook and payoff are both MARKED_MIN or more. It must still pass the release gate (passesEditorialGate).
+ * These are constants, not settings: the bar is the editor's, not a dial.
+ */
+export const GREAT_HOOK = 8;
+export const GREAT_PAYOFF = 8;
+export const GREAT_MEAN = 7.5;
+export const MARKED_MIN = 7;
+/** A solo moment whose played lines are this much inside one offered game Short is a near-copy of it. */
+export const SAME_STRETCH_SHARE = 0.8;
+
+/**
+ * Why a picked moment is not great enough to stand alone, in plain words, or null when it is (see
+ * GREAT_HOOK). Judged on the stored marks only: no model is asked.
+ */
+export function whyNotGreat(moment: Pick<Moment, 'review' | 'post' | 'marked' | 'belowBar'>): string | null {
+  const r = moment.review;
+  if (!r) return 'no reviewer marks: a solo moment needs the reviewer to mark it 8 or more for hook and payoff';
+  if (!passesEditorialGate(r, moment.post ?? !moment.belowBar)) {
+    const reasons = editorialReasons(r, moment.post ?? !moment.belowBar);
+    return `below the reviewer's bar to post${reasons.length ? ` (${reasons.join('; ')})` : ''}`;
+  }
+  const mean = (r.hook + r.payoff + r.clarity + r.conflict) / 4;
+  if (r.hook >= GREAT_HOOK && r.payoff >= GREAT_PAYOFF && mean >= GREAT_MEAN) return null;
+  if ((moment.marked ?? 0) > 0 && r.hook >= MARKED_MIN && r.payoff >= MARKED_MIN) return null;
+  if (r.hook >= GREAT_HOOK && r.payoff >= GREAT_PAYOFF) return `the mean of hook, payoff, clarity and conflict is ${round1(mean)}: a solo moment needs ${GREAT_MEAN}`;
+  return `hook ${r.hook} and payoff ${r.payoff}: a solo moment needs ${GREAT_HOOK} and ${GREAT_PAYOFF}${(moment.marked ?? 0) > 0 ? `, or ${MARKED_MIN} and ${MARKED_MIN} when the creator marked it` : ''}`;
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/**
+ * What a moment opens on without the line it needs before it, or null: an answer whose question (the other
+ * player's, ended within two seconds) is left out, or a reaction to a reader's line (ended within six
+ * seconds) that is left out. The same checks withContext makes when it puts those lines in, made again on
+ * the moment as it will be built: a moment that still fails them does not stand on its own.
+ */
+export function missingContext(moment: Pick<Moment, 'beats'>, units: Unit[]): string | null {
+  const kept = linesIn(moment.beats, units);
+  if (!kept.length) return null;
+  const first = kept[0]!;
+  const line = units[first]!;
+  if (line.speaker === 'producer') return null;
+  const off = new Set(setOrCallTalk(units));
+  let j = first - 1;
+  while (j >= 0 && (off.has(j) || units[j]!.endSec > line.startSec + 0.3)) j--;
+  const before = units[j];
+  if (before && before.speaker !== line.speaker && before.speaker !== 'producer' && asks(before) && line.startSec - before.endSec <= 2) return `it opens on an answer to a question it leaves out ("${before.text.trim().slice(0, 60)}")`;
+  const reader = units.findIndex((unit, i) => i < first && unit.speaker === 'producer' && unit.endSec <= line.startSec + 0.3 && line.startSec - unit.endSec <= 6);
+  if (reader >= 0) return `it opens on a reaction to the reader's line it leaves out ("${units[reader]!.text.trim().slice(0, 60)}")`;
+  return null;
+}
+
+/** The lines (by number) whose middle plays inside the beats, in order: what a cut is heard to hold. */
+const linesIn = (beats: Cut[], units: Unit[]) => units.map((unit, i) => ({ mid: (unit.startSec + unit.endSec) / 2, i })).filter(({ mid }) => beats.some((b) => mid >= b.startSec && mid <= b.endSec)).map(({ i }) => i);
+
+/** How much of a moment plays inside the given beats (0 to 1): by its lines' seconds, or by its own seconds when it holds no line. */
+export function shareInside(moment: Pick<Moment, 'beats'>, units: Unit[], beats: Cut[]): number {
+  const inside = (from: number, to: number) => beats.reduce((sum, b) => sum + Math.max(0, Math.min(to, b.endSec) - Math.max(from, b.startSec)), 0);
+  const lines = linesIn(moment.beats, units).map((i) => units[i]!);
+  if (!lines.length) {
+    const total = moment.beats.reduce((sum, b) => sum + Math.max(0, b.endSec - b.startSec), 0);
+    return total ? moment.beats.reduce((sum, b) => sum + inside(b.startSec, b.endSec), 0) / total : 0;
+  }
+  const mid = (unit: Unit) => (unit.startSec + unit.endSec) / 2;
+  const sec = (unit: Unit) => Math.max(0.01, unit.endSec - unit.startSec);
+  const total = lines.reduce((sum, unit) => sum + sec(unit), 0);
+  return lines.filter((unit) => beats.some((b) => mid(unit) >= b.startSec && mid(unit) <= b.endSec)).reduce((sum, unit) => sum + sec(unit), 0) / total;
+}
+
+/**
+ * Whether a picked moment is offered as a Short of its own, or held, and why (2026-12-07). Offered only when
+ * it is great (whyNotGreat), stands within three minutes with the context it needs (withContext's
+ * `context.tooLong`, and missingContext), and is not a near-copy of an offered game Short or part (its lines
+ * SAME_STRETCH_SHARE or more inside one). A solo edit of one part of a game is allowed; a copy is not.
+ */
+export function soloVerdict(moment: Moment, units: Unit[], games: { title: string; beats: Cut[] }[]): { offered: true } | { offered: false; why: string } {
+  const great = whyNotGreat(moment);
+  if (great) return { offered: false, why: great };
+  if (moment.context?.tooLong) return { offered: false, why: `it does not stand within three minutes with the context it needs (it plays ${Math.round(moment.context.playedSec)} s with it)` };
+  const missing = missingContext(moment, units);
+  if (missing) return { offered: false, why: missing };
+  const copy = games.find((game) => shareInside(moment, units, game.beats) >= SAME_STRETCH_SHARE);
+  if (copy) return { offered: false, why: `it is mostly the same stretch as "${copy.title}", which is offered whole` };
+  return { offered: true };
 }
 
 const FILLER = /^(?:(?:um+|uh+|er+|hm+|oh|so|and|like|okay|ok|all right|alright|well|i mean|you know)\b[\s,.…-]*)+$/i;
@@ -521,6 +617,58 @@ Say "post": false only if no change could make it worth posting.
 Reply with JSON only:
 {"hook":0,"payoff":0,"clarity":0,"conflict":0,"premise":0,"coherent":0,"end_at":null,"setup":null,"drop":[],"post":true,"note":"one sentence: the weakest thing about this cut"}`;
 
+/** One change to a prompt: `from` must be in it, once, or the module does not load (a silent no-op is how a prompt drifts). */
+function swap(text: string, from: string, to: string): string {
+  const at = text.indexOf(from);
+  if (at < 0 || text.indexOf(from, at + 1) >= 0) throw new Error(`prompt change not applied: ${from.slice(0, 60)}`);
+  return text.slice(0, at) + to + text.slice(at + from.length);
+}
+
+/**
+ * The picker's prompt for a session's Shorts (2026-12-07, Joel: "a lot of words are cut out and the picks
+ * are not cohesive and full"; "the banter or specific part of the game can make solo edits if it is
+ * absolutely a great clip"). PICK with a pick made one unbroken stretch, the game whole as the usual Short,
+ * and a solo moment proposed only when it is great. PICK itself stays as it is for long recordings' windows
+ * (editing/long-select.ts), which are long-form's.
+ */
+export const PICK_SHORT = [
+  [
+    '- Then only what is needed, in order. Skip sentences freely: a dull exchange in the middle goes. But every answer kept has its question kept, every reaction has the thing it reacts to, and if a guess is in, its answer is in.',
+    '- A pick is one unbroken stretch: every line between its first and last stays, apart from talk about the mic, the call or a glitch. Every answer has its question in it, every reaction the thing it reacts to, and if a guess is in, its answer is in.',
+  ],
+  ['- END on the strongest line: the punchline,', '- END on the strongest line, after the reaction to it: the punchline,'],
+  [
+    '- Length follows the content. An argument is twenty to sixty seconds of talking. A whole round only if every exchange in it earns its place. Never pad.',
+    '- The best Short is usually a whole round or challenge from its setup to its result and the reaction, up to three minutes. Banter is a Short only with what started it: the question, the item, the setup. Propose a solo moment only when it is absolutely great, a clip people would send to a friend. Proposing nothing is often right, because the games are already cut whole.',
+  ],
+  ['A MOMENT is one exchange that stands on its own, about 15 to 45 seconds.', 'A MOMENT is one exchange that stands on its own with what started it, as long as that takes, up to three minutes.'],
+  ['about 60 to 100 seconds. An EXTENDED', 'up to about 100 seconds. An EXTENDED'],
+].reduce((text, [from, to]) => swap(text, from!, to!), PICK);
+
+/**
+ * The second reader's prompt for a session's Shorts (2026-12-07): it may drop only talk about the mic, the
+ * call or a glitch, may not end before the reaction to the result, puts back whatever context the first line
+ * needs however long, and is told what an 8 means (see GREAT_HOOK). REVIEW stays as it is for long-form.
+ */
+export const REVIEW_SHORT = [
+  [
+    'If you move the ending to a stronger line, mark the payoff of that ending, not of the one you removed:',
+    'If you move the ending to a stronger line, mark the payoff of that ending, not of the one you removed. 8 or more for hook and payoff means you would post this alone, out of the game:',
+  ],
+  [
+    'Use null to leave the ending alone.',
+    'It may never cut the reaction to a result: end after it. Use null to leave the ending alone.',
+  ],
+  [
+    "- setup: one run of sentences from EARLIER in the session to open the Short with, if what they argue about or pay off was set up there (for example the question and answer an argument is about). Give [first, last].",
+    "- setup: one run of sentences from EARLIER in the session to open the Short with: put back whatever a viewer needs to follow the first line (the question, the item read, the joke's setup), however long. Give [first, last].",
+  ],
+  [
+    '- drop: runs of sentences inside the cut that are a whole exchange adding nothing (a dull question with its answer, a repeat). Never drop one side of an exchange. Usually this is empty.',
+    '- drop: runs of sentences inside the cut that are only talk about the mic, the call or a glitch. Nothing else may be dropped. Usually this is empty.',
+  ],
+].reduce((text, [from, to]) => swap(text, from!, to!), REVIEW);
+
 export function parse<T>(text: string): T | null {
   const json = text.match(/\{[\s\S]*\}/)?.[0];
   if (!json) return null;
@@ -749,7 +897,7 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
   const happened = ledgerLines(editorial.ledger.filter((entry) => !touchesLeftOut({ startSec: entry.atSec, endSec: entry.atSec + 0.01 }, out)), near);
 
   const first = await llm.complete(PICKER_MODEL, [
-    { role: 'system', content: PICK + taste(channel) },
+    { role: 'system', content: PICK_SHORT + taste(channel) },
     { role: 'user', content: `${names.creator} is the creator, ${names.cohost} is the AI cohost, and PRODUCER is the off-camera game conductor. Propose up to ${count + 1} Shorts.\n\n${script.join('\n')}\n\nWHAT HAPPENED\n${happened.join('\n') || '(nothing the game could observe)'}` },
   ]);
   const answer = parse<unknown>(first.text);
@@ -774,7 +922,7 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
     // Read back cold, by a reader that sees only the cut and its surroundings.
     const around = script;
     const reviewed = await llm.complete(PICKER_MODEL, [
-      { role: 'system', content: REVIEW },
+      { role: 'system', content: REVIEW_SHORT },
       { role: 'user', content: `THE OPENING TITLE\n${gameName || 'the name of the game'}\n${(short.stake ?? '').slice(0, 30) || '(no line under it)'}\n\nTHE CUT ("${short.title ?? ''}")\n${kept.map((i) => `[${i}] ${who(units[i]!)}: ${units[i]!.text}`).join('\n')}\n\nTHE WHOLE SESSION\n${around.join('\n')}` },
     ]);
     const verdict = reviewVerdict(parse<unknown>(reviewed.text), units.length, `"${short.title}"`, say);
