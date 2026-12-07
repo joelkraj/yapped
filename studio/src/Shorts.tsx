@@ -12,8 +12,10 @@ interface ShortVideo {
   madeAt: string;
   url: string;
   channel?: string;
-  belowBar?: boolean;
   whole?: boolean;
+  /** A game too long for one Short is cut into parts of whole items: this is part `part` of `parts`. */
+  part?: number;
+  parts?: number;
   /** Which kind of Short it is: a moment, a complete challenge or an extended one. */
   strategy?: 'moment' | 'complete-challenge' | 'extended-challenge';
   why?: string;
@@ -22,9 +24,12 @@ interface ShortVideo {
   score?: number;
 }
 
-/** What a Short cut from the whole game is: the strategy it was made as, not always the whole game. */
-const wholeLabel = (strategy: ShortVideo['strategy']) =>
-  strategy === 'moment' ? 'A moment from the game' : strategy === 'complete-challenge' ? 'A complete challenge in one Short' : strategy === 'extended-challenge' ? 'An extended challenge in one Short' : 'The whole game in one Short';
+/**
+ * What a Short is (2026-12-07: the game is the Short): the whole game, a part of it, a whole round, card or
+ * list, or a great moment offered beside them with its setup. Nothing below the bar is listed.
+ */
+const shortLabel = (v: Pick<ShortVideo, 'id' | 'whole' | 'part' | 'parts' | 'rank' | 'layout'>) =>
+  v.whole ? (v.part && v.parts ? `Part ${v.part} of ${v.parts} of the game` : v.id.startsWith('whole-game') ? 'The whole game' : 'A whole round') : v.rank ? 'A great moment, with its setup' : v.layout;
 
 type Platform = 'tiktok' | 'youtube' | 'instagram' | 'facebook';
 interface Captions {
@@ -205,9 +210,8 @@ export function ShortsFeed({ close, channel }: { close(): void; channel?: string
             {v.kind !== 'preview' && <PostActions post={postOf(v)} canSkip={v.kind === 'short'} open={(kind) => setSheet({ kind, video: v })} />}
             <div className="short-info">
               <strong>{v.title}</strong>
-              {v.belowBar && <em className="short-doubt">The reviewer's doubt: {v.why || 'it scored below the bar'}</em>}
               <span>
-                {v.kind === 'preview' ? 'Full session preview' : v.kind === 'episode' ? 'Full episode for YouTube' : v.whole ? wholeLabel(v.strategy) : v.rank ? `Pick ${v.rank} of its session` : v.layout} · {when(v.madeAt)} · {(v.bytes / 1e6).toFixed(1)} MB
+                {v.kind === 'preview' ? 'Full session preview' : v.kind === 'episode' ? 'Full episode for YouTube' : shortLabel(v)} · {when(v.madeAt)} · {(v.bytes / 1e6).toFixed(1)} MB
               </span>
             </div>
           </section>
