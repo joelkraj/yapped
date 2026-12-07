@@ -1,7 +1,9 @@
 import type { Cut, Timeline } from '@yapped/shared';
 import { getLlm } from '../llm/llm.js';
 import { editStyle, inOrder, planCuts, RESULT_ROUND_REACH_SEC, speechIn, splitGlued, unwrittenLines, type SessionEvent } from './autoedit.js';
-import { beatsFor, COMPLETE_CHALLENGE_SEC, sessionUnits, type Moment, type ShortStrategy, type Unit } from './moments.js';
+import { asks, beatsFor, CALL_TALK, COMPLETE_CHALLENGE_SEC, isMove, sessionUnits, setOrCallTalk, type Moment, type ShortStrategy, type Unit } from './moments.js';
+
+export { isMove };
 import { sessionWords } from './words.js';
 
 /**
@@ -63,8 +65,10 @@ const BY_ITEM = new Set(['blind-auction', 'blind-ranking']);
  * asking for the next round, a ranking's complete challenge ends on the whole game's closing exchange and
  * sign-off, it is titled as its own cut, a whole game leaves out set talk wherever it is, and a condensed
  * pick of a round is a moment.
+ * 6 (2026-12-07): whole items, between-item asides dropped first, parts by item, rounds over the limit
+ * split, filler kept; the fast cut is no longer a fallback.
  */
-export const WHOLE_GAME_RULES = '5';
+export const WHOLE_GAME_RULES = '6';
 
 /** Whether a game of this format has a Short made by rule, with no model: a whole game, or Who Am I a card at a time. */
 export const hasRuleBuiltShort = (format: string, _turns = false) => BY_ITEM.has(format) || format === 'who-am-i' || format === 'top-ten';
@@ -173,15 +177,8 @@ const FRAGMENT_WORDS = 3;
  */
 export const OFF_GAME = /\b(?:mic|microphone|can you hear|hear me|glitch(?:es)?|bug|developer|coder|lag(?:gy|ging)?|sluggish|connection|fix this|screenshot|next game|see ya|see you)\b/i;
 
-/**
- * Talk about the set said during a game, which the whole game leaves out wherever it is: OFF_GAME without
- * the words that turn up in the game's own banter (41a022's "I'll be the guy who sits in the dark with a
- * dead connection", 731f3d's "Let's see you try to keep up", 2026-12-05 review).
- */
-const SET_TALK = /\b(?:mic|microphone|can you hear|hear me|glitch(?:es)?|bug|developer|coder|lag(?:gy|ging)?|sluggish|fix this|screenshot)\b/i;
-
-/** Talk about the call, not the game: whether they can hear each other, a greeting. */
-const CALL_TALK = /\b(?:lost you|are you there|you there\?|hear you|how'?s it going|wa ?alaikum|assalam)/i;
+// (Talk about the set or the call said during a game, which a whole game leaves out wherever it is, is
+// setOrCallTalk in moments.ts: a kept stretch of any Short leaves out the same lines and no others.)
 
 const words = (unit: Unit) => unit.text.trim().split(/\s+/).filter(Boolean).length;
 
@@ -398,15 +395,11 @@ export function settleLast(units: Unit[], last: number, floor: number): number {
 
 const inSpan = (span: { first: number; last: number; codaFirst?: number; coda?: number } | null, i: number) => !span || (i >= span.first && i <= span.last) || (span.coda !== undefined && i >= span.codaFirst! && i <= span.coda);
 
-const NUMBER = /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|first|second|third|fourth|fifth|last)\b/i;
-const GIVES_UP = /\b(?:take it|pass|all yours|it'?s yours|you can have|have it|keep it|i'?m out)\b/i;
 const FILLER = /^(?:(?:um+|uh+|er+|hm+|oh|so|and|like|okay|ok|all right|alright|well|yeah|i mean|you know)\b[\s,.…-]*)+$/i;
 
 /** Asking for the next item, or a sentence that was never finished. */
 const NOT_A_LINE = /\b(?:next one|next item|keep going|move on|let'?s go on)\b|(?:\.\.\.|…|-)$/i;
 
-/** A bid, a pass or a rank said out loud. */
-export const isMove = (unit: Unit) => unit.speaker !== 'producer' && (NUMBER.test(unit.text) || GIVES_UP.test(unit.text));
 const seconds = (unit: Unit) => unit.endSec - unit.startSec + 0.3;
 
 export interface WholeGamePlan {
@@ -418,6 +411,8 @@ export interface WholeGamePlan {
   sec: number;
   /** The lines left out as talk about the set or the call (planFullGame): a whole game cut as one stretch leaves them out too. */
   callTalk?: number[];
+  /** The exchanges between items left out to fit the length, each whole (see asidesOf). */
+  dropped?: number[][];
 }
 
 /**
@@ -575,51 +570,125 @@ const FULL_LIMIT_SEC = 172;
  * where the two of them argue it kept the skeleton and threw the argument away: the creator's own
  * one-word bids went as filler, a long line was a "speech", and a reply was kept without the line it
  * answered. What is worth watching here is the back and forth. So everything said is kept, in order,
- * and only what nobody would miss goes: a grunt, a line that only asks for the next item, and silence
- * (which the edit takes out anyway). If that is over a Short's limit, the longest lines that are not
- * moves go first, a line together with whatever answered it.
+ * and only talk about the set or the call goes (setOrCallTalk), with silence (which the edit takes out
+ * anyway). Since 2026-12-07 a "Yeah." or a "next one" stays too: it belongs to the exchange (Joel: "a lot
+ * of words are cut out").
+ *
+ * Over `limitSec` of speech, whole exchanges said between one item's reaction and the next item's read
+ * go, longest first (see asidesOf): never a line out of an exchange, never a move, a read, an item's
+ * reaction, the setup or the ending. The whole game as a Short is fitted by how it plays, not by this
+ * count (see wholeGameMoment); the count is for a measure without the tracks.
  */
 export function planFullGame(units: Unit[], events: SessionEvent[], limitSec = FULL_LIMIT_SEC): WholeGamePlan | null {
   const game = gameItems(events);
   if (!game || game.items.length < 3) return null;
-  // (Nor talk about the call itself said during the game: f9340e's read-back kept "Wa alaikum assalam,
-  // how's it going man?" and "Huh, I lost you there, oh no." over the final board.)
-  const worth = (unit: Unit) => unit.speaker === 'producer' || isMove(unit) || (!FILLER.test(unit.text.trim()) && !NOT_A_LINE.test(unit.text.trim()) && !SET_TALK.test(unit.text) && !CALL_TALK.test(unit.text));
   // (From the reader's first line to the game's last beat: see shortSpan.)
   const span = shortSpan(units, events);
-  // (With the exclamation said in the same breath around it: "Huh? I lost you there. Oh no." is one line heard.)
-  const call = (i: number) => {
-    const unit = units[i]!;
-    if (unit.speaker === 'producer') return false;
-    // (Before the move test: "You lost this one buddy and note for the developer... we got to look into a
-    // bug." has a number in it, and f9340e's whole game kept it, 2026-12-05 review. A bid never names the set.)
-    if (SET_TALK.test(unit.text) || CALL_TALK.test(unit.text)) return true;
-    // (And what the other one says wholly under it, answering it: Gremlin's "Go ahead, I'm listening.")
-    if (units.some((other, j) => j !== i && other.speaker !== unit.speaker && other.speaker !== 'producer' && other.startSec <= unit.startSec && other.endSec >= unit.endSec && (SET_TALK.test(other.text) || CALL_TALK.test(other.text)))) return true;
-    if (isMove(unit)) return false;
-    const near = (j: number) => units[j] && units[j]!.speaker === unit.speaker && Math.abs(units[j]!.startSec - unit.startSec) < 3 && (SET_TALK.test(units[j]!.text) || CALL_TALK.test(units[j]!.text));
-    return words(unit) <= 2 && (near(i - 1) || near(i + 1) || near(i - 2) || near(i + 2));
-  };
-  let kept = units.map((unit, i) => ({ unit, i })).filter(({ unit, i }) => worth(unit) && !call(i) && inSpan(span, i)).map(({ i }) => i);
+  // (Nor talk about the call itself said during the game: f9340e's read-back kept "Wa alaikum assalam,
+  // how's it going man?" and "Huh, I lost you there, oh no." over the final board.)
+  const callTalk = setOrCallTalk(units).filter((i) => inSpan(span, i));
+  const off = new Set(callTalk);
+  let kept = units.map((_, i) => i).filter((i) => inSpan(span, i) && !off.has(i));
   const total = () => kept.reduce((sum, i) => sum + seconds(units[i]!), 0);
-  // The ending (from the last result on) is never cut for length: it is what the whole game was for, and
-  // b6e509's reaction to the category was the first thing to go when it was (2026-12-05).
-  const result = Math.max(game.items.at(-1)!.settledSec, game.finishedSec ?? -Infinity) - 0.5;
-  // Over the limit: the longest things said that are not moves or the reader go, longest first, each with the line that answered it.
-  const droppable = () => kept.filter((i) => units[i]!.speaker !== 'producer' && !isMove(units[i]!) && units[i]!.startSec < result).sort((a, b) => seconds(units[b]!) - seconds(units[a]!));
-  for (let guard = 0; total() > limitSec && guard < 200; guard++) {
-    const longest = droppable()[0];
-    if (longest === undefined) break;
-    const answer = kept.find((i) => i > longest && units[i]!.speaker !== units[longest]!.speaker && units[i]!.speaker !== 'producer' && !isMove(units[i]!) && units[i]!.startSec < result && units[i]!.startSec - units[longest]!.endSec < 2.5);
-    kept = kept.filter((i) => i !== longest && i !== answer);
+  const dropped: number[][] = [];
+  for (const aside of asidesOf(units, events, span).filter((each) => each.droppable).sort((x, y) => y.endSec - y.startSec - (x.endSec - x.startSec))) {
+    if (total() <= limitSec) break;
+    kept = kept.filter((i) => !aside.lines.includes(i));
+    dropped.push(aside.lines);
   }
   if (kept.length < 6) return null;
-  const callTalk = units.map((_, i) => i).filter((i) => inSpan(span, i) && call(i));
   const items = game.items.map((item) => {
     const mine = kept.filter((i) => units[i]!.startSec >= item.startSec - 1.5 && units[i]!.startSec < item.endSec - 0.5);
     return { name: item.name, kept: mine, sec: mine.reduce((sum, i) => sum + seconds(units[i]!), 0) };
   });
-  return { kept, items, ending: overAt(game) === null ? [] : kept.filter((i) => units[i]!.startSec >= overAt(game)! - 1), sec: total(), callTalk };
+  return { kept, items, ending: overAt(game) === null ? [] : kept.filter((i) => units[i]!.startSec >= overAt(game)! - 1), sec: total(), callTalk, ...(dropped.length ? { dropped } : {}) };
+}
+
+/**
+ * A game (or part) gives up talk between items for length only while that is at most this share of its
+ * words: a game that would lose more is cut into parts of whole items instead, so a viewer of each part
+ * hears all but a tenth of what was said in it (2026-12-07: 731f3d lost 18% of its words to asides,
+ * fc1d12's round 3 26%).
+ */
+const ASIDE_WORDS_SHARE = 0.1;
+const wordsOf = (units: Unit[], lines: number[]) => lines.reduce((sum, i) => sum + words(units[i]!), 0);
+
+/** Inside a stretch between items, a pause this long ends one exchange and starts the next. */
+const EXCHANGE_PAUSE_SEC = 1.5;
+/** The talk between items stops this long before the next item is read. */
+const BEFORE_READ_SEC = 1;
+
+/**
+ * The talk said between one item's reaction and the next item's read, as exchanges: runs of lines with no
+ * pause of EXCHANGE_PAUSE_SEC inside them (2026-12-07). They are the only talk a viewer does not need to
+ * follow the next item, so a game over three minutes gives them up first, each whole, before it is cut
+ * into parts. One with a move or a reader's line in it, or one another line is said across, is not
+ * droppable. Item k's stretch runs from the end of its reaction exchange (and no earlier than
+ * REACTION_WITHIN_SEC after it settles) to BEFORE_READ_SEC before item k+1's read; the last item has none,
+ * its talk is the ending.
+ */
+export interface Aside {
+  /** The item (from 0) it follows. */
+  item: number;
+  lines: number[];
+  startSec: number;
+  endSec: number;
+  droppable: boolean;
+}
+
+/**
+ * A move said between items: a bid, a pass or a rank, said short ("Six.", "Deal.", "Pass.", "Seven bucks.").
+ * A longer line with a number in it there is talk about the game, not a move in it ("You have one vending
+ * machine that's gonna last you at most six months", 41a022), and asking for the next one is not a move
+ * at all: isMove alone took every aside of 41a022 and b5596f for one (2026-12-07 measure).
+ */
+const bidLike = (unit: Unit) => isMove(unit) && words(unit) <= 4 && !ASKS_NEXT.test(unit.text);
+
+/** The reader's line naming an item, or -1 (see shortSpan). */
+function readOf(units: Unit[], item: ItemSpan): number {
+  return units.findIndex((unit) => unit.speaker === 'producer' && unit.startSec >= item.startSec - 2 && unit.startSec < item.startSec + 4);
+}
+
+export function asidesOf(units: Unit[], events: SessionEvent[], span: ReturnType<typeof shortSpan> = shortSpan(units, events)): Aside[] {
+  const game = gameItems(events);
+  if (!game) return [];
+  const off = new Set(setOrCallTalk(units));
+  const out: Aside[] = [];
+  game.items.forEach((item, k) => {
+    const next = game.items[k + 1];
+    if (!next) return;
+    const read = readOf(units, next);
+    const to = (read >= 0 ? units[read]!.startSec : next.startSec + 0.5) - BEFORE_READ_SEC;
+    const reaction = reactionExchange(units, item.settledSec);
+    const from = Math.max(item.settledSec + REACTION_WITHIN_SEC, reaction >= 0 ? units[reaction]!.endSec : item.settledSec);
+    const lines = units.map((_, i) => i).filter((i) => inSpan(span, i) && !off.has(i) && units[i]!.startSec >= from && units[i]!.startSec < to);
+    let run: number[] = [];
+    // (Talk that runs straight on from the reaction, with no pause of EXCHANGE_PAUSE_SEC, is still the
+    // reaction: 41a022's "I can't hunt for dinner with a can opener. But I'd still take the food..." is one
+    // reply, and leaving out its second half left the first as a fragment.)
+    let edge = Math.max(-Infinity, ...units.filter((unit, i) => !off.has(i) && unit.startSec < from).map((unit) => unit.endSec));
+    let attached = true;
+    const close = () => {
+      if (!run.length) return;
+      const startSec = units[run[0]!]!.startSec;
+      const endSec = Math.max(...run.map((i) => units[i]!.endSec));
+      const across = units.some((unit, j) => !run.includes(j) && !off.has(j) && unit.startSec < endSec && unit.endSec > startSec);
+      const droppable = !attached && endSec <= to + BEFORE_READ_SEC && !across && run.every((i) => units[i]!.speaker !== 'producer' && !bidLike(units[i]!));
+      out.push({ item: k, lines: run, startSec, endSec, droppable });
+      run = [];
+      attached = false;
+    };
+    for (const i of lines) {
+      if (units[i]!.startSec - edge >= EXCHANGE_PAUSE_SEC) {
+        if (run.length) close();
+        attached = false;
+      }
+      run.push(i);
+      edge = Math.max(edge, units[i]!.endSec);
+    }
+    close();
+  });
+  return out;
 }
 
 const ASK = `You are cutting a whole party game between a creator and their AI cohost down to one fast Short of about eighty seconds: every item, about ten seconds each. The bids, passes and ranks are kept by rule already. Your job is the one or two OTHER lines per item that make it worth watching.
@@ -815,17 +884,112 @@ export async function turnMoments(projectDir: string, timeline: Timeline, names:
   for (const round of rounds) {
     const beats = [{ startSec: round.startSec, endSec: round.endSec }];
     const playedSec = played(beats);
-    // A round longer than a Short is not cut down to one here: what to leave out of it is a choice of lines, not of where it starts and ends.
-    if (playedSec > PLAYED_LIMIT_SEC) {
-      notes.push(`${round.label} plays ${Math.round(playedSec)} s from its start to its result, longer than a Short, so it has no Short made by rule`);
-      continue;
-    }
     const title = round.creatorCard !== undefined
       ? `Can ${names.creator} guess ${round.creatorCard} before ${names.cohost} guesses ${round.cohostCard}?`
       : `Can ${round.guesser === 'cohost' ? names.cohost : names.creator} name the ${round.list}?`;
-    out.push({ id: round.id, title: title.slice(0, 80), stake: 'Human vs AI', why: `${round.label}, whole, from its start to its result: ${Math.round(playedSec)} seconds as it plays.`, whole: true, strategy: challengeStrategy(playedSec, true), complete: true, playedSec: Math.round(playedSec * 10) / 10, units: round.units, beats });
+    if (playedSec <= PLAYED_LIMIT_SEC) {
+      out.push({ id: round.id, title: title.slice(0, 80), stake: 'Human vs AI', why: `${round.label}, whole, from its start to its result: ${Math.round(playedSec)} seconds as it plays.`, whole: true, strategy: challengeStrategy(playedSec, true), complete: true, playedSec: Math.round(playedSec * 10) / 10, units: round.units, beats });
+      continue;
+    }
+    // A round longer than a Short gives up the talk between its questions first, then is cut into parts of
+    // whole questions, as a game is cut into parts of whole items (2026-12-07: fc1d12's round 3 had no
+    // Short at all, at 262 s).
+    const parts = fitRound(units, round, played, timeline.durationSec);
+    if (!parts) {
+      notes.push(`${round.label} plays ${Math.round(playedSec)} s from its start to its result, longer than a Short, and a single question of it is longer still, so it has no Short made by rule`);
+      continue;
+    }
+    for (const [k, part] of parts.entries()) {
+      const suffix = parts.length > 1 ? ` (part ${k + 1} of ${parts.length})` : '';
+      const asides = part.dropped.length ? ` ${part.dropped.length} exchange${part.dropped.length === 1 ? '' : 's'} of talk between questions left out to fit.` : '';
+      out.push({
+        id: parts.length > 1 ? `${round.id}-p${k + 1}` : round.id,
+        title: `${title.slice(0, 80 - suffix.length)}${suffix}`,
+        stake: 'Human vs AI',
+        why: `${round.label}${parts.length > 1 ? `, part ${k + 1} of ${parts.length}, whole questions` : ', whole, from its start to its result'}: ${Math.round(part.playedSec)} seconds as it plays.${asides}`,
+        whole: true,
+        strategy: challengeStrategy(part.playedSec, true),
+        complete: true,
+        ...(parts.length > 1 ? { part: k + 1, parts: parts.length } : {}),
+        playedSec: Math.round(part.playedSec * 10) / 10,
+        units: part.kept,
+        beats: part.beats,
+      });
+    }
   }
   return out;
+}
+
+/**
+ * A round over the limit fitted as a game is (see fitGame), with its questions for items: a question
+ * (or, in a list, a guess) is "read" when it is asked, its answer and what is said straight on is its
+ * reaction, and the talk after that until the next question is the talk between items. The round's
+ * opening and its last answer and reaction are kept as they are.
+ */
+export function fitRound(units: Unit[], round: RoundShort, played: PlayedSeconds, durationSec: number, capSec = PLAYED_LIMIT_SEC): PartFit[] | null {
+  const off = new Set(setOrCallTalk(units));
+  const lines = round.units.filter((i) => !off.has(i));
+  if (!lines.length) return null;
+  // Its items: each question asked (a list's guesses: each line of the guesser's).
+  const items = lines.filter((i, n) => n > 0 && units[i]!.speaker !== 'producer' && (round.list !== undefined ? units[i]!.speaker === (round.guesser ?? 'creator') : asks(units[i]!)));
+  if (!items.length) return null;
+  const starts = [lines[0]!, ...items.slice(1)];
+  const count = starts.length;
+  const lastOf = (k: number) => (k === count - 1 ? lines.at(-1)! : Math.max(starts[k]!, ...lines.filter((i) => i < starts[k + 1]!)));
+  // The talk between one question's answer and the next question.
+  const asides: Aside[] = [];
+  for (let k = 0; k < count - 1; k++) {
+    const q = k === 0 ? items[0]! : starts[k]!;
+    const next = starts[k + 1]!;
+    let answer = lines.find((i) => i > q && i < next && units[i]!.speaker !== units[q]!.speaker && units[i]!.speaker !== 'producer');
+    if (answer !== undefined) {
+      // (With the rest of the answer's breath.)
+      for (const i of lines.filter((j) => j > answer! && j < next)) {
+        if (units[i]!.speaker !== units[answer]!.speaker || units[i]!.startSec - units[answer]!.endSec > REPLY_GAP_SEC) break;
+        answer = i;
+      }
+    }
+    const from = answer !== undefined ? units[answer]!.endSec : units[q]!.endSec;
+    const to = units[next]!.startSec - BEFORE_READ_SEC;
+    for (const run of exchangesIn(units, lines.filter((i) => units[i]!.startSec >= from && units[i]!.startSec < to && i > (answer ?? q)))) {
+      const startSec = units[run[0]!]!.startSec;
+      const endSec = Math.max(...run.map((i) => units[i]!.endSec));
+      // (Talk straight on from the answer, with no pause between, is still the answer's.)
+      const attached = startSec - from < EXCHANGE_PAUSE_SEC;
+      asides.push({ item: k, lines: run, startSec, endSec, droppable: !attached && endSec <= to + BEFORE_READ_SEC && run.every((i) => units[i]!.speaker !== 'producer' && !asks(units[i]!)) });
+    }
+  }
+  const make = (k0: number, k1: number, dropped: number[][]) => {
+    const gone = new Set([...off, ...dropped.flat()]);
+    const a = starts[k0]!;
+    const b = lastOf(k1);
+    const kept = round.units.filter((i) => i >= a && i <= b && !gone.has(i));
+    const opens = k0 === 0 ? round.startSec : opensAt(units, a);
+    const closes = k1 === count - 1 ? round.endSec : closesAt(units, b, durationSec);
+    return { beats: withoutLines(units, { startSec: opens, endSec: closes }, [...gone].filter((i) => i >= a && i <= b)), kept };
+  };
+  const memo = new Map<string, PartFit>();
+  const fit = (k0: number, k1: number): PartFit => {
+    const key = `${k0}-${k1}`;
+    if (memo.has(key)) return memo.get(key)!;
+    const dropped: number[][] = [];
+    let got = make(k0, k1, dropped);
+    let playedSec = played(got.beats);
+    const budget = wordsOf(units, make(k0, k1, []).kept) * ASIDE_WORDS_SHARE;
+    for (const aside of asides.filter((each) => each.droppable && each.item >= k0 && each.item < k1).sort(longestFirst)) {
+      if (playedSec <= capSec) break;
+      if (wordsOf(units, [...dropped.flat(), ...aside.lines]) > budget) continue;
+      dropped.push(aside.lines);
+      got = make(k0, k1, dropped);
+      playedSec = played(got.beats);
+    }
+    const part = { from: k0, to: k1, beats: got.beats, kept: got.kept, dropped, playedSec, fits: playedSec <= capSec };
+    memo.set(key, part);
+    return part;
+  };
+  const one = fit(0, count - 1);
+  if (one.fits) return [one];
+  return count > 1 ? chooseParts(count, fit) : null;
 }
 
 /** How much further a round's Short may run to finish the reaction being said where it would stop. */
@@ -965,7 +1129,7 @@ export const PLAYED_LIMIT_SEC = 175;
 export type PlayedSeconds = (beats: Cut[]) => number;
 
 /** The same rule the edit cuts by (planCuts over who was talking when), or null when the tracks cannot be read. */
-async function playedBy(projectDir: string, timeline: Timeline, events: SessionEvent[]): Promise<PlayedSeconds | null> {
+export async function playedBy(projectDir: string, timeline: Timeline, events: SessionEvent[]): Promise<PlayedSeconds | null> {
   try {
     const { spoke, readerSpans } = await speechIn(projectDir, timeline, events);
     const style = editStyle();
@@ -1015,46 +1179,237 @@ export function toLength(make: (limitSec: number) => { plan: WholeGamePlan; beat
   return null;
 }
 
+/** One Short of a game cut into parts: items `from` to `to` (from 0), and how it plays. */
+export interface PartFit {
+  from: number;
+  to: number;
+  beats: Cut[];
+  /** The lines it keeps, and the exchanges it leaves out to fit (each whole). */
+  kept: number[];
+  dropped: number[][];
+  playedSec: number;
+  fits: boolean;
+  /** Exchanges inside a single item had to go too (an item alone over the limit). */
+  inside?: boolean;
+}
+
 /**
- * The whole game as one Short, or null when the session is not a game that goes item by item (or stopped
- * too early to be one). Its id is `whole-game` on every run: whether a run builds it again in place or
- * beside a posted one as `-r<k>` is the stages' call (see produce.ts). (It was `whole-game-again` whenever
- * an edit of that name was on disk, so every run made another whole game and rendered it again.)
+ * The smallest number of parts (two or more) of consecutive items that each fit, and of those the split
+ * whose longest part is shortest; null when none does. `fit(k0, k1)` is how items k0 to k1 play as one
+ * part (memoised by the caller). A part that does not fit is never made longer, so a split is not looked
+ * at past the first item range that does not fit.
  */
-export async function wholeGameMoment(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }, measure?: PlayedSeconds): Promise<Moment | null> {
-  const { units, events } = await sessionUnits(projectDir, timeline);
-  if (!gameItems(events) || !units.length) return null;
-  const chosen = await chooseColour(units, events, names, projectDir);
-  const played = measure ?? (await playedBy(projectDir, timeline, events)) ?? playedFromLines(units);
-  // What is posted runs from the reader's first line to the first exchange after the last result (see
-  // shortSpan), or the whole session for a game that has no such marks.
+export function chooseParts(count: number, fit: (from: number, to: number) => PartFit, most = 400): PartFit[] | null {
+  for (let n = 2; n <= count; n++) {
+    let best: PartFit[] | null = null;
+    let tried = 0;
+    const walk = (start: number, left: number, acc: PartFit[]) => {
+      if (tried >= most) return;
+      if (left === 1) {
+        tried++;
+        const last = fit(start, count - 1);
+        if (!last.fits) return;
+        const all = [...acc, last];
+        const longest = Math.max(...all.map((part) => part.playedSec));
+        if (!best || longest < Math.max(...best.map((part) => part.playedSec))) best = all;
+        return;
+      }
+      for (let end = start; end <= count - left; end++) {
+        const part = fit(start, end);
+        if (!part.fits) break;
+        walk(end + 1, left - 1, [...acc, part]);
+      }
+    };
+    walk(0, n, []);
+    if (best) return best;
+  }
+  return null;
+}
+
+/** Where a Short opening on line `i` starts: a little before it, never into the line before. */
+function opensAt(units: Unit[], i: number): number {
+  const before = units[i - 1];
+  return Math.max(0, units[i]!.startSec - 0.4, before && before.endSec <= units[i]!.startSec ? before.endSec + 0.02 : 0);
+}
+
+/** Where a Short ending on line `i` stops: a little after it, never into the line after. */
+function closesAt(units: Unit[], i: number, durationSec: number): number {
+  const after = units[i + 1];
+  return Math.max(units[i]!.endSec, Math.min(durationSec, units[i]!.endSec + 0.8, after && after.startSec >= units[i]!.endSec ? after.startSec - 0.02 : Infinity));
+}
+
+/** The longest first: a run of lines' time from its first word to its last. */
+const longestFirst = (a: { startSec: number; endSec: number }, b: { startSec: number; endSec: number }) => b.endSec - b.startSec - (a.endSec - a.startSec);
+
+/** A game whose lines alone play this much shorter than its stretch has a mic that carries the room. */
+const ROOM_SEC = 20;
+
+/** Runs of lines with no pause of EXCHANGE_PAUSE_SEC inside them. */
+function exchangesIn(units: Unit[], lines: number[]): number[][] {
+  const out: number[][] = [];
+  let edge = -Infinity;
+  for (const i of lines) {
+    if (!out.length || units[i]!.startSec - edge >= EXCHANGE_PAUSE_SEC) out.push([]);
+    out.at(-1)!.push(i);
+    edge = Math.max(edge, units[i]!.endSec);
+  }
+  return out;
+}
+
+/**
+ * How a game is fitted into Shorts of at most PLAYED_LIMIT_SEC as they play (2026-12-07, Joel: "the picks
+ * are not cohesive and full ... the clips can run to 3 mins"). In order:
+ * 1. One stretch from the reader's first line to the end of the reaction to the last result (shortSpan),
+ *    with only talk about the set or the call out (setOrCallTalk).
+ * 2. Whole exchanges between items (asidesOf) go, longest first, until it fits.
+ * 3. Otherwise it is cut into the fewest parts of whole items that each fit, the longest of them as short
+ *    as can be: part 1 opens with the setup, each later part on its first item's read, every part but the
+ *    last ends on its last item's reaction, and the last runs to the game's real ending. Step 2 is made
+ *    within each part. (No item measured runs past 94 s; an item that alone plays over the limit loses
+ *    whole exchanges inside it that hold no move or read, and says so.)
+ * Null when not even that fits.
+ */
+export function fitGame(units: Unit[], events: SessionEvent[], played: PlayedSeconds, timeline: Timeline, opts: { byLines?: boolean; capSec?: number } = {}): PartFit[] | null {
+  const game = gameItems(events);
+  if (!game || !game.items.length || !units.length) return null;
+  const cap = opts.capSec ?? PLAYED_LIMIT_SEC;
   const span = shortSpan(units, events);
   const first = span?.first ?? 0;
   const last = span?.last ?? units.length - 1;
-  // One stretch from its first word to its last, never reaching into a line either side of it.
-  const before = units[first - 1];
-  const after = units[last + 1];
-  const opens = Math.max(0, units[first]!.startSec - 0.4, before && before.endSec <= units[first]!.startSec ? before.endSec + 0.02 : 0);
-  const closes = Math.max(units[last]!.endSec, Math.min(timeline.durationSec, units[last]!.endSec + 0.8, after && after.startSec >= units[last]!.endSec ? after.startSec - 0.02 : Infinity));
-  let fitted: { plan: WholeGamePlan; beats: Cut[]; playedSec: number } | null = null;
-  if (process.env.YAPPED_WHOLE !== 'tight') {
-    // The game with its talk left in, as long as it needs: a game short enough to post whole is one
-    // stretch, so nothing said is left out and only the dead air between lines goes (see cutsFromSpeech).
-    const plan = planFullGame(units, events);
-    if (plan && process.env.YAPPED_WHOLE !== 'lines') {
-      const beats = [...withoutLines(units, { startSec: opens, endSec: closes }, plan.callTalk ?? []), ...(span?.coda !== undefined ? beatsFor(units, Array.from({ length: span.coda - span.codaFirst! + 1 }, (_, k) => span.codaFirst! + k), timeline) : [])];
-      const playedSec = played(beats);
-      if (playedSec <= PLAYED_LIMIT_SEC) fitted = { plan, beats, playedSec };
+  const off = new Set(setOrCallTalk(units).filter((i) => inSpan(span, i)));
+  const asides = asidesOf(units, events, span);
+  const codaLines = span?.coda !== undefined ? Array.from({ length: span.coda - span.codaFirst! + 1 }, (_, k) => span.codaFirst! + k) : [];
+  const count = game.items.length;
+  // Each part's first and last line.
+  const firstLine = (k: number) => {
+    if (k === 0) return first;
+    const read = readOf(units, game.items[k]!);
+    const at = read >= 0 ? read : units.findIndex((unit) => unit.startSec >= game.items[k]!.startSec - 1.5);
+    return Math.max(first, at < 0 ? last : at);
+  };
+  const lastLine = (k: number) => {
+    if (k === count - 1) return last;
+    const item = game.items[k]!;
+    const next = firstLine(k + 1);
+    let end = reactionExchange(units, item.settledSec);
+    if (end < 0 || end >= next) end = next - 1;
+    // (Never on a line the next one runs straight into: see settleLast.)
+    end = Math.min(settleLast(units, end, Math.max(first, units.findIndex((unit) => unit.startSec >= item.startSec - 1.5))), next - 1);
+    return Math.max(firstLine(k), end);
+  };
+  let byLines = !!opts.byLines;
+  const make = (k0: number, k1: number, dropped: number[][]): { beats: Cut[]; kept: number[] } => {
+    const a = firstLine(k0);
+    const b = lastLine(k1);
+    const gone = new Set([...off, ...dropped.flat()]);
+    const kept = units.map((_, i) => i).filter((i) => i >= a && i <= b && !gone.has(i));
+    const coda = k1 === count - 1 ? codaLines : [];
+    // (One stretch with the lines out, so nothing said is left out by accident; or line by line, YAPPED_WHOLE=lines.)
+    const beats = byLines || !kept.length
+      ? beatsFor(units, [...kept, ...coda], timeline)
+      : [...withoutLines(units, { startSec: opensAt(units, a), endSec: closesAt(units, b, timeline.durationSec) }, [...gone].filter((i) => i >= a && i <= b)), ...(coda.length ? beatsFor(units, coda, timeline) : [])];
+    return { beats, kept: [...kept, ...coda] };
+  };
+  const memo = new Map<string, PartFit>();
+  const fit = (k0: number, k1: number): PartFit => {
+    const key = `${k0}-${k1}`;
+    if (memo.has(key)) return memo.get(key)!;
+    const dropped: number[][] = [];
+    let got = make(k0, k1, dropped);
+    let playedSec = played(got.beats);
+    // (Never more than ASIDE_WORDS_SHARE of the part's words: past that it is cut into parts instead.)
+    const budget = wordsOf(units, make(k0, k1, []).kept) * ASIDE_WORDS_SHARE;
+    for (const aside of asides.filter((each) => each.droppable && each.item >= k0 && each.item < k1).sort(longestFirst)) {
+      if (playedSec <= cap) break;
+      if (wordsOf(units, [...dropped.flat(), ...aside.lines]) > budget) continue;
+      dropped.push(aside.lines);
+      got = make(k0, k1, dropped);
+      playedSec = played(got.beats);
     }
-    // A longer one is cut by line, the longest talk going first, until it plays inside the limit.
-    if (!fitted && plan) fitted = toLength((limitSec) => {
-      const less = planFullGame(units, events, limitSec);
-      return less ? { plan: less, beats: beatsFor(units, less.kept, timeline) } : null;
-    }, played, plan.sec);
+    let inside = false;
+    if (playedSec > cap && k0 === k1) {
+      // One item alone over the limit: whole exchanges inside it, between its read and its settling, that
+      // hold no move, read or question.
+      const item = game.items[k0]!;
+      const read = firstLine(k0);
+      const lines = got.kept.filter((i) => i > read && units[i]!.startSec < item.settledSec);
+      for (const run of exchangesIn(units, lines).filter((run) => run.every((i) => units[i]!.speaker !== 'producer' && !isMove(units[i]!) && !asks(units[i]!))).sort((x, y) => longestFirst({ startSec: units[x[0]!]!.startSec, endSec: units[x.at(-1)!]!.endSec }, { startSec: units[y[0]!]!.startSec, endSec: units[y.at(-1)!]!.endSec }))) {
+        if (playedSec <= cap) break;
+        dropped.push(run);
+        got = make(k0, k1, dropped);
+        playedSec = played(got.beats);
+        inside = true;
+      }
+    }
+    const part: PartFit = { from: k0, to: k1, beats: got.beats, kept: got.kept, dropped, playedSec, fits: playedSec <= cap, ...(inside ? { inside } : {}) };
+    memo.set(key, part);
+    return part;
+  };
+  // 1. One stretch, as it was played.
+  if (!byLines) {
+    const whole = make(0, count - 1, []);
+    const playedSec = played(whole.beats);
+    if (playedSec <= cap) return [{ from: 0, to: count - 1, beats: whole.beats, kept: whole.kept, dropped: [], playedSec, fits: true }];
+    // A mic that carries the room (6b90ef: music under the whole session) leaves no silence in a stretch to
+    // take out: the same lines, each as its own beat, play much shorter, and are what it is cut from then.
+    // (Every line is still kept; only the room between them goes.)
+    byLines = true;
+    const lines = make(0, count - 1, []);
+    const linesSec = played(lines.beats);
+    if (linesSec >= playedSec - ROOM_SEC) byLines = false;
+    else if (linesSec <= cap) return [{ from: 0, to: count - 1, beats: lines.beats, kept: lines.kept, dropped: [], playedSec: linesSec, fits: true }];
   }
-  if (!fitted) fitted = tightFit(units, events, chosen?.colour, played, timeline);
-  if (!fitted || fitted.plan.kept.length < 6) return null;
-  return wholeOf(projectDir, timeline, units, events, chosen, played, fitted, PLAYED_LIMIT_SEC, 'whole-game');
+  // 2. The talk between items, longest first.
+  const one = fit(0, count - 1);
+  if (one.fits) return [one];
+  // 3. Parts of whole items.
+  return count > 1 ? chooseParts(count, fit) : null;
+}
+
+/**
+ * The whole game as Shorts: one when it plays inside the limit (with the talk between items given up first
+ * if it has to), or parts of whole items (see fitGame). Empty when the session is not a game that goes
+ * item by item (or stopped too early to be one). Each id is the same on every run, `whole-game`, or
+ * `whole-game-p1` to `whole-game-pN`: whether a run builds it again in place or beside a posted one as
+ * `-r<k>` is the stages' call (see produce.ts). The fast cut (planWholeGame) is made instead only with
+ * YAPPED_WHOLE=tight; it is no longer what a long game falls back to.
+ */
+export async function wholeGameMoments(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }, measure?: PlayedSeconds, notes: string[] = []): Promise<Moment[]> {
+  const { units, events } = await sessionUnits(projectDir, timeline);
+  const game = gameItems(events);
+  if (!game || !units.length) return [];
+  const chosen = await chooseColour(units, events, names, projectDir);
+  const played = measure ?? (await playedBy(projectDir, timeline, events)) ?? playedFromLines(units);
+  if (process.env.YAPPED_WHOLE === 'tight') {
+    const fitted = tightFit(units, events, chosen?.colour, played, timeline);
+    if (!fitted || fitted.plan.kept.length < 6) return [];
+    return [await wholeOf(projectDir, timeline, units, events, chosen, played, fitted, PLAYED_LIMIT_SEC, 'whole-game')];
+  }
+  const plan = planFullGame(units, events, Infinity);
+  if (!plan) return [];
+  const parts = fitGame(units, events, played, timeline, { byLines: process.env.YAPPED_WHOLE === 'lines' });
+  if (!parts) {
+    notes.push('No whole-game Short: an item of it plays over three minutes on its own, even without the talk around it');
+    return [];
+  }
+  const out: Moment[] = [];
+  for (const [k, part] of parts.entries()) {
+    const keptSet = new Set(part.kept);
+    const items = game.items.slice(part.from, part.to + 1).map((item) => {
+      const mine = part.kept.filter((i) => units[i]!.startSec >= item.startSec - 1.5 && units[i]!.startSec < item.endSec - 0.5);
+      return { name: item.name, kept: mine, sec: mine.reduce((sum, i) => sum + seconds(units[i]!), 0) };
+    });
+    const lastPart = k === parts.length - 1;
+    const partPlan: WholeGamePlan = { kept: part.kept, items, ending: lastPart ? plan.ending.filter((i) => keptSet.has(i)) : [], sec: part.kept.reduce((sum, i) => sum + seconds(units[i]!), 0), callTalk: plan.callTalk, ...(part.dropped.length ? { dropped: part.dropped } : {}) };
+    const id = parts.length === 1 ? 'whole-game' : `whole-game-p${k + 1}`;
+    out.push(await wholeOf(projectDir, timeline, units, events, chosen, played, { plan: partPlan, beats: part.beats, playedSec: part.playedSec }, PLAYED_LIMIT_SEC, id, parts.length > 1 ? { k: k + 1, n: parts.length, from: part.from, to: part.to, inside: !!part.inside } : undefined));
+  }
+  return out;
+}
+
+/** The whole game as one Short, or its first part (see wholeGameMoments, which produce() uses). */
+export async function wholeGameMoment(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }, measure?: PlayedSeconds): Promise<Moment | null> {
+  return (await wholeGameMoments(projectDir, timeline, names, measure))[0] ?? null;
 }
 
 /**
@@ -1090,17 +1445,19 @@ export function challengeStrategy(playedSec: number, complete: boolean): ShortSt
   return playedSec <= COMPLETE_CHALLENGE_SEC + 0.5 ? 'complete-challenge' : 'extended-challenge';
 }
 
-async function wholeOf(projectDir: string, timeline: Timeline, units: Unit[], events: SessionEvent[], chosen: Awaited<ReturnType<typeof chooseColour>>, played: PlayedSeconds, fitted: { plan: WholeGamePlan; beats: Cut[]; playedSec: number }, capSec: number, id: string): Promise<Moment> {
+async function wholeOf(projectDir: string, timeline: Timeline, units: Unit[], events: SessionEvent[], chosen: Awaited<ReturnType<typeof chooseColour>>, played: PlayedSeconds, fitted: { plan: WholeGamePlan; beats: Cut[]; playedSec: number }, capSec: number, id: string, part?: { k: number; n: number; from: number; to: number; inside: boolean }): Promise<Moment> {
   const { plan } = fitted;
   let { beats, playedSec } = fitted;
   // The final board, held over the room once the last word is said (see holdBeat in autoedit.ts), when it
   // still plays inside the limit.
   // (Only over a board that is final: a game stopped part way, like cae512 on its fourth pick, has no
-  // final board, and holding the unfinished one is dead air.)
+  // final board, and holding the unfinished one is dead air. Nor at the end of a part before the last.)
   const game = gameItems(events)!;
-  // (A ranking never says it is finished: its last item placed is its result.)
-  const complete = game.items.every((item) => item.settled);
-  const hold = complete ? await finalHold(projectDir, timeline, events, units, beats.at(-1)!.endSec) : null;
+  const lastPart = !part || part.k === part.n;
+  // (A ranking never says it is finished: its last item placed is its result. A part before the last is
+  // complete when each of its items was played from its read to its settling.)
+  const complete = lastPart ? game.items.every((item) => item.settled) : game.items.slice(part.from, part.to + 1).every((item) => item.settled);
+  const hold = complete && lastPart && game.items.every((item) => item.settled) ? await finalHold(projectDir, timeline, events, units, beats.at(-1)!.endSec) : null;
   if (hold) {
     const held = played([...beats, hold]);
     if (held <= capSec) {
@@ -1115,16 +1472,21 @@ async function wholeOf(projectDir: string, timeline: Timeline, units: Unit[], ev
   const tight = id.startsWith('whole-game-tight');
   const endingSec = plan.ending.reduce((sum, i) => sum + seconds(units[i]!), 0);
   const strategy = challengeStrategy(playedSec, complete);
+  const suffix = part ? ` (part ${part.k} of ${part.n})` : '';
+  const base = tight ? `${deckTitle}: every item, the fast cut` : chosen?.title || `${deckTitle}: the whole game`;
+  const asides = plan.dropped?.length ? ` ${plan.dropped.length} exchange${plan.dropped.length === 1 ? '' : 's'} of talk between items left out to fit.` : '';
+  const items = part ? `items ${part.from + 1} to ${part.to + 1} of ${game.items.length}` : `${plan.items.length} items`;
   return {
     id,
     // (No length in the title: the edit's own length can differ from the plan's by a few seconds.)
-    title: (tight ? `${deckTitle}: every item, the fast cut` : chosen?.title || `${deckTitle}: the whole game`).slice(0, 80),
+    title: `${base.slice(0, 80 - suffix.length)}${suffix}`,
     stake: (chosen?.stake ?? '').slice(0, 30),
     // (As it plays, not the seconds of speech: the pauses the edit leaves are in it.)
-    why: `${tight ? 'Every item, its moves, the first thing said once it goes and the whole ending,' : 'The whole game'} in ${Math.round(playedSec)} seconds as it plays: ${plan.items.length} items, about ${Math.round((plan.sec - endingSec) / plan.items.length)} seconds of talk each.${complete ? '' : ' The game stopped part way, so it is not a complete challenge.'}`,
+    why: `${tight ? 'Every item, its moves, the first thing said once it goes and the whole ending,' : part ? `Part ${part.k} of ${part.n} of the game, whole items,` : 'The whole game'} in ${Math.round(playedSec)} seconds as it plays: ${items}, about ${Math.round((plan.sec - endingSec) / Math.max(1, plan.items.length))} seconds of talk each.${asides}${part?.inside ? ' The item plays over three minutes alone, so exchanges inside it that hold no move were left out.' : ''}${complete ? '' : ' The game stopped part way, so it is not a complete challenge.'}`,
     whole: true,
     strategy,
     complete,
+    ...(part ? { part: part.k, parts: part.n } : {}),
     playedSec: Math.round(playedSec * 10) / 10,
     units: plan.kept,
     beats,
@@ -1210,3 +1572,94 @@ const CHALLENGE_KEPT_SHARE = 0.6;
 
 /** How far into a round a challenge Short may start: a card going on, or a list read, before the first move. */
 const CHALLENGE_OPENS_WITHIN_SEC = 4;
+
+/** A question before a moment's first line is put in with it when it ended this soon before. */
+const QUESTION_WITHIN_SEC = 2;
+/** A line a moment opens by replying to is put in when it ended this soon before, and is this long. */
+const REPLY_WITHIN_SEC = 1.5;
+const REPLY_WORDS = 3;
+/** At most this many lines, and this far back, are put in before a moment as the lines it answers. */
+const ANSWERS_BACK_LINES = 3;
+const ANSWERS_BACK_SEC = 20;
+/** A reader's line ending this soon before a moment is the thing it reacts to. */
+const READER_WITHIN_SEC = 6;
+/** A moment inside a game's item (or round) opens on its read when that is this close before it. */
+const ITEM_READ_WITHIN_SEC = 30;
+
+/**
+ * A picked moment made one stretch with the context it needs (2026-12-07, Joel: "we cut context that made
+ * the game and banter work"). Applied to every model moment after it is chosen, stored picks included, so
+ * no model is asked again:
+ * 1. Every line from its first kept line to its last is put back, apart from talk about the set or the
+ *    call (setOrCallTalk): the picker's skipped sentences, the reviewer's drops and the old repair's.
+ * 2. A first line that answers a question asked just before it (QUESTION_WITHIN_SEC), or replies straight
+ *    on to a line of the other one's (REPLY_WITHIN_SEC), opens with that line; and so on back, at most
+ *    ANSWERS_BACK_LINES lines and ANSWERS_BACK_SEC (f77276's "No." gets Gremlin's "Am I Thanos?").
+ * 3. A reader's line ending within READER_WITHIN_SEC before it is put in; and a moment inside a game's item
+ *    or round opens on that item's read when it is within ITEM_READ_WITHIN_SEC (b6e509's "Two dollars."
+ *    gets "$3?" and the lasagne read).
+ * 4. It is never cut short to fit: when the context carries it past PLAYED_LIMIT_SEC as it plays,
+ *    `context.tooLong` says so (it does not stand within three minutes with the context it needs).
+ */
+export function withContext(moment: Moment, units: Unit[], events: SessionEvent[], durationSec: number, played: PlayedSeconds = playedFromLines(units)): Moment {
+  const beats = inOrder(moment.beats);
+  if (!beats.length || !units.length) return moment;
+  const mid = (unit: Unit) => (unit.startSec + unit.endSec) / 2;
+  const inBeats = units.map((unit, i) => ({ unit, i })).filter(({ unit }) => beats.some((beat) => mid(unit) >= beat.startSec && mid(unit) <= beat.endSec)).map(({ i }) => i);
+  if (!inBeats.length) return moment;
+  const off = new Set(setOrCallTalk(units));
+  let first = Math.min(...inBeats);
+  const last = Math.max(...inBeats);
+  // 2. The question, or the line, it answers.
+  const opened: number[] = [];
+  const startAt = units[first]!.startSec;
+  for (let back = 0; back < ANSWERS_BACK_LINES; back++) {
+    const line = units[first]!;
+    let j = first - 1;
+    while (j >= 0 && (off.has(j) || units[j]!.endSec > line.startSec + 0.3)) j--;
+    const before = units[j];
+    if (!before || before.speaker === line.speaker || before.speaker === 'producer' || startAt - before.startSec > ANSWERS_BACK_SEC) break;
+    const gap = line.startSec - before.endSec;
+    const question = asks(before) && gap <= QUESTION_WITHIN_SEC;
+    const replied = gap <= REPLY_WITHIN_SEC && before.text.trim().split(/\s+/).length >= REPLY_WORDS;
+    if (!question && !replied) break;
+    first = j;
+    opened.push(j);
+  }
+  // 3. The reader's line it reacts to, and the read of the item or round it is in.
+  const reader = units.map((unit, i) => ({ unit, i })).filter(({ unit, i }) => i < first && unit.speaker === 'producer' && unit.endSec <= units[first]!.startSec + 0.3 && units[first]!.startSec - unit.endSec <= READER_WITHIN_SEC).at(-1);
+  if (reader) {
+    opened.push(reader.i);
+    first = reader.i;
+  }
+  const at = units[first]!.startSec;
+  const game = gameItems(events);
+  let read = -1;
+  if (game) {
+    const item = game.items.find((each) => at >= each.startSec - 1.5 && at < each.endSec);
+    if (item) read = readOf(units, item);
+  } else {
+    const challenge = challengesOf(events).find((each) => at >= each.startSec - 0.5 && (each.resultSec === null || at <= each.resultSec + MOMENT_OVER_SEC));
+    if (challenge) read = units.findIndex((unit, i) => !off.has(i) && unit.startSec >= challenge.startSec - 0.5);
+  }
+  if (read >= 0 && read < first && at - units[read]!.startSec <= ITEM_READ_WITHIN_SEC) {
+    opened.push(read);
+    first = read;
+  }
+  // 1. One stretch, first line to last, with only the set and call talk out.
+  const kept = units.map((_, i) => i).filter((i) => i >= first && i <= last && !off.has(i));
+  // Its beats are its lines (beatsFor), not one stretch of the recording: a mic that carries the room
+  // (6b90ef, 41a022) leaves no silence in a stretch for the edit to take out. Every line between the first
+  // and the last is in them; it ends where it was picked to.
+  const lines = beatsFor(units, kept, { durationSec } as Timeline);
+  const end = beats.at(-1)!.endSec;
+  if (lines.length && end > lines.at(-1)!.endSec && !units.some((unit, i) => i > last && !off.has(i) && unit.startSec < end && unit.startSec >= lines.at(-1)!.endSec)) lines.at(-1)!.endSec = Math.min(durationSec, end);
+  const playedSec = played(lines);
+  const restored = kept.filter((i) => !inBeats.includes(i) && !opened.includes(i));
+  return {
+    ...moment,
+    units: kept,
+    beats: lines,
+    context: { restored, opened: [...new Set(opened)].sort((a, b) => a - b), playedSec: Math.round(playedSec * 10) / 10, tooLong: playedSec > PLAYED_LIMIT_SEC },
+  };
+}

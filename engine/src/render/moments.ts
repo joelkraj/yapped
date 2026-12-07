@@ -181,6 +181,15 @@ export interface Moment {
   complete?: boolean;
   /** How long it plays, when the rules that built it measured that. */
   playedSec?: number;
+  /** A game or round too long for one Short is cut into parts of whole items: this is part `part` of `parts`. */
+  part?: number;
+  parts?: number;
+  /**
+   * What withContext (whole-game.ts) did to a picked moment: the lines put back inside it, the lines of
+   * context put in before it, how long it then plays, and whether that is past what a Short runs to (such
+   * a moment is not cut short to fit: it does not stand within three minutes with the context it needs).
+   */
+  context?: { restored: number[]; opened: number[]; playedSec: number; tooLong: boolean };
   beats: Cut[];
 }
 
@@ -205,8 +214,55 @@ export function passesEditorialGate(review: EditorialReview, post: boolean | und
 
 const FILLER = /^(?:(?:um+|uh+|er+|hm+|oh|so|and|like|okay|ok|all right|alright|well|i mean|you know)\b[\s,.…-]*)+$/i;
 const BARE_ANSWER = /^(?:yes|yeah|yep|yup|no|nope|nah|kind of|sort of|sometimes|part|wrong|correct|wrong guess)[\s,.!…-]*(?:uh+|um+)?[\s,.!…-]*$/i;
-const HOUSEKEEPING = /\b(deal|new cards|next round|put the cards|press the button|click the|round (?:two|three|four|five))\b/i;
-const asks = (unit: Unit) => /\?["']?$/.test(unit.text.trim());
+/**
+ * Asking for the game to move on: dealing, the next round, a button. "Deal." said as the answer to a bid
+ * is a move, not this (7506d8's whole game, 2026-12-07 cut audit): only "deal the cards" or "new deal" is.
+ */
+export const HOUSEKEEPING = /\b(deal (?:the |some )?(?:new )?cards|new deal|new cards|next round|put the cards|press the button|click the|round (?:two|three|four|five))\b/i;
+export const asks = (unit: Unit) => /\?["']?$/.test(unit.text.trim());
+
+/**
+ * Talk about the set said during a game, which a kept stretch leaves out wherever it is: the mic, a glitch
+ * for the developer, the lag. Not "connection" or "see you", which turn up in the game's own banter
+ * (41a022's "I'll be the guy who sits in the dark with a dead connection", 731f3d's "Let's see you try to
+ * keep up", 2026-12-05 review).
+ */
+export const SET_TALK = /\b(?:mic|microphone|can you hear|hear me|glitch(?:es)?|bug|developer|coder|lag(?:gy|ging)?|sluggish|fix this|screenshot)\b/i;
+
+/** Talk about the call, not the game: whether they can hear each other, a greeting. */
+export const CALL_TALK = /\b(?:lost you|are you there|you there\?|hear you|how'?s it going|wa ?alaikum|assalam)/i;
+
+const NUMBER = /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|first|second|third|fourth|fifth|last)\b/i;
+const GIVES_UP = /\b(?:take it|pass|all yours|it'?s yours|you can have|have it|keep it|i'?m out)\b/i;
+
+/** A bid, a pass or a rank said out loud. */
+export const isMove = (unit: Unit) => unit.speaker !== 'producer' && (NUMBER.test(unit.text) || GIVES_UP.test(unit.text));
+
+const wordCount = (unit: Unit) => unit.text.trim().split(/\s+/).filter(Boolean).length;
+const namesSet = (unit: Unit) => SET_TALK.test(unit.text) || CALL_TALK.test(unit.text);
+
+/**
+ * The lines a kept stretch still leaves out (2026-12-07, Joel: "a lot of words are cut out"): talk about the
+ * set or the call, and what goes with it. A line that names the set or the call ("note for the developer,
+ * we got to look into a bug", f9340e, even with a number in it); a line of a word or two said within three
+ * seconds of such a line by the same one ("Hello." beside "Are you there?"); and a line said wholly under
+ * the other one's set or call talk, answering it ("Go ahead, I'm listening."). A move (a bid, a pass, a
+ * rank) is never taken for the second or third: "Deal." and "Five." are the game. Nothing else goes: a
+ * "Yeah.", an "okay" or a "next one" belongs to the exchange, and the edit keeps it short by closing the
+ * silence around it. Dead air is the edit's to take out (see cutsFromSpeech).
+ */
+export function setOrCallTalk(units: Unit[]): number[] {
+  const call = (i: number) => {
+    const unit = units[i]!;
+    if (unit.speaker === 'producer') return false;
+    if (namesSet(unit)) return true;
+    if (isMove(unit)) return false;
+    if (units.some((other, j) => j !== i && other.speaker !== unit.speaker && other.speaker !== 'producer' && other.startSec <= unit.startSec && other.endSec >= unit.endSec && namesSet(other))) return true;
+    const near = (j: number) => units[j] && units[j]!.speaker === unit.speaker && Math.abs(units[j]!.startSec - unit.startSec) < 3 && namesSet(units[j]!);
+    return wordCount(unit) <= 2 && (near(i - 1) || near(i + 1) || near(i - 2) || near(i + 2));
+  };
+  return units.map((_, i) => i).filter(call);
+}
 
 /** How long after a reminder the cohost's lines are taken to be using it. */
 const MEMORY_REACH_SEC = 25;
@@ -267,8 +323,13 @@ export async function sessionUnits(projectDir: string, timeline: Timeline): Prom
  * Make a chosen set of sentences hold together, by rule. A model choosing lines makes the same few
  * mistakes however it is asked: it keeps a question and drops the answer, keeps a reaction and drops
  * what it reacts to, leaves "um" in, and ends on someone asking for the next round.
+ *
+ * `keepInside` (a Short's picks since 2026-12-07): nothing is taken out from inside the cut, a "Yeah." or
+ * a bare "No." included; only its opening and its end are trimmed (housekeeping, filler, an answer to a
+ * question it does not have, a question nobody answers). A long recording's windows still use the rule
+ * before (see editing/long-select.ts).
  */
-export function repair(units: Unit[], chosen: number[]): number[] {
+export function repair(units: Unit[], chosen: number[], opts: { keepInside?: boolean } = {}): number[] {
   const keep = new Set(chosen.filter((i) => i >= 0 && i < units.length));
   const other = (i: number, step: 1 | -1, within: number): number => {
     for (let j = i + step; j >= 0 && j < units.length; j += step) {
@@ -278,7 +339,7 @@ export function repair(units: Unit[], chosen: number[]): number[] {
     }
     return -1;
   };
-  for (const i of [...keep]) if (FILLER.test(units[i]!.text)) keep.delete(i);
+  if (!opts.keepInside) for (const i of [...keep]) if (FILLER.test(units[i]!.text)) keep.delete(i);
   // A question keeps its answer, and an answer keeps its question.
   for (const i of [...keep].sort((a, b) => a - b)) {
     if (asks(units[i]!)) {
@@ -288,7 +349,7 @@ export function repair(units: Unit[], chosen: number[]): number[] {
     if (BARE_ANSWER.test(units[i]!.text)) {
       const question = other(i, -1, 12);
       if (question >= 0 && asks(units[question]!)) keep.add(question);
-      else if (question < 0 || !keep.has(question)) keep.delete(i);
+      else if (!opts.keepInside && (question < 0 || !keep.has(question))) keep.delete(i);
     }
   }
   const ordered = () => [...keep].sort((a, b) => a - b);
@@ -299,8 +360,9 @@ export function repair(units: Unit[], chosen: number[]): number[] {
     if (!before || before.speaker === units[i]!.speaker || keep.has(i - 1)) continue;
     if (units[i]!.startSec - before.endSec < 6 && !FILLER.test(before.text) && !HOUSEKEEPING.test(before.text)) keep.add(i - 1);
   }
-  // It opens on something being asked or claimed, never on the tail of an earlier exchange.
-  while (keep.size && BARE_ANSWER.test(units[ordered()[0]!]!.text) && !keep.has(other(ordered()[0]!, -1, 12))) keep.delete(ordered()[0]!);
+  // It opens on something being asked or claimed, never on the tail of an earlier exchange (nor, keeping
+  // the inside whole, on a grunt).
+  while (keep.size && ((BARE_ANSWER.test(units[ordered()[0]!]!.text) && !keep.has(other(ordered()[0]!, -1, 12))) || (opts.keepInside && FILLER.test(units[ordered()[0]!]!.text)))) keep.delete(ordered()[0]!);
   // It does not stop halfway through a thought: a last line that trails off on a comma takes the rest of
   // what that speaker said straight after.
   for (let guard = 0; guard < 3 && keep.size; guard++) {
@@ -315,6 +377,11 @@ export function repair(units: Unit[], chosen: number[]): number[] {
     if (HOUSEKEEPING.test(units[last]!.text) || FILLER.test(units[last]!.text) || (asks(units[last]!) && other(last, 1, 10) < 0)) keep.delete(last);
     else break;
   }
+  if (!opts.keepInside || keep.size < 2) return ordered();
+  // Every line between the first and the last kept is kept, apart from talk about the set or the call.
+  const sorted = ordered();
+  const a2 = new Set(setOrCallTalk(units));
+  for (let i = sorted[0]!; i <= sorted.at(-1)!; i++) if (!a2.has(i)) keep.add(i);
   return ordered();
 }
 
@@ -594,13 +661,43 @@ export function reviewVerdict(raw: unknown, count: number, what: string, log: (l
   };
 }
 
-/** A cut with a verdict's changes made: ended early, sentences dropped, a short setup from before it put back. */
-export function withVerdict(kept: number[], verdict: ReviewVerdict): number[] {
+/**
+ * A cut with a verdict's changes made: ended early, sentences dropped, a setup from before it put back.
+ *
+ * With `units` (a Short's pick since 2026-12-07) the reviewer's changes are held to what keeps the words:
+ * a `drop` is made only of a run that is wholly talk about the set or the call (setOrCallTalk); an
+ * `end_at` is made only when it does not cut away a game result after it, the reaction to one, or the
+ * answer to a question it ends on; and a `setup` from before the cut is put back however long it is (the
+ * 175 s limit is checked on the whole of it, see withContext). Without `units` (a long recording's windows)
+ * the rule before stands.
+ */
+export function withVerdict(kept: number[], verdict: ReviewVerdict, opts?: { units: Unit[]; /** When the game's results were, on the session clock. */ results?: number[] }): number[] {
   const next = new Set(kept);
-  if (verdict.endAt !== null && next.has(verdict.endAt)) for (const i of kept) if (i > verdict.endAt) next.delete(i);
-  for (const [from, to] of verdict.drop) for (let i = from; i <= to; i++) next.delete(i);
-  // A setup is a short run from before the cut, not a second Short stapled on.
-  if (verdict.setup && verdict.setup[1] < kept[0]! && verdict.setup[1] - verdict.setup[0] < 8) for (let i = verdict.setup[0]; i <= verdict.setup[1]; i++) next.add(i);
+  if (!opts) {
+    if (verdict.endAt !== null && next.has(verdict.endAt)) for (const i of kept) if (i > verdict.endAt) next.delete(i);
+    for (const [from, to] of verdict.drop) for (let i = from; i <= to; i++) next.delete(i);
+    // A setup is a short run from before the cut, not a second Short stapled on.
+    if (verdict.setup && verdict.setup[1] < kept[0]! && verdict.setup[1] - verdict.setup[0] < 8) for (let i = verdict.setup[0]; i <= verdict.setup[1]; i++) next.add(i);
+    return [...next];
+  }
+  const { units } = opts;
+  const sorted = [...kept].sort((a, b) => a - b);
+  const end = verdict.endAt;
+  if (end !== null && next.has(end) && units[end]) {
+    const lastKept = units[sorted.at(-1)!]!;
+    const after = sorted.filter((i) => i > end);
+    // (A result after the new end, up to the old one, would go with its reaction.)
+    const cutsResult = (opts.results ?? []).some((t) => t > units[end]!.endSec - 0.5 && t <= lastKept.endSec + 0.5);
+    // (A question the new end is would go without its answer.)
+    const cutsAnswer = asks(units[end]!) && after.some((i) => units[i]!.speaker !== units[end]!.speaker && units[i]!.startSec - units[end]!.endSec <= 10);
+    if (!cutsResult && !cutsAnswer) for (const i of after) next.delete(i);
+  }
+  const a2 = new Set(setOrCallTalk(units));
+  for (const [from, to] of verdict.drop) {
+    const run = Array.from({ length: to - from + 1 }, (_, k) => from + k);
+    if (run.every((i) => a2.has(i))) for (const i of run) next.delete(i);
+  }
+  if (verdict.setup && verdict.setup[1] < sorted[0]!) for (let i = verdict.setup[0]; i <= verdict.setup[1]; i++) next.add(i);
   return [...next];
 }
 
@@ -669,7 +766,9 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
   for (const short of proposed) {
     const chosen: number[] = [];
     for (const [from, to] of short.ranges) for (let i = from; i <= to; i++) chosen.push(i);
-    let kept = repair(units, chosen);
+    // (Nothing is taken out from inside a pick: every line between its first and its last stays, apart
+    // from talk about the set or the call, 2026-12-07.)
+    let kept = repair(units, chosen, { keepInside: true });
     if (kept.length < 2) continue;
 
     // Read back cold, by a reader that sees only the cut and its surroundings.
@@ -683,7 +782,7 @@ export async function pickMoments(projectDir: string, timeline: Timeline, names:
       console.log(`   dropped "${short.title}": reviewer returned no usable verdict`);
       continue;
     }
-    kept = repair(units, withVerdict(kept, verdict));
+    kept = repair(units, withVerdict(kept, verdict, { units, results: gameBeats.map((beat) => beat.t) }), { keepInside: true });
     const review: EditorialReview = { hook: verdict.hook, payoff: verdict.payoff, clarity: verdict.clarity, conflict: verdict.conflict, ...(verdict.premise !== undefined ? { premise: verdict.premise } : {}), ...(verdict.coherent !== undefined ? { coherent: verdict.coherent } : {}), note: verdict.note };
     const mark = (review.hook + review.payoff + review.clarity + review.conflict) / 4;
     // The bar marks a cut, it does not remove it: the creator chooses from all of them, and their Post

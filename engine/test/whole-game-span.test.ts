@@ -145,10 +145,12 @@ test("a Who Am I card given up on ends counted from the line that reveals it, so
 
 test('a game cut down for length keeps its ending: the reaction to the last result never goes first', () => {
   // b6e509: fitted to the limit, the longest lines went first, and the reply to the category was one of them.
+  // Since 2026-12-07 nothing inside an item gives way either: only whole exchanges between items are
+  // dropped, and a game still over the limit is cut into parts (whole-game-parts.test.ts).
   const { events, units } = ranking();
   const said = planFullGame(units, events, 30)!.kept.map((i) => units[i]!.text);
   for (const text of ['Two?', 'My list is still right.', 'Nah, I think I have a better list than you.']) assert.ok(said.includes(text), `${text}: ${said.join(' | ')}`);
-  assert.ok(!said.includes('He earned it, honestly.'), 'the talk inside the game is what gives way');
+  assert.equal(said.filter((text) => text === 'He earned it, honestly.').length, 4, 'each item keeps its reaction');
 });
 
 test('a whole game is fitted to the length it plays at, not its seconds of speech', () => {
