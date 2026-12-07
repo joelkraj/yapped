@@ -730,7 +730,7 @@ export function ledgerLines(ledger: ObservedEntry[], at: (sec: number) => string
 /** What one built cut rests on, and what was wrong with it. Kept in the edit decision as `evidence`. */
 export interface EditEvidence {
   /** How it was paced. */
-  style: 'tight' | 'moment';
+  style: 'game' | 'tight' | 'moment';
   /** Left-out stretches and bad takes the chosen beats reached into, taken out of the cuts. */
   leftOut: Span[];
   /** How many of its cuts fall inside something the creator marked. */

@@ -13,19 +13,48 @@ import { sessionWords, type Word } from './words.js';
 // speaker starts a fifth of a second after the last one. Shots average one and a half to two seconds.
 // Captions are two to four words. What follows turns a stretch of a session into an edit like that.
 //
-// That rhythm is one style, 'tight', and it stays the default. It is not a rule for every moment (brief
-// 7.3): the 'moment' style lets a pause, a reaction or an argument that is still developing keep its
-// time, holds on a long line before cutting away, and leaves a longer silence just before a game result
-// (the anticipation) or inside something the creator marked.
+// That rhythm is one style, 'tight'. It is not a rule for every moment (brief 7.3): the 'moment' style
+// lets a pause, a reaction or an argument that is still developing keep its time, holds on a long line
+// before cutting away, and leaves a longer silence just before a game result (the anticipation) or inside
+// something the creator marked.
+//
+// The default since 2026-12-07 is 'game' (Joel: "a lot of words are cut out ... we cut context that made
+// the game and banter work"). A Short is now mostly a whole game, and the edit's job inside it is to take
+// out dead air, not words: a pause of up to three quarters of a second stays, every transcribed word keeps
+// a little air either side of it (a word said under the loudness the tracks are read by is still a word),
+// a sentence cut by a beat edge is finished when that takes up to four seconds, and a game over three
+// minutes never has its pauses squeezed under half a second (it is cut by whole exchanges or into parts
+// instead, see whole-game.ts). YAPPED_EDIT_STYLE=tight brings back the 0.35 s pacing before then.
 
 /** How a cut is paced. */
-export type EditStyle = 'tight' | 'moment';
-export const PACING: Record<EditStyle, { longestGap: number; earnedGap: number; reactionAfter: number; zoomAfter: number }> = {
-  tight: { longestGap: 0.35, earnedGap: 0.35, reactionAfter: 3.5, zoomAfter: 3 },
-  moment: { longestGap: 0.6, earnedGap: 1.6, reactionAfter: 6, zoomAfter: 5 },
+export type EditStyle = 'game' | 'tight' | 'moment';
+export interface Pacing {
+  /** A silence longer than this is cut out (between stretches of speech with their lead and tail). */
+  longestGap: number;
+  /** The longest pause kept inside an earned stretch: before a result, after it, inside a mark. */
+  earnedGap: number;
+  reactionAfter: number;
+  zoomAfter: number;
+  /** Air left before the first word and after the last of each stretch of speech. */
+  lead: number;
+  tail: number;
+  /** How much each transcribed word is widened by, before and after, when deciding what is speech. */
+  wordPad: [number, number];
+  /** The longest pauses tried, in turn, to bring a whole conversation under three minutes; the last is the floor. */
+  squeeze: number[];
+  /** A sentence split by a cut edge is finished when that takes at most this much more of it. */
+  finishSec: number;
+}
+export const PACING: Record<EditStyle, Pacing> = {
+  game: { longestGap: 0.75, earnedGap: 1.6, reactionAfter: 3.5, zoomAfter: 3, lead: 0.15, tail: 0.25, wordPad: [0.12, 0.2], squeeze: [0.75, 0.6, 0.5], finishSec: 4 },
+  tight: { longestGap: 0.35, earnedGap: 0.35, reactionAfter: 3.5, zoomAfter: 3, lead: 0.08, tail: 0.14, wordPad: [0, 0], squeeze: [0.9, 0.7, 0.5, 0.35], finishSec: 2.5 },
+  moment: { longestGap: 0.6, earnedGap: 1.6, reactionAfter: 6, zoomAfter: 5, lead: 0.08, tail: 0.14, wordPad: [0, 0], squeeze: [0.9, 0.7, 0.5, 0.35], finishSec: 2.5 },
 };
-/** The style asked for: YAPPED_EDIT_STYLE=moment, or the tight default. */
-export const editStyle = (asked?: string): EditStyle => ((asked ?? process.env.YAPPED_EDIT_STYLE) === 'moment' ? 'moment' : 'tight');
+/** The style asked for: YAPPED_EDIT_STYLE=tight or =moment, or the game default. */
+export const editStyle = (asked?: string): EditStyle => {
+  const style = asked ?? process.env.YAPPED_EDIT_STYLE;
+  return style === 'tight' ? 'tight' : style === 'moment' ? 'moment' : 'game';
+};
 /** A pause this long before a game result, or this long after it, is the anticipation and the reaction. */
 const ANTICIPATION_SEC = 2.5;
 const REACTION_AFTER_RESULT_SEC = 1.5;
@@ -92,9 +121,10 @@ const clip = (span: Span, to: Span): Span | null => {
  * someone thinking, or taking a hit), every line keeps the breath before and after it, and only dead
  * air goes. The tight setting is for a Short cut from picked lines, where every gap is a jump.
  */
-export function cutsFromSpeech(beats: Cut[], spoken: Cut[], loose: boolean | number = false, earned: { spans: Cut[]; gap: number } = { spans: [], gap: 0 }): Cut[] {
-  const lead = loose ? 0.22 : LEAD;
-  const tail = loose ? 0.38 : TAIL;
+export function cutsFromSpeech(beats: Cut[], spoken: Cut[], loose: boolean | number = false, earned: { spans: Cut[]; gap: number } = { spans: [], gap: 0 }, pad?: { lead: number; tail: number }): Cut[] {
+  // (A style's own air, when it gives one, for a Short paced by the style rather than kept as it was had.)
+  const lead = pad && typeof loose === 'number' ? pad.lead : loose ? 0.22 : LEAD;
+  const tail = pad && typeof loose === 'number' ? pad.tail : loose ? 0.38 : TAIL;
   // (A number is the longest pause to leave in, for a conversation that has to be brought under a limit.)
   const longestGap = typeof loose === 'number' ? loose : loose ? 1.1 : LONGEST_GAP;
   // A pause inside an earned stretch (just before a result, inside a mark) may run longer.
@@ -203,7 +233,7 @@ export interface BuildOptions {
   names: { creator: string; cohost: string };
   /** Folder of avatar art, to know which poses exist. */
   avatarDir: string;
-  /** How it is paced (see PACING). The tight default when not given. */
+  /** How it is paced (see PACING). The tight pacing when not given (buildEdit's callers pass editStyle()). */
   style?: EditStyle;
 }
 
@@ -302,19 +332,31 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
   // What is cut out as silence is where nobody's track is loud AND no word was transcribed. A word said
   // under the loudness the tracks are read by is still a word: the f9340e whole game (5 Dec audit) kept
   // "All right, I'll go" and dropped "five", the bid, and kept Gremlin's "Take" without "it.".
-  const heard = [...spoke.creator, ...spoke.cohost, ...readerSpans, ...words.map((word) => ({ startSec: word.startSec, endSec: word.endSec }))];
-  let cuts = cutsFromSpeech(beats, heard, whole || (style.longestGap !== LONGEST_GAP ? style.longestGap : false), earned);
-  // A Short stops at three minutes: a whole conversation over that gives up its longer pauses first.
-  for (const gap of [0.9, 0.7, 0.5, 0.35]) {
-    if (!whole || cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0) <= 176) break;
-    cuts = cutsFromSpeech(beats, heard, gap, earned);
+  // (In the game style each word is widened a little first: a word's written timing can sit a tenth of a
+  // second inside the sound of it, and the 2026-12-07 cut audit found 17 words of arm C cut that way.)
+  const [padBefore, padAfter] = style.wordPad;
+  const heard = [...spoke.creator, ...spoke.cohost, ...readerSpans, ...words.map((word) => ({ startSec: Math.max(0, word.startSec - padBefore), endSec: word.endSec + padAfter }))];
+  // (In the game style a whole game is paced as any Short is, pauses up to PACING.game.longestGap: the
+  // second-long pauses the loose setting keeps left 6b90ef's 112 s of dead air playing at 300 s.)
+  const game = pace.style === 'game';
+  const pad = game ? { lead: style.lead, tail: style.tail } : undefined;
+  let cuts = cutsFromSpeech(beats, heard, game ? style.longestGap : whole || (style.longestGap !== LONGEST_GAP ? style.longestGap : false), earned, pad);
+  // A Short stops at three minutes: a whole conversation over that gives up its longer pauses first, never
+  // past the style's floor (half a second in the game style: a game longer than that is cut by whole
+  // exchanges or into parts before it gets here, see whole-game.ts). No word is ever taken out for length.
+  // (The game style squeezes to 174.5 s, inside what a whole game is planned to, PLAYED_LIMIT_SEC in
+  // whole-game.ts, so a game that fits at the floor is not cut into parts for a second: 7506d8 played 176.0.)
+  const squeezeTo = game ? 174.5 : 176;
+  for (const gap of style.squeeze) {
+    if (!whole || cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0) <= squeezeTo) break;
+    cuts = cutsFromSpeech(beats, heard, gap, earned, pad);
   }
   // Beats the editor chose overlapping each other still make overlapping cuts: one stretch, said once.
   cuts = inOrder(cuts);
   if (!cuts.length) throw new Error('nobody says anything in those beats');
   // No cut starts or ends in the middle of a word, or keeps part of a sentence and drops the rest.
   if (words.length) cuts = inOrder(wholeWords(cuts, words, durationSec));
-  if (words.length) cuts = inOrder(wholeWords(wholeSentences(cuts, sentencesOf(words, readerSpans), pace.out ?? [], durationSec), words, durationSec));
+  if (words.length) cuts = inOrder(wholeWords(wholeSentences(cuts, sentencesOf(words, readerSpans), pace.out ?? [], durationSec, { finishSec: style.finishSec, keep: pace.style === 'game' }), words, durationSec));
   if (words.length) cuts = withoutSlivers(cuts, words);
   // The hold must not run into whatever was said next, and stops before the next word, whoever says it.
   // The Jake Paul Short (19 Nov) was cut at the end of its beat in the middle of a breath; the hold looked
@@ -330,7 +372,7 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
     const settled = settledEnd(words, closing);
     if (settled !== null) {
       const gap = gapAfter(words, settled);
-      closing.endSec = Math.max(closing.startSec + 0.1, settled + Math.min(TAIL, Math.max(0.02, gap - 0.04)));
+      closing.endSec = Math.max(closing.startSec + 0.1, settled + Math.min(style.tail, Math.max(0.02, gap - 0.04)));
     }
     // Nor on a line that was cut off, a dangling word, the next item's lead-in or a setup whose answer is
     // outside it (see endingCuts).
@@ -349,16 +391,16 @@ export function planCuts(beatsIn: Cut[], spoke: Record<OnCameraSpeaker, Span[]>,
   const reaction = (span: Span) => words.length > 0 && span.startSec < end + POST_ROLL_SEC && !said.some((word) => word.startSec < span.endSec && span.startSec < word.endSec);
   const nextWord = Math.min(
     durationSec,
-    ...speech.filter((span) => span.startSec > end - TAIL + 0.02 && !reaction(span)).map((span) => span.startSec),
+    ...speech.filter((span) => span.startSec > end - style.tail + 0.02 && !reaction(span)).map((span) => span.startSec),
     ...(words.length
       ? words.filter((word) => word.endSec > end + 0.02).map((word) => Math.max(end + 0.04, word.startSec))
-      : speech.filter((span) => span.startSec <= end - TAIL + 0.02 && span.endSec > end + 0.15).map(() => end + 0.04)),
+      : speech.filter((span) => span.startSec <= end - style.tail + 0.02 && span.endSec > end + 0.15).map(() => end + 0.04)),
   );
   // The post-roll is short (about 15 Shorts of the 5 Dec final set ended in 1.5 to 3 s of near silence
   // after their last word): POST_ROLL_SEC after the last word, longer only for a reaction still sounding
   // with no word in it (a laugh) or for a hold the beats ask for (a whole game's final board).
   // (A line the log says was said, that the transcript has no word for, is said too: 6b90ef's "Four.")
-  const lastWordEnd = Math.max(words.length ? lastWordIn(words, lastCut) ?? end - TAIL : end - TAIL, ...(pace.logged ?? []).filter((line) => line.startSec >= lastCut.startSec && line.startSec < end).map((line) => Math.min(line.endSec, end)));
+  const lastWordEnd = Math.max(words.length ? lastWordIn(words, lastCut) ?? end - style.tail : end - style.tail, ...(pace.logged ?? []).filter((line) => line.startSec >= lastCut.startSec && line.startSec < end).map((line) => Math.min(line.endSec, end)));
   const wanted = hold ? Math.min(FINAL_HOLD, hold.endSec - hold.startSec) : POST_ROLL_SEC;
   let holdTo = lastWordEnd + wanted;
   for (const span of speech) {
@@ -884,7 +926,7 @@ export function splitSentences(cuts: Cut[], sentences: Timed[][]): Timed[][] {
   return sentences.filter((sentence) => sentence.length > 1 && sentence.some((word) => keptIn(cuts, word)) && !sentence.every((word) => keptIn(cuts, word)));
 }
 
-/** A split sentence is finished when that takes at most this much more of it. */
+/** A split sentence is finished when that takes at most this much more of it (the game style's is PACING.game.finishSec, 4 s). */
 const FINISH_SENTENCE_SEC = 2.5;
 /** Or left out, when this little of it was kept. */
 const DROP_FRAGMENT_SEC = 3;
@@ -902,7 +944,8 @@ const FINISH_UNDER_SEC = 6;
  * it was kept; otherwise what was kept of it is taken out. A sentence still split after that is one that
  * runs on for many seconds without a stop in the transcript: it is left as it is.
  */
-export function wholeSentences(cutsIn: Cut[], sentences: Timed[][], out: Span[] = [], durationSec = Infinity): Cut[] {
+export function wholeSentences(cutsIn: Cut[], sentences: Timed[][], out: Span[] = [], durationSec = Infinity, opts: { /** How much more of a sentence may be put in to finish it. */ finishSec?: number; /** Finish a sentence whenever it can be finished, rather than drop a short fragment (the game style). */ keep?: boolean } = {}): Cut[] {
+  const finishSec = opts.finishSec ?? FINISH_SENTENCE_SEC;
   let cuts = inOrder(cutsIn);
   const all = sentences.flat();
   const sentenceOf = new Map<Timed, Timed[]>(sentences.flatMap((sentence) => sentence.map((word) => [word, sentence] as [Timed, Timed[]])));
@@ -925,7 +968,7 @@ export function wholeSentences(cutsIn: Cut[], sentences: Timed[][], out: Span[] 
       const missing = fill.endSec - fill.startSec - cuts.reduce((sum, cut) => sum + Math.max(0, Math.min(cut.endSec, fill.endSec) - Math.max(cut.startSec, fill.startSec)), 0);
       // (Said under another speaker's kept words: leaving it out would cut theirs.)
       const under = kept.some((word) => all.some((other) => other.speaker !== word.speaker && keptIn(cuts, other) && other.startSec < word.endSec && word.startSec < other.endSec));
-      const canFinish = !out.some((span) => span.startSec < fill.endSec && fill.startSec < span.endSec) && missing <= (under ? FINISH_UNDER_SEC : FINISH_SENTENCE_SEC);
+      const canFinish = !out.some((span) => span.startSec < fill.endSec && fill.startSec < span.endSec) && missing <= (under ? Math.max(FINISH_UNDER_SEC, finishSec) : finishSec);
       const span = { startSec: kept[0]!.startSec - 0.03, endSec: kept.at(-1)!.endSec + 0.03 };
       const total = cuts.reduce((sum, cut) => sum + (cut.endSec - cut.startSec), 0);
       // (Never taking out a word of a sentence that was finished: that would split it again.)
@@ -937,7 +980,9 @@ export function wholeSentences(cutsIn: Cut[], sentences: Timed[][], out: Span[] 
       const cutsInTwo = kept.some((word) => all.some((other) => other.speaker !== word.speaker && keptIn(cuts, other) && other.startSec < word.endSec && word.startSec < other.endSec && (sentenceOf.get(other) ?? [other]).some((each) => keptIn(cuts, each) && (each.endSec > span.endSec + 0.02 || each.startSec < span.startSec - 0.02))));
       const canDrop = span.endSec - span.startSec <= DROP_FRAGMENT_SEC && total - (span.endSec - span.startSec) > 1 && !clashes && !cutsInTwo;
       // (A sentence taken out once and split again by what another one put back is finished, so this ends.)
-      if (canFinish && (keptSec >= allSec / 2 || missing <= 1.2 || !canDrop || removed.has(sentence))) {
+      // (In the game style a sentence that can be finished always is: its words are dialogue, and only one
+      // that cannot be, reaching into something left out or too far, is taken out.)
+      if (canFinish && (opts.keep || keptSec >= allSec / 2 || missing <= 1.2 || !canDrop || removed.has(sentence))) {
         cuts = inOrder([...cuts, fill]);
         finished.add(sentence);
         changed = true;
@@ -1199,7 +1244,7 @@ export async function buildEdit(opts: BuildOptions): Promise<BuiltEdit> {
   const endingNotes: string[] = [];
   // (The words as they are captioned: the cohost's replies carry their record's stops.)
   const said = cohostLines(sessionSaid, events, spoke.cohost);
-  const planned = planCuts(opts.beats, spoke, readerSpans, timeline.durationSec, { style, earned: style === 'moment' ? [...results, ...editorial.marks] : [], words: sessionSaid, logged: unwrittenLines(events as never, sessionSaid, spoke), out, ending: { ...endingContext(events), words: withRecordStops(said.words, events) }, onNote: (note) => endingNotes.push(note) });
+  const planned = planCuts(opts.beats, spoke, readerSpans, timeline.durationSec, { style, earned: style !== 'tight' ? [...results, ...editorial.marks] : [], words: sessionSaid, logged: unwrittenLines(events as never, sessionSaid, spoke), out, ending: { ...endingContext(events), words: withRecordStops(said.words, events) }, onNote: (note) => endingNotes.push(note) });
   // A Short whose last word runs straight on into the next one has no room for a closing hold, and its end
   // is only as good as the transcript's timing of where one word gives way to the other: the d7678f whole
   // game (25 Nov) ended on "food." exactly where "Are" began, with the mic already rising. It ends where
