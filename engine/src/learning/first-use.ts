@@ -208,7 +208,8 @@ export function reviewCard(inputs: Pick<FirstUseInputs, 'sessions' | 'items' | '
   const whole = s.shorts.find((x) => x.whole) ?? (s.edits['whole-game'] ? { id: 'whole-game', title: s.edits['whole-game'].title } : undefined);
   const completeCut = s.edit?.episode ? { id: 'episode', ...(whole?.title ? { title: whole.title } : {}) } : whole ? { id: whole.id, ...(whole.title ? { title: whole.title } : {}) } : null;
   // The picker writes its Shorts best first.
-  const best = s.shorts.find((x) => !x.whole && x.rendered);
+  // (Never one below the bar: it is not offered, 2026-12-07.)
+  const best = s.shorts.find((x) => !x.whole && x.rendered && !x.belowBar);
   // Only Joel's own decisions: an autopilot or test post is not him watching the cut. A taste verdict keeps
   // a title, not a key, so it counts only on this session's show and only when no other session there
   // has a Short of that title.

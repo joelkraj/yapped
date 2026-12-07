@@ -137,7 +137,7 @@ test('a recorded, cut directed challenge: step 2 is done and step 3 offers the c
   assert.equal(step(got, 'challenge').state, 'done');
   assert.equal(got.review?.sessionId, DIRECTED);
   assert.deepEqual(got.review?.completeCut, { id: 'episode', title: 'The whole game' });
-  assert.deepEqual(got.review?.bestMoment, { id: 'the-sword', title: 'The sword', belowBar: true }, "the picker's first Short, with its own doubt kept");
+  assert.deepEqual(got.review?.bestMoment, { id: 'the-tiger', title: 'The tiger', belowBar: false }, "the picker's first Short above the bar: one below it is never offered");
   assert.equal(step(got, 'review').state, 'todo');
   // The ordinary session never stands in for the directed one, and the next challenge is a deck not yet played.
   assert.notEqual(got.review?.sessionId, ORDINARY);

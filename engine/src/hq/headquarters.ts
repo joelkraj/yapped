@@ -257,7 +257,9 @@ function sessionsOf(inputs: HqInputs): HqSession[] {
   for (const [id, facts] of Object.entries(inputs.sessions)) {
     const more = inputs.more[id];
     if (!more?.live) continue;
-    const rendered = facts.shorts.filter((s) => s.rendered && !s.whole);
+    // The Shorts offered: the game kept whole counts (it is the session's first Short since 2026-12-07);
+    // one below the bar is not offered, so it does not.
+    const rendered = facts.shorts.filter((s) => s.rendered && !s.belowBar);
     const awaiting = queued.get(id) ?? 0;
     const p = more.produce;
     const tooShort = typeof facts.recordedSec === 'number' && facts.recordedSec < MIN_SESSION_SEC;

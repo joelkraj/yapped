@@ -230,6 +230,8 @@ test('the inventory sorts every live session by where its edit stands, and leave
   assert.equal(hq.publishing.awaitingApproval, 3);
   assert.deepEqual(hq.publishing.review, { total: 3, picked: 2, wholeGame: 1, episodes: 0, other: 0, sessions: 2, sections: { shorts: 3, manual: 0, episodes: 0, segments: 0 }, editorial: 3, authorize: 0 });
   assert.equal(hq.inventory.ready.find((s) => s.sessionId === READY)!.awaiting, 2);
+  // The game kept whole is counted among the session's Shorts (2026-12-07: it is the session's first Short).
+  assert.equal(hq.inventory.ready.find((s) => s.sessionId === READY)!.shorts, 3);
   assert.deepEqual(hq.inventory.longReview, { sessions: 1, proposed: 2, alternatives: 1 });
   assert.deepEqual(hq.inventory.ready.map((s) => s.sessionId), [READY, LONG], 'a long show with proposals waiting is ready for review');
   assert.deepEqual(hq.recordedBriefs, { 'brief-bunker': [READY] });

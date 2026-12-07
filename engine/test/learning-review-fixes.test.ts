@@ -93,21 +93,25 @@ function row(key: string, platform: PublishPlatform, views: number, o: { format?
   };
 }
 
-test('the whole-game cut and the episode are not counted as usable clips', () => {
-  // The real session 2026-11-27-19-46-20-6b90ef had one Short and a rendered whole-game edit: one clip, not two.
+test('the game kept whole counts as a usable clip, the episode does not, and nothing below the bar does', () => {
+  // (2026-12-07: the game is the session's first Short. The real session 2026-11-27-19-46-20-6b90ef had one
+  // Short and a rendered whole-game edit: two clips now.)
   const s = facts('2026-11-27-19-46-20-6b90ef', {
     recordedSec: 356.2,
     shorts: [
       { id: 'is-a-samurai-sword', rendered: true, belowBar: false, whole: false },
-      { id: 'whole-game', rendered: true, belowBar: true, whole: true },
+      { id: 'whole-game', rendered: true, belowBar: false, whole: true },
+      { id: 'episode', rendered: true, belowBar: false, whole: false },
+      // Held below the bar: never rendered, counted as below the bar only.
+      { id: 'a-weak-pick', rendered: false, belowBar: true, whole: false },
     ],
   });
   const accepted = [item({ id: 'w', key: `${s.sessionId}/whole-game` }), item({ id: 'x', key: `${s.sessionId}/is-a-samurai-sword` })];
   const [main] = clipYield({ [s.sessionId]: s }, accepted);
-  assert.equal(main!.usable, 1);
-  assert.equal(main!.belowBar, 0, "the whole-game cut's own bar says nothing about the Shorts");
-  assert.equal(main!.accepted, 1);
-  assert.equal(main!.usablePerHour, Math.round((1 / (356.2 / 3600)) * 100) / 100);
+  assert.equal(main!.usable, 2);
+  assert.equal(main!.belowBar, 1);
+  assert.equal(main!.accepted, 2);
+  assert.equal(main!.usablePerHour, Math.round((2 / (356.2 / 3600)) * 100) / 100);
 });
 
 test('three Shorts each on a different platform are shown, not compared', () => {

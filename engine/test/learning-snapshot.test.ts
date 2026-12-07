@@ -426,11 +426,12 @@ test('clips per recording hour count rendered and Joel-accepted Shorts against k
   assert.equal(main.sessions, 2);
   assert.equal(main.sessionsWithoutLength, 1);
   assert.equal(main.recordedHours, 0.5);
-  assert.equal(main.usable, 3);
+  // (The fog Short is below the bar: counted as such, never as usable, since 2026-12-07.)
+  assert.equal(main.usable, 2);
   assert.equal(main.belowBar, 1);
   // The sword went to two platforms: one accepted Short. The test post is not an editorial acceptance.
   assert.equal(main.accepted, 1);
-  assert.equal(main.usablePerHour, 6);
+  assert.equal(main.usablePerHour, 4);
   assert.equal(main.acceptedPerHour, 2);
   const cooking = snap.answers.clips.find((c) => c.channel === 'cooking')!;
   assert.deepEqual([cooking.recordedHours, cooking.usable, cooking.accepted, cooking.usablePerHour], [1, 6, 6, 6]);

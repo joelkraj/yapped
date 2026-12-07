@@ -666,9 +666,9 @@ export interface ClipYield {
   /** Sessions whose recording length is unknown: left out of the hours, and counted here. */
   sessionsWithoutLength: number;
   recordedHours: number;
-  /** Shorts the editor finished rendering. Rendered is not the same as checked by eye. */
+  /** Shorts the editor finished rendering and offered (not below the bar). Rendered is not the same as checked by eye. */
   usable: number;
-  /** Of those, the ones the picker itself put below its bar. */
+  /** Shorts put below the bar: held since 2026-12-07 (never rendered), or rendered below it before. Not in `usable`. */
   belowBar: number;
   /** Shorts Joel approved for posting, by his own tap (tests and autopilot left out). */
   accepted: number;
@@ -696,10 +696,12 @@ export function clipYield(sessions: Record<string, SessionFacts>, items: OutboxI
   const one = (channel: string, list: SessionFacts[]): ClipYield => {
     const timed = list.filter((s) => typeof s.recordedSec === 'number' && s.recordedSec > 0);
     const hours = timed.reduce((sum, s) => sum + s.recordedSec!, 0) / 3600;
-    // The editor's whole-game cut and the episode are the complete game, not a Short taken from it:
-    // counting them would add one "clip" to every session that has one.
-    const rendered = timed.flatMap((s) => s.shorts.filter((x) => x.rendered && !x.whole && x.id !== 'episode').map((x) => ({ s, x })));
-    const usable = rendered.length;
+    // The game kept whole (the whole game, its parts, a whole round) is the session's first Short since
+    // 2026-12-07, so it counts as usable; the episode does not. A Short held below the bar is never rendered
+    // or offered: it counts as below the bar, not usable.
+    const shorts = timed.flatMap((s) => s.shorts.filter((x) => (x.rendered || x.belowBar) && x.id !== 'episode').map((x) => ({ s, x })));
+    const rendered = shorts.filter(({ x }) => x.rendered);
+    const usable = rendered.filter(({ x }) => !x.belowBar).length;
     const accepted = rendered.filter(({ s, x }) => acceptedKeys.has(`${s.sessionId}/${x.id}`)).length;
     return {
       channel,
@@ -707,7 +709,7 @@ export function clipYield(sessions: Record<string, SessionFacts>, items: OutboxI
       sessionsWithoutLength: list.length - timed.length,
       recordedHours: round2(hours),
       usable,
-      belowBar: rendered.filter(({ x }) => x.belowBar).length,
+      belowBar: shorts.filter(({ x }) => x.belowBar).length,
       accepted,
       usablePerHour: hours > 0 ? round2(usable / hours) : null,
       acceptedPerHour: hours > 0 ? round2(accepted / hours) : null,

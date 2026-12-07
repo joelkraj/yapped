@@ -98,9 +98,10 @@ test('a game that stopped after two items is not cut whole', () => {
   assert.equal(planWholeGame(units.filter((unit) => unit.startSec < 125), early), null);
 });
 
-test('autopilot never posts the whole-game Short', () => {
-  const short = (id: string, extra = {}) => ({ id, title: id, rank: 1, score: 8, why: '', rendered: true, ...extra });
-  assert.deepEqual(autoPicks([short('a'), short('whole-game', { whole: true })], 0, 5), ['a']);
+test('autopilot posts the whole-game Short first, as it is ranked (2026-12-07: the game is the Short)', () => {
+  const short = (id: string, rank: number, extra = {}) => ({ id, title: id, rank, score: 8, why: '', rendered: true, ...extra });
+  assert.deepEqual(autoPicks([short('a', 2), short('whole-game', 1, { whole: true })], 0, 5), ['whole-game', 'a']);
+  assert.deepEqual(autoPicks([short('a', 2), short('whole-game', 1, { whole: true })], 0, 1), ['whole-game']);
 });
 
 test('a rank said after the item settled (a sealed one, opened) is still in the cut', () => {
