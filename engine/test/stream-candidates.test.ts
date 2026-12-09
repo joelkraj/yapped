@@ -19,7 +19,7 @@ globalThis.fetch = (async () => {
   throw new Error('no network in a test');
 }) as typeof fetch;
 
-const { addressKey, candidate, candidateId, freeTrends, gather, groupCandidates, loadSources, localDay, readSources, readTopics, topicsFile, withoutDuplicates } = await import('../src/stream/candidates.js');
+const { addressKey, candidate, candidateId, freeTrends, gather, groupCandidates, isDay, loadSources, localDay, readSources, readTopics, topicsFile, withoutDuplicates } = await import('../src/stream/candidates.js');
 type Candidate = import('../src/stream/candidates.js').Candidate;
 type Fetcher = import('../src/stream/candidates.js').Fetcher;
 type Found = import('../src/stream/candidates.js').Found;
@@ -124,7 +124,7 @@ test('a day is gathered from every source into one file: each source\'s line, ev
   assert.equal(said['youtube-rss'], '1 of 1 channel answered with 2 videos from this week.');
   assert.equal(said.hackernews, '3 stories from the front page of Hacker News.');
   assert.equal(said.bluesky, '2 posts from Bluesky.');
-  assert.equal(said['youtube-api'], 'YouTube gave the length and embedding of 2 videos and 2 more videos to choose from. It costs quota, not money: about 2 of the day\'s 10,000 units.');
+  assert.equal(said['youtube-api'], 'YouTube gave the length and embedding of 2 videos and 2 more videos to choose from. It costs quota, not money: about 2 of the 10,000 units a day that the YouTube chat reader also uses.');
   assert.ok(file.sources.every((s) => s.at === file.at && s.detail.length > 0));
   // The key went nowhere but a header, and no search was made: Joel has not turned it on.
   assert.ok(!asked.some((url) => url.href.includes('TEST-KEY-123')));
@@ -196,7 +196,7 @@ test('with the Bluesky reader failing, the file lists bluesky as unavailable wit
   const file = await gather(SOURCES, { fetch: web(['bsky.app']).fetch, now: NOW, projects: root, day: DAY, youtubeKey: null, kept: noTopics });
   const bluesky = file.sources.find((s) => s.name === 'bluesky')!;
   assert.equal(bluesky.state, 'unavailable');
-  assert.equal(bluesky.detail, 'Bluesky: @pixelparlor.example.social (could not be reached (ECONNREFUSED)); the search "starfall odyssey" (could not be reached (ECONNREFUSED)).');
+  assert.equal(bluesky.detail, 'Bluesky: @pixelparlor.example.social (refused the connection: try again later (ECONNREFUSED)); the search "starfall odyssey" (refused the connection: try again later (ECONNREFUSED)).');
   assert.ok(!file.candidates.some((c) => c.origin.from === 'bluesky'));
   for (const from of ['trends', 'news-rss', 'youtube-rss', 'hackernews']) assert.ok(file.candidates.some((c) => c.origin.from === from), from);
   assert.deepEqual(file.sources.filter((s) => s.state === 'used').map((s) => s.name), ['trends', 'news-rss', 'youtube-rss', 'hackernews']);
@@ -213,7 +213,7 @@ test('one feed of several down leaves the others, and the line names the one tha
   const file = await gather(SOURCES, { fetch: web(['creators.example.net']).fetch, now: NOW, projects: folder(), day: DAY, youtubeKey: null, kept: noTopics });
   const news = file.sources.find((s) => s.name === 'news-rss')!;
   assert.equal(news.state, 'used');
-  assert.equal(news.detail, '1 of 2 feeds answered with 4 headlines from this week. Not read: Creator Example (could not be reached (ECONNREFUSED)).');
+  assert.equal(news.detail, '1 of 2 feeds answered with 4 headlines from this week. Not read: Creator Example (refused the connection: try again later (ECONNREFUSED)).');
   assert.ok(file.candidates.some((c) => c.source === 'The Daily Example'));
   assert.ok(!file.candidates.some((c) => c.source === 'Creator Example'));
 });
@@ -253,23 +253,54 @@ test('with nothing listed nothing is asked of a source, and each line says what 
   // (The trending searches need no list.)
   assert.deepEqual(asked.map((url) => url.host), ['trends.google.com']);
   const said = Object.fromEntries(file.sources.map((s) => [s.name, `${s.state}: ${s.detail}`]));
-  assert.equal(said['news-rss'], 'unavailable: No feeds are listed in config/stream-sources.json.');
-  assert.equal(said['youtube-rss'], 'unavailable: No YouTube channels are listed yet. Add the ones you react to in config/stream-sources.json: on YouTube open the channel, About, Share, Copy channel ID.');
+  assert.equal(said['news-rss'], 'unavailable: No feed is being read: config/stream-sources.json lists none that can be used. Each needs a name and a web address.');
+  assert.equal(said['youtube-rss'], 'unavailable: No YouTube channel is being read: config/stream-sources.json lists none that can be used. Add the ones you react to, each by its channel id: on YouTube open the channel, About, Share, Copy channel ID.');
   assert.equal(said.hackernews, 'unavailable: Turned off in config/stream-sources.json (hackerNews).');
   assert.equal(said.bluesky, 'unavailable: Bluesky: no handles or searches are listed in config/stream-sources.json.');
 });
 
-test('the YouTube search is made only when Joel turned it on, for the day\'s three biggest topics', async () => {
-  const { fetch, asked } = web();
-  const file = await gather({ ...SOURCES, youtubeSearch: true }, { fetch, now: NOW, projects: folder(), day: DAY, youtubeKey: 'TEST-KEY-123', kept: noTopics });
-  const searches = asked.filter((url) => url.host === 'www.googleapis.com' && url.pathname.endsWith('/search'));
-  assert.deepEqual(searches.map((url) => url.searchParams.get('q')), ['Nova Quill', 'Starfall Odyssey', 'Lantern Hollow']);
+test('the YouTube search is made only when Joel turned it on, for the day\'s three biggest topics, and a topic is searched once a day', async () => {
+  const root = folder();
+  const searchesIn = (asked: URL[]) => asked.filter((url) => url.host === 'www.googleapis.com' && url.pathname.endsWith('/search')).map((url) => url.searchParams.get('q'));
+  const line = (file: TopicsFile) => file.sources.find((s) => s.name === 'youtube-api')!.detail;
+  const searching = { ...SOURCES, youtubeSearch: true };
+  const first = web();
+  const file = await gather(searching, { fetch: first.fetch, now: NOW, projects: root, day: DAY, youtubeKey: 'TEST-KEY-123', kept: noTopics });
+  assert.deepEqual(searchesIn(first.asked), ['Nova Quill', 'Starfall Odyssey', 'Lantern Hollow']);
   // The video it found is in the file once, as a stranger's, and belongs to the topic it is about.
   const found = file.candidates.filter((c) => c.embed?.videoId === 'sea00000001');
   assert.equal(found.length, 1);
   assert.deepEqual([found[0]!.vetted, found[0]!.embeddable, found[0]!.durationSec], [false, 'yes', 540]);
   assert.ok(group(file, 'Lantern Hollow').ids.includes(found[0]!.id));
-  assert.match(file.sources.find((s) => s.name === 'youtube-api')!.detail, /searched for 3 topics\. It costs quota, not money: about 303 of the day's 10,000 units\./);
+  // The line says what it cost, and that the units are the ones the YouTube chat reader lives on.
+  assert.equal(line(file), 'YouTube gave the length and embedding of 2 videos and 3 more videos to choose from, and searched for 3 topics. It costs quota, not money: about 303 of the 10,000 units a day that the YouTube chat reader also uses.');
+  // The file remembers each search made, so the next gathering today need not pay for it again.
+  assert.deepEqual(file.searched, ['Nova Quill', 'Starfall Odyssey', 'Lantern Hollow'].map((topic) => ({ topic, at: file.at, ids: [found[0]!.id] })));
+
+  // Gathered again the same day (Joel pressed refresh): no search is made, and what the first one found is still offered.
+  const second = web();
+  const again = await gather(searching, { fetch: second.fetch, now: NOW + 3_600_000, projects: root, day: DAY, youtubeKey: 'TEST-KEY-123', kept: noTopics });
+  assert.deepEqual(searchesIn(second.asked), []);
+  assert.equal(again.candidates.filter((c) => c.embed?.videoId === 'sea00000001').length, 1);
+  assert.ok(group(again, 'Lantern Hollow').ids.includes(found[0]!.id));
+  assert.equal(line(again), 'YouTube gave the length and embedding of 2 videos and 3 more videos to choose from, and used today\'s earlier search for 3 topics again. It costs quota, not money: about 2 of the 10,000 units a day that the YouTube chat reader also uses.');
+  assert.deepEqual(again.searched, file.searched);
+
+  // A topic that was not searched earlier today is searched, and only that one.
+  const kept = JSON.parse(fs.readFileSync(topicsFile(DAY, root), 'utf8')) as TopicsFile;
+  fs.writeFileSync(topicsFile(DAY, root), JSON.stringify({ ...kept, searched: kept.searched!.filter((made) => made.topic !== 'Starfall Odyssey') }));
+  const third = web();
+  const partly = await gather(searching, { fetch: third.fetch, now: NOW + 7_200_000, projects: root, day: DAY, youtubeKey: 'TEST-KEY-123', kept: noTopics });
+  assert.deepEqual(searchesIn(third.asked), ['Starfall Odyssey']);
+  assert.match(line(partly), /, and searched for 1 topic, and used today's earlier search for 2 topics again\. It costs quota, not money: about 103 of the 10,000 units/);
+  assert.deepEqual(partly.searched!.map((made) => made.topic).sort(), ['Lantern Hollow', 'Nova Quill', 'Starfall Odyssey']);
+
+  // Another day is another day's searches; and with the search turned off the file says nothing of searches.
+  const tomorrow = web();
+  await gather(searching, { fetch: tomorrow.fetch, now: NOW + 24 * 3_600_000, projects: root, day: '2026-12-10', youtubeKey: 'TEST-KEY-123', kept: noTopics });
+  assert.equal(searchesIn(tomorrow.asked).length, 3);
+  const off = await gather(SOURCES, { fetch: web().fetch, now: NOW, projects: folder(), day: DAY, youtubeKey: 'TEST-KEY-123', kept: noTopics });
+  assert.equal(off.searched, undefined);
 });
 
 const NAMED: Trend = { topic: 'Starfall Odyssey is out', what: 'The sequel came out on Friday.', argued: 'Whether it beats the first one.', things: ['Starfall Odyssey', 'Nova Quill', 'The Lighthouse', 'Harbor City', 'Deluxe Edition'] };
@@ -323,6 +354,64 @@ test('the same thing twice is one candidate: by its address, and by its title\'s
   assert.equal(kept[0]!.summary, 'What the cooler copy knew.');
   assert.equal(merged.get(wireCopy.id), wire.id);
   assert.equal(merged.get(cool.id), hot.id);
+});
+
+test('two videos are one only by their address, two posts only when one person wrote both, and a video outlives the headline that links it', async () => {
+  const clip = (id: string, over: Partial<Found> & { title: string }) =>
+    found({ kind: 'video', url: `https://www.youtube.com/watch?v=${id}`, embed: { provider: 'youtube', videoId: id }, embeddable: 'unknown', rights: 'embed', origin: { from: 'youtube-rss', at: NOW_ISO, id }, ...over });
+  const post = (author: string, text: string, url: string, rank: number) => found({ kind: 'post', title: `${author} on Bluesky`, text, author, via: 'Bluesky', source: 'Bluesky', url, rights: 'own-words', rank });
+
+  // Two creators each call their video the same thing: two videos. Two people post the same words: two posts.
+  const responses = [clip('aaaaaaaaaa1', { title: 'My Response', source: 'Creator A', rank: 0.9 }), clip('bbbbbbbbbb2', { title: 'My Response', source: 'Creator B', rank: 0.8 })];
+  const reactions = [clip('cccccccccc3', { title: 'Ember Vale Trailer 3 Reaction and Breakdown', source: 'Creator A', rank: 0.7 }), clip('dddddddddd4', { title: 'Ember Vale trailer 3 reaction and breakdown!', source: 'Creator B', rank: 0.6 })];
+  const said = 'The Lantern Hollow finale was perfect and you are all wrong.';
+  const posts = [post('@a.example.social', said, 'https://bsky.app/profile/a.example.social/post/3kfixture0a1', 0.5), post('@b.example.social', said, 'https://bsky.app/profile/b.example.social/post/3kfixture0b1', 0.4)];
+  // (One person posting the same words twice is still one post.)
+  const twice = post('@a.example.social', `${said} `, 'https://bsky.app/profile/a.example.social/post/3kfixture0a2', 0.3);
+  const each = withoutDuplicates([...responses, ...reactions, ...posts, twice]);
+  assert.deepEqual(each.kept.map((c) => [c.kind, c.source === 'Bluesky' ? c.author : c.source, c.title]), [
+    ['video', 'Creator A', 'My Response'],
+    ['video', 'Creator B', 'My Response'],
+    ['video', 'Creator A', 'Ember Vale Trailer 3 Reaction and Breakdown'],
+    ['video', 'Creator B', 'Ember Vale trailer 3 reaction and breakdown!'],
+    ['post', '@a.example.social', '@a.example.social on Bluesky'],
+    ['post', '@b.example.social', '@b.example.social on Bluesky'],
+  ]);
+  assert.equal(each.merged.get(twice.id), posts[0]!.id);
+
+  // A story that links the video itself, hotter than the channel's own copy: the video stays, as hot as the story,
+  // still a clip that can be offered, and it learns what the story knew.
+  const video = clip('vid00000001', { title: 'I ranked every Starfall Odyssey boss', source: 'Pixel Parlor', embeddable: 'yes', durationSec: 600, rank: 0.2 });
+  const story = found({ title: 'Someone ranked every Starfall Odyssey boss', source: 'Hacker News', url: 'https://youtu.be/vid00000001?si=shared', summary: 'What the story said about it.', lane: 'internet', origin: { from: 'hackernews', at: NOW_ISO, id: '90000009' }, rank: 1 });
+  assert.ok(story.heat > video.heat);
+  const before = JSON.stringify([video, story]);
+  const linked = withoutDuplicates([video, story]);
+  assert.equal(JSON.stringify([video, story]), before); // (what was handed in is not changed)
+  assert.deepEqual(linked.kept, [{ ...video, heat: story.heat, summary: 'What the story said about it.', lane: 'internet' }]);
+  assert.deepEqual([linked.kept[0]!.kind, linked.kept[0]!.embeddable, linked.kept[0]!.rights, linked.kept[0]!.durationSec, linked.kept[0]!.embed], ['video', 'yes', 'embed', 600, { provider: 'youtube', videoId: 'vid00000001' }]);
+  assert.equal(linked.merged.get(story.id), video.id);
+  // The other way round (the video is the hotter one): the article's "cannot be embedded" is about the article, not the video.
+  const unknown = clip('vid00000002', { title: 'Lantern Hollow finale reaction', source: 'Pixel Parlor', rank: 1 });
+  const cooler = found({ title: 'A reaction to the Lantern Hollow finale', source: 'Hacker News', url: 'https://www.youtube.com/watch?v=vid00000002', rank: 0.1 });
+  assert.deepEqual(withoutDuplicates([cooler, unknown]).kept.map((c) => [c.kind, c.embeddable, c.rights]), [['video', 'unknown', 'embed']]);
+
+  // Two copies of one video, and the cooler one knows it may not be played elsewhere: it can only be linked to.
+  const refused = { ...clip('vid00000002', { title: 'Lantern Hollow finale reaction', source: 'YouTube', rank: 0.1 }), embeddable: 'no' as const, rights: 'link-only' as const, durationSec: 58 };
+  assert.deepEqual(withoutDuplicates([unknown, refused]).kept.map((c) => [c.embeddable, c.rights, c.durationSec]), [['no', 'link-only', 58]]);
+
+  // The same through a whole gathering: Hacker News links a listed channel's video, and the file offers the video.
+  const { fetch } = web();
+  const front: Fetcher = async (address, init) =>
+    new URL(address).host === 'hn.algolia.com'
+      ? new Response(JSON.stringify({ hits: [{ objectID: '90000009', title: 'Someone ranked every Starfall Odyssey boss', url: 'https://www.youtube.com/watch?v=vid00000001', points: 900, created_at: '2026-12-09T16:00:00Z' }] }))
+      : fetch(address, init);
+  const file = await gather(SOURCES, { fetch: front, now: NOW, projects: folder(), day: DAY, youtubeKey: 'TEST-KEY-123', kept: noTopics });
+  const ranked = file.candidates.filter((c) => c.url && addressKey(c.url) === 'youtube.com/watch?v=vid00000001');
+  assert.equal(ranked.length, 1);
+  assert.deepEqual(
+    [ranked[0]!.kind, ranked[0]!.title, ranked[0]!.source, ranked[0]!.embed, ranked[0]!.embeddable, ranked[0]!.rights, ranked[0]!.durationSec, ranked[0]!.lane],
+    ['video', 'I ranked every Starfall Odyssey boss', 'Pixel Parlor', { provider: 'youtube', videoId: 'vid00000001' }, 'yes', 'embed', 750, 'internet'],
+  );
 });
 
 test('a name is taken from how it is written, never from a headline that capitalises everything', () => {
@@ -421,11 +510,104 @@ test('a topic about a death, a crime or a disaster is never given to the games, 
   assert.equal(await freeTrends('2026-12-08', { projects: root, now: NOW }), null);
 });
 
-test('the shipped list of sources already covers creator drama, and a list written by hand is read without guessing', async () => {
-  const shipped = await loadSources();
-  assert.equal(shipped.problem, undefined);
+/** A small feed: each story a headline, how many hours ago it went up, and maybe the feed's description of it. */
+const rss = (site: string, stories: [title: string, hoursAgo: number, description?: string][]) =>
+  `<rss version="2.0"><channel><title>${site}</title>${stories
+    .map(([title, hoursAgo, description], i) => `<item><title>${title}</title><link>https://${site}/story-${i + 1}</link><pubDate>${new Date(NOW - hoursAgo * 3_600_000).toUTCString()}</pubDate>${description ? `<description>${description}</description>` : ''}</item>`)
+    .join('')}</channel></rss>`;
+
+test('hard news never reaches the games: a topic only the news carries is left out, and so is one with a death or a lawsuit anywhere in it', async () => {
+  // Two general news feeds, one for creator drama and one for the internet, all invented.
+  const FEEDS: Record<string, string> = {
+    'world.example.com': rss('world.example.com', [
+      ['Why the vote on the Orrin Vale budget matters', 1],
+      ['Talks stall as fighting returns to Port Merrow', 2],
+      ['Garage Gremlins sell out the Harbor City arena in minutes', 3],
+      ['Lantern Hollow finale draws a record audience', 5],
+    ]),
+    'nation.example.org': rss('nation.example.org', [
+      ['Members split as Orrin Vale pushes the budget', 1.5],
+      ['Aid groups warn of shortages in Port Merrow as talks stall', 2.5],
+      ['Lantern Hollow creator says the ending was always the plan', 5.5],
+    ]),
+    'creators.example.net': rss('creators.example.net', [
+      ['Ember Vale trailer has people arguing again', 0.5],
+      ['Garage Gremlins respond after the Harbor City sell-out', 3.5],
+      ['Starfall Odyssey speedrun record falls twice in a day', 7],
+    ]),
+    'gadgets.example.io': rss('gadgets.example.io', [
+      ['Ember Vale delayed to next spring, studio confirms', 4],
+      ['Starfall Odyssey patch notes are here', 6, 'The update lands a week after the lawsuit over the soundtrack was settled.'],
+      ['Ember Vale lead designer dies at 52', 9],
+    ]),
+  };
+  const fetch: Fetcher = async (address) => {
+    const url = new URL(address);
+    if (FEEDS[url.host]) return new Response(FEEDS[url.host]);
+    if (url.host === 'www.youtube.com') return new Response(fixture('youtube.xml'));
+    return new Response('<rss version="2.0"><channel><title>A quiet day</title></channel></rss>');
+  };
+  const feed = (name: string, host: string, lane: 'news' | 'drama' | 'internet') => ({ name, url: `https://${host}/feed`, lane });
+  const listed: StreamSources = {
+    ...readSources({ hackerNews: false }),
+    youtubeChannels: SOURCES.youtubeChannels,
+    feeds: [feed('World Example', 'world.example.com', 'news'), feed('Nation Example', 'nation.example.org', 'news'), feed('Creator Example', 'creators.example.net', 'drama'), feed('Gadget Example', 'gadgets.example.io', 'internet')],
+  };
+  const given = async (config: StreamSources) => {
+    const root = folder();
+    const file = await gather(config, { fetch, now: NOW, projects: root, day: DAY, youtubeKey: null, kept: noTopics });
+    return { groups: file.groups.map((g) => g.topic).sort(), games: (await freeTrends(DAY, { projects: root, now: NOW }))!.trends.map((trend) => trend.topic).sort(), file };
+  };
+
+  const day = await given(listed);
+  // The day's file hides nothing: every one of these is a topic the stream's planner can see.
+  assert.deepEqual(day.groups, ['Ember Vale', 'Garage Gremlins', 'Lantern Hollow', 'Orrin Vale', 'Port Merrow', 'Starfall Odyssey']);
+  // The games get two of them.
+  //   Orrin Vale, Port Merrow: politics and a conflict, carried by the two news feeds and by nothing else.
+  //   Ember Vale: its first headline is a trailer, a later one is a death.
+  //   Starfall Odyssey: nothing wrong in a headline, a lawsuit in one feed's description.
+  //   Garage Gremlins: the news and a drama feed both carry it. Lantern Hollow: only the news, and a channel Joel listed.
+  assert.deepEqual(day.games, ['Garage Gremlins', 'Lantern Hollow']);
+  const ember = group(day.file, 'Ember Vale');
+  assert.equal(ember.what, 'Ember Vale trailer has people arguing again');
+  assert.ok(ember.ids.map((id) => titled(day.file, id)).includes('Ember Vale lead designer dies at 52'));
+
+  // Without the channel, only the news speaks of Lantern Hollow, and it goes too.
+  assert.deepEqual((await given({ ...listed, youtubeChannels: [] })).games, ['Garage Gremlins']);
+  // It is the feed's lane that decides, not the words: the same two stories from a feed tagged internet are given.
+  const retagged = await given({ ...listed, youtubeChannels: [], feeds: listed.feeds.map((f) => (f.name === 'World Example' ? { ...f, lane: 'internet' as const } : f)) });
+  assert.deepEqual(retagged.games, ['Garage Gremlins', 'Lantern Hollow', 'Orrin Vale', 'Port Merrow']);
+
+  // The words of the rule the searched topics follow, wherever in a topic they turn up: war, illness, party politics.
+  const root = folder();
+  const at = NOW_ISO;
+  const headline = (id: string, title: string, summary?: string) => ({ ...found({ title, url: `https://screen.example.com/${id}`, source: 'Screen Example', ...(summary ? { summary } : {}) }), id });
+  const topics = [
+    { topic: 'Port Merrow', what: 'Port Merrow talks resume', things: ['Port Merrow'], ids: ['a1', 'a2'] },
+    { topic: 'Harbor City', what: 'Harbor City stunt goes wrong', things: ['Harbor City'], ids: ['b1', 'b2'] },
+    { topic: 'Orrin Vale', what: 'Orrin Vale says the plan will pass', things: ['Orrin Vale'], ids: ['c1'] },
+    { topic: 'Nova Quill', what: 'Nova Quill announces Starfall Odyssey tour dates', things: ['Nova Quill', 'Starfall Odyssey'], ids: ['d1', 'd2'] },
+  ];
+  const candidates = [
+    headline('a1', 'Port Merrow talks resume'),
+    headline('a2', 'Aid groups warn of famine in Port Merrow after the airstrikes'),
+    headline('b1', 'Harbor City stunt goes wrong'),
+    headline('b2', 'What we know about the Harbor City stunt', 'The creator was hospitalized on Tuesday and is said to be recovering.'),
+    headline('c1', 'What the Senate vote on the tariffs means for Orrin Vale'),
+    headline('d1', 'Nova Quill announces Starfall Odyssey tour dates'),
+    headline('d2', 'Nova Quill fans argue about who gets the first seats', 'Tickets go on sale next week.'),
+  ];
+  fs.mkdirSync(path.dirname(topicsFile(DAY, root)), { recursive: true });
+  fs.writeFileSync(topicsFile(DAY, root), JSON.stringify({ v: 1, day: DAY, at, sources: [], groups: topics, candidates }));
+  assert.deepEqual((await freeTrends(DAY, { projects: root, now: NOW }))!.trends.map((trend) => trend.topic), ['Nova Quill']);
+});
+
+test('the starter list of sources already covers creator drama, and the list on file is checked only for what must stay true when Joel edits it', async () => {
+  // The list the studio starts with, as this test's own copy (fixtures/stream/sources.json): the one in config/ is Joel's to change.
+  const starter = readSources(json('sources.json'));
+  assert.equal(starter.problem, undefined);
   assert.deepEqual(
-    shipped.feeds.map((feed) => [feed.name, feed.url, feed.lane]),
+    starter.feeds.map((feed) => [feed.name, feed.url, feed.lane]),
     [
       ['Dexerto', 'https://www.dexerto.com/feed/', 'drama'],
       ['Tubefilter', 'https://www.tubefilter.com/feed/', 'drama'],
@@ -437,19 +619,38 @@ test('the shipped list of sources already covers creator drama, and a list writt
       ['NPR', 'https://feeds.npr.org/1001/rss.xml', 'news'],
     ],
   );
-  assert.deepEqual({ ...shipped, feeds: [] }, { v: 1, youtubeChannels: [], feeds: [], bluesky: { queries: [], handles: [] }, trendsGeo: 'US', hackerNews: true, youtubeSearch: false });
+  assert.deepEqual({ ...starter, feeds: [] }, { v: 1, youtubeChannels: [], feeds: [], bluesky: { queries: [], handles: [] }, trendsGeo: 'US', hackerNews: true, youtubeSearch: false });
 
+  // The list on file may hold whatever channels, feeds and handles he has added since. All that is asked
+  // of it is that it can be read and that nothing written in it had to be left out; when something was,
+  // this fails with the sentence that names the entry and says what is wrong with it.
+  const onFile = await loadSources();
+  assert.equal(onFile.problem, undefined, onFile.problem);
+});
+
+test('a list written by hand is read without guessing, and whatever cannot be used is named with what is wrong with it', async () => {
   const typed = readSources({
-    youtubeChannels: [{ id: 'UCfixturefixturefixtur01', name: ' Pixel  Parlor ' }, { id: '@pixelparlor', name: 'a handle is not a channel id' }, { id: 'UCfixturefixturefixtur01', name: 'twice' }],
-    feeds: [{ name: 'Good', url: 'http://feeds.example.com/rss', lane: 'drama' }, { name: 'No address' }, { name: 'Not the web', url: 'file:///etc/passwd' }, { name: 'Odd lane', url: 'https://feeds.example.com/other', lane: 'gossip' }],
+    youtubeChannels: [
+      { id: 'UCfixturefixturefixtur01', name: ' Pixel  Parlor ' },
+      { id: '@pixelparlor', name: 'a handle is not a channel id' },
+      { id: 'UCfixturefixturefixtur01', name: 'twice' },
+      // The channel's own address has its id in it, and is read for it. Nothing is looked up.
+      { id: 'https://www.youtube.com/channel/UCfixturefixturefixtur02/videos', name: 'By its address' },
+      { id: 'https://www.youtube.com/@pixelparlor', name: 'An address with only a handle in it' },
+    ],
+    feeds: [{ name: 'Good', url: 'http://feeds.example.com/rss', lane: 'drama' }, { name: 'No address' }, { name: 'Not the web', url: 'file:///etc/passwd' }, { name: 'Odd lane', url: 'https://feeds.example.com/other', lane: 'gossip' }, { url: 'https://feeds.example.com/nameless' }],
     bluesky: { handles: ['@Someone.Example.Social', 'not a handle', 'someone.example.social'], queries: ['  starfall   odyssey ', ''] },
     trendsGeo: 'gb',
     hackerNews: 'yes',
     youtubeSearch: 'yes',
   });
-  assert.deepEqual(typed, {
+  const { problem, ...list } = typed;
+  assert.deepEqual(list, {
     v: 1,
-    youtubeChannels: [{ id: 'UCfixturefixturefixtur01', name: 'Pixel Parlor' }],
+    youtubeChannels: [
+      { id: 'UCfixturefixturefixtur01', name: 'Pixel Parlor' },
+      { id: 'UCfixturefixturefixtur02', name: 'By its address' },
+    ],
     feeds: [
       { name: 'Good', url: 'https://feeds.example.com/rss', lane: 'drama' },
       { name: 'Odd lane', url: 'https://feeds.example.com/other', lane: 'news' },
@@ -460,6 +661,31 @@ test('the shipped list of sources already covers creator drama, and a list writt
     // Only a plain true turns on what costs quota.
     youtubeSearch: false,
   });
+  // Nothing is dropped without a word: each entry that could not be used is named, with what to do about it.
+  assert.equal(
+    problem,
+    'Check config/stream-sources.json: ' +
+      'the feed "No address" is not read: it has no web address (a "url"); ' +
+      'the feed "Not the web" is not read: "file:///etc/passwd" is not a web address; ' +
+      'the feed "Odd lane" is read as news: its lane "gossip" is not drama, internet or news; ' +
+      'the feed at https://feeds.example.com/nameless is not read: it has no name (a "name"); ' +
+      'the channel "@pixelparlor" is not read: a channel is listed by its id, which starts with UC and is 24 characters long (on YouTube open the channel, About, Share, Copy channel ID); ' +
+      'the channel "https://www.youtube.com/@pixelparlor" is not read: a channel is listed by its id, which starts with UC and is 24 characters long (on YouTube open the channel, About, Share, Copy channel ID); ' +
+      'and 1 more like these.',
+  );
+  // (The same thing listed twice is read once and is nothing to report; nor is a list with nothing wrong in it.)
+  assert.equal(readSources({ feeds: [{ name: 'Good', url: 'https://feeds.example.com/rss' }, { name: 'Good again', url: 'https://feeds.example.com/rss' }], bluesky: { handles: ['a.example.social', '@A.example.social'] } }).problem, undefined);
+  assert.match(readSources({ bluesky: { handles: ['not a handle'] } }).problem!, /^Check config\/stream-sources\.json: the Bluesky handle "not a handle" is not read: a handle is written like name\.bsky\.social\.$/);
+  // The gathering says it too, as the list's own line, and the channels line no longer claims none were listed.
+  const misspelt = await gather(readSources({ hackerNews: false, youtubeChannels: [{ id: '@pixelparlor', name: 'Pixel Parlor' }] }), { fetch: web().fetch, now: NOW, projects: folder(), day: DAY, youtubeKey: null, kept: noTopics });
+  assert.deepEqual(
+    misspelt.sources.filter((s) => s.name === 'config' || s.name === 'youtube-rss').map((s) => [s.name, s.state, s.detail]),
+    [
+      ['config', 'unavailable', 'Check config/stream-sources.json: the channel "@pixelparlor" is not read: a channel is listed by its id, which starts with UC and is 24 characters long (on YouTube open the channel, About, Share, Copy channel ID).'],
+      ['youtube-rss', 'unavailable', 'No YouTube channel is being read: config/stream-sources.json lists none that can be used. Add the ones you react to, each by its channel id: on YouTube open the channel, About, Share, Copy channel ID.'],
+    ],
+  );
+
   // A missing or broken file is an empty list that says so, and the gathering still writes its file.
   const nowhere = await loadSources(folder());
   assert.match(nowhere.problem!, /^config\/stream-sources\.json is missing/);
@@ -479,4 +705,148 @@ test('the day is Joel\'s own day, and a file is only ever read by a day\'s name'
   // A day that is not a day falls back to today rather than naming a file after it.
   const file = await gather(readSources({ hackerNews: false }), { fetch: web().fetch, now: NOW, projects: folder(), day: '../../oops', youtubeKey: null, kept: noTopics });
   assert.equal(file.day, localDay(NOW));
+
+  // Shaped like a day is not enough: it has to be one the calendar has.
+  assert.deepEqual(['2026-12-09', '2028-02-29', '2026-02-29', '2026-02-30', '2026-13-01', '2026-13-45', '2026-00-10', '2026-12-9', ' 2026-12-09', ''].map(isDay), [true, true, false, false, false, false, false, false, false, false]);
+  assert.ok(![20261209, null, undefined, ['2026-12-09']].some(isDay));
+  const root = folder();
+  for (const never of ['2026-13-01', '2026-13-45', '2026-02-30']) {
+    // The games are told there is nothing, not thrown at; no file is read or written under such a name.
+    assert.equal(await freeTrends(never, { projects: root, now: NOW }), null, never);
+    assert.equal(await readTopics(never, root), null, never);
+    const written = await gather(readSources({ hackerNews: false }), { fetch: web().fetch, now: NOW, projects: root, day: never, youtubeKey: null, kept: noTopics });
+    assert.equal(written.day, localDay(NOW), never);
+  }
+  assert.deepEqual(fs.readdirSync(path.join(root, '_stream', 'topics')), [`${localDay(NOW)}.json`]);
+});
+
+/** One channel's feed, as YouTube writes it: each video an id, a title and how many hours ago it went up. */
+const channelFeed = (videos: [id: string, title: string, hoursAgo: number][]) =>
+  `<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns="http://www.w3.org/2005/Atom">${videos
+    .map(([id, title, hoursAgo]) => `<entry><yt:videoId>${id}</yt:videoId><title>${title}</title><published>${new Date(NOW - hoursAgo * 3_600_000).toISOString()}</published></entry>`)
+    .join('')}</feed>`;
+
+test('YouTube is asked only about this week\'s videos, the newest first, and the line says when some went unasked', async () => {
+  // Sixteen channels with fifteen videos each, as a channel's feed carries them. YouTube answers for every id it is asked about.
+  const channels = Array.from({ length: 16 }, (_, c) => ({ id: `UCmanymanymanymanymany${String(c).padStart(2, '0')}`, name: `Channel ${c}` }));
+  const videoId = (c: number, v: number) => `ch${String(c).padStart(2, '0')}vid${String(v).padStart(2, '0')}__`;
+  const world = (hoursAgo: (c: number, v: number) => number) => {
+    const lookedUp: string[] = [];
+    const fetch: Fetcher = async (address) => {
+      const url = new URL(address);
+      if (url.host === 'www.youtube.com') {
+        const c = channels.findIndex((channel) => channel.id === url.searchParams.get('channel_id'));
+        return new Response(channelFeed(Array.from({ length: 15 }, (_, v) => [videoId(c, v), `Upload ${v} of channel ${c}`, hoursAgo(c, v)])));
+      }
+      if (url.host === 'www.googleapis.com') {
+        const ids = (url.searchParams.get('id') ?? '').split(',').filter(Boolean);
+        lookedUp.push(...ids);
+        return new Response(JSON.stringify({ items: ids.map((id) => ({ id, snippet: { categoryId: '20' }, contentDetails: { duration: 'PT5M' }, status: { embeddable: true } })) }));
+      }
+      return new Response('<rss version="2.0"><channel><title>A quiet day</title></channel></rss>');
+    };
+    return { fetch, lookedUp };
+  };
+  const config: StreamSources = { ...readSources({ hackerNews: false }), youtubeChannels: channels };
+  const line = (file: TopicsFile) => file.sources.find((s) => s.name === 'youtube-api')!.detail;
+
+  // One video a channel from this week, fourteen older: quota goes on the sixteen that are kept, and every one gets its length.
+  const weekly = world((c, v) => (v === 0 ? 10 + c : 24 * (10 + v)));
+  const file = await gather(config, { fetch: weekly.fetch, now: NOW, projects: folder(), day: DAY, youtubeKey: 'TEST-KEY-123', kept: noTopics });
+  const videos = file.candidates.filter((c) => c.kind === 'video');
+  assert.equal(videos.length, 16);
+  assert.deepEqual(weekly.lookedUp.sort(), channels.map((_, c) => videoId(c, 0)).sort());
+  assert.ok(videos.every((c) => c.durationSec === 300 && c.embeddable === 'yes'));
+  assert.equal(line(file), 'YouTube gave the length and embedding of 16 videos and 0 more videos to choose from. It costs quota, not money: about 2 of the 10,000 units a day that the YouTube chat reader also uses.');
+
+  // Every video from this week, 240 of them: the 200 newest are asked about, and the line says 40 were not.
+  const busy = world((c, v) => 1 + v * 8 + c / 4);
+  const full = await gather(config, { fetch: busy.fetch, now: NOW, projects: folder(), day: DAY, youtubeKey: 'TEST-KEY-123', kept: noTopics });
+  const all = full.candidates.filter((c) => c.kind === 'video').sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
+  assert.equal(all.length, 240);
+  assert.equal(busy.lookedUp.length, 200);
+  assert.deepEqual([...busy.lookedUp].sort(), all.slice(0, 200).map((c) => c.embed!.videoId).sort());
+  assert.ok(all.slice(0, 200).every((c) => c.durationSec === 300 && c.embeddable === 'yes'));
+  assert.ok(all.slice(200).every((c) => c.durationSec === undefined && c.embeddable === 'unknown'));
+  assert.equal(
+    line(full),
+    'YouTube gave the length and embedding of 200 videos and 0 more videos to choose from. The length and embedding of 40 videos from your channels are not known: YouTube is asked about the 200 newest only. It costs quota, not money: about 5 of the 10,000 units a day that the YouTube chat reader also uses.',
+  );
+});
+
+test('a source that answers with nothing from this week is stale, and says how old its newest is', async () => {
+  const old = 'Fri, 20 Nov 2026 08:00:00 GMT';
+  const fetch: Fetcher = async (address) => {
+    const url = new URL(address);
+    if (url.host === 'trends.google.com') return new Response(`<rss version="2.0" xmlns:ht="https://trends.google.com/trending/rss"><channel><item><title>harbor city tram</title><ht:approx_traffic>500+</ht:approx_traffic><pubDate>${old}</pubDate></item></channel></rss>`);
+    if (url.host === 'news.example.com') return new Response(`<rss version="2.0"><channel><item><title>Harbor City council approves the new tram line</title><link>https://news.example.com/local/tram-line</link><pubDate>${old}</pubDate></item></channel></rss>`);
+    if (url.host === 'www.youtube.com') return new Response(channelFeed([['old00000001', 'A video from last month', 24 * 38]]));
+    if (url.host === 'public.api.bsky.app')
+      return new Response(JSON.stringify({ feed: [{ post: { uri: 'at://did:plc:fixture0001/app.bsky.feed.post/3kfixtureold', author: { handle: 'pixelparlor.example.social' }, record: { text: 'An old post about the tram.', createdAt: '2026-11-20T09:00:00.000Z' }, likeCount: 3 } }] }));
+    return new Response('nothing here', { status: 404 });
+  };
+  const config: StreamSources = { ...SOURCES, feeds: [SOURCES.feeds[0]!], bluesky: { handles: ['pixelparlor.example.social'], queries: [] }, hackerNews: false };
+  const root = folder();
+  const file = await gather(config, { fetch, now: NOW, projects: root, day: DAY, youtubeKey: null, kept: noTopics });
+  assert.deepEqual(
+    file.sources.filter((s) => ['trends', 'news-rss', 'youtube-rss', 'bluesky'].includes(s.name)).map((s) => [s.name, s.state, s.detail]),
+    [
+      ['trends', 'stale', 'Google Trends answered, but its newest search is from 2026-11-20.'],
+      ['news-rss', 'stale', '1 of 1 feed answered, but nothing in it is from this week (the newest is from 2026-11-20).'],
+      ['youtube-rss', 'stale', '1 of 1 channel answered, but nothing in it is from this week (the newest is from 2026-11-01).'],
+      ['bluesky', 'stale', 'Bluesky answered, but nothing in it is from this week (the newest post is from 2026-11-20).'],
+    ],
+  );
+  // Nothing old is offered, and the file is written all the same.
+  assert.deepEqual([file.candidates, file.groups], [[], []]);
+  assert.deepEqual(await readTopics(DAY, root), file);
+});
+
+test('this week\'s topics on file are read from where the search keeps them, and one that is not a topic never stops the day\'s file', async () => {
+  // (Left to itself the gathering reads projects/_plan/trends.json, as the live session does: here, the test's own projects folder.)
+  const onFile = path.join(projects, '_plan', 'trends.json');
+  fs.mkdirSync(path.dirname(onFile), { recursive: true });
+  const keep = (trends: unknown) => fs.writeFileSync(onFile, JSON.stringify({ at: new Date(NOW - 3_600_000).toISOString(), trends }));
+  const line = async (kept?: (now: number) => Promise<Trend[]>) => {
+    const root = folder();
+    const file = await gather(SOURCES, { fetch: web().fetch, now: NOW, projects: root, day: DAY, youtubeKey: null, ...(kept ? { kept } : {}) });
+    assert.deepEqual(await readTopics(DAY, root), JSON.parse(JSON.stringify(file)));
+    const source = file.sources.find((s) => s.name === 'kept-topics')!;
+    return { said: `${source.state}: ${source.detail}`, topics: file.groups.map((g) => g.topic) };
+  };
+  try {
+    keep([NAMED, { topic: 'Something nobody mentions', what: 'x', argued: '', things: ['Unmentioned Thing'] }]);
+    const whole = await line();
+    assert.equal(whole.said, 'used: 2 topics on file from the last search for this week\'s topics; today\'s feeds speak of 1 of them.');
+    assert.equal(whole.topics[0], 'Starfall Odyssey is out');
+
+    // Entries that are not topics (no names, nothing at all) are left out and counted; the good one is still used.
+    keep([{ topic: 'x' }, null, NAMED, 'a line of text', { things: ['No Topic'] }]);
+    const partly = await line();
+    assert.equal(partly.said, 'used: 1 topic on file from the last search for this week\'s topics; today\'s feeds speak of 1 of them. 4 more entries on file are not written as a topic with its names, and were left out.');
+    assert.equal(partly.topics[0], 'Starfall Odyssey is out');
+
+    keep([{ topic: 'x' }]);
+    const none = await line();
+    assert.equal(none.said, 'unavailable: What is on file from the last search for this week\'s topics (projects/_plan/trends.json) cannot be used: it is not a list of topics with their names. Nothing else is affected, and the next search for this week\'s topics writes that file again.');
+    assert.deepEqual(none.topics, ['Nova Quill', 'Starfall Odyssey', 'Lantern Hollow', 'harbor city marathon']);
+  } finally {
+    fs.rmSync(onFile, { force: true });
+  }
+  assert.equal((await line()).said, 'unavailable: No topics from a search are on file from the last week.');
+
+  // Whatever a caller's own reader of the topics hands back or does, the same holds.
+  const odd = (value: unknown) => line(async () => value as Trend[]);
+  assert.match((await odd([{ topic: 'x' }])).said, /^unavailable: What is on file .* cannot be used/);
+  assert.match((await odd([null])).said, /^unavailable: What is on file .* cannot be used/);
+  assert.match((await odd('not a list')).said, /^unavailable: What is on file .* cannot be used/);
+  assert.equal((await odd(undefined)).said, 'unavailable: No topics from a search are on file from the last week.');
+  assert.match(
+    (
+      await line(() => {
+        throw new Error('the disk is gone');
+      })
+    ).said,
+    /^unavailable: What is on file .* cannot be used/,
+  );
 });

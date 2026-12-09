@@ -8,7 +8,7 @@ import { read as readBluesky } from './sources/bluesky.js';
 import { read as readHackerNews } from './sources/hackernews.js';
 import { read as readNews } from './sources/news-rss.js';
 import { read as readTrends } from './sources/trends-rss.js';
-import { read as readYouTubeApi, search as searchYouTube, youtubeKey, type VideoFacts } from './sources/youtube-api.js';
+import { LOOK_UP_AT_MOST, read as readYouTubeApi, search as searchYouTube, youtubeKey, type VideoFacts } from './sources/youtube-api.js';
 import { read as readChannel } from './sources/youtube-rss.js';
 
 /**
@@ -202,23 +202,43 @@ export function candidate(found: Found, now: number): Candidate {
   };
 }
 
-/** Why a request did not bring anything back, in a few plain words. */
+/**
+ * Why a request did not bring anything back. Written to follow the source's name ("Bluesky ..."): what
+ * happened in plain words, what to do where there is something to do, and the system's own code last,
+ * in brackets, for whoever wants to look it up.
+ */
 function whyNot(err: unknown, limitMs: number): string {
   const late = `did not answer within ${Math.round(limitMs / 100) / 10} seconds`;
   if (!(err instanceof Error)) return `could not be reached (${String(err)})`;
   if (err.name === 'TimeoutError' || err.name === 'AbortError') return late;
-  const cause = (err as { cause?: { code?: string } }).cause?.code;
-  return `could not be reached (${cause ?? err.message})`;
+  const code = (err as { cause?: { code?: string } }).cause?.code;
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return `could not be found from this computer: check the internet connection (${code})`;
+  if (code === 'ECONNREFUSED') return `refused the connection: try again later (${code})`;
+  if (code === 'ECONNRESET' || code === 'UND_ERR_SOCKET') return `cut the connection: try again later (${code})`;
+  if (code === 'ETIMEDOUT' || code === 'UND_ERR_CONNECT_TIMEOUT') return `did not answer: try again later (${code})`;
+  return `could not be reached (${code ?? err.message})`;
 }
 
-export type Got = { ok: true; status: number; text: string } | { ok: false; status: number | null; why: string };
+/** A refusal, the same way: what the site did, what to do, and its own number and reason last. */
+function refusal(status: number, reason: string): string {
+  const said = `(answered ${status}${reason ? `, ${reason}` : ''})`;
+  if (status === 401 || status === 403) return `turned the request away ${said}`;
+  if (status === 404 || status === 410) return `has nothing at that address ${said}`;
+  if (status === 429) return `says it is being asked too often: try again later ${said}`;
+  if (status >= 500) return `is having trouble: try again later ${said}`;
+  return `did not accept the request ${said}`;
+}
+
+/** What a request brought back. A failure says why in words (`why`) and, when the site gave one, carries the site's own reason code (`reason`). */
+export type Got = { ok: true; status: number; text: string } | { ok: false; status: number | null; why: string; reason?: string };
 
 /**
  * One request to a public source, waited for six seconds and never longer, whatever the other end does.
  * It never throws: a refusal, a silence or a broken line comes back as the reason, in a few plain words.
  */
 export async function getText(deps: ReadDeps, url: string, init: RequestInit = {}): Promise<Got> {
-  const limit = deps.timeoutMs ?? READ_LIMIT_MS;
+  // (A whole number of milliseconds, at least one: a timer takes nothing else.)
+  const limit = typeof deps.timeoutMs === 'number' && Number.isFinite(deps.timeoutMs) ? Math.max(1, Math.round(deps.timeoutMs)) : READ_LIMIT_MS;
   const get = deps.fetch ?? (fetch as Fetcher);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => {
@@ -233,7 +253,10 @@ export async function getText(deps: ReadDeps, url: string, init: RequestInit = {
     asked.catch(() => undefined); // (an answer that fails after the wait is over is nobody's any more)
     const answer = await Promise.race([asked, late]);
     if (!answer) return { ok: false, status: null, why: whyNot(Object.assign(new Error('late'), { name: 'TimeoutError' }), limit) };
-    if (!answer.good) return { ok: false, status: answer.status, why: `answered ${answer.status}${refusalReason(answer.text)}` };
+    if (!answer.good) {
+      const reason = refusalReason(answer.text);
+      return { ok: false, status: answer.status, why: refusal(answer.status, reason), ...(reason ? { reason } : {}) };
+    }
     return { ok: true, status: answer.status, text: answer.text };
   } catch (err) {
     return { ok: false, status: null, why: whyNot(err, limit) };
@@ -242,19 +265,18 @@ export async function getText(deps: ReadDeps, url: string, init: RequestInit = {
   }
 }
 
-/** What a JSON refusal says is wrong, when it says so ("quotaExceeded"), ready to follow "answered 403". */
+/** What a JSON refusal says is wrong, when it says so ("quotaExceeded"). Empty when it does not say. */
 function refusalReason(body: string): string {
   try {
     const error = (JSON.parse(body) as { error?: unknown }).error;
-    const reason = typeof error === 'string' ? error : ((error as { errors?: { reason?: string }[] })?.errors?.[0]?.reason ?? '');
-    return reason ? ` (${clean(reason, 60)})` : '';
+    return clean(typeof error === 'string' ? error : ((error as { errors?: { reason?: string }[] })?.errors?.[0]?.reason ?? ''), 60);
   } catch {
     return '';
   }
 }
 
 /** The same, for a source that answers in JSON. */
-export async function getJson<T>(deps: ReadDeps, url: string, init: RequestInit = {}): Promise<{ ok: true; body: T } | { ok: false; status: number | null; why: string }> {
+export async function getJson<T>(deps: ReadDeps, url: string, init: RequestInit = {}): Promise<{ ok: true; body: T } | { ok: false; status: number | null; why: string; reason?: string }> {
   const got = await getText(deps, url, { ...init, headers: { accept: 'application/json', ...(init.headers as Record<string, string> | undefined) } });
   if (!got.ok) return got;
   try {
@@ -287,42 +309,88 @@ export interface StreamSources {
   /** The country whose trending searches and most popular videos are read. */
   trendsGeo: string;
   hackerNews: boolean;
-  /** Whether YouTube is searched for the day's top three topics. Each search costs 100 of the day's 10,000 quota units, so it is off unless Joel turns it on. */
+  /**
+   * Whether YouTube is searched for the day's top three topics. Each search costs 100 quota units, out of
+   * the same 10,000 a day the YouTube chat reader lives on (live/chat.ts: a day's units are about four and
+   * a half hours of chat), so it is off unless Joel turns it on, and a topic is searched once a day.
+   */
   youtubeSearch: boolean;
-  /** Why the list is not what the file says, when the file is missing or cannot be read. */
+  /**
+   * Why the list is not what the file says: the file is missing or cannot be read, or something written
+   * in it could not be used (each such entry is named, with what is wrong with it).
+   */
   problem?: string;
 }
 
 export const sourcesFile = (repo = repoRoot) => path.join(repo, 'config', 'stream-sources.json');
 
-/** The list as it is used: anything missing or misspelt in the file is left out rather than guessed at. */
+/** A channel's id as YouTube writes it. */
+const CHANNEL_ID = /^UC[A-Za-z0-9_-]{22}$/;
+/** How many misspelt entries are named one by one before the rest are only counted. */
+const NAMED_AT_MOST = 6;
+
+/**
+ * The list as it is used. Anything missing or misspelt in the file is left out rather than guessed at,
+ * and `problem` names each entry that was, with what is wrong with it, so it never goes without a word.
+ */
 export function readSources(raw: unknown): StreamSources {
   const from = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const list = (value: unknown) => (Array.isArray(value) ? (value as unknown[]) : []);
+  /** What Joel wrote, short enough to show him back. */
+  const written = (value: unknown) => clean(typeof value === 'string' ? value : value === undefined || value === null ? '' : JSON.stringify(value), 70);
+  const wrong: string[] = [];
+
   const feeds: FeedSource[] = [];
   for (const entry of list(from.feeds) as Record<string, unknown>[]) {
     const url = httpsAddress(entry?.url);
     const name = clean(entry?.name, LIMIT.source);
-    const lane = entry?.lane === 'drama' || entry?.lane === 'internet' || entry?.lane === 'news' ? entry.lane : 'news';
-    if (url && name && !feeds.some((feed) => feed.url === url)) feeds.push({ name, url, lane });
+    const known = entry?.lane === 'drama' || entry?.lane === 'internet' || entry?.lane === 'news';
+    if (!url || !name) {
+      if (name) wrong.push(`the feed "${name}" is not read: ${written(entry?.url) ? `"${written(entry?.url)}" is not a web address` : 'it has no web address (a "url")'}`);
+      else if (url) wrong.push(`the feed at ${url} is not read: it has no name (a "name")`);
+      else wrong.push(`the feed ${written(entry) || 'with nothing in it'} is not read: it needs a "name" and a web address (a "url")`);
+      continue;
+    }
+    if (feeds.some((feed) => feed.url === url)) continue; // (the same feed twice is read once)
+    // A lane that is not one of the three is read as plain news, which never reaches the games on its own.
+    if (!known && entry?.lane !== undefined) wrong.push(`the feed "${name}" is read as news: its lane "${written(entry.lane)}" is not drama, internet or news`);
+    feeds.push({ name, url, lane: known ? (entry.lane as Lane) : 'news' });
   }
+
   const youtubeChannels: ChannelSource[] = [];
   for (const entry of list(from.youtubeChannels) as Record<string, unknown>[]) {
-    const id = clean(entry?.id, 40);
-    if (/^UC[A-Za-z0-9_-]{22}$/.test(id) && !youtubeChannels.some((channel) => channel.id === id)) youtubeChannels.push({ id, name: clean(entry?.name, LIMIT.source) });
+    const given = typeof entry?.id === 'string' ? entry.id.trim() : '';
+    // The id itself, or the channel's own address with the id in it. A handle (@name) is not an id, and nothing is looked up to turn it into one.
+    const id = CHANNEL_ID.test(given) ? given : (/^https?:\/\/(?:www\.|m\.)?youtube\.com\/channel\/(UC[A-Za-z0-9_-]{22})(?:[/?#]|$)/i.exec(given)?.[1] ?? '');
+    if (!id) {
+      const what = written(given) || clean(entry?.name, LIMIT.source) || written(entry);
+      wrong.push(`the channel ${what ? `"${what}"` : 'with nothing in it'} is not read: a channel is listed by its id, which starts with UC and is 24 characters long (on YouTube open the channel, About, Share, Copy channel ID)`);
+      continue;
+    }
+    if (!youtubeChannels.some((channel) => channel.id === id)) youtubeChannels.push({ id, name: clean(entry?.name, LIMIT.source) });
   }
+
   const bluesky = (from.bluesky && typeof from.bluesky === 'object' ? from.bluesky : {}) as Record<string, unknown>;
-  const handles = [...new Set(list(bluesky.handles).map((handle) => clean(handle, 80).replace(/^@/, '').toLowerCase()).filter((handle) => /^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/.test(handle)))].slice(0, 30);
+  const handles: string[] = [];
+  for (const entry of list(bluesky.handles)) {
+    const handle = clean(entry, 80).replace(/^@/, '').toLowerCase();
+    if (/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/.test(handle)) {
+      if (!handles.includes(handle)) handles.push(handle);
+    } else if (written(entry)) wrong.push(`the Bluesky handle "${written(entry)}" is not read: a handle is written like name.bsky.social`);
+  }
   const queries = [...new Set(list(bluesky.queries).map((query) => clean(query, 80)).filter(Boolean))].slice(0, 5);
   const geo = clean(from.trendsGeo, 4).toUpperCase();
+  const named = wrong.slice(0, NAMED_AT_MOST);
+  if (wrong.length > named.length) named.push(`and ${wrong.length - named.length} more like these`);
   return {
     v: 1,
     youtubeChannels: youtubeChannels.slice(0, 40),
     feeds: feeds.slice(0, 40),
-    bluesky: { queries, handles },
+    bluesky: { queries, handles: handles.slice(0, 30) },
     trendsGeo: /^[A-Z]{2}$/.test(geo) ? geo : 'US',
     hackerNews: from.hackerNews !== false,
     youtubeSearch: from.youtubeSearch === true,
+    ...(named.length ? { problem: `Check config/stream-sources.json: ${named.join('; ')}.` } : {}),
   };
 }
 
@@ -384,41 +452,70 @@ function sameWords(a: Set<string>, b: Set<string>): boolean {
   return both / (a.size + b.size - both) >= 0.8;
 }
 
+/** What the one that stays learns from the one that goes. */
+function take(stays: Candidate, goes: Candidate): void {
+  if (!stays.summary && goes.summary) stays.summary = goes.summary;
+  if (!stays.lane && goes.lane) stays.lane = goes.lane;
+  if (goes.vetted) stays.vetted = true;
+  // What only a video has is learnt only from another copy of the video: an article at the same address
+  // says "no" to being embedded because it is an article, not because the video will not play.
+  if (stays.kind === 'video' && goes.kind === 'video') {
+    if (!stays.durationSec && goes.durationSec) stays.durationSec = goes.durationSec;
+    if (stays.embeddable === 'unknown' && goes.embeddable !== 'unknown') stays.embeddable = goes.embeddable;
+    if (goes.music) stays.music = true;
+  }
+  // A video that may not be played elsewhere can only be linked to, whichever copy said so.
+  if (stays.kind === 'video' && stays.embeddable === 'no') stays.rights = 'link-only';
+}
+
 /**
- * The candidates with each thing once. Two are the same thing when they have the same address, or are of
- * the same kind and say the same thing in nearly the same words (a wire story two outlets both ran). The
- * hotter one stays and takes from the other whatever it did not know itself. `merged` says which kept
- * candidate each dropped one became.
+ * The candidates with each thing once. Two are the same thing when they have the same address. Two
+ * headlines are also the same when they say the same thing in nearly the same words (a wire story two
+ * outlets both ran), and two posts when one person wrote the same words twice. Two videos are one only by
+ * their address: two channels can each call a video "My Response".
+ *
+ * The hotter one stays and takes from the other whatever it did not know itself. When a headline and a
+ * video share an address (a story that links the video itself), the video is the one that stays, as hot
+ * as the hotter of the two, so it can still be offered as a clip. `merged` says which kept candidate each
+ * dropped one became.
  */
 export function withoutDuplicates(candidates: Candidate[]): { kept: Candidate[]; merged: Map<string, string> } {
   const order = [...candidates].sort((a, b) => b.heat - a.heat || Number(b.vetted) - Number(a.vetted));
   const kept: Candidate[] = [];
   const byAddress = new Map<string, Candidate>();
-  const words = new Map<string, Set<string>>();
+  const words = new Map<Candidate, Set<string>>();
   const merged = new Map<string, string>();
+  const flat = (c: Candidate) => saidBy(c).toLowerCase().replace(/\s+/g, ' ').trim();
   for (const next of order) {
     const address = next.url ? addressKey(next.url) : '';
     const said = new Set(meaningful(saidBy(next)));
-    const plain = saidBy(next).toLowerCase().replace(/\s+/g, ' ').trim();
-    const twin =
-      kept.find((have) => have.id === next.id) ??
-      (address ? byAddress.get(address) : undefined) ??
-      kept.find((have) => have.kind === next.kind && (saidBy(have).toLowerCase().replace(/\s+/g, ' ').trim() === plain || sameWords(words.get(have.id)!, said)));
+    const plain = flat(next);
+    const sameSaid = (have: Candidate) =>
+      have.kind === next.kind &&
+      (next.kind === 'headline' || (next.kind === 'post' && !!next.author && have.author === next.author)) &&
+      ((plain !== '' && flat(have) === plain) || sameWords(words.get(have)!, said));
+    const twin = kept.find((have) => have.id === next.id) ?? (address ? byAddress.get(address) : undefined) ?? kept.find(sameSaid);
     if (!twin) {
       // (A copy: what a twin adds below must not change the caller's own objects.)
       const mine = { ...next };
       kept.push(mine);
-      words.set(mine.id, said);
+      words.set(mine, said);
       if (address) byAddress.set(address, mine);
       continue;
     }
+    if (next.kind === 'video' && twin.kind !== 'video') {
+      // The video takes the place of the article that links it, and learns what the article knew.
+      const was = { ...twin };
+      for (const key of Object.keys(twin)) delete (twin as unknown as Record<string, unknown>)[key];
+      Object.assign(twin, next, { heat: Math.max(was.heat, next.heat) });
+      words.set(twin, said);
+      if (was.id !== twin.id) {
+        for (const [from, to] of merged) if (to === was.id) merged.set(from, twin.id);
+        merged.set(was.id, twin.id);
+      }
+      take(twin, was);
+    } else take(twin, next);
     merged.set(next.id, twin.id);
-    if (!twin.summary && next.summary) twin.summary = next.summary;
-    if (!twin.durationSec && next.durationSec) twin.durationSec = next.durationSec;
-    if (twin.embeddable === 'unknown' && next.embeddable !== 'unknown' && twin.kind === 'video') twin.embeddable = next.embeddable;
-    if (!twin.lane && next.lane) twin.lane = next.lane;
-    if (next.music) twin.music = true;
-    if (next.vetted) twin.vetted = true;
   }
   return { kept, merged };
 }
@@ -683,12 +780,22 @@ export function groupCandidates(candidates: Candidate[], kept: Trend[] = [], lin
 // ---------- The day's file ----------
 
 export interface SourceReport {
-  /** Which reader: "trends", "news-rss", "youtube-rss", "youtube-api", "hackernews", "bluesky", and "kept-topics" for the topics already on file. */
+  /**
+   * Which reader: "trends", "news-rss", "youtube-rss", "youtube-api", "hackernews", "bluesky", "kept-topics"
+   * for the topics already on file, and "config" when something in the list of sources could not be used.
+   */
   name: string;
   /** used: it gave something. unavailable: it gave nothing, and `detail` says why. stale: it answered, with nothing from this week. */
   state: 'used' | 'unavailable' | 'stale';
   detail: string;
   at: string;
+}
+
+/** A YouTube search already made for a day: the topic searched, when, and the ids of the candidates it found. */
+export interface SearchMade {
+  topic: string;
+  at: string;
+  ids: string[];
 }
 
 export interface TopicsFile {
@@ -701,10 +808,21 @@ export interface TopicsFile {
   groups: TopicGroup[];
   /** Everything found, hottest first. */
   candidates: Candidate[];
+  /**
+   * The YouTube searches made for this day, when Joel has them turned on. A search costs 100 quota units,
+   * so a later gathering the same day uses what an earlier one found for a topic and does not ask again.
+   */
+  searched?: SearchMade[];
 }
 
-const DAY = /^\d{4}-\d\d-\d\d$/;
 const CANDIDATES_AT_MOST = 400;
+
+/** Whether a text names a day (YYYY-MM-DD) the calendar has: "2026-13-45" is shaped like a day and is not one. */
+export function isDay(day: unknown): day is string {
+  if (typeof day !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(day)) return false;
+  const at = Date.parse(`${day}T12:00:00Z`);
+  return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === day;
+}
 
 /** The day it is for Joel (YYYY-MM-DD). The same day the producer's batches use (dayOf in production/showrunner.ts), worked out here so the games can read this file without the producer reading itself. */
 export function localDay(now: number, timeZone?: string): string {
@@ -715,9 +833,9 @@ export function localDay(now: number, timeZone?: string): string {
 
 export const topicsFile = (day: string, projects = projectsDir) => path.join(projects, '_stream', 'topics', `${day}.json`);
 
-/** A day's file, or null when there is none or it cannot be read. */
+/** A day's file, or null when there is none, it cannot be read, or the day is not a day. */
 export async function readTopics(day: string, projects = projectsDir): Promise<TopicsFile | null> {
-  if (!DAY.test(day)) return null;
+  if (!isDay(day)) return null;
   try {
     const raw = JSON.parse(await fsp.readFile(topicsFile(day, projects), 'utf8')) as TopicsFile;
     if (raw?.v !== 1 || !Array.isArray(raw.candidates) || !Array.isArray(raw.groups) || !Array.isArray(raw.sources) || typeof raw.at !== 'string') return null;
@@ -725,6 +843,48 @@ export async function readTopics(day: string, projects = projectsDir): Promise<T
   } catch {
     return null;
   }
+}
+
+/** Whether something read back from a day's file is a candidate, whole enough to be used again. */
+function isCandidate(raw: unknown): raw is Candidate {
+  const c = raw as Candidate | null;
+  return (
+    !!c &&
+    typeof c === 'object' &&
+    typeof c.id === 'string' &&
+    ['video', 'post', 'headline', 'topic'].includes(c.kind) &&
+    typeof c.title === 'string' &&
+    typeof c.source === 'string' &&
+    typeof c.publishedAt === 'string' &&
+    typeof c.heat === 'number' &&
+    !!c.origin &&
+    typeof c.origin.from === 'string'
+  );
+}
+
+/** The searches a day's file says were made, with anything not shaped like one left out. */
+function searchesIn(file: TopicsFile | null): SearchMade[] {
+  const made: SearchMade[] = [];
+  for (const entry of Array.isArray(file?.searched) ? file.searched : []) {
+    const topic = clean(entry?.topic, 80);
+    if (topic && Array.isArray(entry?.ids)) made.push({ topic, at: clean(entry.at, 40), ids: entry.ids.filter((id) => typeof id === 'string') });
+  }
+  return made;
+}
+
+/**
+ * The topics on file as they can be used: each with its name and its list of names. Whatever is on file
+ * that is not shaped like a topic is left out and counted, so one bad entry never stops the day's file.
+ */
+function usableTopics(raw: unknown): { topics: Trend[]; dropped: number } {
+  if (!Array.isArray(raw)) return { topics: [], dropped: raw === undefined || raw === null ? 0 : 1 };
+  const topics: Trend[] = [];
+  for (const entry of raw as (Partial<Trend> | null)[]) {
+    const topic = clean(entry?.topic, 60);
+    if (!topic || !Array.isArray(entry?.things)) continue;
+    topics.push({ topic, what: clean(entry.what, 220), argued: clean(entry.argued, 220), things: entry.things.map((thing) => clean(thing, 50)).filter(Boolean) });
+  }
+  return { topics, dropped: raw.length - topics.length };
 }
 
 export interface GatherDeps extends ReadDeps {
@@ -758,7 +918,8 @@ async function safely<T extends ReadResult>(run: () => Promise<T>, empty: T): Pr
 export async function gather(config: StreamSources, deps: GatherDeps = {}): Promise<TopicsFile> {
   const now = deps.now ?? Date.now();
   const at = new Date(now).toISOString();
-  const day = deps.day && DAY.test(deps.day) ? deps.day : localDay(now);
+  const day = isDay(deps.day) ? deps.day : localDay(now);
+  const projects = deps.projects ?? projectsDir;
   const reading: ReadDeps = { fetch: deps.fetch, now, timeoutMs: deps.timeoutMs };
   const key = deps.youtubeKey === undefined ? (youtubeKey() ?? null) : deps.youtubeKey;
   const nothing: ReadResult = { candidates: [] };
@@ -768,14 +929,16 @@ export async function gather(config: StreamSources, deps: GatherDeps = {}): Prom
   const recent = (found: Candidate[]) => found.filter((c) => now - Date.parse(c.publishedAt) < KEEP_FOR_MS);
   const newest = (found: Candidate[]) => found.map((c) => c.publishedAt).sort().at(-1)?.slice(0, 10) ?? '';
 
-  const [trends, feeds, channels, hackerNews, bluesky, kept] = await Promise.all([
+  const [trends, feeds, channels, hackerNews, bluesky, onFile] = await Promise.all([
     safely(() => readTrends({ geo: config.trendsGeo }, reading), nothing),
     Promise.all(config.feeds.map((feed) => safely(() => readNews(feed, reading), nothing))),
     Promise.all(config.youtubeChannels.map((channel) => safely(() => readChannel(channel, reading), nothing))),
     config.hackerNews ? safely(() => readHackerNews({}, reading), nothing) : Promise.resolve(null),
     safely(() => readBluesky(config.bluesky, reading), nothing),
-    (deps.kept ?? keptTrends)(now).catch(() => [] as Trend[]),
+    // (Whatever is on file, and whatever goes wrong reading it, is one line in the day's file and never a throw.)
+    (async (): Promise<unknown> => (deps.kept ?? keptTrends)(now))().catch(() => 'could not be read'),
   ]);
+  const { topics: kept, dropped } = usableTopics(onFile);
 
   if (config.problem) report('config', 'unavailable', config.problem);
 
@@ -794,16 +957,20 @@ export async function gather(config: StreamSources, deps: GatherDeps = {}): Prom
     const fresh = recent(found).length;
     const answered = results.filter((result) => !result.problem).length;
     const things = what === 'feed' ? 'headline' : 'video';
+    const inThem = listed.length === 1 ? 'in it' : 'in them';
     if (fresh) report(name, 'used', `${answered} of ${plural(listed.length, what)} answered with ${plural(fresh, things)} from this week.${down.length ? ` Not read: ${down.join('; ')}.` : ''}`);
-    else if (found.length) report(name, 'stale', `${answered} of ${plural(listed.length, what)} answered, but nothing in them is from this week (the newest is from ${newest(found)}).${down.length ? ` Not read: ${down.join('; ')}.` : ''}`);
-    else report(name, 'unavailable', answered ? `${answered} of ${plural(listed.length, what)} answered, with nothing in them.${down.length ? ` Not read: ${down.join('; ')}.` : ''}` : `None of the ${plural(listed.length, what)} could be read: ${down.join('; ')}.`);
+    else if (found.length) report(name, 'stale', `${answered} of ${plural(listed.length, what)} answered, but nothing ${inThem} is from this week (the newest is from ${newest(found)}).${down.length ? ` Not read: ${down.join('; ')}.` : ''}`);
+    else report(name, 'unavailable', answered ? `${answered} of ${plural(listed.length, what)} answered, with nothing ${inThem}.${down.length ? ` Not read: ${down.join('; ')}.` : ''}` : `None of the ${plural(listed.length, what)} could be read: ${down.join('; ')}.`);
   };
-  several('feed', config.feeds, feeds, 'No feeds are listed in config/stream-sources.json.');
-  several('channel', config.youtubeChannels, channels, 'No YouTube channels are listed yet. Add the ones you react to in config/stream-sources.json: on YouTube open the channel, About, Share, Copy channel ID.');
+  several('feed', config.feeds, feeds, 'No feed is being read: config/stream-sources.json lists none that can be used. Each needs a name and a web address.');
+  several('channel', config.youtubeChannels, channels, 'No YouTube channel is being read: config/stream-sources.json lists none that can be used. Add the ones you react to, each by its channel id: on YouTube open the channel, About, Share, Copy channel ID.');
 
   // Lengths, whether each video can be embedded, and what is most watched: only with a key, and only quota.
-  const channelVideos = channels.flatMap((result) => result.candidates);
-  const looked = await safely(() => readYouTubeApi({ videoIds: channelVideos.flatMap((c) => (c.embed ? [c.embed.videoId] : [])), geo: config.trendsGeo }, { ...reading, key }), { candidates: [], facts: {} as Record<string, VideoFacts>, units: 0 });
+  // Only this week's videos are asked about (an older one is not kept), the newest first, because YouTube
+  // is asked about a couple of hundred at most.
+  const channelVideos = recent(channels.flatMap((result) => result.candidates));
+  const wanted = [...new Set([...channelVideos].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt)).flatMap((c) => (c.embed ? [c.embed.videoId] : [])))];
+  const looked = await safely(() => readYouTubeApi({ videoIds: wanted.slice(0, LOOK_UP_AT_MOST), geo: config.trendsGeo }, { ...reading, key }), { candidates: [], facts: {} as Record<string, VideoFacts>, units: 0 });
 
   if (hackerNews === null) report('hackernews', 'unavailable', 'Turned off in config/stream-sources.json (hackerNews).');
   else if (recent(hackerNews.candidates).length) report('hackernews', 'used', `${plural(recent(hackerNews.candidates).length, 'story', 'stories')} from the front page of Hacker News.`);
@@ -837,32 +1004,63 @@ export async function gather(config: StreamSources, deps: GatherDeps = {}): Prom
   };
   let made = group(all);
 
-  // A YouTube search for the day's three biggest topics: 100 quota units each, so only when Joel turned it on.
-  let searched: (ReadResult & { units: number }) | null = null;
+  // A YouTube search for the day's three biggest topics. Each search is 100 quota units out of the same
+  // 10,000 a day the YouTube chat reader lives on, so it is made only when Joel turned it on, and a topic
+  // is searched once a day: what an earlier gathering today found for it is used again.
+  let searched: Awaited<ReturnType<typeof searchYouTube>> | null = null;
   const searchFor = made.groups.slice(0, 3).map((g) => g.topic);
+  const searches: SearchMade[] = [];
+  let again = 0;
   if (config.youtubeSearch && key && searchFor.length) {
-    searched = await safely(() => searchYouTube({ topics: searchFor, geo: config.trendsGeo }, { ...reading, key }), { candidates: [], units: 0 });
-    if (searched.candidates.length) made = group([...all, ...recent(searched.candidates)]);
+    const earlier = await readTopics(day, projects);
+    const before = searchesIn(earlier);
+    const had = (topic: string) => before.find((search) => search.topic.toLowerCase() === topic.toLowerCase());
+    const found: Candidate[] = [];
+    for (const topic of searchFor) {
+      const search = had(topic);
+      if (!search) continue;
+      searches.push(search);
+      found.push(...earlier!.candidates.filter((c) => isCandidate(c) && search.ids.includes(c.id)));
+      again += 1;
+    }
+    const fresh = searchFor.filter((topic) => !had(topic));
+    if (fresh.length) {
+      const got = (searched = await safely(() => searchYouTube({ topics: fresh, geo: config.trendsGeo }, { ...reading, key }), { candidates: [], units: 0, found: [] }));
+      found.push(...got.candidates);
+      // (A topic whose search failed is not noted, so the next gathering asks again.)
+      for (const hit of got.found) searches.push({ topic: hit.topic, at, ids: [...new Set(got.candidates.filter((c) => c.embed && hit.videoIds.includes(c.embed.videoId)).map((c) => c.id))] });
+    }
+    if (recent(found).length) made = group([...all, ...recent(found)]);
   }
 
   const units = looked.units + (searched?.units ?? 0);
   const fromApi = made.candidates.filter((c) => c.origin.from === 'youtube-api').length;
-  const knownOf = Object.keys(looked.facts).length;
+  // Counted from what is in the file: the listed channels' videos YouTube said something about, and those it did not.
+  const ours = made.candidates.filter((c) => c.origin.from === 'youtube-rss' && c.embed);
+  const knownOf = ours.filter((c) => looked.facts[c.embed!.videoId]).length;
+  const unknown = ours.length - knownOf;
   if (!key) report('youtube-api', 'unavailable', 'There is no YOUTUBE_API_KEY in .env, so the length of a video and whether it can be embedded are not known, and YouTube\'s most popular videos are not read. The key is free.');
   else if (looked.problem && !knownOf && !fromApi) report('youtube-api', 'unavailable', `YouTube ${looked.problem}.`);
   else {
     const said = [`YouTube gave the length and embedding of ${plural(knownOf, 'video')} and ${plural(fromApi, 'more video')} to choose from`];
-    if (config.youtubeSearch) said.push(searched ? `searched for ${plural(searchFor.length, 'topic')}` : 'searched for nothing (there was no topic to search for)');
+    if (config.youtubeSearch) {
+      if (searched) said.push(`searched for ${plural(searchFor.length - again, 'topic')}`);
+      if (again) said.push(`used today's earlier search for ${plural(again, 'topic')} again`);
+      if (!searched && !again) said.push('searched for nothing (there was no topic to search for)');
+    }
+    const missing = unknown ? ` The length and embedding of ${plural(unknown, 'video')} from your channels ${unknown === 1 ? 'is' : 'are'} not known${wanted.length > LOOK_UP_AT_MOST ? `: YouTube is asked about the ${LOOK_UP_AT_MOST} newest only` : ''}.` : '';
     const wrong = [looked.problem, searched?.problem].filter(Boolean).join('; ');
-    report('youtube-api', 'used', `${said.join(', and ')}. It costs quota, not money: about ${units} of the day's 10,000 units.${wrong ? ` Not read: ${wrong}.` : ''}`);
+    report('youtube-api', 'used', `${said.join(', and ')}.${missing} It costs quota, not money: about ${units} of the 10,000 units a day that the YouTube chat reader also uses.${wrong ? ` Not read: ${wrong}.` : ''}`);
   }
 
   const riding = kept.filter((trend) => made.groups.some((g) => g.topic === clean(trend.topic, 60))).length;
-  if (kept.length) report('kept-topics', 'used', `${plural(kept.length, 'topic')} on file from the last search for this week's topics; today's feeds speak of ${riding} of them.`);
+  const leftOut = dropped ? ` ${plural(dropped, 'more entry', 'more entries')} on file ${dropped === 1 ? 'is' : 'are'} not written as a topic with its names, and ${dropped === 1 ? 'was' : 'were'} left out.` : '';
+  if (kept.length) report('kept-topics', 'used', `${plural(kept.length, 'topic')} on file from the last search for this week's topics; today's feeds speak of ${riding} of them.${leftOut}`);
+  else if (dropped) report('kept-topics', 'unavailable', 'What is on file from the last search for this week\'s topics (projects/_plan/trends.json) cannot be used: it is not a list of topics with their names. Nothing else is affected, and the next search for this week\'s topics writes that file again.');
   else report('kept-topics', 'unavailable', 'No topics from a search are on file from the last week.');
 
-  const file: TopicsFile = { v: 1, day, at, sources, groups: made.groups, candidates: made.candidates };
-  const target = topicsFile(day, deps.projects ?? projectsDir);
+  const file: TopicsFile = { v: 1, day, at, sources, groups: made.groups, candidates: made.candidates, ...(searches.length ? { searched: searches } : {}) };
+  const target = topicsFile(day, projects);
   await fsp.mkdir(path.dirname(target), { recursive: true });
   // Written whole, through a temporary file, so a crash mid-write leaves the last good file.
   const part = `${target}.${randomBytes(3).toString('hex')}.part`;
@@ -873,19 +1071,48 @@ export async function gather(config: StreamSources, deps: GatherDeps = {}): Prom
 
 // ---------- The same topics, for the games ----------
 
-/** Things a game is not made of, whatever the feeds are full of: the rule the searched topics follow (NOT_A_GAME in trends.ts). */
-const NOT_A_GAME =
-  /\b(dead|dies|died|death|killed|kills|murder\w*|shooting|war|earthquake|hurricane|crash|rape|assault|abuse|trial|convict\w*|sentenc\w*|lawsuit|sues|sued|arrest\w*|charged (?:with|in|over)|indict\w*|guilty|sexual\w*|trafficking|kidnap\w*|cancer|election|suicide|overdose\w*|funeral|obituary|stabbing|stabbed|bombing|hostages?)\b/i;
+/**
+ * Things a game is not made of, whatever the feeds are full of. The rule is the one the searched topics
+ * follow (trends.ts tells the search model to leave out "deaths, disasters, wars, crimes and trials, abuse,
+ * illness, elections and party politics"). The search model judges that for itself; here there is no
+ * model, so the words are spelt out, one line per kind.
+ */
+const NOT_A_GAME = new RegExp(
+  `\\b(${[
+    'dead|dies|died|deaths?|killed|kills|killing|murder\\w*|suicide|overdose\\w*|funeral|obituary|victims?',
+    'earthquake|hurricane|tornado|tsunami|wildfires?|famine|crash',
+    'war|airstrikes?|missiles?|troops|ceasefire|invasion|hostages?|bombing|shooting|stabbing|stabbed|terror\\w*',
+    'rape|assault|abuse|trial|convict\\w*|sentenc\\w*|lawsuit|sues|sued|arrest\\w*|charged (?:with|in|over)|indict\\w*|guilty|sexual\\w*|trafficking|kidnap\\w*|police',
+    'cancer|hospitali[sz]ed|diagnosed',
+    'election\\w*|senate|congress|parliament|republicans?|democrats?|supreme court|white house|tariffs?|impeach\\w*|lawmakers?',
+  ].join('|')})\\b`,
+  'i',
+);
+
+/**
+ * Whether a topic is hard news and nothing else: a feed Joel tagged as news carries it, and nothing of
+ * the kind friends argue about for fun does (no feed tagged drama or internet, no video from a channel
+ * he listed, no post by a handle he listed).
+ */
+function newsOnly(members: Candidate[]): boolean {
+  const fun = members.some((c) => c.lane === 'drama' || c.lane === 'internet' || (c.vetted === true && (c.origin.from === 'youtube-rss' || c.origin.from === 'bluesky')));
+  return !fun && members.some((c) => c.lane === 'news');
+}
 
 /**
  * The day's topic groups as this week's topics for the games, free: each group a Trend with nothing said
- * about what people are split on (no feed says that). Null when nothing was gathered for the day, or
- * what was gathered is more than a day and a half old. A day with no file of its own uses the day
- * before's while that is still fresh, so topics gathered the evening before serve the morning's games.
- * A group about a death, a crime or a disaster is not given to the games.
+ * about what people are split on (no feed says that). Null when nothing was gathered for the day, what
+ * was gathered is more than a day and a half old, or the day is not a day. A day with no file of its own
+ * uses the day before's while that is still fresh, so topics gathered the evening before serve the
+ * morning's games.
+ *
+ * Not every group is given to the games. One is left out when its name, what happened, or the headline
+ * or description of anything in it speaks of a death, a disaster, a war, a crime, an illness or party
+ * politics, and when only the news carries it (see newsOnly). The day's file itself hides nothing: the
+ * stream's planner reads all of it and leaves out what it leaves out by its own list.
  */
 export async function freeTrends(day: string, opts: { projects?: string; now?: number } = {}): Promise<{ at: string; trends: Trend[]; from: 'free feeds' } | null> {
-  if (!DAY.test(day)) return null;
+  if (!isDay(day)) return null;
   const now = opts.now ?? Date.now();
   const projects = opts.projects ?? projectsDir;
   const dayBefore = new Date(Date.parse(`${day}T12:00:00Z`) - 24 * 3_600_000).toISOString().slice(0, 10);
@@ -893,12 +1120,17 @@ export async function freeTrends(day: string, opts: { projects?: string; now?: n
   if (!file) return null;
   const age = now - Date.parse(file.at);
   if (!Number.isFinite(age) || age >= FRESH_FOR_MS) return null;
+  const byId = new Map(file.candidates.filter(isCandidate).map((c) => [c.id, c]));
   const trends: Trend[] = [];
   for (const group of file.groups) {
     const topic = clean(group?.topic, 60);
     const what = clean(group?.what, 220);
     const things = (Array.isArray(group?.things) ? group.things : []).map((thing) => clean(thing, 50)).filter(Boolean).slice(0, 14);
-    if (!topic || !things.length || NOT_A_GAME.test(`${topic} ${what}`)) continue;
+    if (!topic || !things.length) continue;
+    const members = (Array.isArray(group?.ids) ? group.ids : []).flatMap((id) => byId.get(id) ?? []);
+    // (Each text on its own: two words of the rule never meet across two headlines.)
+    if ([topic, what, ...members.flatMap((c) => [c.title, clean(c.summary, LIMIT.summary)])].some((text) => NOT_A_GAME.test(text))) continue;
+    if (newsOnly(members)) continue;
     trends.push({ topic, what, argued: '', things });
   }
   return { at: file.at, trends, from: 'free feeds' };

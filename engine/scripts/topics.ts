@@ -10,7 +10,7 @@
  * no money, asks no model and posts nothing. A source that is down is a line saying why; the file is
  * written all the same.
  */
-import { gather, loadSources, localDay, topicsFile } from '../src/stream/candidates.js';
+import { gather, isDay, loadSources, localDay, topicsFile } from '../src/stream/candidates.js';
 import { youtubeKey } from '../src/stream/sources/youtube-api.js';
 
 function arg(name: string): string | undefined {
@@ -19,7 +19,8 @@ function arg(name: string): string | undefined {
 }
 
 const day = arg('day') ?? localDay(Date.now());
-if (!/^\d{4}-\d\d-\d\d$/.test(day)) {
+// (A day the calendar has: "2026-13-45" is shaped like one and would name a file for a day that never comes.)
+if (!isDay(day)) {
   console.error(`"${day}" is not a day. Write it like 2026-12-10.`);
   process.exit(1);
 }

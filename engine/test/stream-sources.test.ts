@@ -244,7 +244,7 @@ test('Bluesky gives a listed handle\'s own posts as vetted and a search\'s as no
   const half = web((url) => (url.pathname.endsWith('searchPosts') ? { status: 403, body: { error: 'AuthMissing' } } : { body: replies.author }));
   const partly = await bluesky.read({ handles: ['pixelparlor.example.social'], queries: ['starfall odyssey'] }, { fetch: half.fetch, now: NOW });
   assert.equal(partly.candidates.length, 1);
-  assert.equal(partly.problem, 'the search "starfall odyssey" (answered 403 (AuthMissing))');
+  assert.equal(partly.problem, 'the search "starfall odyssey" (turned the request away (answered 403, AuthMissing))');
 });
 
 test('with no YOUTUBE_API_KEY the YouTube reader asks nothing and says so', async () => {
@@ -254,7 +254,7 @@ test('with no YOUTUBE_API_KEY the YouTube reader asks nothing and says so', asyn
   assert.deepEqual(got, { candidates: [], facts: {}, units: 0, problem: 'was not asked: there is no YOUTUBE_API_KEY in .env' });
   const searched = await api.search({ topics: ['lantern hollow'], geo: 'US' }, { fetch, now: NOW, key: null });
   assert.equal(asked.length, 0);
-  assert.deepEqual(searched, { candidates: [], units: 0, problem: 'was not searched: there is no YOUTUBE_API_KEY in .env' });
+  assert.deepEqual(searched, { candidates: [], units: 0, found: [], problem: 'was not searched: there is no YOUTUBE_API_KEY in .env' });
 });
 
 test('with a key, YouTube says how long each video is and whether it can be embedded, and gives its most popular; the key rides in a header only', async () => {
@@ -289,6 +289,11 @@ test('a YouTube search asks once per topic and once more for the lengths, and a 
   assert.equal(got.problem, undefined);
   assert.equal(got.units, 201);
   assert.deepEqual(asked.map((a) => a.url.pathname.split('/').at(-1)), ['search', 'search', 'videos']);
+  // Which topic's search gave which videos, so whoever asked can remember the search and not pay for it twice.
+  assert.deepEqual(got.found, [
+    { topic: 'lantern hollow', videoIds: ['sea00000001'] },
+    { topic: 'nova quill', videoIds: ['sea00000001'] },
+  ]);
   assert.equal(asked[0]!.url.searchParams.get('q'), 'lantern hollow');
   assert.equal(asked[0]!.url.searchParams.get('videoEmbeddable'), 'true');
   // (The same video found for both topics is still one video: the gathering drops the second.)
@@ -300,12 +305,56 @@ test('a YouTube search asks once per topic and once more for the lengths, and a 
 
   const spent = says(replies.quotaSpent, 403);
   const refused = await api.read({ videoIds: ['vid00000001'], geo: 'US' }, { fetch: spent.fetch, now: NOW, key: 'TEST-KEY-123' });
+  // (The look-up and the chart went out together and were both turned away: the reason is said once.)
   assert.equal(refused.problem, 'has no quota left for today (it comes back at midnight Pacific time)');
-  assert.equal(spent.asked.length, 1); // (it does not go on asking once it is turned away)
+  assert.equal(spent.asked.length, 2);
   assert.ok(!JSON.stringify(refused).includes('TEST-KEY-123'));
+  // What to do comes first, YouTube's own number and reason last.
   const badKey = await api.read({ videoIds: [], geo: 'US' }, { fetch: says({ error: { errors: [{ reason: 'keyInvalid' }] } }, 400).fetch, now: NOW, key: 'TEST-KEY-123' });
-  assert.match(badKey.problem!, /^turned the YOUTUBE_API_KEY away \(answered 400 \(keyInvalid\)\)\. Check the key/);
+  assert.equal(badKey.problem, 'turned the YOUTUBE_API_KEY away: check the key, and that the YouTube Data API v3 is switched on for it (answered 400, keyInvalid)');
   assert.ok(!JSON.stringify(badKey).includes('TEST-KEY-123'));
+  const bare = await api.read({ videoIds: [], geo: 'US' }, { fetch: says('Forbidden', 403).fetch, now: NOW, key: 'TEST-KEY-123' });
+  assert.equal(bare.problem, 'turned the YOUTUBE_API_KEY away: check the key, and that the YouTube Data API v3 is switched on for it (answered 403)');
+});
+
+test('YouTube is given one time limit for a whole reading: its requests go out together, and at most 200 videos are asked about', async () => {
+  // 230 ids: the first 200 are asked about, fifty to a request, with the chart, all before any answer comes back.
+  const ids = Array.from({ length: 230 }, (_, i) => `many${String(i).padStart(7, '0')}`);
+  let waiting: (() => void)[] = [];
+  let most = 0;
+  const { fetch, asked } = web(async (url) => {
+    // Every request is held until all five are waiting. Asked one after another, the first would wait for ever.
+    await new Promise<void>((resolve) => {
+      waiting.push(resolve);
+      most = Math.max(most, waiting.length);
+      if (waiting.length === 5) {
+        for (const go of waiting) go();
+        waiting = [];
+      }
+    });
+    const wanted = (url.searchParams.get('id') ?? '').split(',').filter(Boolean);
+    return { body: { items: wanted.map((id) => ({ id, contentDetails: { duration: 'PT5M' }, status: { embeddable: true } })) } } as never;
+  });
+  const got = await api.read({ videoIds: ids, geo: 'US' }, { fetch, now: NOW, key: 'TEST-KEY-123', timeoutMs: 3000 });
+  assert.equal(got.problem, undefined);
+  assert.equal(most, 5, 'the four look-ups and the chart were all asked before any was answered');
+  assert.equal(api.LOOK_UP_AT_MOST, 200);
+  assert.equal(got.units, 5);
+  assert.deepEqual(Object.keys(got.facts).sort(), ids.slice(0, 200));
+  const lookedUp = asked.filter((a) => a.url.searchParams.get('id'));
+  assert.deepEqual(lookedUp.map((a) => a.url.searchParams.get('id')!.split(',').length), [50, 50, 50, 50]);
+
+  // A search and the look-up after it share the one limit. One search answered and one never did, so the
+  // time was spent: the look-up is not made, the videos found are still offered, and the reason says so.
+  const replies = json('youtube-api.json');
+  const slow = web((url) => (url.searchParams.get('q') === 'nova quill' ? new Promise<never>(() => undefined) : { body: url.pathname.endsWith('/search') ? replies.search : replies.searchDetails }));
+  const searched = await api.search({ topics: ['lantern hollow', 'nova quill'], geo: 'US' }, { fetch: slow.fetch, now: NOW, key: 'TEST-KEY-123', timeoutMs: 300 });
+  assert.deepEqual(slow.asked.map((a) => a.url.pathname.split('/').at(-1)), ['search', 'search']);
+  assert.equal(searched.problem, 'did not answer within 0.3 seconds; ran out of its 0.3 seconds before it said how long the videos it found are');
+  assert.deepEqual(searched.candidates.map((c) => [c.embed?.videoId, c.embeddable, c.durationSec]), [['sea00000001', 'yes', undefined]]);
+  // Only the search that was answered is remembered as made.
+  assert.deepEqual(searched.found, [{ topic: 'lantern hollow', videoIds: ['sea00000001'] }]);
+  assert.equal(searched.units, 200);
 });
 
 test('a pasted YouTube address is named through oEmbed; 401 or 403 means it cannot be embedded, and anything else leaves that unknown', async () => {
@@ -326,7 +375,7 @@ test('a pasted YouTube address is named through oEmbed; 401 or 403 means it cann
     assert.deepEqual(refused, { candidates: [], embeddable: 'no', problem: 'YouTube says this video may not be played on other sites' });
   }
   assert.deepEqual(await oembed.read({ url: 'https://www.youtube.com/watch?v=vid00000001' }, { fetch: says('Not Found', 404).fetch, now: NOW }), { candidates: [], embeddable: 'unknown', problem: 'YouTube has no video at that address' });
-  assert.deepEqual(await oembed.read({ url: 'https://www.youtube.com/watch?v=vid00000001' }, { fetch: says('oops', 500).fetch, now: NOW }), { candidates: [], embeddable: 'unknown', problem: 'YouTube answered 500' });
+  assert.deepEqual(await oembed.read({ url: 'https://www.youtube.com/watch?v=vid00000001' }, { fetch: says('oops', 500).fetch, now: NOW }), { candidates: [], embeddable: 'unknown', problem: 'YouTube is having trouble: try again later (answered 500)' });
   // Not a YouTube address: nothing is asked of anyone.
   const other = says({});
   assert.equal((await oembed.read({ url: 'https://x.com/someone/status/1' }, { fetch: other.fetch, now: NOW })).problem, 'that is not the address of a YouTube video');
@@ -356,6 +405,13 @@ test('a malformed reply is a problem in plain words, never a throw', async () =>
   assert.equal((await news.read(FEED, { fetch: says('<rss version="2.0"><channel><item><title>cut off mid').fetch, now: NOW })).problem, 'answered with a feed that is cut off or broken');
   // A feed that is whole and simply empty is not a problem.
   assert.deepEqual(await news.read(FEED, { fetch: says('<rss version="2.0"><channel><title>Quiet day</title></channel></rss>').fetch, now: NOW }), { candidates: [] });
+  // A feed that is whole and gives its stories no dates is not broken: it is said for what it is.
+  const undated = '<rss version="2.0"><channel><item><title>A story with no date</title><link>https://news.example.com/a</link></item><item><title>Another one</title><link>https://news.example.com/b</link></item></channel></rss>';
+  assert.deepEqual(await news.read(FEED, { fetch: says(undated).fetch, now: NOW }), { candidates: [], problem: 'gives its stories no dates, so none could be placed in this week' });
+  // One dated story among them is offered, and the feed is not a problem.
+  const mixed = undated.replace('</link></item></channel>', '</link><pubDate>Wed, 09 Dec 2026 15:00:00 GMT</pubDate></item></channel>');
+  const some = await news.read(FEED, { fetch: says(mixed).fetch, now: NOW });
+  assert.deepEqual([some.problem, some.candidates.map((c) => c.title)], [undefined, ['Another one']]);
 });
 
 test('a source that does not answer in time, is down or refuses is unavailable with the reason, never a throw', async () => {
@@ -365,11 +421,39 @@ test('a source that does not answer in time, is down or refuses is unavailable w
     assert.match(late.problem!, /did not answer within/, name);
     const off = await read(down().fetch);
     assert.deepEqual(off.candidates, [], name);
-    assert.match(off.problem!, /could not be reached \(ENOTFOUND\)/, name);
+    assert.match(off.problem!, /could not be found from this computer: check the internet connection \(ENOTFOUND\)/, name);
     const refused = await read(says('no', 503).fetch);
     assert.deepEqual(refused.candidates, [], name);
-    assert.match(refused.problem!, /answered 503/, name);
+    assert.match(refused.problem!, /is having trouble: try again later \(answered 503\)/, name);
   }
+});
+
+test('why a source gave nothing is said in plain words with what to do, and the system\'s own code comes last in brackets', async () => {
+  const failing = (code: string) =>
+    web(() => {
+      throw Object.assign(new TypeError('fetch failed'), { cause: { code } });
+    }).fetch;
+  const why = async (fetch: Fetcher) => {
+    const got = await getText({ fetch }, 'https://news.example.com/feed.xml');
+    return got.ok ? 'it answered' : got.why;
+  };
+  assert.equal(await why(failing('ENOTFOUND')), 'could not be found from this computer: check the internet connection (ENOTFOUND)');
+  assert.equal(await why(failing('EAI_AGAIN')), 'could not be found from this computer: check the internet connection (EAI_AGAIN)');
+  assert.equal(await why(failing('ECONNREFUSED')), 'refused the connection: try again later (ECONNREFUSED)');
+  assert.equal(await why(failing('ECONNRESET')), 'cut the connection: try again later (ECONNRESET)');
+  assert.equal(await why(failing('ETIMEDOUT')), 'did not answer: try again later (ETIMEDOUT)');
+  assert.equal(await why(failing('CERT_HAS_EXPIRED')), 'could not be reached (CERT_HAS_EXPIRED)');
+  assert.equal(await why(says('no', 401).fetch), 'turned the request away (answered 401)');
+  assert.equal(await why(says({ error: 'AuthMissing' }, 403).fetch), 'turned the request away (answered 403, AuthMissing)');
+  assert.equal(await why(says('gone', 404).fetch), 'has nothing at that address (answered 404)');
+  assert.equal(await why(says('slow down', 429).fetch), 'says it is being asked too often: try again later (answered 429)');
+  assert.equal(await why(says('oops', 502).fetch), 'is having trouble: try again later (answered 502)');
+  assert.equal(await why(says('what', 400).fetch), 'did not accept the request (answered 400)');
+  // The site's own reason is also handed on by itself, for a reader that knows what it means.
+  const refused = await getText({ fetch: says({ error: { errors: [{ reason: 'quotaExceeded' }] } }, 403).fetch }, 'https://news.example.com/feed.xml');
+  assert.deepEqual(refused, { ok: false, status: 403, why: 'turned the request away (answered 403, quotaExceeded)', reason: 'quotaExceeded' });
+  // As a source's line reads: its name, then why.
+  assert.equal((await hackerNews.read({}, { fetch: failing('ENOTFOUND'), now: NOW })).problem, 'could not be found from this computer: check the internet connection (ENOTFOUND)');
 });
 
 test('a request waits six seconds unless told otherwise, and the wait ends even when the other end never does', async () => {

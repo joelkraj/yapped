@@ -69,13 +69,13 @@ export function feedTime(text: string | null | undefined): string | null {
 /** A feed's link as an https address: only what is written out as a web address, never a bare id that happens to have a dot in it. */
 const linked = (text: string | null | undefined) => (text && /^\s*https?:\/\//i.test(text) ? httpsAddress(text) : null);
 
-/** One story of a feed, whichever of the two grammars the feed is written in. */
-function story(entry: string): { title: string; url: string; at: string; summary: string } | null {
+/** One story of a feed, whichever of the two grammars the feed is written in. `at` is null when the feed gives the story no date. */
+function story(entry: string): { title: string; url: string; at: string | null; summary: string } | null {
   const title = plain(inner(entry, 'title'), 200);
   const links = attributes(entry, 'link');
   const address = linked(plain(inner(entry, 'link'), 600)) ?? linked((links.find((link) => link.rel === 'alternate' || !link.rel) ?? links[0])?.href) ?? linked(plain(inner(entry, 'guid'), 600));
   const at = feedTime(inner(entry, 'pubDate')) ?? feedTime(inner(entry, 'published')) ?? feedTime(inner(entry, 'dc:date')) ?? feedTime(inner(entry, 'updated'));
-  if (!title || !address || !at) return null;
+  if (!title || !address) return null;
   // The feed's own description only: content:encoded and an Atom <content> are the article, and stay unread.
   return { title, url: address, at, summary: plain(inner(entry, 'description') ?? inner(entry, 'summary'), NEWS_SUMMARY_MAX) };
 }
@@ -87,7 +87,10 @@ export async function read(feed: FeedSource, deps: ReadDeps = {}): Promise<ReadR
   if (!got.ok) return { candidates: [], problem: got.why };
   if (!isFeed(got.text)) return { candidates: [], problem: 'answered with something that is not a feed' };
   const entries = [...blocks(got.text, 'item'), ...blocks(got.text, 'entry')];
-  const stories = entries.flatMap((entry) => story(entry) ?? []);
+  const told = entries.flatMap((entry) => story(entry) ?? []);
+  // A story with no date cannot be placed in this week or out of it, so it is not offered.
+  const stories = told.flatMap((found) => (found.at ? [{ ...found, at: found.at }] : []));
+  if (!stories.length && told.length) return { candidates: [], problem: 'gives its stories no dates, so none could be placed in this week' };
   // Stories opened and never closed, or none that can be read: the feed was cut off or is broken.
   if (!stories.length && (entries.length || /<(item|entry)[\s>]/i.test(got.text))) return { candidates: [], problem: 'answered with a feed that is cut off or broken' };
   // In the feed's own order, which is its own ranking: the first story is the one it leads with.
