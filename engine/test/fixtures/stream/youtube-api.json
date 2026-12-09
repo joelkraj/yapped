@@ -1,0 +1,62 @@
+{
+  "about": "Replies in the shape the YouTube Data API gives, one per request the reader makes. Every video and channel is invented.",
+  "videos": {
+    "kind": "youtube#videoListResponse",
+    "items": [
+      {
+        "id": "vid00000001",
+        "snippet": { "title": "I ranked every Starfall Odyssey boss", "channelTitle": "Pixel Parlor", "publishedAt": "2026-12-09T12:00:00Z", "categoryId": "20", "liveBroadcastContent": "none" },
+        "contentDetails": { "duration": "PT12M30S" },
+        "status": { "embeddable": true, "privacyStatus": "public" }
+      },
+      {
+        "id": "vid00000002",
+        "snippet": { "title": "Lantern Hollow finale reaction & rant", "channelTitle": "Pixel Parlor", "publishedAt": "2026-12-08T20:00:00Z", "categoryId": "24", "liveBroadcastContent": "none" },
+        "contentDetails": { "duration": "PT58S" },
+        "status": { "embeddable": false, "privacyStatus": "public" }
+      }
+    ]
+  },
+  "popular": {
+    "kind": "youtube#videoListResponse",
+    "items": [
+      {
+        "id": "pop00000001",
+        "snippet": { "title": "Nova Quill - Starfall (Official Video)", "channelTitle": "Nova Quill", "publishedAt": "2026-12-08T10:00:00Z", "description": "The first single from the new record.", "categoryId": "10", "liveBroadcastContent": "none" },
+        "contentDetails": { "duration": "PT3M41S" },
+        "status": { "embeddable": true, "privacyStatus": "public" }
+      },
+      {
+        "id": "pop00000002",
+        "snippet": { "title": "We built a boat out of pizza boxes", "channelTitle": "Garage Gremlins", "publishedAt": "2026-12-09T02:00:00Z", "description": "It floated for eleven minutes. Here is every one of them.", "categoryId": "24", "liveBroadcastContent": "none" },
+        "contentDetails": { "duration": "PT1H2M3S" },
+        "status": { "embeddable": true, "privacyStatus": "public" }
+      },
+      {
+        "id": "pop00000003",
+        "snippet": { "title": "LIVE: counting down to the Harbor City marathon", "channelTitle": "Harbor City TV", "publishedAt": "2026-12-09T16:00:00Z", "description": "Live now.", "categoryId": "17", "liveBroadcastContent": "live" },
+        "contentDetails": { "duration": "P0D" },
+        "status": { "embeddable": true, "privacyStatus": "public" }
+      }
+    ]
+  },
+  "search": {
+    "kind": "youtube#searchListResponse",
+    "items": [
+      {
+        "id": { "kind": "youtube#video", "videoId": "sea00000001" },
+        "snippet": { "title": "Lantern Hollow ending explained &#39;properly&#39;", "channelTitle": "Recap Example", "publishedAt": "2026-12-09T09:00:00Z", "description": "What the last scene means.", "liveBroadcastContent": "none" }
+      },
+      { "id": { "kind": "youtube#channel", "channelId": "UCnotavideo" }, "snippet": { "title": "A channel, not a video" } }
+    ]
+  },
+  "searchDetails": {
+    "kind": "youtube#videoListResponse",
+    "items": [
+      { "id": "sea00000001", "snippet": { "categoryId": "24" }, "contentDetails": { "duration": "PT9M" }, "status": { "embeddable": true } }
+    ]
+  },
+  "quotaSpent": {
+    "error": { "code": 403, "message": "The request cannot be completed because you have exceeded your quota.", "errors": [{ "message": "quota", "domain": "youtube.quota", "reason": "quotaExceeded" }] }
+  }
+}

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Trending searches in the shape Google Trends' daily feed has. Every term and story is invented. -->
+<rss xmlns:atom="http://www.w3.org/2005/Atom" xmlns:ht="https://trends.google.com/trending/rss" version="2.0">
+  <channel>
+    <title>Daily Search Trends</title>
+    <description>Recent searches</description>
+    <link>https://trends.google.com/trending?geo=US</link>
+    <atom:link href="https://trends.google.com/trending/rss?geo=US" rel="self" type="application/rss+xml"/>
+    <item>
+      <title>harbor city marathon</title>
+      <ht:approx_traffic>2,000+</ht:approx_traffic>
+      <link>https://trends.google.com/trending/rss?geo=US</link>
+      <pubDate>Wed, 09 Dec 2026 04:00:00 -0800</pubDate>
+    </item>
+    <item>
+      <title>lantern hollow</title>
+      <ht:approx_traffic>200K+</ht:approx_traffic>
+      <link>https://trends.google.com/trending/rss?geo=US</link>
+      <pubDate>Wed, 09 Dec 2026 06:00:00 -0800</pubDate>
+      <ht:picture>https://pictures.example.com/lantern-hollow.jpg</ht:picture>
+      <ht:picture_source>Screen Example</ht:picture_source>
+      <ht:news_item>
+        <ht:news_item_title>Lantern Hollow finale leaves fans split</ht:news_item_title>
+        <ht:news_item_snippet>The last episode aired on Tuesday night.</ht:news_item_snippet>
+        <ht:news_item_url>https://screen.example.com/lantern-hollow-finale</ht:news_item_url>
+        <ht:news_item_picture>https://pictures.example.com/lantern-hollow-2.jpg</ht:news_item_picture>
+        <ht:news_item_source>Screen Example</ht:news_item_source>
+      </ht:news_item>
+      <ht:news_item>
+        <ht:news_item_title>Lantern Hollow creator defends the ending</ht:news_item_title>
+        <ht:news_item_url>https://news.example.com/tv/lantern-hollow-creator</ht:news_item_url>
+        <ht:news_item_source>The Daily Example</ht:news_item_source>
+      </ht:news_item>
+    </item>
+    <item>
+      <title>nova quill</title>
+      <ht:approx_traffic>50K+</ht:approx_traffic>
+      <link>https://trends.google.com/trending/rss?geo=US</link>
+      <pubDate>Wed, 09 Dec 2026 07:30:00 -0800</pubDate>
+      <ht:news_item>
+        <ht:news_item_title>Nova Quill announces Starfall Odyssey tour dates</ht:news_item_title>
+        <ht:news_item_url>https://news.example.com/culture/nova-quill-tour</ht:news_item_url>
+        <ht:news_item_source>The Daily Example</ht:news_item_source>
+      </ht:news_item>
+    </item>
+  </channel>
+</rss>
