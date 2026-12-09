@@ -4,7 +4,7 @@ import path from 'node:path';
 import { projectsDir } from '../config.js';
 import { UserError } from '../http-util.js';
 import { videoIdFrom } from '../live/chat.js';
-import { addressKey, candidate, candidateId, clean, httpsAddress, type Candidate, type Embeddable, type ReadDeps } from './candidates.js';
+import { addressKey, candidate, candidateId, clean, httpsAddress, isDay, type Candidate, type Embeddable, type ReadDeps } from './candidates.js';
 import { read as readOembed } from './sources/oembed.js';
 
 /**
@@ -45,6 +45,8 @@ export interface Find {
   source?: string;
   videoId?: string;
   embeddable?: Embeddable;
+  /** For a YouTube address YouTube gave no name for: why, in a few plain words ("YouTube has no video at that address"), to show beside the find. */
+  problem?: string;
 }
 
 /** What may be pasted. Everything is optional, but there must be a link, some words or a picture. */
@@ -66,7 +68,6 @@ export interface InboxDeps extends ReadDeps {
 export const PICTURE_ID = /^[a-f0-9]{12}$/;
 export const PICTURE_MAX_BYTES = 2 * 1024 * 1024;
 const FIND_ID = /^[a-f0-9]{12}$/;
-const DAY = /^\d{4}-\d\d-\d\d$/;
 
 export const inboxFile = (projects = projectsDir) => path.join(projects, '_stream', 'inbox.jsonl');
 export const picturesDir = (projects = projectsDir) => path.join(projects, '_stream', 'inbox-pictures');
@@ -88,10 +89,12 @@ function checkPicture(dataUrl: unknown): { id: string; mime: string; ext: string
   const head = /^data:([a-z0-9.+/-]+)(;[^,]*)?,/i.exec(text.slice(0, 200));
   const kind = head ? KINDS[head[1]!.toLowerCase()] : undefined;
   if (!head || !kind || !/;base64$/i.test(head[2] ?? '')) throw new UserError('A screenshot must be a PNG, JPEG or WebP picture. That is something else, so it was not kept.');
-  const encoded = text.slice(head[0].length);
-  // (Checked before it is decoded: four characters are three bytes.)
+  // Line breaks and spaces inside it mean nothing, so they are taken out first. Then the size is checked
+  // before anything is decoded (four characters are three bytes), and what is left must be base64 and
+  // nothing else. (One pass each: a long run of spaces never makes the check slow.)
+  const encoded = text.slice(head[0].length).replace(/\s+/g, '');
   if (encoded.length > Math.ceil(PICTURE_MAX_BYTES / 3) * 4 + 16) throw new UserError(`That picture is about ${megabytes(encoded.length * 0.75)} MB. A screenshot can be at most 2 MB: crop it or save it smaller.`);
-  if (!/^[A-Za-z0-9+/\s]*=*\s*$/.test(encoded)) throw new UserError('That picture did not arrive whole. Try adding it again.');
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) throw new UserError('That picture did not arrive whole. Try adding it again.');
   const bytes = Buffer.from(encoded, 'base64');
   if (bytes.byteLength > PICTURE_MAX_BYTES) throw new UserError(`That picture is about ${megabytes(bytes.byteLength)} MB. A screenshot can be at most 2 MB: crop it or save it smaller.`);
   if (bytes.byteLength < 16 || !kind.is(bytes)) throw new UserError(`That file says it is a ${kind.ext.toUpperCase()} picture and is not one, so it was not kept.`);
@@ -141,6 +144,7 @@ function readFind(raw: unknown): Find | null {
   const note = clean(line.note, 300);
   const title = clean(line.title, 120);
   const source = clean(line.source, 60);
+  const problem = clean(line.problem, 200);
   return {
     id,
     at,
@@ -150,11 +154,12 @@ function readFind(raw: unknown): Find | null {
     ...(via ? { via } : {}),
     ...(note ? { note } : {}),
     ...(PICTURE_ID.test(pictureId) ? { pictureId } : {}),
-    ...(DAY.test(used) ? { used } : {}),
+    ...(isDay(used) ? { used } : {}),
     ...(title ? { title } : {}),
     ...(source ? { source } : {}),
     ...(/^[A-Za-z0-9_-]{11}$/.test(videoId) ? { videoId } : {}),
     ...(line.embeddable === 'yes' || line.embeddable === 'no' || line.embeddable === 'unknown' ? { embeddable: line.embeddable } : {}),
+    ...(problem ? { problem } : {}),
   };
 }
 
@@ -218,7 +223,14 @@ const keyOf = (find: Pick<Find, 'url' | 'text' | 'pictureId'>) => (find.url ? ad
 /** What an address with no title is called: the words in its last part, or the site it is on. */
 function nameFromAddress(url: string): string {
   const { hostname, pathname } = new URL(url);
-  const last = decodeURIComponent(pathname.split('/').filter(Boolean).at(-1) ?? '').replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[-_+]+/g, ' ');
+  const part = pathname.split('/').filter(Boolean).at(-1) ?? '';
+  let read = part;
+  try {
+    read = decodeURIComponent(part);
+  } catch {
+    // (A stray percent sign, as in "50%-off": the part is read as it is written.)
+  }
+  const last = read.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[-_+]+/g, ' ');
   const words = clean(last, 100);
   return words.split(' ').filter((word) => /[a-z]{2}/i.test(word)).length >= 3 ? words : `A link to ${hostname.replace(/^www\./, '')}`;
 }
@@ -250,11 +262,13 @@ export async function addToInbox(input: FindInput, deps: InboxDeps = {}): Promis
   const via = SPELT[where.toLowerCase()] ?? (where || site || '');
 
   // A YouTube address: ask YouTube what it is. The only request this file ever makes.
-  let video: Pick<Find, 'title' | 'source' | 'videoId' | 'embeddable'> = {};
+  let video: Pick<Find, 'title' | 'source' | 'videoId' | 'embeddable' | 'problem'> = {};
   if (videoId && url) {
     const looked = await readOembed({ url }, deps);
     const named = looked.candidates[0];
-    video = { videoId, embeddable: looked.embeddable, ...(named ? { title: named.title, source: named.source } : {}) };
+    // With no name, why there is none is kept with the find, so Joel is told when a pasted link is dead.
+    const why = named ? '' : clean(looked.problem, 200);
+    video = { videoId, embeddable: looked.embeddable, ...(named ? { title: named.title, source: named.source } : {}), ...(why ? { problem: why } : {}) };
   }
 
   const pictureId = picture ? await store(picture, deps.projects) : undefined;
@@ -273,7 +287,9 @@ export async function addToInbox(input: FindInput, deps: InboxDeps = {}): Promis
     const have = finds.find((find) => find.id === fresh.id);
     if (!have) return { finds: [...finds, fresh], answer: fresh };
     // Pasted before: the same find, with what is new now. When it was first pasted and whether it was used stay.
-    const merged: Find = { ...have, ...fresh, at: have.at, ...(have.used ? { used: have.used } : {}) };
+    // (What went wrong asking YouTube is this time's news only: an old reason does not outlive a good answer.)
+    const { problem: _before, ...had } = have;
+    const merged: Find = { ...had, ...fresh, at: have.at, ...(have.used ? { used: have.used } : {}) };
     return { finds: finds.map((find) => (find.id === have.id ? merged : find)), answer: merged };
   });
 }
@@ -291,7 +307,7 @@ export async function dropFromInbox(id: string, deps: { projects?: string } = {}
 
 /** Note that a day's plan used a find, so it is not offered as new again. False when there is no such find or the day is not a day. */
 export async function markUsed(id: string, day: string, deps: { projects?: string } = {}): Promise<boolean> {
-  if (typeof id !== 'string' || !FIND_ID.test(id) || typeof day !== 'string' || !DAY.test(day)) return false;
+  if (typeof id !== 'string' || !FIND_ID.test(id) || !isDay(day)) return false;
   return change(deps.projects, (finds) => ({ finds: finds.map((find) => (find.id === id ? { ...find, used: day } : find)), answer: finds.some((find) => find.id === id) }));
 }
 
@@ -301,6 +317,9 @@ export async function markUsed(id: string, day: string, deps: { projects?: strin
  * A find as a candidate, the same shape the readers give (candidates.ts), with the same id as the find.
  * It is Joel's own, so it is vetted and as hot as anything can be. A YouTube address is a video, words
  * or a screenshot are a post, and a bare link is a headline.
+ *
+ * A title may be shown to viewers and his note is his own, so the note is never used as the title: a
+ * video YouTube gave no name for is "A YouTube video", and the note stays in `note`.
  */
 export function asCandidate(find: Find, now = Date.now()): Candidate {
   const site = find.url ? siteOf(find.url) : null;
@@ -310,7 +329,7 @@ export function asCandidate(find: Find, now = Date.now()): Candidate {
   if (find.videoId) {
     const embeddable = find.embeddable ?? 'unknown';
     return heated(
-      candidate({ kind: 'video', title: find.title ?? find.note ?? 'A YouTube video', source: find.source ?? 'YouTube', embed: { provider: 'youtube', videoId: find.videoId }, embeddable, rights: embeddable === 'no' ? 'link-only' : 'embed', ...shared }, now),
+      candidate({ kind: 'video', title: find.title ?? 'A YouTube video', source: find.source ?? 'YouTube', embed: { provider: 'youtube', videoId: find.videoId }, embeddable, rights: embeddable === 'no' ? 'link-only' : 'embed', ...shared }, now),
     );
   }
   if (find.text || find.pictureId) {

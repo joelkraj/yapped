@@ -189,23 +189,35 @@ test('a YouTube address is looked up once, through oEmbed, for its title and cha
   // The same video a feed gave has the same id, so the two are known to be one thing.
   assert.equal(find.id, candidateId('youtube.com/watch?v=vid00000001'));
 
-  // YouTube saying 401 or 403 means it may not be played elsewhere: kept, as a link only.
+  // YouTube saying 401 or 403 means it may not be played elsewhere: kept, as a link only, with the reason beside it.
   const refused = await addToInbox({ url: 'https://www.youtube.com/watch?v=vid00000002' }, { fetch: web(401, 'Unauthorized').fetch, now: NOW, projects: root });
-  assert.deepEqual([refused.videoId, refused.embeddable, refused.title], ['vid00000002', 'no', undefined]);
+  assert.deepEqual([refused.videoId, refused.embeddable, refused.title, refused.problem], ['vid00000002', 'no', undefined, 'YouTube says this video may not be played on other sites']);
   const link = asCandidate(refused, NOW);
   assert.deepEqual([link.kind, link.title, link.source, link.embeddable, link.rights], ['video', 'A YouTube video', 'YouTube', 'no', 'link-only']);
 
-  // YouTube not answering does not lose the find: it is kept, with what is not known left unknown.
+  // YouTube not answering does not lose the find: it is kept, with what is not known left unknown and why it has no name.
   const dead: Fetcher = async () => {
     throw new Error('the network is unplugged');
   };
-  const kept = await addToInbox({ url: 'https://www.youtube.com/shorts/vid00000003', note: 'the pizza boat' }, { fetch: dead, now: NOW, projects: root });
-  assert.deepEqual([kept.videoId, kept.embeddable, kept.title, kept.source], ['vid00000003', 'unknown', undefined, undefined]);
-  assert.equal(asCandidate(kept, NOW).title, 'the pizza boat');
+  const kept = await addToInbox({ url: 'https://www.youtube.com/shorts/vid00000003', note: 'use this to roast him about last week' }, { fetch: dead, now: NOW, projects: root });
+  assert.deepEqual([kept.videoId, kept.embeddable, kept.title, kept.source, kept.problem], ['vid00000003', 'unknown', undefined, undefined, 'YouTube could not be reached (the network is unplugged)']);
+  // A title may be shown to viewers and his note is his own: the note never stands in for the title.
+  const unnamed = asCandidate(kept, NOW);
+  assert.deepEqual([unnamed.title, unnamed.note], ['A YouTube video', 'use this to roast him about last week']);
+  assert.ok(!JSON.stringify({ ...unnamed, note: undefined }).includes('roast'));
   const silent: Fetcher = () => new Promise<never>(() => undefined);
   const late = await addToInbox({ url: 'https://www.youtube.com/watch?v=vid00000004' }, { fetch: silent, now: NOW, projects: root, timeoutMs: 30 });
-  assert.equal(late.embeddable, 'unknown');
-  assert.equal((await listInbox({ projects: root })).length, 4);
+  assert.deepEqual([late.embeddable, late.problem], ['unknown', 'YouTube did not answer within 0 seconds']);
+  // A link to a video that is not there is kept too, and says so, so Joel is told the link is dead.
+  const gone = await addToInbox({ url: 'https://www.youtube.com/watch?v=vid00000005' }, { fetch: web(404, 'Not Found').fetch, now: NOW, projects: root });
+  assert.equal(gone.problem, 'YouTube has no video at that address');
+  const listed = await listInbox({ projects: root });
+  assert.equal(listed.length, 5);
+  assert.equal(listed.find((found) => found.id === gone.id)!.problem, 'YouTube has no video at that address');
+  // Pasted again when YouTube answers: the find has its name, and the old reason is gone.
+  const named = await addToInbox({ url: 'https://www.youtube.com/watch?v=vid00000005' }, { fetch, now: NOW + 60_000, projects: root });
+  assert.deepEqual([named.id, named.title, named.problem], [gone.id, 'I ranked every Starfall Odyssey boss', undefined]);
+  assert.equal((await listInbox({ projects: root })).find((found) => found.id === gone.id)!.problem, undefined);
 });
 
 test('any other link is kept as a link, named from its own address, and never opened', async () => {
@@ -219,6 +231,11 @@ test('any other link is kept as a link, named from its own address, and never op
   assert.deepEqual([shown.kind, shown.title, shown.source, shown.rights, shown.embeddable], ['headline', 'nova quill tour dates announced', 'news.example.com', 'link-only', 'no']);
   const bare = asCandidate(await addToInbox({ url: 'https://www.example.org/?p=77' }, { fetch, now: NOW, projects: root }), NOW);
   assert.equal(bare.title, 'A link to example.org');
+  // A stray percent sign in the address is read as it is written: the find is kept and can still be shown.
+  const percent = await addToInbox({ url: 'https://shop.example.com/deals/50%-off-everything-today' }, { fetch, now: NOW, projects: root });
+  assert.equal(asCandidate(percent, NOW).title, '50% off everything today');
+  assert.equal(asCandidate(await addToInbox({ url: 'https://shop.example.com/deals/caf%C3%A9-opens-in-harbor-city' }, { fetch, now: NOW, projects: root }), NOW).title, 'café opens in harbor city');
+  for (const find of await listInbox({ projects: root })) assert.doesNotThrow(() => asCandidate(find, NOW));
   assert.equal(asked.length, 0);
 });
 
@@ -253,6 +270,9 @@ test('a screenshot is stored by its id and read back whole; PNG, JPEG and WebP a
   assert.equal(PICTURE_MAX_BYTES, 2 * 1024 * 1024);
   const biggest = await savePicture(dataUrl('image/png', most), { projects: root });
   assert.equal((await readPicture(biggest, { projects: root }))!.bytes.byteLength, PICTURE_MAX_BYTES);
+  // Line breaks inside it (as some programs write base64) mean nothing: the picture is the same one, 2 MB of it included.
+  const wrapped = `data:image/png;base64,${most.toString('base64').replace(/(.{76})/g, '$1\r\n')}\n`;
+  assert.equal(await savePicture(wrapped, { projects: root }), biggest);
 
   // Only an id a picture can have is ever looked for.
   for (const id of ['', 'nope', '../../inbox', `${find.pictureId}.png`, find.pictureId!.toUpperCase(), '0123456789ab']) assert.equal(await readPicture(id, { projects: root }), null, id);
@@ -285,6 +305,11 @@ test('a picture over 2 MB is refused, and so is a data address of any other type
   assert.equal(await add(dataUrl('image/webp', picture(PNG, 64))), 'That file says it is a WEBP picture and is not one, so it was not kept.');
   assert.equal(await add(dataUrl('image/png', PNG)), 'That file says it is a PNG picture and is not one, so it was not kept.');
   assert.equal(await add(`data:image/png;base64,${PNG.toString('base64')}<<<>>>`), 'That picture did not arrive whole. Try adding it again.');
+  assert.equal(await add(`data:image/png;base64,${PNG.toString('base64')}=====`), 'That picture did not arrive whole. Try adding it again.');
+  // A body made to be slow to check (a long run of spaces, then one wrong character) is turned away at once.
+  const started = Date.now();
+  assert.equal(await add(`data:image/png;base64,AAAA${' '.repeat(2_000_000)}<`), 'That picture did not arrive whole. Try adding it again.');
+  assert.ok(Date.now() - started < 3000, `it took ${Date.now() - started} ms`);
 
   // The words that came with a refused picture are not kept as half a find, and no file was written.
   assert.equal(asked.length, 0);
@@ -321,6 +346,7 @@ test('a find is taken out when dropped and marked when a day used it; pastes mad
 
   assert.equal(await markUsed(pasted[0]!.id, '2026-12-09', { projects: root }), true);
   assert.equal(await markUsed(pasted[1]!.id, 'tomorrow', { projects: root }), false);
+  assert.equal(await markUsed(pasted[1]!.id, '2026-13-45', { projects: root }), false);
   assert.equal(await markUsed('000000000000', '2026-12-09', { projects: root }), false);
   assert.deepEqual((await listInbox({ projects: root })).filter((find) => find.used).map((find) => [find.id, find.used]), [[pasted[0]!.id, '2026-12-09']]);
 
