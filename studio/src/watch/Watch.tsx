@@ -7,6 +7,8 @@ import { ARM_LINE, clipKey, emptyWatch, reduceWatch, watchTeller, watchView, typ
 /** The window is drawn at 1344x756, the size of its place in the React scene, and scaled to fit any other size. */
 const WIDTH = 1344;
 const HEIGHT = 756;
+/** How long the player is given to say it paused before a clip that is not moving is taken as paused. */
+const PAUSE_WAIT_MS = 1500;
 
 function useFit(): number {
   const fit = () => Math.min(window.innerWidth / WIDTH, window.innerHeight / HEIGHT) || 1;
@@ -167,6 +169,16 @@ export function Watch() {
       } else {
         playOnClick.current = false;
         ask((to) => to.pause());
+        // A clip that had stopped to load does not always say it was paused. If, a moment later, it still
+        // counts as playing and has not moved, the pause is taken as done: the studio must never be left
+        // believing a frozen clip is playing.
+        const clip = clipKey(live.current.item);
+        const at = player.current?.atSec() ?? 0;
+        setTimeout(() => {
+          if (clipKey(live.current.item) !== clip || live.current.play !== 'playing') return;
+          const now = player.current?.atSec() ?? at;
+          if (Math.abs(now - at) < 0.3) apply({ type: 'player', state: 'paused', atSec: now }, 'always');
+        }, PAUSE_WAIT_MS);
       }
     };
     const seen = () => apply({ type: 'hidden', hidden: document.visibilityState === 'hidden' });
