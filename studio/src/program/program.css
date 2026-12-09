@@ -5,6 +5,7 @@
  *   conversation  camera 48,48 1280x720 · cohost 1352,48 520x924 · caption under the camera
  *   chat          camera 48,48 960x540  · cohost 1032,48 · chat line 48,612 1824x420
  *   ending        camera 48,48 768x432  · cohost 840,48 · final board 48,504 1824x528
+ *   react         camera 1416,48 456x256 (small: the large place at 48,48 is for what is being reacted to)
  *   break         no camera: a card with the cohost
  */
 :root {
@@ -120,3 +121,6 @@ body.clear .p-cam { box-shadow: none; }
 .scene-ending .p-board { left: 48px; top: 504px; width: 1824px; height: 528px; }
 .scene-ending .p-caption { left: 64px; bottom: 616px; max-width: 736px; font-size: 32px; }
 .scene-ending .p-chat { left: 1131px; top: 360px; max-width: 700px; }
+
+/* React: an item is on. */
+.scene-react .p-cam { left: 1416px; top: 48px; width: 456px; height: 256px; }

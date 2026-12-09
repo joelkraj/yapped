@@ -25,9 +25,9 @@ const byName = (name: string) => collection.sources.find((s) => s.name === name)
 const scenes = collection.sources.filter((s) => s.id === 'scene');
 const bit = (n: number) => 1 << (n - 1);
 
-test('the collection is "Yapped" with the five program scenes, and none of Joel\'s own', () => {
+test('the collection is "Yapped" with the six program scenes, and none of Joel\'s own', () => {
   assert.equal(collection.name, 'Yapped');
-  assert.deepEqual(collection.scene_order.map((s) => s.name), ['Yapped Challenge', 'Yapped Conversation', 'Yapped Chat', 'Yapped Break', 'Yapped Ending']);
+  assert.deepEqual(collection.scene_order.map((s) => s.name), ['Yapped Challenge', 'Yapped Conversation', 'Yapped Chat', 'Yapped React', 'Yapped Break', 'Yapped Ending']);
   assert.deepEqual(scenes.map((s) => s.name).sort(), Object.values(OBS_SCENES).sort());
   assert.ok(!JSON.stringify(collection).includes('Just Chatting'));
   assert.ok(!JSON.stringify(collection).includes('NVIDIA Broadcast'), 'OBS does not open a camera device: the studio owns it');
@@ -59,6 +59,9 @@ test('every scene shows the one program page over the camera, and the camera fil
     assert.deepEqual({ x: camera.pos.x, y: camera.pos.y, w: camera.bounds.x, h: camera.bounds.y }, { x, y, w, h });
     assert.equal(camera.bounds_type, 2, 'fitted whole inside the hole');
   }
+  // The react scene keeps the camera small, top right: the large place on the left is for what is reacted to.
+  assert.deepEqual(CAMERA_HOLES.react, { x: 1416, y: 48, width: 456, height: 256 });
+  assert.ok(css.includes('.scene-react .p-cam { left: 1416px; top: 48px; width: 456px; height: 256px; }'), 'the page leaves the same hole');
 });
 
 test('the page has the program address, makes no sound and gets no control of OBS', () => {

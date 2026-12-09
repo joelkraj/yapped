@@ -34,9 +34,11 @@ export const CAMERA_HOLES: Record<ProgramScene, { x: number; y: number; width: n
   chat: { x: 48, y: 48, width: 960, height: 540 },
   break: null,
   ending: { x: 48, y: 48, width: 768, height: 432 },
+  // Small, top right: the big place on the left is for what is being reacted to.
+  react: { x: 1416, y: 48, width: 456, height: 256 },
 };
 
-const SCENE_ORDER: ProgramScene[] = ['challenge', 'conversation', 'chat', 'break', 'ending'];
+const SCENE_ORDER: ProgramScene[] = ['challenge', 'conversation', 'chat', 'react', 'break', 'ending'];
 
 export const SOURCE_NAMES = {
   program: 'Yapped program',

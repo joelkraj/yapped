@@ -6,7 +6,7 @@
  * `sourceTime = sessionTime - offsetSec`.
  */
 
-import type { DirectorCue, EditorialMarker, HealthState, MarkerKind, Participation, ShowState } from './production.js';
+import type { DirectorCue, EditorialMarker, HealthState, ItemBrief, MarkerKind, Participation, SegmentPlan, ShowState } from './production.js';
 
 export * from './production.js';
 export * from './publishing.js';
@@ -433,8 +433,12 @@ export type LiveCommand =
   | { type: 'game'; action: GameAction }
   /** A still from the creator's camera, as a base64 JPEG, for a cohost that has been allowed to see them. */
   | { type: 'frame'; jpeg: string }
-  /** Someone in the stream's chat said something; with `gift`, they sent money with it ("$5"). */
-  | { type: 'chat'; who: string; text: string; gift?: string }
+  /** Someone in the stream's chat said something; with `gift`, they sent money with it ("$5"). `picked`: a line the creator chose from the desk for the two of them to answer. */
+  | { type: 'chat'; who: string; text: string; gift?: string; picked?: boolean }
+  /** The show put a stream item on (or, with null, took it off) in this connection's segment: what the cohost is told about it. Sent by the engine's own show, never by the studio. */
+  | { type: 'item'; item: ItemBrief | null; segment?: { title: string; type: SegmentPlan['type']; notes?: string } }
+  /** The watch window began or stopped playing a clip (also sent every few seconds while one plays). `atSec` is where in the clip, `atEpochMs` when the studio saw it. */
+  | { type: 'watching'; on: boolean; itemId?: string; atSec?: number; atEpochMs: number }
   /** Dismiss the cue on the monitor. */
   | { type: 'direction-dismiss'; id: string }
   /** Stop (or allow again) all private direction, at once, including any being prepared. */

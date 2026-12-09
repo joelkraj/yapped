@@ -14,6 +14,8 @@ export const OBS_SCENES: Record<ProgramScene, string> = {
   chat: 'Yapped Chat',
   break: 'Yapped Break',
   ending: 'Yapped Ending',
+  // Whatever is being reacted to, large, with the camera small beside it.
+  react: 'Yapped React',
 };
 
 let made: ObsControl | null = null;

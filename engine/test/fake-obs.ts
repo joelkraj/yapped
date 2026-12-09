@@ -11,7 +11,7 @@ import { obsAuth } from '../src/show/obs.js';
  */
 
 export const PASSWORD = 'not-the-real-password-8c1f';
-export const SCENES = ['Yapped Challenge', 'Yapped Conversation', 'Yapped Chat', 'Yapped Break', 'Yapped Ending'];
+export const SCENES = ['Yapped Challenge', 'Yapped Conversation', 'Yapped Chat', 'Yapped React', 'Yapped Break', 'Yapped Ending'];
 export const ALL = ['GetVersion', 'GetCurrentProgramScene', 'SetCurrentProgramScene', 'GetSceneList', 'StartRecord', 'StopRecord', 'GetRecordStatus', 'GetStreamStatus', 'GetStats', 'StartStream', 'StopStream', 'GetInputList', 'GetStreamServiceSettings'];
 
 export interface Received { type: string; data?: Record<string, unknown>; connection: number }

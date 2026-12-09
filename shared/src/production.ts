@@ -218,8 +218,94 @@ export interface Proposal {
 
 export type SegmentKind = 'challenge' | 'conversation' | 'chat' | 'break';
 
-/** Scenes of the public program. */
-export type ProgramScene = 'challenge' | 'conversation' | 'chat' | 'break' | 'ending';
+/**
+ * Scenes of the public program. 'react' is the scene whenever a stream item is on: the thing being
+ * reacted to is large, the camera and the cohost sit beside it. No segment needs to ask for it.
+ */
+export type ProgramScene = 'challenge' | 'conversation' | 'chat' | 'break' | 'ending' | 'react';
+
+// ---------- What a stream segment reacts to ----------
+
+/** What kind of thing an item is: a clip, someone's post, a news headline, or a topic with nothing to show but its name. */
+export type StreamItemKind = 'video' | 'post' | 'headline' | 'topic';
+
+/**
+ * One thing to react to in a stream segment. "Public" fields may be shown to viewers; "private" ones
+ * are for Joel's desk or for the cohost and never reach the program or the watch window.
+ */
+export interface StreamItem {
+  /** Lower-case letters, digits and dashes, unique in the show. */
+  id: string;
+  kind: StreamItemKind;
+  /** Public, 120 characters at most. */
+  title: string;
+  /** Public, 60 at most: the outlet, the channel, or where Joel found it. */
+  source: string;
+  /** Where it is, always https. */
+  url?: string;
+  /** A clip the official player may show. */
+  embed?: { provider: 'youtube'; videoId: string; startSec?: number; endSec?: number };
+  /** Public, 600 at most: a post's own words, or Joel's own note. */
+  text?: string;
+  /** Public, 60 at most: who wrote the post. */
+  author?: string;
+  /** Public, 20 at most: where the post is from ("X", "TikTok", "Reddit", "Instagram", "Bluesky"). */
+  via?: string;
+  /** A picture Joel put in the inbox, by its id there. Never an address. */
+  picture?: { id: string };
+  /** Private, 400 at most: the feed's own description, or what a video read found. */
+  summary?: string;
+  durationSec?: number;
+  /** Private, 200 at most: why it is in today's show. */
+  why: string;
+  /** Private, 300 at most: Joel's own angle on it. */
+  angle?: string;
+  /** Private, 700 at most: the cohost's position on it. */
+  cohost?: string;
+  /** Up to six moments worth stopping at; a time only when a video was really read. */
+  beats?: { note: string; atSec?: number }[];
+  /** A stand-in, put on only when the item before it cannot be shown. */
+  backup?: boolean;
+  /** What may be done with it on stream: shown in the player, linked to only, or read as Joel's own words. */
+  rights: 'embed' | 'link-only' | 'own-words';
+  /** Where it came from, when (ISO time), and its id there. */
+  origin: { from: 'inbox' | 'trends' | 'youtube-rss' | 'youtube-api' | 'news-rss' | 'hackernews' | 'bluesky' | 'game'; at: string; id?: string };
+}
+
+/** What a segment carries of the day: which part of the stream it is, and what is reacted to in it, in order. */
+export interface SegmentPlan {
+  type: 'open' | 'hits' | 'story' | 'react' | 'posts' | 'bit' | 'reset' | 'close';
+  items: StreamItem[];
+  /** Private, 600 at most: Joel's notes for the part. */
+  notes?: string;
+}
+
+/** Where an item stands in its show. 'unshowable': it could not be shown (a clip that refuses to play). */
+export type ItemStatus = 'pending' | 'current' | 'done' | 'skipped' | 'unshowable';
+
+/** An item as the cohost's live session is told it: what it is and the cohost's own brief, never Joel's why or angle. */
+export interface ItemBrief {
+  id: string;
+  kind: StreamItemKind;
+  title: string;
+  source: string;
+  text?: string;
+  author?: string;
+  via?: string;
+  summary?: string;
+  cohost?: string;
+  beats?: { note: string; atSec?: number }[];
+}
+
+/** An item as the public program may show it. Nothing else of an item ever reaches the program. */
+export interface PublicItem {
+  kind: StreamItemKind;
+  title: string;
+  source: string;
+  text?: string;
+  author?: string;
+  via?: string;
+}
 
 export interface Segment {
   id: string;
@@ -231,6 +317,8 @@ export interface Segment {
   budgetSec?: number;
   participation: Participation;
   scene: ProgramScene;
+  /** What the segment reacts to, when it is a stream part with items. A game or a break carries none. */
+  plan?: SegmentPlan;
 }
 
 /** A show's plan: its segments in order. */
@@ -258,6 +346,8 @@ export interface ShowState {
   held?: boolean;
   /** The game has reached that boundary and is holding there now. */
   holding?: boolean;
+  /** The item that is on now (StreamItem.id), or null when none is. While one is on the scene is 'react'. */
+  itemId?: string | null;
 }
 
 // ---------- Public program ----------
@@ -283,6 +373,10 @@ export interface ProgramSnapshot {
   caption: { who: 'creator' | 'cohost' | 'reader'; text: string } | null;
   chat: { who: string; text: string } | null;
   status: 'live' | 'reconnecting' | 'hold' | 'idle';
+  /** The item being reacted to, as viewers may see it named, or null when none is on. */
+  item?: PublicItem | null;
+  /** One true line about the pair ("Gremlin leads 4-2"), only when Joel turned it on. */
+  pairLine?: string | null;
 }
 
 /** The program socket only ever carries snapshots. It accepts nothing. */

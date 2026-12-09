@@ -9,6 +9,7 @@ export const SCENES: { id: ProgramScene; label: string }[] = [
   { id: 'challenge', label: 'Challenge' },
   { id: 'conversation', label: 'Conversation' },
   { id: 'chat', label: 'Chat' },
+  { id: 'react', label: 'React' },
   { id: 'break', label: 'Break' },
   { id: 'ending', label: 'Ending' },
 ];
