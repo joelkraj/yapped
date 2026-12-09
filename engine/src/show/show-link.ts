@@ -6,7 +6,9 @@ import { getSession } from '../project.js';
 import { restreamStatus, restreamToken } from '../live/restream.js';
 import { chatDesk, SHOW_CHAT_BUDGET, type ChatLine, type ChatVerdict } from './chat-desk.js';
 import { chatHealth, destinationHealth, diskHealth, liveWatch, obsOffHealth, readDestinations, recordingHealth, restreamHealth, type Destination, type RecordingSample } from './health.js';
+import { briefOf, publicItem } from './items.js';
 import { engineObs, OBS_SCENES } from './obs-link.js';
+import { program } from './program.js';
 import { createShows, SHOW_ID, type Shows } from './shows.js';
 import { spendingHealth } from '../budget/budget.js';
 
@@ -18,11 +20,24 @@ import { spendingHealth } from '../budget/budget.js';
 
 let made: Shows | null = null;
 
-/** The engine's shows, in `projects/_shows`. A show's scene moves OBS too, when OBS control is on. */
+/** The show whose item the program is naming now, so another show being put away cannot take it down. */
+let itemShow: string | null = null;
+
+/**
+ * The engine's shows, in `projects/_shows`. A show's scene moves OBS too, when OBS control is on, and
+ * the item a show puts on is named on the program, by its public fields only (items.ts publicItem).
+ */
 export function engineShows(): Shows {
   if (!made) {
     made = createShows(path.join(projectsDir, '_shows'), undefined, {
       onScene: (scene) => void engineObs()?.setScene(OBS_SCENES[scene]).catch(() => undefined),
+      onItem: (item, record) => {
+        const showId = record.rundown.showId;
+        if (item) itemShow = showId;
+        else if (itemShow !== null && itemShow !== showId) return;
+        else itemShow = null;
+        program.setItem(item ? publicItem(item) : null);
+      },
     });
     const shows = made;
     // Waiting advances and budgets are looked at every couple of seconds. The timer never keeps the engine up.
@@ -75,7 +90,10 @@ export function showTap(
   // session is told them as the same commands the studio's own controls send: its direction acts on them,
   // the show only says what they are. Only for this connection's own segment: a connection being closed at
   // a boundary is not given the next segment's.
-  const applied: { participation: Participation | null; cohostMuted: boolean; directionMuted: boolean } = { participation: null, cohostMuted: false, directionMuted: false };
+  // The item that is on is told the same way: one command each time it changes, with what the cohost may
+  // know of it (items.ts briefOf) and which part of the stream this is. A connection that opens while an
+  // item is on is told it with its first state; one that opens with none on is told nothing.
+  const applied: { participation: Participation | null; cohostMuted: boolean; directionMuted: boolean; itemId: string | null } = { participation: null, cohostMuted: false, directionMuted: false, itemId: null };
   const directed = (state: ShowState) => {
     if (!direct || state.segmentId !== segmentId) return;
     if (state.participation !== applied.participation) {
@@ -89,6 +107,20 @@ export function showTap(
     if (state.directionMuted !== applied.directionMuted) {
       applied.directionMuted = state.directionMuted;
       direct({ type: 'direction-mute', on: state.directionMuted });
+    }
+    const itemId = state.itemId ?? null;
+    if (itemId !== applied.itemId) {
+      const segment = shows().get(showId).rundown.segments.find((s) => s.id === segmentId);
+      const item = itemId ? segment?.plan?.items.find((one) => one.id === itemId) : null;
+      // (An item the show no longer has cannot be told: the next change is.)
+      if (itemId && !item) return;
+      applied.itemId = itemId;
+      const plan = segment?.plan;
+      direct({
+        type: 'item',
+        item: item ? briefOf(item) : null,
+        ...(segment && plan ? { segment: { title: segment.title, type: plan.type, ...(plan.notes ? { notes: plan.notes } : {}) } } : {}),
+      });
     }
   };
   // The show's state goes out after whatever event is being sent now, never in the middle of it.

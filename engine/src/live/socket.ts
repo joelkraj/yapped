@@ -1002,7 +1002,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   const sendShow = (state: ShowState) => {
     // Once the show has moved on to another segment, this connection's direction no longer speaks for it.
     const ours = showNow ? showNow.segmentId === url.searchParams.get('segment') : true;
-    const merged: ShowState = showNow && (!directed || !ours) ? showNow : showNow ? { ...state, showId: showNow.showId, segmentId: showNow.segmentId, segmentIndex: showNow.segmentIndex, startedAt: showNow.startedAt, scene: showNow.scene } : state;
+    const merged: ShowState = showNow && (!directed || !ours) ? showNow : showNow ? { ...state, showId: showNow.showId, segmentId: showNow.segmentId, segmentIndex: showNow.segmentIndex, startedAt: showNow.startedAt, scene: showNow.scene, itemId: showNow.itemId } : state;
     const said = JSON.stringify(merged);
     if (said === showSent) return;
     showSent = said;

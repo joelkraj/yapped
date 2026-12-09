@@ -116,7 +116,9 @@ export async function handleShow(req: http.IncomingMessage, res: http.ServerResp
     sendJson(res, 200, saved);
     return true;
   }
-  // Shows: the list, a new one, one of them, and what happened in it.
+  // Shows: the list, a new one, one of them, and what happened in it. A new show is its title and segments
+  // (a stream segment may carry a plan with its items), and may say rehearsal: false, the day it is for
+  // and its purpose ('run-through' or 'tonight'); the store checks every one of them.
   if (url.pathname === '/api/show/shows') {
     if (req.method === 'GET') {
       sendJson(res, 200, await engineShows().list());
@@ -169,6 +171,12 @@ export async function handleShow(req: http.IncomingMessage, res: http.ServerResp
         },
         rehearsal: () => shows.rehearsal(showId, on),
         'auto-advance': () => shows.autoAdvance(showId, on),
+        // What a stream segment reacts to: put one on ({ itemId } or { step: 1 | -1 }), mark one, add one.
+        item: () => shows.item(showId, { itemId: body.itemId, step: body.step }),
+        'item-status': () => shows.itemStatus(showId, body.itemId, body.status),
+        'item-add': () => shows.itemAdd(showId, id, body.item),
+        // Put away a show that will not be played. Refused while a session is open on it.
+        abandon: () => shows.abandon(showId),
       };
       const run = done[action];
       if (!run) return false;
