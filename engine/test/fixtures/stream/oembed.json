@@ -1,0 +1,13 @@
+{
+  "title": "I ranked every Starfall Odyssey boss",
+  "author_name": "Pixel Parlor",
+  "author_url": "https://www.youtube.com/@pixelparlor-example",
+  "type": "video",
+  "height": 113,
+  "width": 200,
+  "version": "1.0",
+  "provider_name": "YouTube",
+  "provider_url": "https://www.youtube.com/",
+  "thumbnail_url": "https://i.example.com/vi/vid00000001/hqdefault.jpg",
+  "html": "<iframe width=\"200\" height=\"113\" src=\"https://www.youtube.com/embed/vid00000001?feature=oembed\" title=\"I ranked every Starfall Odyssey boss\"></iframe>"
+}

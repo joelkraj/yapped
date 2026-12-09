@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A made-up publisher's feed. Every outlet, person, show and game in it is invented. -->
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>The Daily Example</title>
+    <link>https://news.example.com/</link>
+    <atom:link href="https://news.example.com/feed.xml" rel="self" type="application/rss+xml" />
+    <description>News that never happened, for tests.</description>
+    <item>
+      <title>Nova Quill announces Starfall Odyssey tour dates</title>
+      <link>https://news.example.com/culture/nova-quill-tour?utm_source=rss&amp;utm_medium=feed</link>
+      <guid isPermaLink="false">daily-example-1001</guid>
+      <dc:creator>A Made-up Reporter</dc:creator>
+      <pubDate>Wed, 09 Dec 2026 15:00:00 GMT</pubDate>
+      <description><![CDATA[<p>The singer <a href="https://news.example.com/people/nova-quill">Nova Quill</a> said on Wednesday that the Starfall Odyssey tour will open in Harbor City in March and run for forty nights across three continents, with tickets on sale next week &amp; a second leg promised for the autumn. Fans who bought the game&#8217;s deluxe edition are being offered the first pick of the seats, which has already started an argument about whether that is fair to everyone else.</p><p>The post <a href="https://news.example.com/culture/nova-quill-tour">Nova Quill announces Starfall Odyssey tour dates</a> appeared first on The Daily Example.</p>]]></description>
+      <content:encoded><![CDATA[<p>THE WHOLE ARTICLE, WHICH IS NEVER READ: paragraph after paragraph of the story itself.</p>]]></content:encoded>
+    </item>
+    <item>
+      <title>Starfall Odyssey review: the sequel nobody expected</title>
+      <link>https://news.example.com/games/starfall-odyssey-review</link>
+      <pubDate>Wed, 09 Dec 2026 11:30:00 GMT</pubDate>
+      <description>It shouldn&amp;#8217;t work &amp;amp; yet it does. &lt;b&gt;Nine out of ten.&lt;/b&gt;</description>
+    </item>
+    <item>
+      <title>Veteran actor Corin Vale dies at 91</title>
+      <link>https://news.example.com/obituaries/corin-vale</link>
+      <pubDate>Wed, 09 Dec 2026 09:00:00 GMT</pubDate>
+      <description>The stage and screen actor Corin Vale has died at his home, his family said.</description>
+    </item>
+    <item>
+      <title>Why everyone is arguing about the Lantern Hollow finale</title>
+      <link>http://news.example.com/tv/lantern-hollow-finale-argument/</link>
+      <pubDate>Tue, 08 Dec 2026 22:15:00 GMT</pubDate>
+      <description>Half the audience says the ending was earned. The other half wants the last hour back.</description>
+    </item>
+    <item>
+      <title>A story with no link is left out</title>
+      <pubDate>Tue, 08 Dec 2026 20:00:00 GMT</pubDate>
+      <description>Nothing can be opened, so nothing is offered.</description>
+    </item>
+    <item>
+      <title>Harbor City council approves the new tram line</title>
+      <link>https://news.example.com/local/tram-line</link>
+      <pubDate>Fri, 20 Nov 2026 08:00:00 GMT</pubDate>
+      <description>Three weeks old: not this week's news.</description>
+    </item>
+  </channel>
+</rss>

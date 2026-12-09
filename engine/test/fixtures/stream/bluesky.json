@@ -1,0 +1,59 @@
+{
+  "about": "Replies in the shape Bluesky's public view gives: one handle's own posts, and a search. Every handle and post is invented.",
+  "author": {
+    "feed": [
+      {
+        "post": {
+          "uri": "at://did:plc:fixture0001/app.bsky.feed.post/3kfixture001",
+          "cid": "bafyfixture001",
+          "author": { "did": "did:plc:fixture0001", "handle": "pixelparlor.example.social", "displayName": "Pixel Parlor" },
+          "record": { "$type": "app.bsky.feed.post", "text": "Hot take: the Lantern Hollow finale was perfect and you are all wrong.", "createdAt": "2026-12-09T14:00:00.000Z" },
+          "likeCount": 320,
+          "repostCount": 41,
+          "indexedAt": "2026-12-09T14:00:02.000Z",
+          "labels": []
+        }
+      },
+      {
+        "post": {
+          "uri": "at://did:plc:fixture0001/app.bsky.feed.post/3kfixture002",
+          "author": { "did": "did:plc:fixture0001", "handle": "pixelparlor.example.social" },
+          "record": { "text": "A reply, which is half a conversation and is left out.", "createdAt": "2026-12-09T13:00:00.000Z", "reply": { "parent": { "uri": "at://did:plc:fixture0009/app.bsky.feed.post/3kfixture900" } } },
+          "likeCount": 4
+        }
+      },
+      {
+        "post": {
+          "uri": "at://did:plc:fixture0003/app.bsky.feed.post/3kfixture003",
+          "author": { "did": "did:plc:fixture0003", "handle": "someoneelse.example.social" },
+          "record": { "text": "Somebody else's post that the handle passed on: not its own words.", "createdAt": "2026-12-09T12:00:00.000Z" },
+          "likeCount": 900
+        },
+        "reason": { "$type": "app.bsky.feed.defs#reasonRepost" }
+      }
+    ]
+  },
+  "search": {
+    "posts": [
+      {
+        "uri": "at://did:plc:fixture0004/app.bsky.feed.post/3kfixture004",
+        "author": { "did": "did:plc:fixture0004", "handle": "stranger.example.social" },
+        "record": { "text": "Starfall Odyssey is the best game of the year, fight me.", "createdAt": "2026-12-09T16:00:00.000Z" },
+        "likeCount": 90
+      },
+      {
+        "uri": "at://did:plc:fixture0005/app.bsky.feed.post/3kfixture005",
+        "author": { "did": "did:plc:fixture0005", "handle": "labelled.example.social" },
+        "record": { "text": "A post the service has put a warning on is left out.", "createdAt": "2026-12-09T15:00:00.000Z" },
+        "likeCount": 5000,
+        "labels": [{ "val": "graphic-media" }]
+      },
+      {
+        "uri": "at://did:plc:fixture0006/app.bsky.feed.post/3kfixture006",
+        "author": { "did": "did:plc:fixture0006", "handle": "empty.example.social" },
+        "record": { "text": "   ", "createdAt": "2026-12-09T15:30:00.000Z" },
+        "likeCount": 12
+      }
+    ]
+  }
+}
