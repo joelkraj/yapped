@@ -10,6 +10,10 @@
     "test": "pnpm --filter @yapped/game-core test && pnpm --filter @yapped/engine test",
     "test:capture": "pnpm --filter @yapped/studio build && pnpm --filter @yapped/engine capture-test",
     "phone": "pnpm --filter @yapped/studio build && pnpm --filter @yapped/engine start",
+    "start": "pnpm --filter @yapped/studio build && pnpm --filter @yapped/engine start",
+    "engine:forever": "pnpm --filter @yapped/studio build && pnpm --filter @yapped/engine forever",
+    "day": "pnpm --filter @yapped/engine day",
+    "ready": "pnpm --filter @yapped/engine ready",
     "shorts": "pnpm --filter @yapped/engine auto-edit",
     "test:render": "pnpm --filter @yapped/engine render-test",
     "test:record": "pnpm --filter @yapped/studio build && pnpm --filter @yapped/engine record-test"
