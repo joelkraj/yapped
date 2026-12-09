@@ -1343,6 +1343,8 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
    * that?", auction-haiku-scripted 155.0-172.8).
    */
   let verdict: 'conceded' | 'claimed' | 'open' | null = null;
+  /** It was told to concede after the boards were out, before the end of a mystery draft was called (see endBlind). */
+  let toldToConcede = false;
   let lastBoardAnswer = '';
   let remindedAnswer = '';
   /**
@@ -3284,8 +3286,11 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
                 ? ENDS_AHEAD(worst('creator'))
                 : ENDS_CLOSE;
       if (boastEnd) boast!.done = true;
+      // How the game was called, for the record (see verdict), the way endBuildOff keeps it: its own board
+      // the worse, it concedes; the better, it claims it; close or no judge, it may do either, so nobody called it.
+      verdict = boastEnd === 'came' || (!boastEnd && judged?.better === 'creator') ? 'conceded' : boastEnd === 'gone' || judged?.better === 'cohost' ? 'claimed' : 'open';
       set.cue(`Both lineups have been read. ${ask}${boastEnd ? '' : bitClause(true)}`, true, 0);
-    }
+    } else verdict ??= toldToConcede ? 'conceded' : 'open';
     set.publish();
   }
 
@@ -5015,6 +5020,7 @@ export function createBlindAuction(deck: AuctionDeck, set: Set, cohostName: stri
           // concede." "Never." In the reference drafts the worse-off player owns it in 7 of 10.) With the
           // category a secret, the judge says which board is the worse, and which pick (see askJudge).
           verdictAsked = true;
+          toldToConcede = true;
           const worst = secret && judged?.worst.cohost ? inASentence(judged.worst.cohost.name) : undefined;
           set.inform?.(`Concede now, in six words or fewer, naming your worst pick${worst ? `, ${worst}` : ''}. Nothing after it.`);
         } else if (discussingBoards && !verdictAsked && SETTLING_THE_DRAFT.test(text)) {
