@@ -222,6 +222,8 @@ test('reading the record picks up what was recorded since, and reads nothing els
   await sleep(30);
   writeEvents(path.join(root, WHO), [whoAmI(0, 4)]);
   fs.utimesSync(eventsOfWho, atime, mtime);
+  // (Where the disk cannot say when a file was made, it reads as made just now, and is read again: the safe side.)
+  const putBack = fs.statSync(eventsOfWho).birthtimeMs < Date.parse(stampBefore);
   // And a new recording: read.
   makeSession(root, '2026-12-05-19-00-00-eeeeee', { deck: { id: 'movie-villains', title: 'Movie villains', format: 'who-am-i' }, lines: [whoAmI(2, 0)] });
 
@@ -230,7 +232,7 @@ test('reading the record picks up what was recorded since, and reads nothing els
     ['2026-12-05-19-00-00-eeeeee', 'creator'],
     [DUEL, 'cohost'],
     [AUCTION, 'none'],
-    [WHO, 'creator'],
+    [WHO, putBack ? 'creator' : 'cohost'],
   ]);
   const stored = JSON.parse(fs.readFileSync(pairFile('gremlin', root), 'utf8'));
   assert.ok(Date.parse(stored.scannedAt) > Date.parse(stampBefore));

@@ -362,6 +362,7 @@ test('what the record does hold is let through, and so is talk that is not about
   fine('That took 3 to 5 minutes');
   fine('Which leads to the worst pick of the night');
   fine('Gremlin got the last word');
+  fine('Joel won 5 bucks on that one');
   fine('No one wins when the fog machine comes out');
   fine('The lead singer of the band was on the list');
   fine('Gremlin tied up the bidding');

@@ -600,6 +600,8 @@ export function checkPairClaims(text: string, facts: PairFacts, names: PairNames
     const given = match.groups?.n ?? match.groups?.m ?? '';
     // ("No one wins" is not a count of wins.)
     if (match.groups?.n && /^one$/i.test(given) && /wins$/i.test(match[0])) continue;
+    // ("Won 5 bucks" is not five wins.)
+    if (match.groups?.m && UNIT.test(said.slice((match.index ?? 0) + match[0].length))) continue;
     const wins = numberOf(given);
     const who = sideNamed(said, match.index ?? 0, names);
     const holds = who ? score[who] === wins : score.creator === wins || score.cohost === wins;
