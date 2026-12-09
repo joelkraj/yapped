@@ -6,6 +6,8 @@ import react from '@vitejs/plugin-react';
 // build works behind the Vite dev proxy and when the engine serves it directly.
 // The program page (program.html, for OBS) is a second entry with nothing of the
 // studio in it; it talks only to the program's own server, on the engine's port + 1.
+// The watch window (watch.html, the clip or post being reacted to) is a third entry, served beside the
+// studio because the studio opens it; it talks only to the studio window that opened it, never the engine.
 export default defineConfig({
   plugins: [react()],
   build: {
@@ -13,6 +15,7 @@ export default defineConfig({
       input: {
         studio: fileURLToPath(new URL('./index.html', import.meta.url)),
         program: fileURLToPath(new URL('./program.html', import.meta.url)),
+        watch: fileURLToPath(new URL('./watch.html', import.meta.url)),
       },
     },
   },

@@ -1,0 +1,68 @@
+/*
+ * The watch window at 1344x756, the size of its place in the React scene. One of three things fills it:
+ *   slate    nothing to show: plain and dark
+ *   player   YouTube's own player, edge to edge, with nothing drawn over it
+ *   card     a headline, a topic, a post's words, or a screenshot with who posted it underneath
+ * Until the window has been clicked once, a notice sits over whichever it is.
+ */
+:root {
+  --w-bg: #14161c;
+  --w-panel: #1d2029;
+  --w-line: #2e3340;
+  --w-text: #f2f3f7;
+  --w-muted: #a3a9b8;
+  --w-accent: #ff8a1f;
+  color-scheme: dark;
+}
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--w-bg);
+  color: var(--w-text);
+  font: 600 32px/1.25 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+.w-viewport { position: relative; width: 100vw; height: 100vh; overflow: hidden; }
+.w-stage { position: absolute; left: 50%; top: 50%; width: 1344px; height: 756px; overflow: hidden; background: var(--w-bg); }
+
+.w-slate { position: absolute; inset: 0; }
+
+/* The clip. */
+.w-player { position: absolute; inset: 0; background: #000; }
+.w-player iframe { display: block; width: 100%; height: 100%; border: 0; }
+
+/* A card of words. */
+.w-card { position: absolute; inset: 0; box-sizing: border-box; padding: 56px 64px 48px; display: flex; flex-direction: column; gap: 22px; }
+.w-kind { font-size: 24px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--w-accent); }
+.w-who { display: flex; align-items: baseline; gap: 18px; font-size: 38px; }
+.w-who span { font-size: 28px; color: var(--w-muted); }
+.w-title { margin: 0; font-size: 76px; font-weight: 800; line-height: 1.08; overflow: hidden; overflow-wrap: anywhere; }
+.w-card.medium .w-title { font-size: 60px; }
+.w-card.long .w-title { font-size: 48px; }
+/* A headline on its own sits in the middle of the card, between its kind and where it is from. */
+.w-card:not(.worded) .w-title { margin-top: auto; }
+.w-text { margin: 0; flex: 1; min-height: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 500; font-size: 54px; line-height: 1.22; }
+.w-card.medium .w-text { font-size: 42px; }
+.w-card.long .w-text { font-size: 31px; line-height: 1.3; }
+/* A post with its own words: the title is the small line above them. */
+.w-card.worded .w-title { font-size: 34px; font-weight: 700; color: var(--w-muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.w-foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 44px; }
+.w-source { font-size: 28px; color: var(--w-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-line { margin-left: auto; padding: 8px 20px; border-radius: 999px; background: var(--w-panel); border: 2px solid var(--w-line); font-size: 24px; font-style: normal; color: var(--w-muted); white-space: nowrap; }
+
+/* A screenshot: the picture, whole, with who posted it underneath. */
+.w-card.w-shot { padding: 0; gap: 0; }
+.w-shot img { display: block; width: 100%; flex: 1; min-height: 0; object-fit: contain; background: #000; }
+.w-under { flex: none; box-sizing: border-box; height: 84px; padding: 0 40px; display: flex; align-items: center; gap: 18px; background: var(--w-panel); border-top: 2px solid var(--w-line); font-size: 32px; }
+.w-under span { font-size: 26px; color: var(--w-muted); }
+
+/*
+ * Until the first click, a notice over the whole window (so the click lands on this page, not inside the
+ * player): in the middle of the empty slate, and small at the top of an item so the item can still be read.
+ */
+.w-arm { position: absolute; inset: 0; box-sizing: border-box; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.w-arm span { padding: 16px 38px; border-radius: 999px; background: #000c; border: 2px solid var(--w-line); font-size: 44px; }
+.w-arm.over { align-items: flex-start; padding-top: 18px; }
+.w-arm.over span { padding: 10px 28px; font-size: 28px; }
