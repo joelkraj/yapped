@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
+    "forever": "tsx scripts/run-engine.ts",
     "typecheck": "tsc --noEmit -p .",
     "test": "tsx --test test/*.test.ts",
     "capture-test": "tsx scripts/capture-test.ts",
@@ -39,7 +40,14 @@
     "replay-test": "tsx scripts/replay-test.ts",
     "obs-collection": "tsx scripts/obs-collection.ts",
     "publish-discover": "tsx scripts/publish-discover.ts",
-    "check-setup": "tsx scripts/check-setup.ts"
+    "check-setup": "tsx scripts/check-setup.ts",
+    "tidy-shows": "tsx scripts/tidy-shows.ts",
+    "day": "tsx scripts/day.ts",
+    "topics": "tsx scripts/topics.ts",
+    "stream-plan": "tsx scripts/stream-plan.ts",
+    "pair": "tsx scripts/pair.ts",
+    "ready": "tsx scripts/ready.ts",
+    "evidence-day": "tsx scripts/evidence-day.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",
