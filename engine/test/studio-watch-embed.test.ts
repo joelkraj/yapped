@@ -132,4 +132,11 @@ test("the player's numbers become playing, paused, ended, or blocked with its er
   assert.equal(blockedWhy(101), blockedWhy(150));
   // No number at all: the player never loaded.
   assert.match(blockedWhy(undefined), /did not load/);
+  // A number that is not on the list: the player did load and YouTube refused the video, so the
+  // sentence says that, with the number, and does not send anyone to check the connection.
+  for (const code of [1, 3, 99, 151, 1000]) {
+    assert.equal(blockedWhy(code), `YouTube would not play this video here (its error ${code}). Open it on YouTube instead.`);
+    assert.doesNotMatch(blockedWhy(code), /did not load|connection/);
+  }
+  for (const code of BLOCK_CODES) assert.doesNotMatch(blockedWhy(code), /did not load/, `error ${code} is not a player that did not load`);
 });

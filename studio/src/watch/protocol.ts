@@ -210,5 +210,7 @@ export function blockedWhy(code: number | undefined): string {
   if (code === 153) return 'YouTube could not tell which page was asking for it. Try opening the studio at its localhost address instead of 127.0.0.1.';
   if (code === 2) return 'YouTube did not accept this video address.';
   if (code === 5) return 'The browser could not play this video.';
-  return 'The YouTube player did not load. Check the internet connection, or open it on YouTube instead.';
+  // No number at all: the player itself never came up. Any other number is YouTube refusing the video.
+  if (code === undefined) return 'The YouTube player did not load. Check the internet connection, or open it on YouTube instead.';
+  return `YouTube would not play this video here (its error ${code}). Open it on YouTube instead.`;
 }
