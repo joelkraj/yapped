@@ -257,14 +257,14 @@ export function tally(rows: readonly PairRow[]): PairTally {
 const leaderOf = (score: PairTally): PairSide | null => (score.creator === score.cohost ? null : score.creator > score.cohost ? 'creator' : 'cohost');
 
 /** How a game ended, in a few words, or '' for one with nothing to say (left open, or no winner by its nature). */
-function resultSaid(row: PairRow, names: PairNames): string {
+export function resultSaid(row: PairRow, names: PairNames): string {
   if (row.winner === 'none') return row.claim ? `${names.cohost} called it a win and ${names.creator} has not agreed` : '';
   const score = row.score;
   if (row.winner === 'draw') return score ? `a draw, ${score.creator}-${score.cohost}` : 'a draw';
   const name = names[row.winner];
   if (row.settledBy) return `${name} won, ruled on afterwards`;
   if (!score) return `${name} won`;
-  return score.creator === score.cohost ? `${name} won on the tiebreak after ${score.creator}-${score.cohost}` :`${name} won ${Math.max(score.creator, score.cohost)}-${Math.min(score.creator, score.cohost)}`;
+  return score.creator === score.cohost ? `${name} won on the tiebreak after ${score.creator}-${score.cohost}` : `${name} won ${Math.max(score.creator, score.cohost)}-${Math.min(score.creator, score.cohost)}`;
 }
 
 /**
