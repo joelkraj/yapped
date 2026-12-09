@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { DeckSummary, HealthState, PresetId } from '@yapped/shared';
 import { engineFetch } from '../engine';
 import { deckLabel } from '../Phone';
-import { openCameraWindow, showInCameraWindow } from './camera-window';
+import { cameraWindowState, openCameraWindow, showInCameraWindow } from './camera-window';
+import { chatLine, localDay, panelShown, showOptions, SOLO_BANNER, windowWarning, type CameraWindowState } from './on-air';
 import { showFlow } from './segment-flow';
 import { blankSegment, broadcastAllowed, budgetLine, chipName, chipTone, movedOrder, newShowRequest, PARTICIPATIONS, rundownRows, SCENES, STREAM_CONFIRM, type ChatCandidate, type DraftSegment, type PreflightView, type ShowSummary, type ShowView } from './show-view';
 import './show-panel.css';
@@ -22,40 +23,51 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
  * the program scene (only the five Yapped scenes), health, approved chat for the program, and the
  * broadcast preflight with a Start broadcast button that needs a deliberate confirm.
  *
- * Opt-in: it shows with ?show=1 (or ?obs=1, which also offers the clean camera window OBS captures).
- * Without either nothing shows and nothing changes. Arming a show makes the next Start open its current
+ * It shows when a show made for today exists, while a show is armed, or with ?show=1 or ?obs=1 as
+ * before; otherwise nothing shows and nothing changes. Arming a show makes the next Start open its current
  * segment; from then on each segment change closes the live connection at a legal boundary and opens the
- * next one, while the recording keeps running (see segment-flow.ts).
+ * next one, while the recording keeps running (see segment-flow.ts). If Gremlin's voice cannot be kept
+ * up, the show goes solo: the recording and the camera carry on and the desk says so, with Retry.
  */
-export function ShowPanel({ status, camera, recording }: { status: Status; camera?: RefObject<MediaStream | null>; recording?: string | null }) {
+export function ShowPanel({ status, camera, recording, chatSource = '', solo = null }: { status: Status; camera?: RefObject<MediaStream | null>; recording?: string | null; chatSource?: string; solo?: string | null }) {
   const search = useMemo(() => new URLSearchParams(window.location.search), []);
-  const forObs = search.get('obs') === '1';
-  const on = forObs || search.get('show') === '1';
+  const [shows, setShows] = useState<DayShow[]>([]);
+  const refreshList = useCallback(() => void call<DayShow[]>('/api/show/shows').then(setShows, () => undefined), []);
+  useEffect(refreshList, [refreshList]);
+  const [cameraState, setCameraState] = useState<CameraWindowState>(() => cameraWindowState());
+  useEffect(() => {
+    const look = window.setInterval(() => setCameraState(cameraWindowState()), 2000);
+    return () => window.clearInterval(look);
+  }, []);
 
-  // A camera window left open follows each session's camera, and goes black between them.
+  // A camera window left open follows each session's camera, and goes black between them. A solo show
+  // stays 'live', so its camera stays up while Gremlin's voice is down.
   useEffect(() => {
     if (status === 'live') showInCameraWindow(camera?.current ?? null);
     else if (status === 'idle') showInCameraWindow(null);
   }, [status, camera]);
 
+  const on = panelShown({ flagShow: search.get('show') === '1', flagObs: search.get('obs') === '1', armed: showFlow.armed() !== null, shows, today: localDay() });
   if (!on) return null;
+  const warning = windowWarning(cameraState, showFlow.armed() !== null);
   return (
     <section className="panel show-panel">
-      <ShowDesk status={status} recording={recording ?? null} />
-      {forObs && (
-        <div className="row">
-          <button type="button" className="ghost" onClick={() => openCameraWindow(camera?.current ?? null)}>
-            Camera window for OBS
-          </button>
-          <p className="meta">Keep it open and uncovered while recording: OBS takes the camera from this window, and shows nothing if it is closed.</p>
-        </div>
-      )}
+      <ShowDesk status={status} recording={recording ?? null} shows={shows} refreshList={refreshList} chatSource={chatSource} solo={solo} />
+      <div className="row">
+        <button type="button" className="ghost" onClick={() => (openCameraWindow(camera?.current ?? null), setCameraState(cameraWindowState()))}>
+          Camera window for OBS
+        </button>
+        <p className="meta">Keep it open and uncovered while recording: OBS takes the camera from this window, and shows nothing if it is closed.</p>
+      </div>
+      {warning && <p className="meta show-problem">{warning}</p>}
     </section>
   );
 }
 
-function ShowDesk({ status, recording }: { status: Status; recording: string | null }) {
-  const [shows, setShows] = useState<ShowSummary[]>([]);
+/** A show as the list gives it; `day` is the local day it was made for, when it was made for one. */
+type DayShow = ShowSummary & { day?: string };
+
+function ShowDesk({ status, recording, shows, refreshList, chatSource, solo }: { status: Status; recording: string | null; shows: DayShow[]; refreshList: () => void; chatSource: string; solo: string | null }) {
   const [chosen, setChosen] = useState('');
   const [view, setView] = useState<ShowView | null>(null);
   const [armed, setArmed] = useState(false);
@@ -68,9 +80,8 @@ function ShowDesk({ status, recording }: { status: Status; recording: string | n
   const [ticked, setTicked] = useState(false);
   const [building, setBuilding] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-
-  const refreshList = useCallback(() => void call<ShowSummary[]>('/api/show/shows').then(setShows, () => undefined), []);
-  useEffect(refreshList, [refreshList]);
+  const [chatOff, setChatOff] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   useEffect(() => void call<{ link: { url: string } | null }>('/api/show/program').then((r) => setProgramUrl(r.link?.url ?? null), () => undefined), []);
 
   const load = useCallback(async (id: string) => {
@@ -80,6 +91,25 @@ function ShowDesk({ status, recording }: { status: Status; recording: string | n
     // The panel's look also moves the segment flow on, for a change made while no connection was open.
     if (showFlow.armed()?.showId === id) void showFlow.onState(next.show.state, next.show.rundown.segments);
   }, []);
+
+  // Today's show is chosen for you once, when nothing else is (choosing 'No show' afterwards sticks).
+  const picked = useRef(false);
+  useEffect(() => {
+    if (picked.current || chosen || armed) return;
+    const today = localDay();
+    const mine = shows.find((s) => s.day === today && s.endedAt === null);
+    if (!mine) return;
+    picked.current = true;
+    setChosen(mine.showId);
+    void load(mine.showId).catch(() => undefined);
+  }, [shows, chosen, armed, load]);
+
+  // The armed show's options, as the next connection reads them (where the cohost reads chat from).
+  const rehearsal = view?.show.rehearsal ?? null;
+  useEffect(() => {
+    showOptions.chatOff = chatOff;
+    showOptions.rehearsal = armed && rehearsal !== null ? rehearsal : null;
+  }, [armed, rehearsal, chatOff]);
 
   // The show, health and chat are looked at every few seconds; the clock every second.
   useEffect(() => {
@@ -113,6 +143,8 @@ function ShowDesk({ status, recording }: { status: Status; recording: string | n
     try {
       const begun = view.show.state.segmentIndex < 0 ? await call<ShowView>(`/api/show/shows/${chosen}/begin`, {}) : view;
       setView(begun);
+      showOptions.rehearsal = begun.show.rehearsal;
+      showOptions.chatOff = chatOff;
       showFlow.arm({ showId: chosen, segments: begun.show.rundown.segments, presets: begun.show.presets }, begun.show.state);
       setArmed(true);
       setSaid(status === 'live' ? 'Armed. The session open now is not part of the show; the next Start is.' : 'Armed: Start opens the segment on now.');
@@ -121,6 +153,7 @@ function ShowDesk({ status, recording }: { status: Status; recording: string | n
     }
   };
   const disarm = () => {
+    showOptions.rehearsal = null;
     showFlow.disarm();
     setArmed(false);
     setSaid('Not armed: Start is an ordinary session again.');
@@ -151,7 +184,17 @@ function ShowDesk({ status, recording }: { status: Status; recording: string | n
     }
   };
 
+  const retry = async () => {
+    setRetrying(true);
+    try {
+      await showFlow.retry();
+    } finally {
+      setRetrying(false);
+    }
+  };
+
   const line = view ? budgetLine(view, now) : null;
+  const chatSays = view ? chatLine(health, { rehearsal: view.show.rehearsal, chatOff }, chatSource) : null;
   const rows = view ? rundownRows(view) : [];
   const destinations = preflight?.destinations ?? null;
 
@@ -181,6 +224,16 @@ function ShowDesk({ status, recording }: { status: Status; recording: string | n
       </div>
       {building && <Builder onMade={(id) => (setBuilding(false), refreshList(), setChosen(id), void load(id))} />}
       {(said || problem) && <p className={problem ? 'meta show-problem' : 'meta'}>{problem || said}</p>}
+      {armed && solo !== null && (
+        <div className="row show-solo" role="status">
+          <strong>{SOLO_BANNER}</strong>
+          {solo && <span className="meta">{solo}</span>}
+          <span className="meta">Gremlin is tried again every minute.</span>
+          <button type="button" className="ghost" disabled={retrying} onClick={() => void retry()}>
+            {retrying ? 'Trying…' : 'Retry'}
+          </button>
+        </div>
+      )}
 
       {health.length > 0 && (
         <div className="show-chips">
@@ -258,6 +311,10 @@ function ShowDesk({ status, recording }: { status: Status; recording: string | n
             <label>
               <input type="checkbox" checked={view.show.rehearsal} onChange={(e) => (setPreflight(null), void act('rehearsal', { on: e.target.checked }))} /> Rehearsal: record only, never stream
             </label>
+            <label>
+              <input type="checkbox" checked={chatOff} onChange={(e) => setChatOff(e.target.checked)} /> Chat off for this show
+            </label>
+            {chatSays && <span className="meta">{chatSays}{armed && status === 'live' ? ' (a change counts from the next part)' : ''}</span>}
             <button type="button" className="ghost" onClick={() => void checkPreflight()}>Broadcast preflight</button>
           </div>
           {preflight && (

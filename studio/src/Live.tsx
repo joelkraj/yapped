@@ -16,6 +16,7 @@ import { seeDevices } from './production/devices';
 import { useStartBlock } from './production/prep';
 import { ShowPanel } from './production/ShowPanel';
 import { showFlow } from './production/segment-flow';
+import { showChat, showOptions } from './production/on-air';
 import { PersonaVersionNote, usePersonaVersions } from './persona-version';
 
 type Status = 'idle' | 'connecting' | 'live' | 'saving';
@@ -114,6 +115,8 @@ export function Live() {
   /** With no camera chosen, a phone uses the one that faces you. A desktop ignores this. */
   const facing = (id: string, list: MediaDeviceInfo[]) => (id && list.some((d) => d.deviceId === id) ? {} : { facingMode: 'user' });
   const [recordNote, setRecordNote] = useState('');
+  /** Why an armed show is solo (Gremlin's voice is down, the recording carries on), or null when it is not. */
+  const [solo, setSolo] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [result, setResult] = useState<{ report: CaptureReport | null; saved: SavedRecording | null } | null>(null);
   const capture = useRef<CaptureHandle | null>(null);
@@ -244,9 +247,14 @@ export function Live() {
   const end = async () => {
     // An armed show does not take the connection closing now for a drop to reopen.
     showFlow.ending();
+    setSolo(null);
     const live = handle.current;
     const cap = capture.current;
-    if (!cap) return live?.stop();
+    if (!cap) {
+      if (live) return live.stop();
+      // A show holding no connection (a break) with nothing recorded: there is nothing to close.
+      return setStatus('idle');
+    }
     capture.current = null;
     setStatus('saving');
     const [report, livesSaved] = await Promise.all([cap.stop().catch(() => null), live ? live.finish() : Promise.resolve(null)]);
@@ -270,9 +278,13 @@ export function Live() {
     setResult(null);
     setLines([]);
     setGame(null);
-    // The voice is checked before anything is made: with none ready, no project, camera or connection is opened.
+    setSolo(null);
+    // An armed show being recorded starts its recording first: the show runs on air with or without
+    // Gremlin's voice (solo), so the camera OBS takes is up either way.
+    const show = showFlow.armed() !== null && record === 'on';
+    // Otherwise the voice is checked before anything is made: with none ready, no project, camera or connection is opened.
     const voiceCheck = voiceToStart(models, model);
-    if ('refusal' in voiceCheck) {
+    if (!show && 'refusal' in voiceCheck) {
       setError(voiceCheck.refusal);
       setStatus('idle');
       return;
@@ -301,10 +313,23 @@ export function Live() {
         setRecordNote(`Not recording this session: ${why}.`);
       }
     }
+    if (show && capture.current) {
+      // A break holds no voice connection; a voice that is not ready makes the show solo from the start.
+      if (!showFlow.wantsVoice() && showFlow.goSolo('')) return setStatus('live');
+      if ('refusal' in voiceCheck && showFlow.goSolo(voiceCheck.refusal)) return setStatus('live');
+    } else if ('refusal' in voiceCheck) {
+      setError(voiceCheck.refusal);
+      if (capture.current) void end();
+      else setStatus('idle');
+      return;
+    }
     try {
       await openLive(deck, recordingInfo);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not start the session.');
+      const why = err instanceof Error ? err.message : 'Could not start the session.';
+      // An armed show carries on solo; anything else ends as before.
+      if (show && capture.current && showFlow.goSolo(`Gremlin could not be reached: ${why}`)) return setStatus('live');
+      setError(why);
       if (capture.current) void end();
       else setStatus('idle');
     }
@@ -327,7 +352,7 @@ export function Live() {
     try {
       const voiceCheck = voiceToStart(models, model);
       if ('refusal' in voiceCheck) throw new Error(voiceCheck.refusal);
-      handle.current = await startLive(personaId, setup, deck, { model: voiceCheck.model, voice: model === 'grok' ? voice : '', pace, name: creatorName, reads, who: whoStyle, channel: channelId, chat: chatSource, murmurs: murmurs === 'on', sees: cohostSees === 'on' && model === 'gemini' ? (stageRef.current?.getVideoTracks()[0] ?? null) : null, recording: recordingInfo }, mic, onEvent, () => {
+      handle.current = await startLive(personaId, setup, deck, { model: voiceCheck.model, voice: model === 'grok' ? voice : '', pace, name: creatorName, reads, who: whoStyle, channel: channelId, chat: showChat(showOptions, chatSource), murmurs: murmurs === 'on', sees: cohostSees === 'on' && model === 'gemini' ? (stageRef.current?.getVideoTracks()[0] ?? null) : null, recording: recordingInfo }, mic, onEvent, () => {
         handle.current = null;
         // A show changing segment, or opening a dropped connection again, keeps the capture running.
         if (showFlow.closed()) return;
@@ -356,7 +381,9 @@ export function Live() {
       },
       end: () => endRef.current(),
       liveOpen: () => handle.current !== null,
+      capturing: () => capture.current !== null,
       problem: setError,
+      solo: (on, why) => setSolo(on ? why : null),
     });
     return () => showFlow.bind(null);
   });
@@ -717,7 +744,7 @@ export function Live() {
         </section>
       )}
 
-      <ShowPanel status={status} camera={camera} recording={capture.current?.sessionId ?? null} />
+      <ShowPanel status={status} camera={camera} recording={capture.current?.sessionId ?? null} chatSource={chatSource} solo={solo} />
 
       {game?.format === 'blind-auction' && <AuctionBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
       {game?.format === 'who-am-i' && <WhoAmIBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
