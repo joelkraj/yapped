@@ -6,9 +6,9 @@ import { programLink } from './program-server.js';
 import { CONFIRM_STREAM, ObsError } from './obs.js';
 import { engineObs, OBS_SCENES, obsOn } from './obs-link.js';
 import { preflight } from './broadcast.js';
-import { chatDesk } from './chat-desk.js';
+import { CHAT_MODES, chatDesk, type ChatMode } from './chat-desk.js';
 import { publicItem } from './items.js';
-import { destinations, engineShows, gatherHealth } from './show-link.js';
+import { destinations, engineShows, gatherHealth, platformRule } from './show-link.js';
 import { budgetOf, ShowError, type ShowAnswer } from './shows.js';
 import { composeLanes, lanesOf } from './lanes.js';
 import fs from 'node:fs';
@@ -224,6 +224,24 @@ export async function handleShow(req: http.IncomingMessage, res: http.ServerResp
     return true;
   }
 
+  // Whether chat is open, paused or in raid mode (paused for ten minutes, then open by itself), and
+  // whether the Twitch rule applies now. Paused: Gremlin is given no chat and nothing is offered for the
+  // program. POST { mode, forMs? } sets it.
+  if (url.pathname === '/api/show/chat/mode' && (req.method === 'GET' || req.method === 'POST')) {
+    if (req.method === 'POST') {
+      const { mode, forMs } = await readJson<{ mode?: unknown; forMs?: unknown }>(req);
+      if (typeof mode !== 'string' || !CHAT_MODES.includes(mode as ChatMode)) throw new UserError('Say mode: open, paused or raid.');
+      if (forMs !== undefined && typeof forMs !== 'number') throw new UserError('forMs is a number of milliseconds.');
+      try {
+        chatDesk.setMode(mode as ChatMode, forMs);
+      } catch (err) {
+        throw new UserError(err instanceof Error ? err.message : String(err));
+      }
+    }
+    res.setHeader('cache-control', 'no-store');
+    sendJson(res, 200, { ...chatDesk.mode(), said: chatDesk.modeSaid(), rule: platformRule() });
+    return true;
+  }
   // Chat lines on offer for the program. Nothing from the chat reaches the program unless approved here.
   if (req.method === 'GET' && url.pathname === '/api/show/chat') {
     sendJson(res, 200, chatDesk.candidates());
@@ -239,6 +257,7 @@ export async function handleShow(req: http.IncomingMessage, res: http.ServerResp
     }
     const { forMs } = await readJson<{ forMs?: unknown }>(req);
     let line;
+    // (Refused with 409: gone, or holding a link, abuse or someone's personal details.)
     try {
       line = chatDesk.approve(id);
     } catch (err) {
