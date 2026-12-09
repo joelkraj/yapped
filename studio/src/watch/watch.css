@@ -38,16 +38,20 @@ body {
 .w-kind { font-size: 24px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--w-accent); }
 .w-who { display: flex; align-items: baseline; gap: 18px; font-size: 38px; }
 .w-who span { font-size: 28px; color: var(--w-muted); }
-.w-title { margin: 0; font-size: 76px; font-weight: 800; line-height: 1.08; overflow: hidden; overflow-wrap: anywhere; }
-.w-card.medium .w-title { font-size: 60px; }
-.w-card.long .w-title { font-size: 48px; }
+/*
+ * The words are drawn in type the page sizes to fit (state.ts picks the height, Watch.tsx measures it):
+ * the line heights here are the ones state.ts reckons with. The room under the last line is for the
+ * tails of its letters, which would otherwise be cut flat.
+ */
+.w-title { margin: 0; padding-bottom: 0.14em; font-size: 76px; font-weight: 800; line-height: 1.1; overflow: hidden; overflow-wrap: anywhere; }
 /* A headline on its own sits in the middle of the card, between its kind and where it is from. */
 .w-card:not(.worded) .w-title { margin-top: auto; }
-.w-text { margin: 0; flex: 1; min-height: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 500; font-size: 54px; line-height: 1.22; }
-.w-card.medium .w-text { font-size: 42px; }
-.w-card.long .w-text { font-size: 31px; line-height: 1.3; }
-/* A post with its own words: the title is the small line above them. */
-.w-card.worded .w-title { font-size: 34px; font-weight: 700; color: var(--w-muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.w-text { margin: 0; padding-bottom: 0.08em; flex: 1; min-height: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 500; font-size: 54px; line-height: 1.28; }
+/* A post with its own words: the title is the small line above them, two lines at most. */
+.w-card.worded .w-title { padding-bottom: 0; font-size: 34px; font-weight: 700; line-height: 1.3; color: var(--w-muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* Words that do not fit even in the smallest type fade out at the bottom, so it shows that there is more. */
+.w-title.cut,
+.w-text.cut { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5em), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5em), transparent); }
 .w-foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 44px; }
 .w-source { font-size: 28px; color: var(--w-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .w-line { margin-left: auto; padding: 8px 20px; border-radius: 999px; background: var(--w-panel); border: 2px solid var(--w-line); font-size: 24px; font-style: normal; color: var(--w-muted); white-space: nowrap; }

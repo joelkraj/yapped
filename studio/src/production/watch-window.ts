@@ -82,15 +82,25 @@ export function createWatchWindow(host: WatchHost) {
       const message = readFromWatch(event.data);
       if (!message) return;
       // A watch window this studio lost track of (the studio was reloaded) is taken back when it speaks.
-      if (!isOpen() && event.origin === host.origin && event.source) target = event.source as WatchTarget;
+      const takenBack = !isOpen() && event.origin === host.origin && !!event.source;
+      if (takenBack) target = event.source as WatchTarget;
       if (!fromTheOtherEnd(event, { origin: host.origin, other: target })) return;
       if (message.type === 'ready') {
         // A page that has just loaded shows nothing yet: give it the item that is up.
         if (said) send({ yapped: 'watch', type: 'show', item: current });
-      } else if (message.type === 'state') {
+        return;
+      }
+      if (message.type === 'state') {
         last = message;
         each(stateListeners, message);
       } else each(keyListeners, message.key);
+      if (takenBack) {
+        // It may still be showing what was up before the studio lost track of it: it is given what is up
+        // now (and answers with where it stands). When the desk has not said yet, a window that spoke by a
+        // key is asked where it stands; one that spoke by its state has just said.
+        if (said) send({ yapped: 'watch', type: 'show', item: current });
+        else if (message.type === 'key') send({ yapped: 'watch', type: 'report' });
+      }
     });
   };
 
@@ -113,7 +123,11 @@ export function createWatchWindow(host: WatchHost) {
       target?.focus();
       return true;
     },
-    /** Put an item up, or take it down with null. Remembered when the window is not open yet. */
+    /**
+     * Put an item up, or take it down with null. Remembered when the window is not open yet. The window
+     * answers every one with its state: an item it will not take (nothing in it to draw) leaves the last
+     * one up, and the state it answers with then names that one, not the one sent.
+     */
     show(item: WatchItem | null): boolean {
       listen();
       current = item;
