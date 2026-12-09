@@ -1,7 +1,7 @@
 import type http from 'node:http';
 import type { Guard } from '../guard.js';
 import { readJson, sendJson, UserError } from '../http-util.js';
-import { canBeRuledOn, pairBlock, recordLine, stakeLine, type CanonLine, type PairNames, type PairReceipt, type PairRow, type PairStake, type PairTally, type PairWinner } from './pair.js';
+import { canBeRuledOn, NAME_NEEDED, pairBlock, recordLine, stakeLine, type CanonLine, type PairNames, type PairReceipt, type PairRow, type PairStake, type PairTally, type PairWinner } from './pair.js';
 import { addCanon, dropCanon, PairError, pairFacts, pairStakes, rebuild, setStake, settle, type PairOptions, type PairRecord, type PairSkipped } from './pair-store.js';
 
 /** A game on the record as the studio shows it: the row, and whether the creator can rule on it. */
@@ -10,12 +10,20 @@ export type PairViewRow = PairRow & { canSettle: boolean };
 /** The record as the studio gets it. Everything in it is from the recordings or the creator's own hand. */
 export interface PairView {
   persona: string;
+  /** What the two are called. The creator's is '' while his name is not known (see nameNote). */
   names: PairNames;
+  /** '' when the creator's name is known. Otherwise what to tell him: why no score line is made, and what to set. */
+  nameNote: string;
   score: PairTally;
   /** The last 20 games, newest first. */
   rows: PairViewRow[];
   /** Every game still disputed, however old: the cohost called it its own and the creator has not ruled. */
   disputed: PairViewRow[];
+  /**
+   * Every other game the creator can still rule on, however old: it ended with no winner on the recording
+   * and nobody claimed it. A mystery draft always lands here, because the game writes no call for one.
+   */
+  open: PairViewRow[];
   receipts: PairReceipt[];
   stake: PairStake | null;
   /** The stakes on offer (config/pair-stakes.json). */
@@ -27,7 +35,7 @@ export interface PairView {
   stakeLine: string;
   /** The record in one sentence, or 'No recorded games yet.'. */
   recordLine: string;
-  /** Sessions left out of the record because they could not be read, and why. */
+  /** Sessions that could not be counted, each with why and what to do about it. */
   skipped: PairSkipped[];
   updatedAt: string | null;
 }
@@ -45,9 +53,11 @@ async function viewOf(record: PairRecord, opts: PairOptions): Promise<PairView> 
   return {
     persona: record.persona,
     names: record.names,
+    nameNote: record.names.creator ? '' : NAME_NEEDED,
     score: record.score,
     rows: record.rows.slice(0, ROWS_SHOWN).map(shown),
     disputed: record.rows.filter((row) => row.winner === 'none' && row.claim === 'cohost').map(shown),
+    open: record.rows.filter((row) => row.winner === 'none' && !row.claim && canBeRuledOn(row)).map(shown),
     receipts: record.receipts,
     stake: record.stake,
     stakes: await pairStakes(opts.repo),
@@ -98,9 +108,11 @@ export async function handlePair(req: http.IncomingMessage, res: http.ServerResp
 
   const op = PAIR_OP.exec(url.pathname)?.[1];
   if (!op || req.method !== 'POST') return false;
-  const body = await readJson<{ persona?: unknown; sessionId?: unknown; winner?: unknown; text?: unknown; from?: unknown }>(req).catch(() => {
+  const body = await readJson<{ persona?: unknown; sessionId?: unknown; winner?: unknown; text?: unknown; from?: unknown } | null>(req).catch(() => {
     throw new UserError('That request could not be read.');
   });
+  // (JSON that is not an object, null included, says nothing these routes can use.)
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new UserError('That request could not be read.');
   const persona = typeof body.persona === 'string' && body.persona ? body.persona : asked;
   const forPersona = { ...opts, persona };
   let work: Promise<PairRecord>;

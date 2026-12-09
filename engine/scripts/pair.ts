@@ -7,53 +7,72 @@
  *   pnpm --filter @yapped/engine pair [persona]             # the record as it stands
  *   pnpm --filter @yapped/engine pair --rebuild [persona]   # read every recording again first
  *
- * With no recordings it prints 'No recorded games yet.'
+ * With no recordings it prints 'No recorded games yet.' A cohost id nobody has is refused, not answered
+ * as a cohost with no games.
  */
 import '../src/env.js';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { projectsDir } from '../src/config.js';
-import { NO_GAMES, recordLine, resultSaid, type PairRow } from '../src/cohost/pair.js';
-import { PairError, pairFacts, pairFile, rebuild } from '../src/cohost/pair-store.js';
+import { canBeRuledOn, NAME_NEEDED, NO_GAMES, pairDay, recordLine, resultSaid, type PairRow } from '../src/cohost/pair.js';
+import { PairError, pairFacts, pairFile, rebuild, type PairOptions } from '../src/cohost/pair-store.js';
 
-const args = process.argv.slice(2);
-const again = args.includes('--rebuild');
-const unknown = args.find((arg) => arg.startsWith('--') && arg !== '--rebuild');
-const persona = args.find((arg) => !arg.startsWith('--'));
-if (unknown) {
-  console.error(`'${unknown}' is not something this command knows.\nusage: pair [--rebuild] [persona]`);
-  process.exit(1);
+export interface PairPrintDeps {
+  log: (line: string) => void;
+  error: (line: string) => void;
+  /** Where the record is read from, for a test. The engine's own by default. */
+  opts?: PairOptions;
 }
 
-try {
-  const record = again ? await rebuild(persona) : await pairFacts(persona);
-  const { names } = record;
-  /** One game in a line: the day, the deck, and how it ended in the recording or by the creator's ruling. */
-  const line = (row: PairRow) => {
-    const how = resultSaid(row, names) || `no winner. ${row.why}`;
-    const rule = row.winner === 'none' && row.claim ? `  (to settle it: ${row.sessionId})` : '';
-    return `  ${row.sessionId.slice(0, 10)}  ${row.title} (${row.format}): ${how.replace(/\.$/, '')}.${rule}`;
-  };
+/** Print the record. Returns the exit code: 0, or 1 for something it was asked that it cannot do. */
+export async function main(args: string[], deps: PairPrintDeps): Promise<number> {
+  const again = args.includes('--rebuild');
+  const unknown = args.find((arg) => arg.startsWith('--') && arg !== '--rebuild');
+  const persona = args.find((arg) => !arg.startsWith('--'));
+  if (unknown) {
+    deps.error(`'${unknown}' is not something this command knows.\nusage: pair [--rebuild] [persona]`);
+    return 1;
+  }
+  const opts = deps.opts ?? {};
+  try {
+    const record = again ? await rebuild(persona, opts) : await pairFacts(persona, opts);
+    // (This sheet is the creator's own to read: while his name is not known he is "You" on it.)
+    const names = { creator: record.names.creator || 'You', cohost: record.names.cohost };
+    /** One game in a line: its day for the creator, the deck, and how it ended in the recording or by his ruling. */
+    const line = (row: PairRow) => {
+      const how = resultSaid(row, names) || `no winner. ${row.why}`;
+      const rule = row.winner === 'none' && canBeRuledOn(row) ? `  (to rule on it: ${row.sessionId})` : '';
+      return `  ${pairDay(row.at, opts.timeZone)}  ${row.title} (${row.format}): ${how.replace(/\.$/, '')}.${rule}`;
+    };
 
-  if (!record.rows.length) console.log(NO_GAMES);
-  else {
-    console.log(`${names.creator} and ${names.cohost}: ${recordLine(record)}`);
-    console.log('\nGames, newest first:');
-    for (const row of record.rows) console.log(line(row));
+    if (!record.rows.length) deps.log(NO_GAMES);
+    else {
+      deps.log(`${names.creator} and ${names.cohost}: ${recordLine(record)}`);
+      if (!record.names.creator) deps.log(NAME_NEEDED);
+      deps.log('\nGames, newest first:');
+      for (const row of record.rows) deps.log(line(row));
+    }
+    if (record.receipts.length) {
+      deps.log('\nReceipts:');
+      for (const one of record.receipts) deps.log(`  ${one.text}`);
+    }
+    if (record.rows.length || record.stake) deps.log(`\nStake: ${record.stake ? record.stake.text : 'none set.'}`);
+    if (record.canon.length) {
+      deps.log('\nKept to call back to:');
+      for (const one of record.canon) deps.log(`  ${one.text}${one.from ? `  (from ${one.from})` : ''}`);
+    }
+    if (record.skipped.length) {
+      deps.log('\nNot counted as they are:');
+      for (const one of record.skipped) deps.log(`  ${one.sessionId}: ${one.why}`);
+    }
+    if (record.updatedAt) deps.log(`\nKept in ${pairFile(record.persona, opts.projects ?? projectsDir)}`);
+    return 0;
+  } catch (err) {
+    deps.error(err instanceof PairError ? err.message : `The record could not be read: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
   }
-  if (record.receipts.length) {
-    console.log('\nReceipts:');
-    for (const one of record.receipts) console.log(`  ${one.text}`);
-  }
-  if (record.rows.length || record.stake) console.log(`\nStake: ${record.stake ? record.stake.text : 'none set.'}`);
-  if (record.canon.length) {
-    console.log('\nKept to call back to:');
-    for (const one of record.canon) console.log(`  ${one.text}${one.from ? `  (from ${one.from})` : ''}`);
-  }
-  if (record.skipped.length) {
-    console.log('\nLeft out, because they could not be counted:');
-    for (const one of record.skipped) console.log(`  ${one.sessionId}: ${one.why}`);
-  }
-  if (record.updatedAt) console.log(`\nKept in ${pairFile(record.persona, projectsDir)}`);
-} catch (err) {
-  console.error(err instanceof PairError ? err.message : `The record could not be read: ${err instanceof Error ? err.message : String(err)}`);
-  process.exit(1);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  process.exit(await main(process.argv.slice(2), { log: (line) => console.log(line), error: (line) => console.error(line) }));
 }

@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { listChannels, type SessionInfo } from '../channels.js';
 import { projectsDir, repoRoot } from '../config.js';
 import { renameRetrying } from '../live/lane.js';
-import { canBeRuledOn, factsOf, newestFirst, rowOf, ruled, unruled, type CanonLine, type PairFacts, type PairNames, type PairRow, type PairRuling, type PairStake, type PairWinner, type RowInput } from './pair.js';
+import { canBeRuledOn, factsOf, nameOf, newestFirst, rowInOrder, rowOf, ruled, unruled, type CanonLine, type PairFacts, type PairNames, type PairRow, type PairRuling, type PairStake, type PairWinner, type RowInput } from './pair.js';
 
 /**
  * Where the record between the creator and a cohost is kept: projects/_pair/<persona>.json.
@@ -20,18 +20,26 @@ import { canBeRuledOn, factsOf, newestFirst, rowOf, ruled, unruled, type CanonLi
  *
  * Reading the record (pairFacts) looks at the session folders first and reads again only the ones
  * written since the last look, so it stays cheap however many recordings there are. `rebuild` reads
- * every one. A session that cannot be read is left out and named, never guessed at; so is a finished
- * game with no session.json, which cannot be told from a test recording.
+ * every one. A session that cannot be told what it is (a session.json that is not one, or a finished
+ * game with no session.json, which cannot be told from a test recording) is left out and named, never
+ * guessed at. A session that could not be read that once (a file in use while the edit writes into its
+ * folder, say) keeps the result it had, is named, and is read again at every look until it reads. When
+ * the projects folder itself cannot be listed nothing is changed at all.
+ *
+ * What the creator is called is the name the newest game on the record was recorded under, then the
+ * channel's. The placeholder a channel carries when no name was ever set ("Me") is not a name.
  *
  * The file is written whole through a file beside it, so a crash leaves the old record or the new one.
  * One write at a time per record in this process. Everyone who asked (subscribePair) is told after each
  * write that changed the record.
  */
 
-/** A session left out of the record, and why. */
+/** A session that could not be counted, why, and what to do about it. */
 export interface PairSkipped {
   sessionId: string;
   why: string;
+  /** It could not be read that once, not for good: it is read again at every look until it reads. */
+  again?: true;
 }
 
 /** The file as it is stored. Rows and canon are newest first; a ruled row has the ruling applied. */
@@ -63,8 +71,10 @@ export interface PairOptions {
   projects?: string;
   /** The repository, for the persona's name. */
   repo?: string;
-  /** What the two are called. Read from the channel and the persona by default. */
+  /** What the two are called. By default the name the newest game was recorded under, then the channel's, and the persona's. */
   names?: PairNames;
+  /** The time zone a game's day is said in. This computer's by default. */
+  timeZone?: string;
   now?: () => number;
 }
 
@@ -104,7 +114,19 @@ export async function defaultPersona(): Promise<string> {
   return (await listChannels())[0]!.persona;
 }
 
-/** What the two are called: the creator's name from the show that has this cohost, the cohost's from its persona. */
+/** Whether there is such a cohost: a show has it, or it has a persona file. */
+async function isCohost(persona: string, repo = repoRoot): Promise<boolean> {
+  if ((await listChannels()).some((one) => one.persona === persona)) return true;
+  return fsp.access(path.join(repo, 'personas', `${persona}.json`)).then(
+    () => true,
+    () => false,
+  );
+}
+
+/**
+ * What the two are called, before any recording is looked at: the creator's name from the show that has
+ * this cohost ('' when that show was never given one), the cohost's from its persona.
+ */
 export async function pairNames(persona: string, repo = repoRoot): Promise<PairNames> {
   const channels = await listChannels();
   const channel = channels.find((one) => one.persona === persona) ?? channels[0]!;
@@ -115,8 +137,11 @@ export async function pairNames(persona: string, repo = repoRoot): Promise<PairN
   } catch {
     // (No persona file: its id, with a capital.)
   }
-  return { creator: channel.creator, cohost };
+  return { creator: nameOf(channel.creator), cohost };
 }
+
+/** The same, with the creator called what the newest game on the record was recorded under, when that is a name. */
+const namesFrom = (rows: readonly PairRow[], base: PairNames): PairNames => ({ ...base, creator: rows.find((row) => row.creatorName)?.creatorName ?? base.creator });
 
 /** The stakes on offer (config/pair-stakes.json). A stake is only ever one of these or one the creator types. */
 export async function pairStakes(repo = repoRoot): Promise<string[]> {
@@ -146,7 +171,9 @@ function rowIn(raw: unknown): PairRow | null {
     const one = row.paid?.[side];
     if (one && typeof one.item === 'string' && typeof one.price === 'number') paid[side] = { item: one.item, price: one.price };
   }
-  return {
+  const creatorName = nameOf(row.creatorName);
+  // (rowInOrder: a row read back is field for field the row that was written.)
+  return rowInOrder({
     sessionId: row.sessionId,
     at: row.at,
     deckId: typeof row.deckId === 'string' ? row.deckId : '',
@@ -158,7 +185,8 @@ function rowIn(raw: unknown): PairRow | null {
     why: row.why,
     ...(row.settledBy === 'joel' && recorded ? { settledBy: 'joel' as const, recorded } : {}),
     ...(paid.creator || paid.cohost ? { paid } : {}),
-  };
+    ...(creatorName ? { creatorName } : {}),
+  });
 }
 
 function sanitise(raw: unknown, persona: string): PairFile {
@@ -176,7 +204,10 @@ function sanitise(raw: unknown, persona: string): PairFile {
     .filter((one) => one && typeof one.id === 'string' && CANON_ID.test(one.id) && typeof one.text === 'string' && tidy(one.text))
     .map((one) => ({ id: one.id, text: tidy(one.text).slice(0, CANON_CHARS), at: typeof one.at === 'string' ? one.at : '', ...(typeof one.from === 'string' && FROM.test(one.from) ? { from: one.from } : {}) }))
     .slice(0, CANON_KEPT);
-  out.skipped = (Array.isArray(given.skipped) ? given.skipped : []).filter((one) => one && typeof one.sessionId === 'string' && typeof one.why === 'string').map((one) => ({ sessionId: one.sessionId, why: one.why })).slice(0, SKIPPED_KEPT);
+  out.skipped = (Array.isArray(given.skipped) ? given.skipped : [])
+    .filter((one) => one && typeof one.sessionId === 'string' && typeof one.why === 'string')
+    .map((one) => ({ sessionId: one.sessionId, why: one.why, ...(one.again === true ? { again: true as const } : {}) }))
+    .slice(0, SKIPPED_KEPT);
   return out;
 }
 
@@ -186,7 +217,8 @@ async function load(file: string, persona: string): Promise<{ record: PairFile; 
     text = await fsp.readFile(file, 'utf8');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { record: emptyFile(persona), existed: false };
-    throw new PairError(`The record of the two of you could not be opened (${file}): ${err instanceof Error ? err.message : String(err)}`, 500);
+    console.error(`[pair] ${file} could not be opened: ${err instanceof Error ? err.message : String(err)}`);
+    throw new PairError(`The record of the two of you could not be opened just now (${file}). Nothing was changed. Close anything that has that file open and try again.`, 500);
   }
   try {
     return { record: sanitise(JSON.parse(text), persona), existed: true };
@@ -208,8 +240,12 @@ async function save(file: string, record: PairFile): Promise<void> {
 
 // ---------- Reading the recordings ----------
 
-/** Why a session is left out, said plainly. */
+/** Why a session cannot be counted as it is, and what to do, said plainly. It stays so until its folder changes. */
 class Skip extends Error {}
+
+/** What a skipped session says when it could not be read that once. `kept`: it had a result, which stays. */
+const notReadJustNow = (kept: boolean) =>
+  `It could not be read just now (one of its files may be in use). ${kept ? 'The result it had is kept' : 'It is left out'} until it reads, and it is tried again every time the record is read. If it stays here, close whatever has its folder open.`;
 
 /** A game line among these lines, the last of them first. Only lines that can be one are parsed. */
 function gameLineIn(lines: Iterable<string>): Record<string, unknown> | null {
@@ -273,12 +309,18 @@ async function deckOf(dir: string, entry: Record<string, unknown>): Promise<{ id
 async function readSession(dir: string, sessionId: string, persona: string, mainPersona: () => Promise<string>): Promise<RowInput | null> {
   const id = SESSION_ID.exec(sessionId)!;
   let info: SessionInfo | null = null;
-  try {
-    info = JSON.parse(await fsp.readFile(path.join(dir, 'session.json'), 'utf8')) as SessionInfo;
-    if (!info || typeof info !== 'object') throw new Error('not an object');
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new Skip('Its session.json could not be read.');
-    info = null;
+  // (A file that is there but cannot be opened is a read that failed this once, and is thrown as it is.)
+  const written = await fsp.readFile(path.join(dir, 'session.json'), 'utf8').catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  });
+  if (written !== null) {
+    try {
+      info = JSON.parse(written) as SessionInfo;
+    } catch {
+      info = null;
+    }
+    if (!info || typeof info !== 'object' || Array.isArray(info)) throw new Skip('Its session.json is not a session.json any more (it may have been cut short), so it cannot be told whose game this is. Put it right, or put back a copy, and the game is counted the next time the record is read.');
   }
   if (info?.test) return null;
   if (info && (typeof info.persona === 'string' && info.persona ? info.persona : await mainPersona()) !== persona) return null;
@@ -287,19 +329,24 @@ async function readSession(dir: string, sessionId: string, persona: string, main
   if (!info) {
     // (A capture test has no session.json and no game. A recording from before sessions said what they were might.)
     if (entry.phase !== 'finished') return null;
-    throw new Skip('It has a finished game but no session.json, so it cannot be told from a test recording.');
+    throw new Skip('It has a finished game but no session.json, so it cannot be told from a test recording. If you recorded it yourself, put a file called session.json holding {"channel":"main"} in its folder, and the game is counted the next time the record is read.');
   }
   const deck = await deckOf(dir, entry);
-  return { sessionId, at: `${id[1]}-${id[2]}-${id[3]}T${id[4]}:${id[5]}:${id[6]}Z`, deckId: deck.id, title: deck.title, format: deck.format, test: false, entry };
+  return { sessionId, at: `${id[1]}-${id[2]}-${id[3]}T${id[4]}:${id[5]}:${id[6]}Z`, deckId: deck.id, title: deck.title, format: deck.format, test: false, ...(typeof info.creator === 'string' ? { creator: info.creator } : {}), entry };
 }
 
-/** The latest time anything the record reads in a session folder was written (or the folder made). */
+/**
+ * The latest time anything the record reads in a session folder was written (or the folder made). The
+ * events folder is looked at too: the events of a finished recording are written beside the file and
+ * moved into place (live/compose.ts), which keeps the time they were written at and only moves the
+ * folder's.
+ */
 async function newestMark(dir: string): Promise<number> {
   const at = (file: string) => fsp.stat(file).then(
     (stat) => Math.max(stat.mtimeMs, stat.birthtimeMs || 0),
     () => 0,
   );
-  return Math.max(...(await Promise.all([at(dir), at(path.join(dir, 'events', 'session.jsonl')), at(path.join(dir, 'session.json')), at(path.join(dir, 'deck'))])));
+  return Math.max(...(await Promise.all([at(dir), at(path.join(dir, 'events')), at(path.join(dir, 'events', 'session.jsonl')), at(path.join(dir, 'session.json')), at(path.join(dir, 'deck'))])));
 }
 
 async function pooled<T>(items: readonly T[], width: number, work: (item: T) => Promise<void>): Promise<void> {
@@ -313,12 +360,20 @@ async function pooled<T>(items: readonly T[], width: number, work: (item: T) => 
 
 /**
  * The record brought up to date with the session folders. A session written since the last look is read
- * again (every one, with `full`); the rest keep the row they had. A session folder that is gone takes its
- * row with it. The creator's rulings, stake and kept lines are carried over untouched.
+ * again (every one, with `full`), and so is one that could not be read the last time; the rest keep the
+ * row they had. A session that had a row and cannot be read this once keeps it. A session folder that is
+ * gone takes its row with it. The creator's rulings, stake and kept lines are carried over untouched.
  */
 async function scan(before: PairFile, opts: { projects: string; persona: string; full: boolean; startedAt: number }): Promise<PairFile> {
   const stamp = Date.parse(before.scannedAt);
-  const ids = (await fsp.readdir(opts.projects).catch(() => [] as string[])).filter((name) => SESSION_ID.test(name)).sort();
+  // (Only a projects folder that is not there means no sessions. Anything else is a look that failed:
+  // taking it for an empty folder would write every game off the record.)
+  const listed = await fsp.readdir(opts.projects).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [] as string[];
+    console.error(`[pair] ${opts.projects} could not be listed: ${err instanceof Error ? err.message : String(err)}`);
+    throw new PairError(`The folder of recordings could not be opened just now (${opts.projects}), so the record was left as it was. Try again in a moment.`, 500);
+  });
+  const ids = listed.filter((name) => SESSION_ID.test(name)).sort();
   const had = new Map(before.rows.map((row) => [row.sessionId, row]));
   const hadSkipped = new Map(before.skipped.map((one) => [one.sessionId, one]));
   const rows: PairRow[] = [];
@@ -330,21 +385,29 @@ async function scan(before: PairFile, opts: { projects: string; persona: string;
     const dir = path.join(opts.projects, sessionId);
     const writtenSince = !Number.isFinite(stamp) || (await newestMark(dir)) >= stamp;
     if (writtenSince) written += 1;
-    if (!writtenSince && !opts.full) {
-      const row = had.get(sessionId);
+    const row = had.get(sessionId);
+    const left = hadSkipped.get(sessionId);
+    if (!writtenSince && !opts.full && !left?.again) {
       if (row) rows.push(row);
-      const left = hadSkipped.get(sessionId);
       if (left) skipped.push(left);
       return;
     }
     try {
       const input = await readSession(dir, sessionId, opts.persona, mainPersona);
-      const row = input && rowOf(input);
-      if (!row) return;
+      const read = input && rowOf(input);
+      if (!read) return;
       const ruling = before.settled[sessionId];
-      rows.push(ruling && canBeRuledOn(row) ? ruled(row, ruling) : row);
+      rows.push(ruling && canBeRuledOn(read) ? ruled(read, ruling) : read);
     } catch (err) {
-      skipped.push({ sessionId, why: err instanceof Skip ? err.message : `It could not be read: ${err instanceof Error ? err.message : String(err)}` });
+      if (err instanceof Skip) {
+        skipped.push({ sessionId, why: err.message });
+        return;
+      }
+      // A read that failed this once. What it said before stands, and it is read again at the next look.
+      // (What the system said is for the console; the record says what to do.)
+      if (!left?.again) console.error(`[pair] ${sessionId} could not be read: ${err instanceof Error ? err.message : String(err)}`);
+      if (row) rows.push(row);
+      skipped.push({ sessionId, why: notReadJustNow(!!row), again: true });
     }
   });
   return {
@@ -382,8 +445,8 @@ function inTurn<T>(key: string, work: () => Promise<T>): Promise<T> {
 
 const contentOf = (file: PairFile) => JSON.stringify([file.rows, file.settled, file.stake, file.canon, file.skipped]);
 
-const recordOf = (file: PairFile, names: PairNames): PairRecord => ({
-  ...factsOf(file.rows, { stake: file.stake, canon: file.canon, names }),
+const recordOf = (file: PairFile, names: PairNames, timeZone?: string): PairRecord => ({
+  ...factsOf(file.rows, { stake: file.stake, canon: file.canon, names, ...(timeZone ? { timeZone } : {}) }),
   names,
   persona: file.persona,
   updatedAt: file.updatedAt || null,
@@ -396,9 +459,11 @@ type Change = (file: PairFile, at: string) => void;
 async function work(persona: string | undefined, opts: PairOptions, how: { full?: boolean; change?: Change } = {}): Promise<PairRecord> {
   const who = persona ?? (await defaultPersona());
   if (!PERSONA_ID.test(who)) throw new PairError('That is not a cohost id.');
+  // (Before anything is read or written: a mistyped id is not a cohost with no games.)
+  if (!(await isCohost(who, opts.repo))) throw new PairError(`There is no cohost called '${who}'.`, 404);
   const projects = opts.projects ?? projectsDir;
   const file = pairFile(who, projects);
-  const names = opts.names ?? (await pairNames(who, opts.repo));
+  const base = opts.names ?? (await pairNames(who, opts.repo));
   return inTurn(file, async () => {
     const startedAt = (opts.now ?? Date.now)();
     const { record: before, existed } = await load(file, who);
@@ -411,7 +476,7 @@ async function work(persona: string | undefined, opts: PairOptions, how: { full?
     // the projects folder as it was.
     const holdsNothing = !next.rows.length && !next.skipped.length && !next.stake && !next.canon.length && !Object.keys(next.settled).length;
     if (changed || (next.scannedAt !== before.scannedAt && !holdsNothing)) await save(file, next);
-    const record = recordOf(next, names);
+    const record = recordOf(next, opts.names ?? namesFrom(next.rows, base), opts.timeZone);
     if (changed) {
       for (const listener of listeners) {
         try {
