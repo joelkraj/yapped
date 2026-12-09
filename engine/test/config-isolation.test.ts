@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,6 +33,32 @@ test('a show made through the engine, by a test that named no folder, lands in t
   const id = show.rundown.showId;
   assert.ok(fs.existsSync(path.join(projectsDir, '_shows', id, 'show.json')), 'the show was not written where the engine says its projects are');
   assert.ok(!fs.existsSync(path.join(repoRoot, 'projects', '_shows', id)), 'the show was written into the real projects folder');
+});
+
+/** A process of its own under the test runner, given no folder, that loads config.ts, runs `then` and prints its projects folder. */
+function childFolder(then: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env, NODE_TEST_CONTEXT: 'child-v8' };
+    delete env.YAPPED_PROJECTS;
+    const code = `const fs = await import('node:fs'); const path = await import('node:path'); const { projectsDir } = await import('./src/config.ts'); ${then} console.log(projectsDir);`;
+    const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code], { cwd: path.join(here, '..'), env });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (data) => (out += data));
+    child.stderr.on('data', (data) => (err += data));
+    child.once('error', reject);
+    child.once('close', (exit) => (exit === 0 ? resolve(out.trim()) : reject(new Error(`the child ended with ${exit}:\n${err}`))));
+  });
+}
+
+test('the temporary folder is taken away again when nothing was written to it, and left when something was', async () => {
+  const unused = await childFolder('');
+  assert.ok(unused.startsWith(path.join(os.tmpdir(), 'yapped-test-')), unused);
+  assert.ok(!fs.existsSync(unused), 'an empty temporary projects folder was left behind');
+
+  const used = await childFolder("fs.mkdirSync(path.join(projectsDir, '_shows'), { recursive: true }); fs.writeFileSync(path.join(projectsDir, '_shows', 'kept.txt'), 'kept');");
+  assert.ok(used.startsWith(path.join(os.tmpdir(), 'yapped-test-')), used);
+  assert.equal(fs.readFileSync(path.join(used, '_shows', 'kept.txt'), 'utf8'), 'kept');
 });
 
 test('the engine says which copy it is in three plain lines, and never a value from .env', () => {

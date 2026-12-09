@@ -11,13 +11,23 @@ export { repoRoot };
  * YAPPED_PROJECTS, else the one `.env` names (`fromDotEnv`), else `projects` at the top of the
  * repository. Under the test runner with no folder given it is a new empty folder in the system's
  * temporary files, never the real one: a test that loads the engine before it has said where to write
- * must not leave its shows among Joel's.
+ * must not leave its shows among Joel's. (Most tests that get that folder never write to it, so when the
+ * process ends it is taken away again if it is still empty; one with anything in it is left for a look.)
  */
 export function projectsDirFor(env: NodeJS.ProcessEnv = process.env, fromDotEnv: string | null = dotEnv.projects, underTest: boolean = !!env.NODE_TEST_CONTEXT): string {
   const given = env.YAPPED_PROJECTS?.trim();
   if (given) return given;
-  if (underTest) return fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-test-'));
-  return fromDotEnv?.trim() || path.join(repoRoot, 'projects');
+  if (!underTest) return fromDotEnv?.trim() || path.join(repoRoot, 'projects');
+  const made = fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-test-'));
+  process.once('exit', () => {
+    try {
+      // Only ever an empty folder: this call refuses one with anything in it.
+      fs.rmdirSync(made);
+    } catch {
+      // Something was written there (or it is already gone): it stays as it is.
+    }
+  });
+  return made;
 }
 
 /** The engine's port: YAPPED_PORT (given to the process, else from `.env`), else 4747. */
