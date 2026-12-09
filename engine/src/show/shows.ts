@@ -4,7 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { GameState, ItemStatus, LiveEvent, Participation, PresetId, ProgramScene, Rundown, Segment, SegmentKind, ShowState, StreamItem } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
-import { heldOf, MAX_ITEMS_A_SEGMENT, MAX_ITEMS_A_SHOW, readItem, readPlan, ShowError } from './items.js';
+import { givenIds, heldOf, MAX_ITEMS_A_SEGMENT, MAX_ITEMS_A_SHOW, readItem, readPlan, ShowError } from './items.js';
 
 /**
  * Shows: a rundown of segments, where the show stands, and what actually happened.
@@ -170,8 +170,10 @@ export function readSegments(input: unknown): Segment[] {
   if (!Array.isArray(input) || input.length === 0) throw new ShowError('A show needs at least one segment.');
   if (input.length > MAX_SEGMENTS) throw new ShowError(`A show has at most ${MAX_SEGMENTS} segments.`);
   const seen = new Set<string>();
-  // An item's id is unique across the whole show, not only in its segment.
+  // An item's id is unique across the whole show, not only in its segment. The ids the plans' own items
+  // were given are gathered first, so an item with none is never handed one that a later item wrote.
   const seenItems = new Set<string>();
+  const givenItems = new Set(input.flatMap((raw) => givenIds((raw as { plan?: unknown } | null)?.plan)));
   return input.map((raw, i) => {
     const s = (raw ?? {}) as Record<string, unknown>;
     const kind = s.kind as SegmentKind;
@@ -199,9 +201,18 @@ export function readSegments(input: unknown): Segment[] {
       if (!Number.isFinite(sec) || sec < 10 || sec > MAX_BUDGET_SEC) throw new ShowError(`Segment ${i + 1}: a budget is between 10 seconds and 6 hours.`);
       segment.budgetSec = Math.round(sec);
     }
-    if (s.plan !== undefined && s.plan !== null) segment.plan = readPlan(s.plan, seenItems, segment);
+    if (s.plan !== undefined && s.plan !== null) segment.plan = readPlan(s.plan, seenItems, segment, givenItems);
     return segment;
   });
+}
+
+/** The segment that is on, or null before the show begins and once it is over. */
+const current = (record: ShowRecord): Segment | null => (record.state.segmentId ? (record.rundown.segments.find((s) => s.id === record.state.segmentId) ?? null) : null);
+
+/** The item that is on, or null when none is. */
+export function itemOn(record: ShowRecord): StreamItem | null {
+  const id = record.state.itemId;
+  return id ? (current(record)?.plan?.items.find((item) => item.id === id) ?? null) : null;
 }
 
 /** Every item of a show with the segment it belongs to, in rundown order. */
@@ -244,9 +255,14 @@ export function createShows(
   root: string,
   clock: ShowClock = { now: () => Date.now() },
   hooks: {
-    onScene?: (scene: ProgramScene) => void;
+    /** The show's scene changed: a segment or an item went on, one came off, or Joel picked one by hand. */
+    onScene?: (scene: ProgramScene, record: ShowRecord) => void;
     /** The item that is on changed: the one now on, or null for none. */
     onItem?: (item: StreamItem | null, record: ShowRecord) => void;
+    /** A live connection opened on the segment that is on. `item` is what is on there, or null for none. */
+    onJoin?: (item: StreamItem | null, record: ShowRecord) => void;
+    /** One of the show's live connections closed, whichever segment it was for. */
+    onLeave?: (record: ShowRecord) => void;
   } = {},
 ) {
   const loaded = new Map<string, ShowRecord>();
@@ -313,32 +329,29 @@ export function createShows(
     record.state.revision += 1;
   };
 
-  const current = (record: ShowRecord) => (record.state.segmentId ? (record.rundown.segments.find((s) => s.id === record.state.segmentId) ?? null) : null);
-
   /** A hook is somebody else's code (OBS, the program): whatever it throws, the show carries on. */
-  const sceneHook = (scene: ProgramScene) => {
+  const hooked = (run: () => void) => {
     try {
-      hooks.onScene?.(scene);
+      run();
     } catch {
-      // The show has changed scene whether or not anything followed it.
+      // The show has changed whether or not anything followed it.
     }
   };
-  const itemHook = (record: ShowRecord) => {
-    try {
-      hooks.onItem?.(itemOn(record), record);
-    } catch {
-      // The item is on whether or not anyone was told.
-    }
-  };
+  const sceneHook = (record: ShowRecord) => hooked(() => hooks.onScene?.(record.state.scene, record));
+  const itemHook = (record: ShowRecord) => hooked(() => hooks.onItem?.(itemOn(record), record));
 
-  const itemOn = (record: ShowRecord): StreamItem | null => {
-    const id = record.state.itemId;
-    return id ? (current(record)?.plan?.items.find((item) => item.id === id) ?? null) : null;
-  };
   const itemProgress = (record: ShowRecord, id: string): ItemProgress => ((record.items ??= {})[id] ??= { status: 'pending' });
   const statusOf = (record: ShowRecord, id: string): ItemStatus => record.items?.[id]?.status ?? 'pending';
-  /** Whether Next and Previous stop at an item: not one left out, not one that cannot be shown, not a stand-in. */
+  /** Whether stepping stops at an item: not one left out, not one that cannot be shown, not a stand-in. */
   const walked = (record: ShowRecord, item: StreamItem) => !item.backup && statusOf(record, item.id) !== 'skipped' && statusOf(record, item.id) !== 'unshowable';
+  /**
+   * The next item still to be shown: the first one down the list from place `after`, and failing that the
+   * first one from the top (Joel may have picked one out of order). Null when every one has had its turn.
+   */
+  const toCome = (record: ShowRecord, items: StreamItem[], after: number): StreamItem | null => {
+    const waiting = (item: StreamItem) => walked(record, item) && statusOf(record, item.id) === 'pending';
+    return items.slice(after + 1).find(waiting) ?? items.find(waiting) ?? null;
+  };
 
   /** The scene the show should be on: the react scene while an item is on, the segment's own otherwise. */
   const sceneNow = (record: ShowRecord): ProgramScene => (itemOn(record) ? 'react' : (current(record)?.scene ?? record.state.scene));
@@ -411,7 +424,7 @@ export function createShows(
       const first = next.plan?.items.find((item) => !item.backup && statusOf(record, item.id) === 'pending') ?? null;
       if (first) setItem(record, first, 'its part began');
     }
-    sceneHook(record.state.scene);
+    sceneHook(record);
     if (record.state.itemId !== itemWas) itemHook(record);
   };
 
@@ -624,7 +637,7 @@ export function createShows(
       if (!SCENES.has(action.scene)) throw new ShowError('That is not one of the program scenes.');
       record.state.scene = action.scene;
       log(record, { type: 'scene', scene: action.scene, by: 'automation' });
-      sceneHook(action.scene);
+      sceneHook(record);
       told(record);
       return answer(record, true, `The program is on ${action.scene}.`);
     },
@@ -720,7 +733,7 @@ export function createShows(
       record.state.scene = scene as ProgramScene;
       bump(record);
       log(record, { type: 'scene', scene, by: 'creator' });
-      sceneHook(record.state.scene);
+      sceneHook(record);
       told(record);
       return answer(record, true, `The program is on ${String(scene)}.`);
     },
@@ -736,8 +749,10 @@ export function createShows(
     },
 
     /**
-     * Put an item of the segment that is on on, by its id, or step to the next or the one before. A step
-     * past the last item leaves none on, and the scene goes back to the segment's own.
+     * Put an item of the segment that is on on, by its id, or step to the next or the one before. Next is
+     * the next one still to be shown, wherever it is in the list; only when every one has had its turn
+     * does it leave none on, and the scene goes back to the segment's own. Previous is the one before in
+     * the list, and with none on the one that was shown last, never one not yet shown.
      */
     item(showId: string, to: { itemId?: unknown; step?: unknown }): ShowAnswer {
       const record = get(showId);
@@ -762,19 +777,25 @@ export function createShows(
         if (!items.length) throw new ShowError('This part has no items.', 409);
         const at = items.findIndex((item) => item.id === record.state.itemId);
         if (to.step === 1) {
-          // With none on, Next is the first one not yet shown.
-          next = (at < 0 ? items.find((item) => walked(record, item) && statusOf(record, item.id) === 'pending') : items.slice(at + 1).find((item) => walked(record, item))) ?? null;
+          next = toCome(record, items, at);
           if (!next && at < 0) return answer(record, false, 'That was the last item of this part.');
+        } else if (at < 0) {
+          // With none on, the one before is the one that was shown last. (One only marked done by hand,
+          // without ever being on, has no time it came off, and was not shown.)
+          const cameOff = (item: StreamItem) => record.items?.[item.id]?.endedAt;
+          const shown = items.filter((item) => statusOf(record, item.id) === 'done' && cameOff(item) !== undefined);
+          next = shown.reduce<StreamItem | null>((last, item) => (!last || cameOff(item)! >= cameOff(last)! ? item : last), null);
+          if (!next) return answer(record, false, 'This part has no item to go back to.');
         } else {
-          next = (at < 0 ? items : items.slice(0, at)).filter((item) => walked(record, item)).at(-1) ?? null;
-          if (!next) return answer(record, false, at < 0 ? 'This part has no item to go back to.' : 'That is the first item of this part.');
+          next = items.slice(0, at).filter((item) => walked(record, item)).at(-1) ?? null;
+          if (!next) return answer(record, false, 'That is the first item of this part.');
         }
       } else {
         throw new ShowError('Say which item (itemId), or step: 1 for the next one and step: -1 for the one before.');
       }
       bump(record);
       setItem(record, next, why);
-      sceneHook(record.state.scene);
+      sceneHook(record);
       itemHook(record);
       told(record);
       return answer(record, true, next ? `On: ${next.title}.` : 'That was the last item of this part.');
@@ -792,13 +813,14 @@ export function createShows(
       if (!ITEM_MARKS.has(status as ItemStatus)) throw new ShowError('An item is marked done, skipped, unshowable or pending.');
       const mark = status as Exclude<ItemStatus, 'current'>;
       const { item } = found;
+      const marked = { pending: 'is back on the list', done: 'is marked as done', skipped: 'will be left out', unshowable: 'is marked as one that cannot be shown' }[mark];
       const p = itemProgress(record, item.id);
       bump(record);
       if (record.state.itemId !== item.id) {
         p.status = mark;
         log(record, { type: 'item-status', itemId: item.id, title: item.title, status: mark });
         told(record);
-        return answer(record, true, mark === 'pending' ? `${item.title} is back on the list.` : `${item.title}: ${mark}.`);
+        return answer(record, true, `${item.title} ${marked}.`);
       }
       // The one that is on. It comes off, and unless it was only put back for later the next one goes on.
       const items = found.segment.plan!.items;
@@ -816,11 +838,11 @@ export function createShows(
           next = standIn;
         }
       }
-      // Otherwise the next one still to come. (One already shown is not put on again by a mark: Next and Previous do that.)
-      if (!next && mark !== 'pending') next = items.slice(items.indexOf(item) + 1).find((one) => walked(record, one) && statusOf(record, one.id) === 'pending') ?? null;
+      // Otherwise the next one still to come, as Next would find it. (One already shown is never put on again by a mark.)
+      if (!next && mark !== 'pending') next = toCome(record, items, items.indexOf(item));
       // (Its mark is already made, so it is not also marked done as it comes off.)
       setItem(record, next, mark === 'unshowable' ? 'the one before could not be shown' : mark === 'pending' ? 'put back for later' : 'next');
-      sceneHook(record.state.scene);
+      sceneHook(record);
       itemHook(record);
       told(record);
       return answer(record, true, next ? `On: ${next.title}.` : mark === 'pending' ? `${item.title} is back on the list.` : 'That was the last item of this part.');
@@ -971,6 +993,8 @@ export function createShows(
           log(record, { type: 'reconnect', connectedTo: segmentId, connection: p.connections });
         }
         save(record);
+        // The show has a session on the segment that is on: whoever follows the show is told what is on there.
+        hooked(() => hooks.onJoin?.(itemOn(record), record));
       } else {
         // A connection for a segment that is not on (an old tab, a late reopen): it is told where the show is, and changes nothing.
         log(record, { type: 'connected-off-segment', connectedTo: segmentId });
@@ -1018,6 +1042,7 @@ export function createShows(
           }
           save(record);
           if (record.pending) tryPending(record);
+          hooked(() => hooks.onLeave?.(record));
         },
       };
     },

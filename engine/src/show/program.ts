@@ -426,8 +426,12 @@ export function createProgram(clock: ProgramClock = realClock) {
       // moment at every segment change (and at the show's start), before the segment's scene arrived.
       // When no scene was chosen (an ordinary session was on, or nothing), the scene on screen was worked
       // out from that other session's game: it is not the show's, so the segment waits on the break.
-      if (!segment) scene = null;
-      else scene ??= 'break';
+      // An ordinary session also has nothing to react to: an item named by a show that was left open (its
+      // tab closed, never ended or put away) comes down, rather than sit under somebody else's game.
+      if (!segment) {
+        scene = null;
+        item = null;
+      } else scene ??= 'break';
       publish();
     },
 
@@ -519,6 +523,21 @@ export function createProgram(clock: ProgramClock = realClock) {
     /** Choose the program's scene by hand, or null to follow the session again. */
     setScene(next: ProgramScene | null) {
       scene = next;
+      if (next === 'ending') item = null;
+      publish();
+    },
+
+    /**
+     * A show says its scene itself, because it has no session open to say it: it is on a break, or the
+     * cohost's voice is down and Joel is carrying on by himself (show-link.ts). Only taken while no
+     * session is on the program: with one on, the scene is that session's to say. `unplayed` says the
+     * segment has had no session of its own: the board the last session left is another segment's, and
+     * comes down rather than be drawn in this one's scene.
+     */
+    sceneOfShow(next: ProgramScene, unplayed = false) {
+      if (feeds.length) return;
+      scene = next;
+      if (unplayed) leftBoard = null;
       if (next === 'ending') item = null;
       publish();
     },

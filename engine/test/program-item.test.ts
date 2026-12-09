@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ProgramSnapshot, PublicItem, ShowState, StreamItem } from '@yapped/shared';
+import type { GameState, LiveEvent, ProgramScene, ProgramSnapshot, PublicItem, ShowState, StreamItem } from '@yapped/shared';
 import { publicItem } from '../src/show/items.js';
 import { createProgram, type ProgramClock } from '../src/show/program.js';
 
@@ -111,6 +111,81 @@ test('the item stays up through a change of scene, and comes down with the endin
   assert.equal(program.snapshot().item!.title, ITEM.title);
   program.setScene('ending');
   assert.equal(program.snapshot().item, null);
+});
+
+test("an ordinary session opening takes down the item a show left up, and a show's own session does not", () => {
+  const { program } = onAir();
+  const cast = () => ({ personaId: 'gremlin', cohostName: 'Gremlin', creatorName: 'Joel' });
+  program.setItem(publicItem(ITEM));
+  // One segment's session closes and the next one's opens: the item is the show's, and stays.
+  program.open('hits-session', cast, 'hits');
+  program.close('hits-session');
+  assert.equal(program.snapshot().item!.title, ITEM.title);
+  program.open('hits-again', cast, 'hits');
+  assert.equal(program.snapshot().item!.title, ITEM.title);
+  program.close('hits-again');
+  // The show was left open (its tab closed, never ended). A game played later is not under its headline.
+  program.open('a-game', cast, null);
+  assert.equal(program.snapshot().item, null);
+  program.close('a-game');
+  assert.equal(program.snapshot().item, null, 'and it does not come back when that session ends');
+  // A session whose opener did not say what it is for is an ordinary one too.
+  program.setItem(publicItem(ITEM));
+  program.open('unsaid', cast);
+  assert.equal(program.snapshot().item, null);
+});
+
+test('a show with no session open says its scene itself: never over a session that is on, and never with a board that is not its own', () => {
+  const { program } = onAir();
+  const cast = () => ({ personaId: 'gremlin', cohostName: 'Gremlin', creatorName: 'Joel' });
+  const game = {
+    format: 'blind-auction',
+    title: 'Build a life',
+    goal: '',
+    secret: false,
+    style: 'lineup',
+    phase: 'bidding',
+    chooser: null,
+    itemNumber: 2,
+    itemCount: 5,
+    slots: 3,
+    current: { id: 'wine', name: 'A bottle of wine' },
+    highBid: null,
+    unsold: [],
+    players: { creator: { budget: 80, lineup: [] }, cohost: { budget: 100, lineup: [] } },
+    lastResult: null,
+  } as unknown as GameState;
+  const showState = (segmentId: string, scene: ProgramScene): LiveEvent => ({
+    type: 'show',
+    state: { showId: 'show-1', segmentId, segmentIndex: 0, startedAt: 0, revision: 1, participation: 'active', scene, directionMuted: false, cohostMuted: false } as ShowState,
+  });
+
+  // A game's session is on. The show moving on (to a break, say) does not take the page from it.
+  program.open('game', cast, 'game');
+  program.event('game', showState('game', 'challenge'));
+  program.event('game', { type: 'game', state: game } as LiveEvent);
+  program.sceneOfShow('break');
+  assert.deepEqual([program.snapshot().scene, program.snapshot().board?.title], ['challenge', 'Build a life']);
+  // The session closes: now the show says it. The break keeps the board the game left, as any session's end does.
+  program.close('game');
+  program.sceneOfShow('break');
+  assert.deepEqual([program.snapshot().scene, program.snapshot().board?.title, program.snapshot().cohost], ['break', 'Build a life', null]);
+  // The break ends, and the next part has had no session yet: its scene is not drawn with the last game's board or title.
+  program.sceneOfShow('challenge', true);
+  assert.deepEqual([program.snapshot().scene, program.snapshot().board, program.snapshot().title], ['challenge', null, '']);
+  // The ending names no item, whoever says it.
+  program.setItem(publicItem(ITEM));
+  program.sceneOfShow('react');
+  assert.equal(program.snapshot().item!.title, ITEM.title);
+  program.sceneOfShow('ending');
+  assert.deepEqual([program.snapshot().scene, program.snapshot().item], ['ending', null]);
+  // A part whose own session dropped keeps what that session left: Joel carries on in front of his own board.
+  program.open('second', cast, 'second');
+  program.event('second', showState('second', 'challenge'));
+  program.event('second', { type: 'game', state: game } as LiveEvent);
+  program.close('second');
+  program.sceneOfShow('challenge');
+  assert.deepEqual([program.snapshot().scene, program.snapshot().board?.title], ['challenge', 'Build a life']);
 });
 
 test('the line about the pair is plain words, sixty characters at most, and off unless it is set', () => {

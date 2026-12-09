@@ -7,6 +7,7 @@ import { CONFIRM_STREAM, ObsError } from './obs.js';
 import { engineObs, OBS_SCENES, obsOn } from './obs-link.js';
 import { preflight } from './broadcast.js';
 import { chatDesk } from './chat-desk.js';
+import { publicItem } from './items.js';
 import { destinations, engineShows, gatherHealth } from './show-link.js';
 import { budgetOf, ShowError, type ShowAnswer } from './shows.js';
 import { composeLanes, lanesOf } from './lanes.js';
@@ -24,11 +25,18 @@ const obsFailed = (err: unknown) =>
 /** A show's refusal, said to the studio as it is. */
 const showFailed = (err: unknown) => (err instanceof ShowError ? new UserError(err.message, err.status) : err);
 
-/** A show as the studio's panel needs it: the record, the budget of the segment on now, and a plain sentence. */
+/**
+ * A show as the studio's panel needs it: the record, the budget of the segment on now, and a plain sentence.
+ *
+ * `publicItems` is each item as viewers may see it named (items.ts publicItem), by item id. The record
+ * itself is Joel's and holds everything; whatever the studio puts in front of viewers (the watch window)
+ * is built from this, so an item whose words are held back is never shown by its own title or text.
+ */
 const shown = (answer: ShowAnswer) => {
   const { show } = answer;
   const segmentId = show.state.segmentId;
-  return { ok: answer.ok, said: answer.said, show, budgetSec: segmentId ? budgetOf(show, segmentId) : null, connections: engineShows().connections(show.rundown.showId) };
+  const publicItems = Object.fromEntries(show.rundown.segments.flatMap((segment) => (segment.plan?.items ?? []).map((item) => [item.id, publicItem(item)] as const)));
+  return { ok: answer.ok, said: answer.said, show, budgetSec: segmentId ? budgetOf(show, segmentId) : null, connections: engineShows().connections(show.rundown.showId), publicItems };
 };
 
 const PROJECT_ID = /^[a-zA-Z0-9_-]{1,80}$/;

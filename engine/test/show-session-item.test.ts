@@ -211,5 +211,13 @@ test("an item put on through the studio's route reaches the segment's own sessio
     await settle();
   }
   assert.equal(store.connections(id), 0);
+  // The hits' session has closed and none has opened for the posts (the voice is down, and Joel carries on
+  // by himself). The show tells the page its scene itself: there is nobody else to. The page is on the
+  // posts' first item at once, then the item comes off, another goes on, and the page follows both.
+  assert.deepEqual([program.snapshot().scene, program.snapshot().item?.title, program.snapshot().cohost], ['react', 'The ferry is full', null]);
+  assert.equal((await post(`/api/show/shows/${id}/item`, { step: 1 })).body.said, 'That was the last item of this part.');
+  assert.deepEqual([program.snapshot().scene, program.snapshot().item], ['chat', null]);
+  assert.equal((await post(`/api/show/shows/${id}/item`, { itemId: 'ferry' })).body.said, 'On: The ferry is full.');
+  assert.deepEqual([program.snapshot().scene, program.snapshot().item], ['react', { kind: 'headline', title: 'The ferry is full', source: 'BBC News' }]);
   assert.equal((await post(`/api/show/shows/${id}/abandon`, {})).body.said, 'The show is put away. It will not be played.');
 });
