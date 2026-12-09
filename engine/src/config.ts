@@ -9,15 +9,18 @@ export { repoRoot };
 /**
  * Where recordings and everything made from them are kept: the folder the process was given as
  * YAPPED_PROJECTS, else the one `.env` names (`fromDotEnv`), else `projects` at the top of the
- * repository. Under the test runner with no folder given it is a new empty folder in the system's
- * temporary files, never the real one: a test that loads the engine before it has said where to write
- * must not leave its shows among Joel's. (Most tests that get that folder never write to it, so when the
- * process ends it is taken away again if it is still empty; one with anything in it is left for a look.)
+ * repository. A folder `.env` names without a drive or a leading slash is beside the `.env` file, not
+ * in whichever folder the command was run from (pnpm runs the engine's scripts in engine/), so the
+ * answer is always a whole path; one given to the process is used as it was given. Under the test
+ * runner with no folder given it is a new empty folder in the system's temporary files, never the real
+ * one: a test that loads the engine before it has said where to write must not leave its shows among
+ * Joel's. (Most tests that get that folder never write to it, so when the process ends it is taken away
+ * again if it is still empty; one with anything in it is left for a look.)
  */
 export function projectsDirFor(env: NodeJS.ProcessEnv = process.env, fromDotEnv: string | null = dotEnv.projects, underTest: boolean = !!env.NODE_TEST_CONTEXT): string {
   const given = env.YAPPED_PROJECTS?.trim();
   if (given) return given;
-  if (!underTest) return fromDotEnv?.trim() || path.join(repoRoot, 'projects');
+  if (!underTest) return path.resolve(repoRoot, fromDotEnv?.trim() || 'projects');
   const made = fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-test-'));
   process.once('exit', () => {
     try {
@@ -36,6 +39,8 @@ export function portFor(env: NodeJS.ProcessEnv = process.env): number {
 }
 
 export const projectsDir = projectsDirFor();
+// (A folder in `.env` that could not be understood is not used. Said here, where the folder used instead is known.)
+if (dotEnv.projectsProblem) console.warn(`[engine] ${dotEnv.projectsProblem} For now the projects folder is ${projectsDir}.`);
 export const studioDist = path.join(repoRoot, 'studio', 'dist');
 export const defaultPort = portFor();
 

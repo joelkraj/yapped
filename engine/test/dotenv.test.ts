@@ -33,7 +33,7 @@ test('a .env text is read as names and trimmed values, and a blank value is kept
 test('the file has the last word on a key it lists: filled in replaces the system value, blank switches it off', () => {
   const target: NodeJS.ProcessEnv = { FAL_KEY: 'from-the-system', OPENAI_API_KEY: 'stale-system-key', PATH: '/usr/bin' };
   const at = file('FAL_KEY=from-the-file\nOPENAI_API_KEY=\nGEMINI_API_KEY=new\n');
-  assert.deepEqual(applyDotEnv(target, at, false), { file: at, found: true, problem: null, projects: null });
+  assert.deepEqual(applyDotEnv(target, at, false), { file: at, found: true, problem: null, projects: null, projectsProblem: null });
   assert.equal(target.FAL_KEY, 'from-the-file');
   assert.ok(!('OPENAI_API_KEY' in target), 'a blank line did not switch the system key off');
   assert.equal(target.GEMINI_API_KEY, 'new');
@@ -47,7 +47,7 @@ test('a port and a projects folder written in .env are used when the process was
   assert.equal(portFor(target), 4799);
   assert.equal(target.YAPPED_PROGRAM_PORT, 'off');
   assert.equal(read.projects, 'D:/yapped-recordings');
-  assert.equal(projectsDirFor(target, read.projects, false), 'D:/yapped-recordings');
+  assert.equal(projectsDirFor(target, read.projects, false), path.resolve(repoRoot, 'D:/yapped-recordings'));
   // The folder is handed to config.ts and not put in the environment: there, YAPPED_PROJECTS goes on
   // meaning that this run was pointed at a folder by hand, which the scratch-folder scripts check.
   assert.ok(!('YAPPED_PROJECTS' in target));
@@ -80,7 +80,59 @@ test("for the folder and the two ports, the process's own value wins over .env",
   const blank: NodeJS.ProcessEnv = { YAPPED_PORT: '', YAPPED_PROJECTS: '  ' };
   const filled = applyDotEnv(blank, file('YAPPED_PORT=4799\nYAPPED_PROJECTS=D:/yapped-recordings\n'), false);
   assert.equal(portFor(blank), 4799);
-  assert.equal(projectsDirFor(blank, filled.projects, false), 'D:/yapped-recordings');
+  assert.equal(projectsDirFor(blank, filled.projects, false), path.resolve(repoRoot, 'D:/yapped-recordings'));
+});
+
+test('a projects folder written in .env is always a whole path: one without a drive is beside the .env file', () => {
+  // pnpm runs the engine's scripts in engine/ and a script run by hand is anywhere, so a folder that
+  // depended on where the command was typed would be a different folder from one command to the next.
+  const from = (text: string) => projectsDirFor({}, applyDotEnv({}, file(text), false).projects, false);
+  assert.equal(from('YAPPED_PROJECTS=recordings\n'), path.join(repoRoot, 'recordings'));
+  assert.equal(from('YAPPED_PROJECTS=../yapped-recordings\n'), path.resolve(repoRoot, '..', 'yapped-recordings'));
+  const ranFrom = process.cwd();
+  process.chdir(os.tmpdir());
+  try {
+    assert.equal(from('YAPPED_PROJECTS=recordings\n'), path.join(repoRoot, 'recordings'), 'the folder moved with the place the command was run from');
+  } finally {
+    process.chdir(ranFrom);
+  }
+  // A whole path is used as it is, whatever it looks like: forward slashes, a space, quotes around it.
+  const whole = path.join(os.tmpdir(), 'yapped recordings');
+  assert.equal(from(`YAPPED_PROJECTS=${whole}\n`), whole);
+  assert.equal(from(`YAPPED_PROJECTS='${whole}'\n`), whole);
+  assert.equal(from(`YAPPED_PROJECTS=${whole.replaceAll('\\', '/')}\n`), whole);
+  for (const folder of [from('YAPPED_PROJECTS=recordings\n'), from(`YAPPED_PROJECTS=${whole}\n`), from('')]) assert.ok(path.isAbsolute(folder), folder);
+  if (process.platform === 'win32') assert.equal(from('YAPPED_PROJECTS=D:/yapped-recordings\n'), 'D:\\yapped-recordings');
+  // A folder given to the process is left exactly as it was given, as it always was.
+  assert.equal(projectsDirFor({ YAPPED_PROJECTS: 'scratch' }, 'recordings', false), 'scratch');
+});
+
+test('a Windows folder inside double quotes that the format breaks in two is not used, and what to write is said', () => {
+  // Inside double quotes a backslash and an n are a line break: "D:\new\recordings" is read as two lines.
+  const broken = file('YAPPED_PROJECTS="D:\\new\\recordings"\nYAPPED_PORT=4799\n');
+  const target: NodeJS.ProcessEnv = {};
+  const read = applyDotEnv(target, broken, false);
+  assert.equal(read.projects, null);
+  assert.equal(
+    read.projectsProblem,
+    'YAPPED_PROJECTS in .env could not be understood: the folder came out with a line break in it (inside double quotes, a backslash followed by an n is read as one). Write the folder without quotes, or with forward slashes.',
+  );
+  // Never the value, and the rest of the file is read as usual.
+  assert.ok(!/recordings|D:/.test(read.projectsProblem!));
+  assert.equal(portFor(target), 4799);
+  // The usual folder is used instead, not half of the one that was meant.
+  assert.equal(projectsDirFor(target, read.projects, false), path.join(repoRoot, 'projects'));
+
+  // The same folder written any other way is understood.
+  for (const written of ['D:\\new\\recordings', "'D:\\new\\recordings'", 'D:/new/recordings', '"D:/new/recordings"', '"D:\\recordings\\tapes"']) {
+    const fine = applyDotEnv({}, file(`YAPPED_PROJECTS=${written}\n`), false);
+    assert.equal(fine.projectsProblem, null, written);
+    assert.equal(fine.projects, written.replace(/^["']|["']$/g, ''), written);
+  }
+  // A quote that is never closed swallows the lines after it: that is not a folder either.
+  assert.ok(applyDotEnv({}, file('YAPPED_PROJECTS="D:/recordings\nYAPPED_CREATOR="Joel"\n'), false).projectsProblem);
+  // Under the test runner the file's folder is not looked at, so there is nothing to say.
+  assert.equal(applyDotEnv({ NODE_TEST_CONTEXT: 'child-v8' }, broken).projectsProblem, null);
 });
 
 test('under the test runner .env never sets the folder or the ports, and still sets every other key', () => {
@@ -109,7 +161,7 @@ test('under the test runner .env never sets the folder or the ports, and still s
 
 test('no .env is fine, and one that cannot be read changes nothing and is reported, not thrown', () => {
   const target: NodeJS.ProcessEnv = { FAL_KEY: 'from-the-system' };
-  assert.deepEqual(applyDotEnv(target, path.join(dir, 'absent.env'), false), { file: path.join(dir, 'absent.env'), found: false, problem: null, projects: null });
+  assert.deepEqual(applyDotEnv(target, path.join(dir, 'absent.env'), false), { file: path.join(dir, 'absent.env'), found: false, problem: null, projects: null, projectsProblem: null });
   assert.deepEqual(target, { FAL_KEY: 'from-the-system' });
 
   // A folder where the file should be cannot be read as a file.

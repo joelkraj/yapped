@@ -23,7 +23,10 @@ import { parseEnv } from 'node:util';
  * `process.env.YAPPED_PROJECTS` goes on meaning "this run was pointed at a folder by hand". Scripts that
  * must only ever write to a scratch folder check exactly that (scripts/memory-write-probe.ts,
  * memory-recording-probe.ts, long-edit.ts --make-show), and the real folder named in `.env` must not
- * pass for one.
+ * pass for one. A folder's name has no line break in it, and the usual way to get one is a Windows
+ * folder written inside double quotes (`"D:\new\recordings"`: the format reads a backslash and an n
+ * there as a line break). Such a folder is not used: the reason is kept as `projectsProblem`, config.ts
+ * says it once with the folder used instead, and the engine carries on, as it does without a `.env`.
  *
  * No `.env` is fine. One that cannot be read is one warning line, and the engine starts on the system
  * environment alone. No value from the file is ever printed.
@@ -63,30 +66,39 @@ export interface DotEnvRead {
    * config.ts, which still lets a folder given to the process win; it is not put in the environment.
    */
   projects: string | null;
+  /** Why the folder the file names could not be understood, and what to write, when it could not be. Never the value. */
+  projectsProblem: string | null;
 }
+
+/** What is said when the file's projects folder has a line break in it (a quote that was never closed gives one too). */
+const BROKEN_FOLDER =
+  'YAPPED_PROJECTS in .env could not be understood: the folder came out with a line break in it (inside double quotes, a backslash followed by an n is read as one). Write the folder without quotes, or with forward slashes.';
 
 /**
  * Put a `.env` file's settings into an environment (the process's own, unless a test hands in another).
  * `underTest` is whether the test runner is running this process.
  */
 export function applyDotEnv(target: NodeJS.ProcessEnv = process.env, file: string = path.join(repoRoot, '.env'), underTest: boolean = !!target.NODE_TEST_CONTEXT): DotEnvRead {
-  if (!fs.existsSync(file)) return { file, found: false, problem: null, projects: null };
+  if (!fs.existsSync(file)) return { file, found: false, problem: null, projects: null, projectsProblem: null };
   let listed: Record<string, string>;
   try {
     listed = readDotEnv(fs.readFileSync(file, 'utf8'));
   } catch (err) {
-    return { file, found: true, problem: err instanceof Error ? err.message : String(err), projects: null };
+    return { file, found: true, problem: err instanceof Error ? err.message : String(err), projects: null, projectsProblem: null };
   }
   let projects: string | null = null;
+  let projectsProblem: string | null = null;
   for (const [name, value] of Object.entries(listed)) {
     if (name === 'YAPPED_PROJECTS') {
-      if (!underTest && value) projects = value;
+      if (underTest || !value) continue;
+      if (/[\r\n]/.test(value)) projectsProblem = BROKEN_FOLDER;
+      else projects = value;
     } else if (isWhereKey(name)) {
       if (!underTest && value && !target[name]?.trim()) target[name] = value;
     } else if (value) target[name] = value;
     else delete target[name];
   }
-  return { file, found: true, problem: null, projects };
+  return { file, found: true, problem: null, projects, projectsProblem };
 }
 
 /** The repository's own `.env`, applied once when the engine (or one of its scripts) is loaded. */
