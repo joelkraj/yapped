@@ -9,6 +9,7 @@ import type {
   ProgramScene,
   ProgramSnapshot,
   PublicBoard,
+  PublicItem,
   RankingState,
   TopTenState,
   WhoAmIState,
@@ -27,6 +28,10 @@ import { LIVE_SAMPLE_RATE } from '@yapped/shared';
  * revealed on the board and the score, the cohost's pose and whether it is talking, the line being said,
  * a chat line the creator approved, and the scene. A field that is not written here does not exist on
  * the program.
+ *
+ * Two things come from the show rather than from a session: the stream item being reacted to (its kind,
+ * title, source and, for a post, its words, author and where it is from; never its address, its summary
+ * or anyone's notes on it), and one optional line about the pair. Both are copied field by field too.
  *
  * The program shows one session at a time: the one opened last that is still open. The board of a
  * session that has ended stays up (an ending shows the final board) until the next one starts.
@@ -79,6 +84,9 @@ export const CHAT_SHOWN_MS = 20_000;
 const CAPTION_CHARS = 180;
 const CHAT_WHO_CHARS = 40;
 const CHAT_TEXT_CHARS = 200;
+/** The longest line about the pair: one glance. */
+const PAIR_LINE_CHARS = 60;
+const ITEM_KINDS = new Set<PublicItem['kind']>(['video', 'post', 'headline', 'topic']);
 /** Picture links kept for revealed items. More than any game reveals; the oldest go first. */
 const PICTURES_KEPT = 500;
 
@@ -300,7 +308,7 @@ export function publicBoard(state: GameState, names: Names, link: PictureLink = 
   }
 }
 
-const SCENES = new Set<ProgramScene>(['challenge', 'conversation', 'chat', 'break', 'ending']);
+const SCENES = new Set<ProgramScene>(['challenge', 'conversation', 'chat', 'break', 'ending', 'react']);
 export const isScene = (value: unknown): value is ProgramScene => typeof value === 'string' && SCENES.has(value as ProgramScene);
 
 export type Program = ReturnType<typeof createProgram>;
@@ -322,6 +330,10 @@ export function createProgram(clock: ProgramClock = realClock) {
   let scene: ProgramScene | null = null;
   let chat: { who: string; text: string } | null = null;
   let cancelChat: (() => void) | null = null;
+  /** The stream item being reacted to, as the public may see it named, or null when none is on. */
+  let item: PublicItem | null = null;
+  /** One true line about the pair, when Joel turned it on. */
+  let pairLine: string | null = null;
   const listeners = new Set<(snapshot: ProgramSnapshot) => void>();
   let last: ProgramSnapshot | null = null;
   let lastKey = '';
@@ -365,6 +377,8 @@ export function createProgram(clock: ProgramClock = realClock) {
       caption: caption?.text ? caption : null,
       chat: chat ? { ...chat } : null,
       status: !feed ? 'idle' : feed.voiceDown ? 'hold' : feed.ready ? 'live' : 'idle',
+      item: item ? { ...item } : null,
+      pairLine,
     };
   };
 
@@ -412,8 +426,12 @@ export function createProgram(clock: ProgramClock = realClock) {
       // moment at every segment change (and at the show's start), before the segment's scene arrived.
       // When no scene was chosen (an ordinary session was on, or nothing), the scene on screen was worked
       // out from that other session's game: it is not the show's, so the segment waits on the break.
-      if (!segment) scene = null;
-      else scene ??= 'break';
+      // An ordinary session also has nothing to react to: an item named by a show that was left open (its
+      // tab closed, never ended or put away) comes down, rather than sit under somebody else's game.
+      if (!segment) {
+        scene = null;
+        item = null;
+      } else scene ??= 'break';
       publish();
     },
 
@@ -449,7 +467,11 @@ export function createProgram(clock: ProgramClock = realClock) {
           if (event.state.segmentId !== feed.segment) return;
           feed.showId = event.state.showId;
           // (A second session open at the same time does not move the program's scene.)
-          if (feed === active() && isScene(event.state.scene)) scene = event.state.scene;
+          if (feed === active() && isScene(event.state.scene)) {
+            scene = event.state.scene;
+            // The ending names nothing: whatever was being reacted to is over.
+            if (scene === 'ending') item = null;
+          }
           break;
         case 'game':
           feed.state = event.state;
@@ -501,6 +523,45 @@ export function createProgram(clock: ProgramClock = realClock) {
     /** Choose the program's scene by hand, or null to follow the session again. */
     setScene(next: ProgramScene | null) {
       scene = next;
+      if (next === 'ending') item = null;
+      publish();
+    },
+
+    /**
+     * A show says its scene itself, because it has no session open to say it: it is on a break, or the
+     * cohost's voice is down and Joel is carrying on by himself (show-link.ts). Only taken while no
+     * session is on the program: with one on, the scene is that session's to say. `unplayed` says the
+     * segment has had no session of its own: the board the last session left is another segment's, and
+     * comes down rather than be drawn in this one's scene.
+     */
+    sceneOfShow(next: ProgramScene, unplayed = false) {
+      if (feeds.length) return;
+      scene = next;
+      if (unplayed) leftBoard = null;
+      if (next === 'ending') item = null;
+      publish();
+    },
+
+    /**
+     * The stream item being reacted to, or null when none is on. Only what a viewer may be told: each
+     * field is copied by name and cleaned, so nothing else an item carries can come through here.
+     */
+    setItem(next: PublicItem | null) {
+      const title = next ? clean(next.title, 120) : '';
+      const source = next ? clean(next.source, 60) : '';
+      if (!next || !title || !source || !ITEM_KINDS.has(next.kind)) item = null;
+      else {
+        const text = clean(next.text ?? '', 600);
+        const author = clean(next.author ?? '', 60);
+        const via = clean(next.via ?? '', 20);
+        item = { kind: next.kind, title, source, ...(text ? { text } : {}), ...(author ? { author } : {}), ...(via ? { via } : {}) };
+      }
+      publish();
+    },
+
+    /** One line about the pair ("Gremlin leads 4-2"), or null for none. Plain words, 60 characters at most. */
+    setPairLine(text: string | null) {
+      pairLine = (text ? clean(text, PAIR_LINE_CHARS) : '') || null;
       publish();
     },
 

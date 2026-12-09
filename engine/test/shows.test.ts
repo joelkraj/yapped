@@ -253,4 +253,13 @@ test('a rundown is checked: unknown kinds, scenes and participation are refused 
   assert.equal(made.rundown.segments[1]!.scene, 'challenge');
   assert.equal(made.presets['challenge-2'], 'produced-challenge');
   assert.equal(made.rehearsal, true, 'a new show is a rehearsal until Joel says otherwise');
+  // The react scene is one of the program scenes: a segment may ask for it and Joel may pick it by hand.
+  const react = shows.create({ segments: [{ kind: 'conversation', scene: 'react' }] });
+  assert.equal(react.rundown.segments[0]!.scene, 'react');
+  assert.equal(shows.scene(react.rundown.showId, 'react').show.state.scene, 'react');
+  // What a segment reacts to is checked with the rest (show-items.test.ts has every case), and a show
+  // with none carries nothing about items, a day or a purpose.
+  assert.throws(() => shows.create({ segments: [{ kind: 'conversation', title: 'Talk', plan: { type: 'karaoke' } }] }), /Segment "Talk": the plan's type/);
+  assert.deepEqual(Object.keys(made).sort(), ['autoAdvance', 'begunAt', 'controlled', 'createdAt', 'endedAt', 'pending', 'presets', 'progress', 'rehearsal', 'rundown', 'state', 'v']);
+  assert.equal('itemId' in made.state, false);
 });

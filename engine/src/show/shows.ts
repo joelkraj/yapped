@@ -2,8 +2,9 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { GameState, LiveEvent, Participation, PresetId, ProgramScene, Rundown, Segment, SegmentKind, ShowState } from '@yapped/shared';
+import type { GameState, ItemStatus, LiveEvent, Participation, PresetId, ProgramScene, Rundown, Segment, SegmentKind, ShowState, StreamItem } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
+import { givenIds, heldOf, MAX_ITEMS_A_SEGMENT, MAX_ITEMS_A_SHOW, readItem, readPlan, ShowError } from './items.js';
 
 /**
  * Shows: a rundown of segments, where the show stands, and what actually happened.
@@ -20,17 +21,32 @@ import { LIVE_SAMPLE_RATE } from '@yapped/shared';
  * they bump the revision, so anything automatic that was decided at an older revision is dropped
  * instead of carried out late.
  *
+ * A stream segment can carry items: the clips, posts and headlines it reacts to (items.ts checks them).
+ * The show knows which one is on (`ShowState.itemId`) and what became of each. Whenever an item is on
+ * the scene is 'react', so viewers always see the thing being talked about; with none on it is the
+ * segment's own scene. A scene Joel picks by hand holds until the next item or segment change.
+ *
  * Nothing here can stop a recording. The capture runs in the studio and does not know shows exist.
  * `ShowState.startedAt` is when the segment on now went live (its time budget runs from there).
  */
 
 const KINDS = new Set<SegmentKind>(['challenge', 'conversation', 'chat', 'break']);
-const SCENES = new Set<ProgramScene>(['challenge', 'conversation', 'chat', 'break', 'ending']);
+const SCENES = new Set<ProgramScene>(['challenge', 'conversation', 'chat', 'break', 'ending', 'react']);
 const PARTICIPATIONS = new Set<Participation>(['active', 'occasional', 'listening', 'offstage']);
 const PRESETS = new Set<PresetId>(['blind-challenge', 'produced-challenge', 'planned-entertainment']);
 export const SHOW_ID = /^[a-z0-9][a-z0-9-]{2,63}$/;
 const SEGMENT_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const DECK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** A real calendar day, written YYYY-MM-DD (the 31st of February is not one). */
+const isDay = (value: string) => {
+  if (!DAY.test(value)) return false;
+  const at = Date.parse(`${value}T00:00:00Z`);
+  return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 10) === value;
+};
+const PURPOSES = new Set<ShowPurpose>(['run-through', 'tonight']);
+/** What an item can be marked by hand. 'current' is not one: an item goes on through `item`. */
+const ITEM_MARKS = new Set<ItemStatus>(['done', 'skipped', 'unshowable', 'pending']);
 /** More segments than any show needs; a rundown is something read at a glance. */
 const MAX_SEGMENTS = 40;
 /** The longest a segment's budget can be: a whole long show. */
@@ -55,6 +71,19 @@ export interface SegmentProgress {
   /** Live connections it has had: a second one is a reconnect. */
   connections?: number;
 }
+
+/** Where one item of a show stands. */
+export interface ItemProgress {
+  status: ItemStatus;
+  /** Epoch ms it last went on and came off. */
+  startedAt?: number;
+  endedAt?: number;
+  /** Why its words are held back from the cohost and the program (items.ts heldOf), when they are. */
+  held?: string[];
+}
+
+/** What a show was made for: a run-through (rehearsal on, nothing streamed) or tonight's stream. */
+export type ShowPurpose = 'run-through' | 'tonight';
 
 /** An advance waiting for a legal boundary. */
 export interface PendingAdvance {
@@ -89,6 +118,11 @@ export interface ShowRecord {
   rehearsal: boolean;
   /** The production preset for a challenge segment, by segment id. */
   presets: Record<string, PresetId>;
+  /** The day it was made for, as the maker's own calendar has it (YYYY-MM-DD). The id's date is UTC and is not this. */
+  day?: string;
+  purpose?: ShowPurpose;
+  /** Where each item stands, by item id. A show made before items existed has none. */
+  items?: Record<string, ItemProgress>;
 }
 
 /** What one live connection of a show has shown of where it stands, for the boundary check. */
@@ -113,14 +147,7 @@ export interface ShowAnswer {
   show: ShowRecord;
 }
 
-export class ShowError extends Error {
-  constructor(
-    message: string,
-    public readonly status = 400,
-  ) {
-    super(message);
-  }
-}
+export { ShowError };
 
 /** The input for a new show: a title and its segments, checked one by one. */
 export interface NewShow {
@@ -128,6 +155,12 @@ export interface NewShow {
   segments?: unknown;
   autoAdvance?: unknown;
   presets?: unknown;
+  /** False for a show that may be streamed. Left out, a new show is a rehearsal. */
+  rehearsal?: unknown;
+  /** The maker's local day, YYYY-MM-DD. */
+  day?: unknown;
+  /** 'run-through' or 'tonight'. */
+  purpose?: unknown;
 }
 
 const text = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '');
@@ -137,6 +170,10 @@ export function readSegments(input: unknown): Segment[] {
   if (!Array.isArray(input) || input.length === 0) throw new ShowError('A show needs at least one segment.');
   if (input.length > MAX_SEGMENTS) throw new ShowError(`A show has at most ${MAX_SEGMENTS} segments.`);
   const seen = new Set<string>();
+  // An item's id is unique across the whole show, not only in its segment. The ids the plans' own items
+  // were given are gathered first, so an item with none is never handed one that a later item wrote.
+  const seenItems = new Set<string>();
+  const givenItems = new Set(input.flatMap((raw) => givenIds((raw as { plan?: unknown } | null)?.plan)));
   return input.map((raw, i) => {
     const s = (raw ?? {}) as Record<string, unknown>;
     const kind = s.kind as SegmentKind;
@@ -164,8 +201,23 @@ export function readSegments(input: unknown): Segment[] {
       if (!Number.isFinite(sec) || sec < 10 || sec > MAX_BUDGET_SEC) throw new ShowError(`Segment ${i + 1}: a budget is between 10 seconds and 6 hours.`);
       segment.budgetSec = Math.round(sec);
     }
+    if (s.plan !== undefined && s.plan !== null) segment.plan = readPlan(s.plan, seenItems, segment, givenItems);
     return segment;
   });
+}
+
+/** The segment that is on, or null before the show begins and once it is over. */
+const current = (record: ShowRecord): Segment | null => (record.state.segmentId ? (record.rundown.segments.find((s) => s.id === record.state.segmentId) ?? null) : null);
+
+/** The item that is on, or null when none is. */
+export function itemOn(record: ShowRecord): StreamItem | null {
+  const id = record.state.itemId;
+  return id ? (current(record)?.plan?.items.find((item) => item.id === id) ?? null) : null;
+}
+
+/** Every item of a show with the segment it belongs to, in rundown order. */
+function itemsOf(record: ShowRecord): { item: StreamItem; segment: Segment }[] {
+  return record.rundown.segments.flatMap((segment) => (segment.plan?.items ?? []).map((item) => ({ item, segment })));
 }
 
 /** A segment's budget with what was added by hand, in seconds, or null for none. */
@@ -199,7 +251,20 @@ export function speechWait(connections: Liveness[], now: number): string | null 
  * The shows of one projects folder. The engine has one (see show-link.ts); a test makes its own with a
  * folder and a clock of its own.
  */
-export function createShows(root: string, clock: ShowClock = { now: () => Date.now() }, hooks: { onScene?: (scene: ProgramScene) => void } = {}) {
+export function createShows(
+  root: string,
+  clock: ShowClock = { now: () => Date.now() },
+  hooks: {
+    /** The show's scene changed: a segment or an item went on, one came off, or Joel picked one by hand. */
+    onScene?: (scene: ProgramScene, record: ShowRecord) => void;
+    /** The item that is on changed: the one now on, or null for none. */
+    onItem?: (item: StreamItem | null, record: ShowRecord) => void;
+    /** A live connection opened on the segment that is on. `item` is what is on there, or null for none. */
+    onJoin?: (item: StreamItem | null, record: ShowRecord) => void;
+    /** One of the show's live connections closed, whichever segment it was for. */
+    onLeave?: (record: ShowRecord) => void;
+  } = {},
+) {
   const loaded = new Map<string, ShowRecord>();
   const live = new Set<Liveness>();
   const listeners = new Set<(record: ShowRecord) => void>();
@@ -264,7 +329,65 @@ export function createShows(root: string, clock: ShowClock = { now: () => Date.n
     record.state.revision += 1;
   };
 
-  const current = (record: ShowRecord) => (record.state.segmentId ? (record.rundown.segments.find((s) => s.id === record.state.segmentId) ?? null) : null);
+  /** A hook is somebody else's code (OBS, the program): whatever it throws, the show carries on. */
+  const hooked = (run: () => void) => {
+    try {
+      run();
+    } catch {
+      // The show has changed whether or not anything followed it.
+    }
+  };
+  const sceneHook = (record: ShowRecord) => hooked(() => hooks.onScene?.(record.state.scene, record));
+  const itemHook = (record: ShowRecord) => hooked(() => hooks.onItem?.(itemOn(record), record));
+
+  const itemProgress = (record: ShowRecord, id: string): ItemProgress => ((record.items ??= {})[id] ??= { status: 'pending' });
+  const statusOf = (record: ShowRecord, id: string): ItemStatus => record.items?.[id]?.status ?? 'pending';
+  /** Whether stepping stops at an item: not one left out, not one that cannot be shown, not a stand-in. */
+  const walked = (record: ShowRecord, item: StreamItem) => !item.backup && statusOf(record, item.id) !== 'skipped' && statusOf(record, item.id) !== 'unshowable';
+  /**
+   * The next item still to be shown: the first one down the list from place `after`, and failing that the
+   * first one from the top (Joel may have picked one out of order). Null when every one has had its turn.
+   */
+  const toCome = (record: ShowRecord, items: StreamItem[], after: number): StreamItem | null => {
+    const waiting = (item: StreamItem) => walked(record, item) && statusOf(record, item.id) === 'pending';
+    return items.slice(after + 1).find(waiting) ?? items.find(waiting) ?? null;
+  };
+
+  /** The scene the show should be on: the react scene while an item is on, the segment's own otherwise. */
+  const sceneNow = (record: ShowRecord): ProgramScene => (itemOn(record) ? 'react' : (current(record)?.scene ?? record.state.scene));
+
+  /** The item that is on comes off: done, unless it was already left out, could not be shown, or was marked by hand. */
+  const leaveItem = (record: ShowRecord): string | null => {
+    const was = record.state.itemId ?? null;
+    if (was) {
+      const p = itemProgress(record, was);
+      if (p.status === 'current') {
+        p.status = 'done';
+        p.endedAt = clock.now();
+      }
+    }
+    record.state.itemId = null;
+    return was;
+  };
+
+  /**
+   * Put an item of the segment that is on on (or none, after the last). The one left is done. The scene
+   * follows, and the log says what went on; the caller bumps the revision and tells everyone.
+   */
+  const setItem = (record: ShowRecord, next: StreamItem | null, why: string) => {
+    const was = leaveItem(record);
+    if (next) {
+      record.state.itemId = next.id;
+      const p = itemProgress(record, next.id);
+      p.status = 'current';
+      p.startedAt = clock.now();
+      delete p.endedAt;
+      log(record, { type: 'item', itemId: next.id, title: next.title, kind: next.kind, source: next.source, why });
+    } else if (was) {
+      log(record, { type: 'item', itemId: null, left: was, why });
+    }
+    record.state.scene = sceneNow(record);
+  };
 
   /** Put a segment on (or none, which ends the show). Always a change of revision. */
   const putOn = (record: ShowRecord, index: number | null, why: string) => {
@@ -279,6 +402,8 @@ export function createShows(root: string, clock: ShowClock = { now: () => Date.n
     record.pending = null;
     bump(record);
     const next = index === null ? null : (record.rundown.segments[index] ?? null);
+    // The item that was on is left with its segment.
+    const itemWas = leaveItem(record);
     if (!next) {
       record.state.segmentId = null;
       record.state.segmentIndex = record.rundown.segments.length;
@@ -295,8 +420,12 @@ export function createShows(root: string, clock: ShowClock = { now: () => Date.n
       p.status = 'current';
       p.startedAt = now;
       log(record, { type: 'segment-start', started: next.id, kind: next.kind, why });
+      // A segment with something to react to opens on its first item, so the scene is the react scene at once.
+      const first = next.plan?.items.find((item) => !item.backup && statusOf(record, item.id) === 'pending') ?? null;
+      if (first) setItem(record, first, 'its part began');
     }
-    hooks.onScene?.(record.state.scene);
+    sceneHook(record);
+    if (record.state.itemId !== itemWas) itemHook(record);
   };
 
   /** The index of the next segment still to be played after the current one (or `to`), or null if none is left. */
@@ -360,7 +489,20 @@ export function createShows(root: string, clock: ShowClock = { now: () => Date.n
           presets[id] = preset as PresetId;
         }
       }
+      if (input.rehearsal !== undefined && input.rehearsal !== null && typeof input.rehearsal !== 'boolean') throw new ShowError('Say rehearsal: true or rehearsal: false.');
+      const forDay = input.day === undefined || input.day === null || input.day === '' ? null : input.day;
+      if (forDay !== null && (typeof forDay !== 'string' || !isDay(forDay))) throw new ShowError('A day is written like 2026-12-09.');
+      const purpose = input.purpose === undefined || input.purpose === null || input.purpose === '' ? null : (input.purpose as ShowPurpose);
+      if (purpose !== null && !PURPOSES.has(purpose)) throw new ShowError('A show is made for a run-through or for tonight.');
+      const items: Record<string, ItemProgress> = {};
+      for (const segment of segments) {
+        for (const item of segment.plan?.items ?? []) {
+          const held = heldOf(item);
+          items[item.id] = { status: 'pending', ...(held.length ? { held } : {}) };
+        }
+      }
       const now = clock.now();
+      // (The id's date is UTC. It names the folder and is never used to find today's show: `day` is.)
       const day = new Date(now).toISOString().slice(0, 10);
       const showId = `${day}-${randomBytes(3).toString('hex')}`;
       const record: ShowRecord = {
@@ -374,25 +516,38 @@ export function createShows(root: string, clock: ShowClock = { now: () => Date.n
         pending: null,
         controlled: false,
         autoAdvance: input.autoAdvance === true,
-        rehearsal: true,
+        rehearsal: input.rehearsal !== false,
         presets,
+        ...(forDay ? { day: forDay } : {}),
+        ...(purpose ? { purpose } : {}),
+        ...(Object.keys(items).length ? { items } : {}),
       };
       loaded.set(showId, record);
       save(record);
-      log(record, { type: 'created', title, segments: segments.map((s) => s.id) });
+      log(record, { type: 'created', title, segments: segments.map((s) => s.id), ...(input.rehearsal === false ? { rehearsal: false } : {}), ...(forDay ? { day: forDay } : {}), ...(purpose ? { purpose } : {}) });
       return record;
     },
 
     get,
 
-    async list(): Promise<{ showId: string; title: string; createdAt: number; endedAt: number | null; segmentId: string | null }[]> {
+    async list(): Promise<{ showId: string; title: string; createdAt: number; begunAt: number | null; endedAt: number | null; segmentId: string | null; rehearsal: boolean; day?: string; purpose?: ShowPurpose }[]> {
       const names = await fsp.readdir(root).catch(() => [] as string[]);
       const out = [];
       for (const name of names) {
         if (!SHOW_ID.test(name)) continue;
         try {
           const record = get(name);
-          out.push({ showId: name, title: record.rundown.title, createdAt: record.createdAt, endedAt: record.endedAt, segmentId: record.state.segmentId });
+          out.push({
+            showId: name,
+            title: record.rundown.title,
+            createdAt: record.createdAt,
+            begunAt: record.begunAt,
+            endedAt: record.endedAt,
+            segmentId: record.state.segmentId,
+            rehearsal: record.rehearsal,
+            ...(record.day ? { day: record.day } : {}),
+            ...(record.purpose ? { purpose: record.purpose } : {}),
+          });
         } catch {
           // A folder that is not a readable show is not listed.
         }
@@ -482,7 +637,7 @@ export function createShows(root: string, clock: ShowClock = { now: () => Date.n
       if (!SCENES.has(action.scene)) throw new ShowError('That is not one of the program scenes.');
       record.state.scene = action.scene;
       log(record, { type: 'scene', scene: action.scene, by: 'automation' });
-      hooks.onScene?.(action.scene);
+      sceneHook(record);
       told(record);
       return answer(record, true, `The program is on ${action.scene}.`);
     },
@@ -578,7 +733,7 @@ export function createShows(root: string, clock: ShowClock = { now: () => Date.n
       record.state.scene = scene as ProgramScene;
       bump(record);
       log(record, { type: 'scene', scene, by: 'creator' });
-      hooks.onScene?.(record.state.scene);
+      sceneHook(record);
       told(record);
       return answer(record, true, `The program is on ${String(scene)}.`);
     },
@@ -591,6 +746,166 @@ export function createShows(root: string, clock: ShowClock = { now: () => Date.n
       log(record, { type: 'participation', participation: value });
       told(record);
       return answer(record, true, `The cohost is ${String(value)}.`);
+    },
+
+    /**
+     * Put an item of the segment that is on on, by its id, or step to the next or the one before. Next is
+     * the next one still to be shown, wherever it is in the list; only when every one has had its turn
+     * does it leave none on, and the scene goes back to the segment's own. Previous is the one before in
+     * the list, and with none on the one that was shown last, never one not yet shown.
+     */
+    item(showId: string, to: { itemId?: unknown; step?: unknown }): ShowAnswer {
+      const record = get(showId);
+      started(record);
+      const segment = current(record);
+      const items = segment?.plan?.items ?? [];
+      let next: StreamItem | null;
+      let why: string;
+      if (typeof to.itemId === 'string' && to.itemId) {
+        const found = items.find((item) => item.id === to.itemId);
+        if (!found) {
+          if (itemsOf(record).some(({ item }) => item.id === to.itemId)) throw new ShowError('Only an item of the part that is on can be put on.', 409);
+          throw new ShowError('There is no such item.', 404);
+        }
+        if (record.state.itemId === found.id) return answer(record, true, 'That one is already on.');
+        // A stand-in put on by hand is a stand-in no longer.
+        delete found.backup;
+        next = found;
+        why = 'picked';
+      } else if (to.step === 1 || to.step === -1) {
+        why = to.step === 1 ? 'next' : 'previous';
+        if (!items.length) throw new ShowError('This part has no items.', 409);
+        const at = items.findIndex((item) => item.id === record.state.itemId);
+        if (to.step === 1) {
+          next = toCome(record, items, at);
+          if (!next && at < 0) return answer(record, false, 'That was the last item of this part.');
+        } else if (at < 0) {
+          // With none on, the one before is the one that was shown last. (One only marked done by hand,
+          // without ever being on, has no time it came off, and was not shown.)
+          const cameOff = (item: StreamItem) => record.items?.[item.id]?.endedAt;
+          const shown = items.filter((item) => statusOf(record, item.id) === 'done' && cameOff(item) !== undefined);
+          next = shown.reduce<StreamItem | null>((last, item) => (!last || cameOff(item)! >= cameOff(last)! ? item : last), null);
+          if (!next) return answer(record, false, 'This part has no item to go back to.');
+        } else {
+          next = items.slice(0, at).filter((item) => walked(record, item)).at(-1) ?? null;
+          if (!next) return answer(record, false, 'That is the first item of this part.');
+        }
+      } else {
+        throw new ShowError('Say which item (itemId), or step: 1 for the next one and step: -1 for the one before.');
+      }
+      bump(record);
+      setItem(record, next, why);
+      sceneHook(record);
+      itemHook(record);
+      told(record);
+      return answer(record, true, next ? `On: ${next.title}.` : 'That was the last item of this part.');
+    },
+
+    /**
+     * Mark an item done, left out, impossible to show, or still to come. Marking the one that is on moves
+     * the show along: after one that cannot be shown, the segment's first stand-in takes its place.
+     */
+    itemStatus(showId: string, itemId: unknown, status: unknown): ShowAnswer {
+      const record = get(showId);
+      started(record);
+      const found = typeof itemId === 'string' ? itemsOf(record).find(({ item }) => item.id === itemId) : undefined;
+      if (!found) throw new ShowError('There is no such item.', 404);
+      if (!ITEM_MARKS.has(status as ItemStatus)) throw new ShowError('An item is marked done, skipped, unshowable or pending.');
+      const mark = status as Exclude<ItemStatus, 'current'>;
+      const { item } = found;
+      const marked = { pending: 'is back on the list', done: 'is marked as done', skipped: 'will be left out', unshowable: 'is marked as one that cannot be shown' }[mark];
+      const p = itemProgress(record, item.id);
+      bump(record);
+      if (record.state.itemId !== item.id) {
+        p.status = mark;
+        log(record, { type: 'item-status', itemId: item.id, title: item.title, status: mark });
+        told(record);
+        return answer(record, true, `${item.title} ${marked}.`);
+      }
+      // The one that is on. It comes off, and unless it was only put back for later the next one goes on.
+      const items = found.segment.plan!.items;
+      p.status = mark;
+      if (mark !== 'pending') p.endedAt = clock.now();
+      log(record, { type: 'item-status', itemId: item.id, title: item.title, status: mark });
+      let next: StreamItem | null = null;
+      if (mark === 'unshowable') {
+        const standIn = items.find((one) => one.backup && statusOf(record, one.id) === 'pending');
+        if (standIn) {
+          // Promoted: it is an item like any other from now on, and sits right after the one it stands in for.
+          delete standIn.backup;
+          items.splice(items.indexOf(standIn), 1);
+          items.splice(items.indexOf(item) + 1, 0, standIn);
+          next = standIn;
+        }
+      }
+      // Otherwise the next one still to come, as Next would find it. (One already shown is never put on again by a mark.)
+      if (!next && mark !== 'pending') next = toCome(record, items, items.indexOf(item));
+      // (Its mark is already made, so it is not also marked done as it comes off.)
+      setItem(record, next, mark === 'unshowable' ? 'the one before could not be shown' : mark === 'pending' ? 'put back for later' : 'next');
+      sceneHook(record);
+      itemHook(record);
+      told(record);
+      return answer(record, true, next ? `On: ${next.title}.` : mark === 'pending' ? `${item.title} is back on the list.` : 'That was the last item of this part.');
+    },
+
+    /**
+     * Add an item to a segment while the show is on (a find from the desk). It goes next when that segment
+     * is on with an item up, otherwise at the end of the segment's list, ahead of its stand-ins.
+     */
+    itemAdd(showId: string, segmentId: string, raw: unknown): ShowAnswer {
+      const record = get(showId);
+      started(record);
+      const segment = record.rundown.segments.find((s) => s.id === segmentId);
+      if (!segment) throw new ShowError('There is no such segment.', 404);
+      if (segment.kind === 'challenge' || segment.kind === 'break') throw new ShowError(`Segment "${segment.title}": A game or a break carries no items.`);
+      const status = record.progress[segment.id]?.status ?? 'pending';
+      if (status === 'done' || status === 'skipped') throw new ShowError('That segment is over.', 409);
+      const all = itemsOf(record);
+      const have = segment.plan?.items ?? [];
+      if (have.length >= MAX_ITEMS_A_SEGMENT) throw new ShowError(`Segment "${segment.title}": a segment has at most ${MAX_ITEMS_A_SEGMENT} items.`);
+      if (all.length >= MAX_ITEMS_A_SHOW) throw new ShowError(`A show has at most ${MAX_ITEMS_A_SHOW} items.`);
+      const item = readItem(raw, new Set(all.map((one) => one.item.id)), `Segment "${segment.title}", new item`);
+      // A segment that had no plan becomes the part its first item makes it.
+      const plan = (segment.plan ??= { type: item.kind === 'video' ? 'react' : item.kind === 'post' ? 'posts' : 'hits', items: [] });
+      const on = record.state.segmentId === segment.id ? plan.items.findIndex((one) => one.id === record.state.itemId) : -1;
+      const firstStandIn = plan.items.findIndex((one) => one.backup);
+      const at = item.backup ? plan.items.length : on >= 0 ? on + 1 : firstStandIn >= 0 ? firstStandIn : plan.items.length;
+      plan.items.splice(at, 0, item);
+      const held = heldOf(item);
+      (record.items ??= {})[item.id] = { status: 'pending', ...(held.length ? { held } : {}) };
+      bump(record);
+      log(record, { type: 'item-add', itemId: item.id, title: item.title, kind: item.kind, source: item.source, to: segment.id });
+      told(record);
+      return answer(record, true, `Added to ${segment.title}.`);
+    },
+
+    /**
+     * End a show that will not be played (a stale one, or one whose plan changed before it began) without
+     * walking through its segments. Refused while a live connection is open. It never moves OBS: a show
+     * being put away must not change the scene of whatever is on now.
+     */
+    abandon(showId: string): ShowAnswer {
+      const record = get(showId);
+      if (record.endedAt !== null) return answer(record, true, 'That show was already over.');
+      if (connectionsOf(showId).length > 0) throw new ShowError('Close the session first.', 409);
+      const now = clock.now();
+      const was = current(record);
+      const itemWas = record.state.itemId ? leaveItem(record) : null;
+      if (was) {
+        const p = (record.progress[was.id] ??= { status: 'pending' });
+        if (p.status === 'current') p.status = 'done';
+        p.endedAt = now;
+        record.state.segmentId = null;
+        record.state.segmentIndex = record.rundown.segments.length;
+      }
+      record.pending = null;
+      record.endedAt = now;
+      bump(record);
+      log(record, { type: 'abandoned', ...(was ? { ended: was.id } : {}) });
+      // (An item of this show that was still up is taken down; whose item the program shows is the hook's to judge.)
+      if (itemWas) itemHook(record);
+      told(record);
+      return answer(record, true, 'The show is put away. It will not be played.');
     },
 
     /** Mute (or unmute) direction or the cohost, as the show sees it. Every mute is a manual override. */
@@ -642,7 +957,8 @@ export function createShows(root: string, clock: ShowClock = { now: () => Date.n
         const budget = segment ? budgetOf(record, segment.id) : null;
         if (!segment || budget === null || !record.autoAdvance || record.controlled) continue;
         // The clock of a segment only runs once it has had a live connection: time before Start is not its time.
-        if (!record.progress[segment.id]?.connections) continue;
+        // A break is the exception: it holds no connection at all, and its clock runs from when it was put on.
+        if (!record.progress[segment.id]?.connections && segment.kind !== 'break') continue;
         if (now - record.state.startedAt >= budget * 1000) {
           log(record, { type: 'budget-over', over: segment.id, budgetSec: budget });
           shows.advance(record.rundown.showId, 'automation');
@@ -677,6 +993,8 @@ export function createShows(root: string, clock: ShowClock = { now: () => Date.n
           log(record, { type: 'reconnect', connectedTo: segmentId, connection: p.connections });
         }
         save(record);
+        // The show has a session on the segment that is on: whoever follows the show is told what is on there.
+        hooked(() => hooks.onJoin?.(itemOn(record), record));
       } else {
         // A connection for a segment that is not on (an old tab, a late reopen): it is told where the show is, and changes nothing.
         log(record, { type: 'connected-off-segment', connectedTo: segmentId });
@@ -724,6 +1042,7 @@ export function createShows(root: string, clock: ShowClock = { now: () => Date.n
           }
           save(record);
           if (record.pending) tryPending(record);
+          hooked(() => hooks.onLeave?.(record));
         },
       };
     },

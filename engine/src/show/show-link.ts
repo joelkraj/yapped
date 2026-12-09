@@ -6,8 +6,10 @@ import { getSession } from '../project.js';
 import { restreamStatus, restreamToken } from '../live/restream.js';
 import { chatDesk, SHOW_CHAT_BUDGET, type ChatLine, type ChatVerdict } from './chat-desk.js';
 import { chatHealth, destinationHealth, diskHealth, liveWatch, obsOffHealth, readDestinations, recordingHealth, restreamHealth, type Destination, type RecordingSample } from './health.js';
+import { briefOf, publicItem } from './items.js';
 import { engineObs, OBS_SCENES } from './obs-link.js';
-import { createShows, SHOW_ID, type Shows } from './shows.js';
+import { program } from './program.js';
+import { createShows, itemOn, SHOW_ID, type ShowRecord, type Shows } from './shows.js';
 import { spendingHealth } from '../budget/budget.js';
 
 /**
@@ -18,13 +20,73 @@ import { spendingHealth } from '../budget/budget.js';
 
 let made: Shows | null = null;
 
-/** The engine's shows, in `projects/_shows`. A show's scene moves OBS too, when OBS control is on. */
+/**
+ * The show the program is following: the one a session last joined on the segment that is on, or that
+ * last put an item on. A show being put away, or an old tab of another show closing, is not this one,
+ * and neither takes the item down nor moves the page.
+ */
+let onProgram: string | null = null;
+
+/** Whether a show has had a live session at all. One that never has is still being got ready, off air. */
+const hasBeenLive = (record: ShowRecord) => Object.values(record.progress).some((segment) => (segment.connections ?? 0) > 0);
+
+/**
+ * The engine's shows, in `projects/_shows`. A show's scene moves OBS too, when OBS control is on, and
+ * the item a show puts on is named on the program, by its public fields only (items.ts publicItem).
+ *
+ * The program page takes its scene from the session that is on it (program.ts), so that a change of
+ * segment is never drawn with the last segment's caption and board. But a show does not always have a
+ * session to tell the page: a break holds none, and when the cohost's voice is down Joel carries on by
+ * himself. OBS has moved all the same, and the page lies over the camera in OBS, so a page left on the
+ * old scene covers the camera or shows an empty frame. So whenever the show has no session open at all,
+ * it tells the page its scene itself: when the scene changes, and when its last session closes (which
+ * is how the page gets onto a break). A show that has never had a session moves nothing: it is still
+ * being got ready. With a session open, the scene stays the session's to say.
+ */
 export function engineShows(): Shows {
   if (!made) {
-    made = createShows(path.join(projectsDir, '_shows'), undefined, {
-      onScene: (scene) => void engineObs()?.setScene(OBS_SCENES[scene]).catch(() => undefined),
+    const sayScene = (record: ShowRecord) => {
+      const showId = record.rundown.showId;
+      if ((onProgram !== null && onProgram !== showId) || !hasBeenLive(record) || shows.connections(showId) > 0) return;
+      onProgram = showId;
+      // A segment that has had no session of its own (it came on after a break, or with the voice down)
+      // has no board either: the one the last session left is not drawn in its scene. A break and the
+      // show's end keep it, as the end of any session does.
+      const segment = record.endedAt === null ? record.rundown.segments.find((one) => one.id === record.state.segmentId) : undefined;
+      const unplayed = !!segment && segment.kind !== 'break' && !((record.progress[segment.id]?.connections ?? 0) > 0);
+      program.sceneOfShow(record.state.scene, unplayed);
+    };
+    const shows: Shows = createShows(path.join(projectsDir, '_shows'), undefined, {
+      onScene: (scene, record) => {
+        void engineObs()?.setScene(OBS_SCENES[scene]).catch(() => undefined);
+        sayScene(record);
+        // The program takes its item down for an ending. One picked by hand and then left again has the
+        // item that is still on named again, as it would be after any other change of scene.
+        const showId = record.rundown.showId;
+        const item = itemOn(record);
+        if (item && scene !== 'ending' && (onProgram === null || onProgram === showId)) {
+          onProgram = showId;
+          program.setItem(publicItem(item));
+        }
+      },
+      onItem: (item, record) => {
+        const showId = record.rundown.showId;
+        if (item) onProgram = showId;
+        else if (onProgram !== null && onProgram !== showId) return;
+        program.setItem(item ? publicItem(item) : null);
+      },
+      // A session on the segment that is on: this is the show on the program now, whatever was there
+      // before. Its item is named again (the program keeps it in memory only, so after a restart of the
+      // engine it names nothing), or taken down if this show has none on.
+      onJoin: (item, record) => {
+        onProgram = record.rundown.showId;
+        program.setItem(item ? publicItem(item) : null);
+      },
+      // A session closed. If it was the show's last, nobody is left to say where the show is: a break it
+      // has moved on to, or a segment whose own session never came because the voice is down.
+      onLeave: (record) => sayScene(record),
     });
-    const shows = made;
+    made = shows;
     // Waiting advances and budgets are looked at every couple of seconds. The timer never keeps the engine up.
     const timer = setInterval(() => {
       try {
@@ -75,7 +137,10 @@ export function showTap(
   // session is told them as the same commands the studio's own controls send: its direction acts on them,
   // the show only says what they are. Only for this connection's own segment: a connection being closed at
   // a boundary is not given the next segment's.
-  const applied: { participation: Participation | null; cohostMuted: boolean; directionMuted: boolean } = { participation: null, cohostMuted: false, directionMuted: false };
+  // The item that is on is told the same way: one command each time it changes, with what the cohost may
+  // know of it (items.ts briefOf) and which part of the stream this is. A connection that opens while an
+  // item is on is told it with its first state; one that opens with none on is told nothing.
+  const applied: { participation: Participation | null; cohostMuted: boolean; directionMuted: boolean; itemId: string | null } = { participation: null, cohostMuted: false, directionMuted: false, itemId: null };
   const directed = (state: ShowState) => {
     if (!direct || state.segmentId !== segmentId) return;
     if (state.participation !== applied.participation) {
@@ -89,6 +154,20 @@ export function showTap(
     if (state.directionMuted !== applied.directionMuted) {
       applied.directionMuted = state.directionMuted;
       direct({ type: 'direction-mute', on: state.directionMuted });
+    }
+    const itemId = state.itemId ?? null;
+    if (itemId !== applied.itemId) {
+      const segment = shows().get(showId).rundown.segments.find((s) => s.id === segmentId);
+      const item = itemId ? segment?.plan?.items.find((one) => one.id === itemId) : null;
+      // (An item the show no longer has cannot be told: the next change is.)
+      if (itemId && !item) return;
+      applied.itemId = itemId;
+      const plan = segment?.plan;
+      direct({
+        type: 'item',
+        item: item ? briefOf(item) : null,
+        ...(segment && plan ? { segment: { title: segment.title, type: plan.type, ...(plan.notes ? { notes: plan.notes } : {}) } } : {}),
+      });
     }
   };
   // The show's state goes out after whatever event is being sent now, never in the middle of it.
