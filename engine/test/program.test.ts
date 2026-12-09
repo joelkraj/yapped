@@ -150,7 +150,7 @@ const EVERY_EVENT: { [K in LiveEvent['type']]: Extract<LiveEvent, { type: K }>[]
   marker: [{ type: 'marker', marker: { id: `${MARK}-marker`, kind: 'bad-take', at: now0, by: 'creator', note: `${MARK}-note` } }],
 };
 
-const SNAPSHOT_FIELDS = ['at', 'board', 'caption', 'chat', 'cohost', 'scene', 'status', 'title', 'v'];
+const SNAPSHOT_FIELDS = ['at', 'board', 'caption', 'chat', 'cohost', 'item', 'pairLine', 'scene', 'status', 'title', 'v'];
 const BOARD_FIELDS = new Set(['format', 'title', 'progress', 'current', 'sides', 'note']);
 
 /** Everything in a snapshot that is not a field the program may have. */
@@ -197,6 +197,9 @@ test('every kind of event the studio is sent has a decision, and nothing private
     assert.ok(!text.includes('31337') && !text.includes('987654') && !text.includes('424242') && !text.includes('4321'), 'no secret number, latency or revision');
     assert.deepEqual(shapeProblems(snapshot), []);
     assert.equal('audio' in snapshot, false);
+    // No session can put an item or a line about the pair on the program: those come from the show and from Joel's own switch.
+    assert.equal(snapshot.item, null);
+    assert.equal(snapshot.pairLine, null);
   }
   // What is public does arrive: the lines said (captions), the scene, the board as revealed.
   const said = seen.map((snapshot) => snapshot.caption?.text);
