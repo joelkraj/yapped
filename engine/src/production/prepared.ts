@@ -8,7 +8,7 @@ import { briefChecks, briefingsFor, cueFits, goalAsSaid, makeBrief, plainBrief, 
 import { hidesCategory, leaksIn, mayKnowItems, shownTitle, withinKnowledge } from './knowledge.js';
 import { commitOrder, dealOrder, diceFrom, orderUnits, wholeOrder } from './order.js';
 import { PRESETS } from './policy.js';
-import { emptyResearch, mentions, pictured, plainName, trendOf, type PastGame, type Research } from './research.js';
+import { emptyResearch, mentions, pictured, plainName, topicsSource, trendOf, type PastGame, type Research } from './research.js';
 
 /**
  * One challenge, prepared: a deck in one of the formats that already work, played to a plan.
@@ -541,7 +541,7 @@ export function whyNow(deck: Deck, research: Research, now: number): PreparedCha
   const trend = trendOf(deck, research.trends);
   const at = research.trendsAt;
   const age = at ? now - Date.parse(at) : null;
-  const where = { source: 'projects/_plan/trends.json', ...(at ? { at } : {}) };
+  const where = { source: topicsSource(research), ...(at ? { at } : {}) };
   let topic: PreparedChallenge['why'][number];
   let topicFirst = false;
   if (trend && age !== null && age < FRESH_FOR_MS) {

@@ -559,3 +559,104 @@ test('a deck added to a batch later gets running bits the batch has not given ye
   assert.ok(added.every((t) => !before.includes(t)), `the added deck repeats none of ${JSON.stringify(before)}: ${JSON.stringify(added)}`);
   assert.equal(fetched, 0);
 });
+
+// ---------- The day's mix, Short-readiness and stock (P06, 2026-12-09) ----------
+
+test('with one auction deck and one scale battle of equal footing, the auction ranks first and the scale card says it gives no rule-built Short', async () => {
+  const { readiness } = await import('../src/production/showrunner.js');
+  const pair = { ...emptyResearch(NOW), decks: [deckById('draft-bunker'), deckById('scale-food')], pictureExists: research.pictureExists, deckWrittenAt: research.deckWrittenAt };
+  const picks = weighDecks(pair, NOW);
+  assert.deepEqual(picks.map((p) => p.deck.id), ['draft-bunker', 'scale-food']);
+  assert.ok(picks[1]!.reasons.includes('gives no rule-built Short'));
+  assert.ok(!picks[0]!.reasons.includes('gives no rule-built Short'));
+  // Even when the scale battle weighs more (it rides a fresh topic), it ranks below the auction.
+  const food = { topic: 'Food prices this week', what: 'Snacks cost more.', argued: '', things: ['Guessing scale battle', 'Food'] };
+  const heavier = weighDecks({ ...pair, trends: [{ ...food, topic: 'Scale battle food' }], trendsAt: new Date(NOW - 3_600_000).toISOString() }, NOW);
+  const scale = heavier.find((p) => p.deck.id === 'scale-food')!;
+  const auction = heavier.find((p) => p.deck.id === 'draft-bunker')!;
+  if (scale.score > auction.score) assert.equal(heavier[0]!.deck.id, 'draft-bunker', 'a higher score does not lift it over a deck with a rule-built Short');
+  const batch = await makeBatch({ now: NOW + 11_000, research: pair, count: 3, drafts: 0 });
+  const card = batch.challenges.find((c) => c.deckId === 'scale-food')!;
+  assert.ok(card.why.some((w) => /^This game gives no rule-built Short/.test(w.text)), JSON.stringify(card.why));
+  assert.ok(!batch.challenges.find((c) => c.deckId === 'draft-bunker')!.why.some((w) => /rule-built/.test(w.text)));
+  const ready = readiness(batch);
+  assert.equal(ready.challenges.find((c) => c.deckId === 'scale-food')!.ruleBuiltShort, false);
+  assert.equal(ready.challenges.find((c) => c.deckId === 'draft-bunker')!.ruleBuiltShort, true);
+  assert.ok(ready.lines.includes('1 game gives no rule-built Short.'), ready.lines.join('\n'));
+  assert.equal(fetched, 0);
+});
+
+test('readiness says what is ready to record, from the challenge\'s own assets and blocks, and a mystery draft gives a rule-built Short as an auction does', async () => {
+  const { readiness } = await import('../src/production/showrunner.js');
+  const base = prepareChallenge(deckById('marvel-team'), 'directed', research, { cohost: 'gremlin', now: NOW }).challenge;
+  const blocked = { ...base, id: 'pc-blocked', blocked: [{ code: 'x', severity: 'block' as const, message: 'Two items sound alike.' }] };
+  const missing = { ...base, id: 'pc-missing', assets: [{ state: 'missing' as const, detail: '1 item has no picture and no name card.' }] };
+  const mystery = { ...base, id: 'pc-mystery', format: 'mystery-draft' as const, assets: [{ state: 'fallback' as const, detail: '2 items show a name card instead of a picture.' }] };
+  const ready = readiness({ challenges: [base, blocked, missing, mystery] }, research);
+  assert.deepEqual(ready.challenges.map((c) => [c.challengeId, c.ready, c.pictures]), [[base.id, true, 'ready'], ['pc-blocked', false, 'ready'], ['pc-missing', false, 'missing'], ['pc-mystery', true, 'fallback']]);
+  assert.deepEqual(ready.challenges[1]!.blocked, ['Two items sound alike.']);
+  assert.equal(ready.challenges[3]!.ruleBuiltShort, true);
+  assert.equal(ready.lines[0], 'Ready to record: 2 of 4.');
+  assert.ok(ready.lines.some((line) => /^Mystery draft: /.test(line)), 'and the stock lines, with research');
+});
+
+test('stock: decks per kind, how many are unplayed, and the days they last at two a day; a played mystery draft is spent', async () => {
+  const { stock } = await import('../src/production/showrunner.js');
+  const counted = stock(research);
+  const mystery = counted.kinds.find((k) => k.kind === 'mystery-draft')!;
+  const mysteries = repoDecks.filter((d) => hidesCategory(d)).length;
+  assert.equal(mystery.decks, mysteries);
+  assert.equal(mystery.unplayed, mysteries - 1, 'mystery-b94d was played');
+  assert.equal(mystery.line, `Mystery draft: ${mysteries - 1} unplayed deck${mysteries - 1 === 1 ? '' : 's'}, ${Math.floor((mysteries - 1) / 2)} day${Math.floor((mysteries - 1) / 2) === 1 ? '' : 's'} left at two a day.`);
+  const auctions = counted.kinds.find((k) => k.kind === 'blind-auction')!;
+  assert.equal(auctions.decks, repoDecks.filter((d) => d.format === 'blind-auction' && !hidesCategory(d)).length);
+  assert.equal(counted.decks, repoDecks.length);
+  assert.equal(counted.lines.length, counted.kinds.length);
+  // A kind with no deck at all is still listed when a new deck can be drafted in it.
+  const none = stock({ decks: [deckById('marvel-team')], past: [] });
+  assert.equal(none.kinds.find((k) => k.kind === 'who-am-i')!.line, 'Who Am I: 0 unplayed decks, 0 days left at two a day.');
+});
+
+test('a day of four: at most two ride this week\'s topics, the rest stand on evergreen themes, no kind more than twice', async () => {
+  // Three topics on file this hour, ridden by decks of three kinds: more than two could ride.
+  const topics = { ...research, trends: [
+    ...research.trends,
+    { topic: 'Marvel casts a new Avengers film', what: 'The cast was announced this week.', argued: 'Who should lead it.', things: ['Thor', 'Hulk', 'Iron Man', 'Spider-Man', 'Captain America', 'Black Widow'] },
+    { topic: 'Fast food chain price war', what: 'The chains cut prices this week.', argued: 'Who has the best deal.', things: ["McDonald's", 'Taco Bell', "Wendy's", 'Burger King', 'KFC', 'Subway'] },
+  ] };
+  const riders = repoDecks.filter((d) => trendOf(d, topics.trends));
+  assert.ok(new Set(riders.map((d) => d.format)).size >= 3, riders.map((d) => d.id).join(', '));
+  const plan = chooseBatch(weighDecks(topics, NOW), 4, topics);
+  assert.equal(plan.length, 4);
+  const riding = plan.filter(({ deck }) => trendOf(deck, topics.trends));
+  assert.equal(riding.length, 2, plan.map((p) => p.deck.id).join(', '));
+  const kinds = plan.map(({ deck }) => (hidesCategory(deck) ? 'mystery' : deck.format));
+  for (const k of new Set(kinds)) assert.ok(kinds.filter((x) => x === k).length <= 2, kinds.join(', '));
+  assert.ok(new Set(kinds).size >= 3, 'spread over the kinds of game');
+  // The evergreen themes are said: Marvel is one.
+  assert.ok(weighDecks(research, NOW).find((p) => p.deck.id === 'marvel-team')!.reasons.includes('evergreen: marvel'));
+  // A mystery draft's theme is its secret: never said.
+  assert.ok(weighDecks(research, NOW).filter((p) => hidesCategory(p.deck)).every((p) => !p.reasons.some((r) => r.startsWith('evergreen'))));
+});
+
+test('never a deck Joel has played while an unplayed one is left; a replay says so first on its card', async () => {
+  // Every deck but two has been played (a session each, an hour ago).
+  const fresh = ['who-marvel', 'rank-superpowers'];
+  const past = repoDecks.filter((d) => !fresh.includes(d.id) && !hidesCategory(d)).map((d, i) => ({ sessionId: `2026-12-03-10-00-${String(i).padStart(2, '0')}-abcdef`, deckId: d.id, format: d.format, at: `2026-12-03T10:00:${String(i).padStart(2, '0')}Z`, creator: [], cohost: [], shorts: [] }));
+  const played = { ...research, past: [...research.past, ...past] };
+  const plan = chooseBatch(weighDecks(played, NOW), 4, played);
+  assert.equal(plan.length, 4);
+  const firstTwo = plan.filter((p) => !p.replay).map((p) => p.deck.id).sort();
+  // (The unplayed mystery draft is the third unplayed deck.)
+  const unplayed = repoDecks.filter((d) => !played.past.some((p) => p.deckId === d.id)).map((d) => d.id);
+  assert.deepEqual(firstTwo, [...unplayed].sort().filter((id) => firstTwo.includes(id)));
+  assert.ok(unplayed.every((id) => plan.some((p) => p.deck.id === id)), `every unplayed deck is in: ${plan.map((p) => p.deck.id).join(', ')}`);
+  assert.equal(plan.filter((p) => p.replay).length, 4 - unplayed.length);
+  const batch = await makeBatch({ now: NOW + 12_000, research: played, count: 4, drafts: 0 });
+  const replays = batch.challenges.filter((c) => played.past.some((p) => p.deckId === c.deckId));
+  assert.equal(replays.length, 4 - unplayed.length);
+  for (const c of replays) assert.match(c.why[0]!.text, /^A replay: you have played this deck before\. Only \d unplayed decks? (?:was|were) left for today's 4 games, so the stock has run out/);
+  for (const c of batch.challenges.filter((x) => !replays.includes(x))) assert.ok(!c.why.some((w) => /^A replay/.test(w.text)));
+  assert.ok(batch.sources.some((s) => s.name === 'The mix' && /are replays|is a replay/.test(s.detail)));
+  assert.equal(fetched, 0);
+});
