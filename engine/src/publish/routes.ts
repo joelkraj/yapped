@@ -9,11 +9,11 @@ import type { Guard } from '../guard.js';
 import { readJson, sendJson, UserError } from '../http-util.js';
 import { readJsonCached } from '../json-cache.js';
 import { readSkips } from '../learning/sources.js';
-import { approve, approveEpisode, approveSegment, cancelScheduled, skippedKeys, upload, type Platform, type Post } from '../posting.js';
+import { approve, approveEpisode, approveSegment, cancelScheduled, skippedKeys, storedWords, upload, type Platform, type Post } from '../posting.js';
 import { segmentVideo, segmentVideos } from '../review/segments.js';
 import { listShorts, PART, renderOf, SESSION } from '../shorts.js';
 import { cameraOffNote, cameraOffReason, cutCameraOff, longCameraOff, lookLater } from './camera.js';
-import { sessionCredits, shortCredits } from './credits.js';
+import { sessionCredits, shortCredits, withCredits } from './credits.js';
 import { cancelRemote, setDispatch, stopState } from './control.js';
 import { dispatchOne, keyFixed, type DispatchDeps } from './dispatch.js';
 import { discover } from './discovery.js';
@@ -160,6 +160,9 @@ export async function reviewQueue(pub: Publishing, deps: RouteDeps, token = '', 
     // Short's from the pictures inside its kept cuts; a full episode's or a segment's from its session's decks.
     const credits = video.kind === 'short' ? await shortCredits(path.join(root, video.sessionId), video.id, from.picturesRoot) : await sessionCredits(path.join(root, video.sessionId), from.picturesRoot);
     const own = 'held' in resolved ? undefined : resolved.profile;
+    // The words the Short was last approved with; with none, the words drafted for it when it was made (or
+    // since), so the card is not blank. Episodes and segments have no drafted words.
+    const words = last ? { caption: last.plan.metadata.caption, youtubeTitle: last.plan.metadata.title, youtubeDescription: last.plan.metadata.description } : video.kind === 'short' ? await storedWords(path.join(root, video.sessionId), video.id) : null;
     const card = reviewCard({
       short: { ...video, ...(show.channel ? { channel: show.channel } : show.legacy ? { channel: 'main' } : { channel: undefined }) },
       section,
@@ -168,7 +171,7 @@ export async function reviewQueue(pub: Publishing, deps: RouteDeps, token = '', 
       route: own ? groupOf(own) : { held: `${(resolved as { held: { detail: string; action: string } }).held.detail} ${(resolved as { held: { detail: string; action: string } }).held.action}` },
       others: profiles.filter((p) => p.id !== own?.id).map(groupOf),
       items,
-      ...(last ? { captions: { caption: last.plan.metadata.caption, youtubeTitle: last.plan.metadata.title, youtubeDescription: last.plan.metadata.description } } : {}),
+      ...(words ? { captions: last ? words : { caption: words.caption, youtubeTitle: words.youtubeTitle, youtubeDescription: withCredits(words.youtubeDescription, credits) } } : {}),
       ...(credits.length ? { credits } : {}),
       apiKey: !!deps.apiKey(),
       now,

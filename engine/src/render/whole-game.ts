@@ -1,5 +1,7 @@
 import type { Cut, Timeline } from '@yapped/shared';
 import { getLlm } from '../llm/llm.js';
+import type { PairFacts } from '../cohost/pair.js';
+import { stakeFrom } from '../publish/pair-words.js';
 import { editStyle, inOrder, planCuts, RESULT_ROUND_REACH_SEC, speechIn, splitGlued, unwrittenLines, type SessionEvent } from './autoedit.js';
 import { asks, beatsFor, CALL_TALK, COMPLETE_CHALLENGE_SEC, isMove, sessionUnits, setOrCallTalk, type Moment, type ShortStrategy, type Unit } from './moments.js';
 
@@ -695,7 +697,8 @@ export function asidesOf(units: Unit[], events: SessionEvent[], span: ReturnType
   return out;
 }
 
-const ASK = `You are cutting a whole party game between a creator and their AI cohost down to one fast Short of about eighty seconds: every item, about ten seconds each. The bids, passes and ranks are kept by rule already. Your job is the one or two OTHER lines per item that make it worth watching.
+/** What the reader of a whole game is asked (exported for the test that holds what it may say about the two of them). */
+export const WHOLE_GAME_ASK = `You are cutting a whole party game between a creator and their AI cohost down to one fast Short of about eighty seconds: every item, about ten seconds each. The bids, passes and ranks are kept by rule already. Your job is the one or two OTHER lines per item that make it worth watching.
 
 The best are, in this order: how a player feels the moment an item goes ("Damn it." "I wanted that." "Let's go."); a grudging word for the other one's good move; a short, funny reason for wanting the thing or a quick line about the thing itself; a short jab that lands. Short beats long: four to eight words. Never a speech, never a line that needs an earlier line to make sense, never a line that only repeats a bid.
 
@@ -704,7 +707,7 @@ For each item you are given its numbered lines. Choose at most two for each, bes
 Also write the title and the stake for the opening card.
 
 Reply with JSON only:
-{"title":"under 60 characters: a QUESTION a stranger would want to answer, about the most arguable pick in the game (\"Does Lord Farquaad solo???\" \"Is pickleball the greatest sport of all time???\"). Not a description of the game","stake":"two to four words, e.g. Human vs AI","items":{"1":[line numbers],"2":[...]},"end":[line numbers]}`;
+{"title":"under 60 characters: a QUESTION a stranger would want to answer, about the most arguable pick in the game (\"Does Lord Farquaad solo???\" \"Is pickleball the greatest sport of all time???\"). Not a description of the game","stake":"two to four words for the opening card, about what is at stake between the two of them; if a true line about the two of them is given below you may use it exactly, and never say a score, a win, a lead or a streak that line does not","items":{"1":[line numbers],"2":[...]},"end":[line numbers]}`;
 
 /**
  * What the reader chose for a session, asked once: the whole game and the complete challenge beside it
@@ -712,15 +715,24 @@ Reply with JSON only:
  * differ from the whole game's).
  */
 const chosenFor = new Map<string, ReturnType<typeof askColour>>();
-function chooseColour(units: Unit[], events: SessionEvent[], names: { creator: string; cohost: string }, projectDir = ''): ReturnType<typeof askColour> {
-  if (!getLlm() || !projectDir) return askColour(units, events, names);
-  const key = JSON.stringify([projectDir, names, units.length, units.at(-1)?.endSec ?? 0, events.length]);
-  if (!chosenFor.has(key)) chosenFor.set(key, askColour(units, events, names));
+function chooseColour(units: Unit[], events: SessionEvent[], names: { creator: string; cohost: string }, projectDir = '', pair: PairWords = {}): ReturnType<typeof askColour> {
+  if (!getLlm() || !projectDir) return askColour(units, events, names, pair);
+  const key = JSON.stringify([projectDir, names, units.length, units.at(-1)?.endSec ?? 0, events.length, pair.line ?? '']);
+  if (!chosenFor.has(key)) chosenFor.set(key, askColour(units, events, names, pair));
   return chosenFor.get(key)!;
 }
 
+/**
+ * The record between the two, for the opening card's stake: one true line from it (publish/pair-words.ts
+ * cardStake, '' for none) and the facts a reader's stake is checked against.
+ */
+export interface PairWords {
+  line?: string;
+  facts?: PairFacts | null;
+}
+
 /** Ask a reader which lines, beyond the moves, each item should keep. Null when there is no model or no usable answer. */
-async function askColour(units: Unit[], events: SessionEvent[], names: { creator: string; cohost: string }): Promise<{ colour: Record<number, number[]>; title?: string; stake?: string } | null> {
+async function askColour(units: Unit[], events: SessionEvent[], names: { creator: string; cohost: string }, pair: PairWords = {}): Promise<{ colour: Record<number, number[]>; title?: string; stake?: string } | null> {
   const llm = getLlm();
   const game = gameItems(events);
   if (!llm || !game) return null;
@@ -734,8 +746,8 @@ async function askColour(units: Unit[], events: SessionEvent[], names: { creator
   const end = over === null ? [] : units.map((unit, i) => ({ unit, i })).filter(({ unit }) => unit.startSec >= over - 1);
   const reply = await llm
     .complete(MODEL, [
-      { role: 'system', content: ASK },
-      { role: 'user', content: `${names.creator} is the creator and ${names.cohost} is the AI cohost.\n\n${blocks.join('\n\n')}\n\nTHE END\n${end.map(({ unit, i }) => line(unit, i)).join('\n') || '(the recording stops with the last item)'}` },
+      { role: 'system', content: WHOLE_GAME_ASK },
+      { role: 'user', content: `${names.creator} is the creator and ${names.cohost} is the AI cohost.${pair.line ? `\nTrue between them: ${pair.line}` : ''}\n\n${blocks.join('\n\n')}\n\nTHE END\n${end.map(({ unit, i }) => line(unit, i)).join('\n') || '(the recording stops with the last item)'}` },
     ])
     .catch(() => null);
   const json = reply?.text.match(/\{[\s\S]*\}/)?.[0];
@@ -745,7 +757,9 @@ async function askColour(units: Unit[], events: SessionEvent[], names: { creator
     const whole = (list: unknown) => (Array.isArray(list) ? list.filter((i): i is number => Number.isInteger(i) && i >= 0 && i < units.length) : []);
     const colour: Record<number, number[]> = { 0: whole(parsed.end) };
     for (const [number, list] of Object.entries(parsed.items ?? {})) colour[Number(number)] = whole(list);
-    return { colour, title: parsed.title, stake: parsed.stake };
+    // (A stake that says something about the two of them the record does not hold gives way to the record's own line.)
+    const stake = stakeFrom(parsed.stake, pair.line ?? '', pair.facts);
+    return { colour, title: parsed.title, ...(stake ? { stake } : {}) };
   } catch {
     return null;
   }
@@ -1506,11 +1520,11 @@ export function fitGame(units: Unit[], events: SessionEvent[], played: PlayedSec
  * `-r<k>` is the stages' call (see produce.ts). The fast cut (planWholeGame) is made instead only with
  * YAPPED_WHOLE=tight; it is no longer what a long game falls back to.
  */
-export async function wholeGameMoments(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }, measure?: PlayedSeconds, notes: string[] = []): Promise<Moment[]> {
+export async function wholeGameMoments(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }, measure?: PlayedSeconds, notes: string[] = [], pair: PairWords = {}): Promise<Moment[]> {
   const { units, events } = await sessionUnits(projectDir, timeline);
   const game = gameItems(events);
   if (!game || !units.length) return [];
-  const chosen = await chooseColour(units, events, names, projectDir);
+  const chosen = await chooseColour(units, events, names, projectDir, pair);
   const played = measure ?? (await playedBy(projectDir, timeline, events)) ?? playedFromLines(units);
   if (process.env.YAPPED_WHOLE === 'tight') {
     const fitted = tightFit(units, events, chosen?.colour, played, timeline);
@@ -1540,8 +1554,8 @@ export async function wholeGameMoments(projectDir: string, timeline: Timeline, n
 }
 
 /** The whole game as one Short, or its first part (see wholeGameMoments, which produce() uses). */
-export async function wholeGameMoment(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }, measure?: PlayedSeconds): Promise<Moment | null> {
-  return (await wholeGameMoments(projectDir, timeline, names, measure))[0] ?? null;
+export async function wholeGameMoment(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }, measure?: PlayedSeconds, pair: PairWords = {}): Promise<Moment | null> {
+  return (await wholeGameMoments(projectDir, timeline, names, measure, [], pair))[0] ?? null;
 }
 
 /**
@@ -1630,11 +1644,11 @@ async function wholeOf(projectDir: string, timeline: Timeline, units: Unit[], ev
  * said once each item goes and its whole ending, inside 100 s as it plays (planWholeGame). None for a game
  * that stopped part way (a complete challenge is never faked), or when the game already plays inside 100 s.
  */
-export async function tightGameMoment(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }, measure?: PlayedSeconds): Promise<Moment | null> {
+export async function tightGameMoment(projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }, measure?: PlayedSeconds, pair: PairWords = {}): Promise<Moment | null> {
   const { units, events } = await sessionUnits(projectDir, timeline);
   const game = gameItems(events);
   if (!game || !units.length || !game.items.every((item) => item.settled)) return null;
-  const chosen = await chooseColour(units, events, names, projectDir);
+  const chosen = await chooseColour(units, events, names, projectDir, pair);
   const played = measure ?? (await playedBy(projectDir, timeline, events)) ?? playedFromLines(units);
   // (Its ending is the closing exchange the whole game ends on, never the reader's own pick for the end,
   // which the whole game does not use: see planWholeGame.)
