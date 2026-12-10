@@ -79,7 +79,7 @@ import { contextBlock } from '../cohost/context.js';
 import { itemText, pauseCue, segmentSetup } from '../cohost/stream-setup.js';
 import { pairBlock, type PairFacts, type PairNames } from '../cohost/pair.js';
 import { pairFacts } from '../cohost/pair-store.js';
-import { createWatching, WATCH_STALE_MS } from './watching.js';
+import { createWatching, WATCH_HEARTBEAT_MS, WATCH_STALE_MS } from './watching.js';
 
 /**
  * What the cohost is told the show is when no game is on. It used to be told to react to whatever the
@@ -136,6 +136,11 @@ export function keepsUnread(checked: { flags: readonly unknown[] }): boolean {
   const mode = (checked as { mode?: unknown }).mode;
   return !checked.flags.length && (mode === undefined || mode === 'open');
 }
+
+/** A pause is taken as one after this long paused; cues from pauses are at least this far apart; the newest this many gifts are named. */
+const PAUSE_SETTLES_MS = 700;
+const PAUSE_CUES_APART_MS = 4000;
+const GIFTS_KEPT = 3;
 
 /** The longest a session waits for the record between the two of them before it starts without it. */
 const PAIR_WAIT_MS = 3000;
@@ -1118,17 +1123,52 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   let clipFrom = 0;
   let pickedHeld: { who: string; text: string } | null = null;
   let giftsHeld: string[] = [];
+  /** Money sent while it played beyond the newest GIFTS_KEPT, counted only. */
+  let giftsMore = 0;
+  /** A pause waits a moment before it is the cohost's way in (play again at once and it never was), and one cue is asked for every few seconds at most. */
+  let pauseTimer: NodeJS.Timeout | undefined;
+  let pauseCueAt = 0;
   /** A reply that began while a clip played: never played, recorded or shown (see send). */
   let clipWithheld: number | null = null;
   /** One of its own leave-out marks, through the creator's own mark path (production/direction.ts). */
+  // (When its own stretch began. Its start may be stamped after a time the studio's clock gave, which can
+  // run ahead of this one: its end is never stamped before it, or the edit, which pairs marks by time,
+  // would read the end first and leave out the rest of the recording.)
+  let ownStartAt = 0;
   const ownMark = (kind: 'exclude-start' | 'exclude-end', atEpochMs = Date.now()) => {
-    directed?.command({ type: 'mark', kind, atEpochMs, note: `clip playing: ${itemBrief?.title ?? 'a clip'}`.slice(0, 200) });
+    const at = kind === 'exclude-start' ? atEpochMs : Math.max(atEpochMs, ownStartAt + 1);
+    if (kind === 'exclude-start') ownStartAt = at;
+    directed?.command({ type: 'mark', kind, atEpochMs: at, note: `clip playing: ${itemBrief?.title ?? 'a clip'}`.slice(0, 200) });
   };
-  /** The clip stopped, for whatever reason: its own interval, if one is open, is closed. */
-  const clipStopped = (why: string) => {
-    if (watch.onStopped() !== 'close') return;
-    ownMark('exclude-end');
-    log({ type: 'trace', what: `the clip's leave-out stretch was closed: ${why}` });
+  /**
+   * The clip stopped, for whatever reason: its own interval, if one is open, is closed (at `atEpochMs`
+   * when the clip is known to have stopped earlier than now). What waited for its pause (money, a line
+   * Joel picked) is handed over now when no pause will come, unless the session itself is closing.
+   */
+  const clipStopped = (why: string, opts: { atEpochMs?: number; closing?: boolean } = {}) => {
+    clearTimeout(pauseTimer);
+    pauseTimer = undefined;
+    if (watch.onStopped() === 'close') {
+      ownMark('exclude-end', opts.atEpochMs ?? Date.now());
+      log({ type: 'trace', what: `the clip's leave-out stretch was closed: ${why}` });
+    }
+    if (!opts.closing) releaseHeld();
+  };
+  /** Money and a picked line that waited for a pause that is not coming: told now, the way a pause that may not ask would. */
+  const releaseHeld = () => {
+    for (const gift of giftLines()) cohost?.note(gift, !game);
+    if (pickedHeld) {
+      const held = pickedHeld;
+      pickedHeld = null;
+      pickChat(held.who, held.text);
+    }
+  };
+  /** The money sent while it played, for the cue: the newest few by name, the rest counted. Emptied. */
+  const giftLines = () => {
+    const lines = [...(giftsMore ? [`${giftsMore} more ${giftsMore === 1 ? 'person' : 'people'} in the chat sent money while it played: thank them all together, in passing.`] : []), ...giftsHeld];
+    giftsHeld = [];
+    giftsMore = 0;
+    return lines;
   };
   /** The item's span, in the session's events and its recording: for chapters, captions and later clipping. */
   const itemKept = (brief: ItemBrief, state: 'on' | 'off') => keep({ type: 'item', id: brief.id, kind: brief.kind, title: brief.title, source: brief.source, state });
@@ -1141,9 +1181,13 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   const cohostName = () => personaUsed?.name ?? 'The cohost';
   const itemAbandoned = (id: string) => {
     if (ended || itemBrief?.id !== id) return;
-    itemUntold = true;
-    log({ type: 'trace', what: `the voice could not take the item "${itemBrief.title.slice(0, 60)}" (it was mid-line for too long): it goes in whole at the next pause` });
-    send({ type: 'producer', text: `${cohostName()} was not told about this item yet: it was mid-line. It will be told at the next pause.` });
+    // It rides in with the next thing the cohost is asked, as a named note (a newer item takes its place).
+    // Only a clip has a pause to come, which then carries the whole item itself.
+    cohost?.note(contextBlock('item', itemText(itemBrief)), false, 0, 'item');
+    const clip = itemBrief.kind === 'video';
+    itemUntold = clip;
+    log({ type: 'trace', what: `the voice could not take the item "${itemBrief.title.slice(0, 60)}" (it was mid-line for too long): it rides in with the next cue${clip ? ', and whole at the next pause' : ''}` });
+    send({ type: 'producer', text: `${cohostName()} was not told about this item yet: it was mid-line. It will be told ${clip ? 'at the next pause' : 'with the next thing it is asked'}.` });
   };
   /**
    * Tell the cohost about the item now: into its mind at once where the voice can take that (the same
@@ -1178,11 +1222,12 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   const clipPaused = (atSec: number | undefined) => {
     const fromChat = chatUnread && chatUnread.at >= clipFrom ? { who: chatUnread.who, text: chatUnread.text } : null;
     const chat = pickedHeld ?? fromChat;
-    const gifts = giftsHeld;
-    giftsHeld = [];
+    const gifts = giftLines();
     const mayStart = !directed || directed.mayStartItself();
     if (itemBrief && mayStart) {
-      cueAskedAt = Date.now();
+      cueAskedAt = pauseCueAt = Date.now();
+      // (The whole item is in the cue: the note waiting with it, if any, is taken back.)
+      if (itemUntold) cohost?.note('', false, 0, 'item');
       cohost?.note(pauseCue(itemBrief, { ...(atSec !== undefined ? { atSec } : {}), chat, untold: itemUntold, gifts }), true);
       log({ type: 'trace', what: `the clip was paused: the cohost is asked in${itemUntold ? ', told the whole item' : ''}${chat ? ', with a chat line' : ''}` });
       itemUntold = false;
@@ -1197,8 +1242,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     }
     for (const gift of gifts) cohost?.note(gift, !game);
     if (pickedHeld) {
-      pickChat(pickedHeld.who, pickedHeld.text);
+      const held = pickedHeld;
       pickedHeld = null;
+      pickChat(held.who, held.text);
     }
   };
   /** The studio's word on the clip in the watch window. Anything that is not one is ignored. */
@@ -1208,11 +1254,28 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     const asked = watch.command({ on: c.on });
     if (asked === 'open') ownMark('exclude-start');
     else if (asked === 'close') ownMark('exclude-end');
+    if (c.on) {
+      // Playing again before the pause was taken: there was no pause.
+      clearTimeout(pauseTimer);
+      pauseTimer = undefined;
+    }
     if (c.on && !was) {
       clipFrom = Date.now();
       log({ type: 'trace', what: `a clip is playing${watch.gated() ? ': the cohost hears silence until it stops' : ''}` });
     }
-    if (!c.on && was) clipPaused(typeof c.atSec === 'number' && Number.isFinite(c.atSec) && c.atSec >= 0 ? c.atSec : undefined);
+    if (!c.on && was) {
+      const atSec = typeof c.atSec === 'number' && Number.isFinite(c.atSec) && c.atSec >= 0 ? c.atSec : undefined;
+      const item = itemBrief?.id;
+      const take = () => {
+        pauseTimer = undefined;
+        if (ended) return;
+        // (Another item since: this pause is not that one's way in; what waited is handed over.)
+        if (itemBrief?.id !== item) return releaseHeld();
+        clipPaused(atSec);
+      };
+      clearTimeout(pauseTimer);
+      pauseTimer = setTimeout(take, Math.max(PAUSE_SETTLES_MS, pauseCueAt + PAUSE_CUES_APART_MS - Date.now()));
+    }
   };
   /** A chat line the creator picked from the desk for the two of them: never checked as a candidate again. */
   const pickChat = (who: string, text: string) => {
@@ -1222,6 +1285,11 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       return void send({ type: 'producer', text: `That chat line was not handed to ${cohostName()}: it reads like ${flags.map((flag) => FLAG_WORDS[flag] ?? flag).join(' and ')}.` });
     }
     if (watch.playing()) return void (pickedHeld = { who, text });
+    // (Mid-round a line asked for is a line cut into the game: it waits as an unread one, for a quiet moment.)
+    if (game && (game.state() as { phase?: string }).phase !== 'finished') {
+      chatUnread = { who, text, at: Date.now() };
+      return void log({ type: 'trace', what: 'a picked chat line waits: a game is being played' });
+    }
     cueAskedAt = Date.now();
     cohost?.note(`${creatorUsed || 'The creator'} picked this from the chat for you both: ${who} says "${text}". Answer it in one line.`, true);
   };
@@ -1231,7 +1299,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     if (ended) return;
     if (watch.tick() === 'expired') {
       log({ type: 'trace', what: `no word from the watch window for ${WATCH_STALE_MS / 1000} s: the cohost hears the microphone again` });
-      clipStopped('the watch window stopped saying a clip was playing');
+      // (Stamped where it most likely stopped: one heartbeat after the last word, not 20 s later.)
+      clipStopped('the watch window stopped saying a clip was playing', { atEpochMs: Math.min(Date.now(), watch.heardAt() + WATCH_HEARTBEAT_MS) });
     }
     if (watch.minuteBeat()) keep({ type: 'watching', beat: true });
   }, 1000);
@@ -1304,6 +1373,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     }
     // A reply that begins while a clip plays is withheld the same way (it would talk over the clip),
     // whatever of it arrives after the clip stops.
+    // (A reply that begins with nothing playing is heard, whatever an earlier one left behind.)
+    if (event.type === 'cohost-start' && !watch.gated()) clipWithheld = null;
     if (event.type === 'cohost-start' && watch.gated()) {
       clipWithheld = event.reply;
       cohost?.interrupted(0);
@@ -2729,8 +2800,14 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     // While a clip plays nothing is put in front of the cohost: the line waits as an unread one, and the
     // newest such line goes into the pause (see clipPaused). Money is still thanked, after the pause.
     if (watch.playing()) {
-      if (passes && gift) giftsHeld.push(`${named} in the chat${on} sent ${gift} while it played, with this message: "${forCohost}". Thank them${named === who ? ' by name' : ''}${checked.flags.length ? '' : ' and answer the message'}, in one line of your own.`);
-      else if (unread) chatUnread = { who, text, at: Date.now() };
+      if (passes && gift) {
+        giftsHeld.push(`${named} in the chat${on} sent ${gift} while it played, with this message: "${forCohost}". Thank them${named === who ? ' by name' : ''}${checked.flags.length ? '' : ' and answer the message'}, in one line of your own.`);
+        // (The newest few by name; the rest are counted.)
+        if (giftsHeld.length > GIFTS_KEPT) {
+          giftsHeld.shift();
+          giftsMore += 1;
+        }
+      } else if (unread) chatUnread = { who, text, at: Date.now() };
       desk?.personSpoke(named, forCohost, Date.now(), gift);
       return;
     }
@@ -2750,7 +2827,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     if (ended) return;
     // A clip's stretch it opened is closed before the recording is written (one never ended would leave
     // out the rest of the recording), and the item's span ends with the connection.
-    clipStopped('the connection closed');
+    clipStopped('the connection closed', { closing: true });
     itemOff();
     clearInterval(watchTicker);
     ended = true;
@@ -2838,7 +2915,7 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
 
   /** End the session cleanly: hang up on the voice service at once, then write the recording and say where it went. */
   const finalize = async () => {
-    clipStopped('the session was ended');
+    clipStopped('the session was ended', { closing: true });
     itemOff();
     clearInterval(watchTicker);
     clearInterval(ticker);
@@ -3586,7 +3663,6 @@ ${storyTold}`;
             if (replyOpen && currentReply === mutedCut) replyAudioMs += ms;
             return;
           }
-          if (clipWithheld !== null) return;
           voiceHeard = true;
           replyAudioMs += ms;
           queuedAudioMs += ms;

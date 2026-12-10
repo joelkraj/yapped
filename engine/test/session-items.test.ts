@@ -40,8 +40,11 @@ class Studio extends EventEmitter {
   readonly OPEN = 1;
   readyState = 1;
   received: LiveEvent[] = [];
+  /** The cohost's voice sent to the studio, as buffers. */
+  voice: Buffer[] = [];
   send(data: unknown) {
     if (typeof data === 'string') this.received.push(JSON.parse(data) as LiveEvent);
+    else if (Buffer.isBuffer(data)) this.voice.push(data);
   }
   say(command: LiveCommand | Record<string, unknown>) {
     this.emit('message', Buffer.from(JSON.stringify(command)), false);
@@ -56,8 +59,8 @@ class Studio extends EventEmitter {
   }
 }
 
-type Note = { text: string; respond: boolean };
-async function open(t: import('node:test').TestContext, params: Record<string, string>) {
+type Note = { text: string; respond: boolean; name?: string };
+async function open(t: import('node:test').TestContext, params: Record<string, string>, board?: { format: string; phase: string }) {
   const studio = new Studio();
   let handlers!: LiveCohostHandlers;
   let setup = '';
@@ -68,7 +71,7 @@ async function open(t: import('node:test').TestContext, params: Record<string, s
   const cohost: LiveCohost = {
     appendAudio: (pcm: Buffer) => void audio.push(Buffer.from(pcm)),
     sendText: () => undefined,
-    note: (text: string, respond?: boolean) => void notes.push({ text, respond: respond === true }),
+    note: (text: string, respond?: boolean, _delay?: number, passes?: boolean | string) => void notes.push({ text, respond: respond === true, ...(typeof passes === 'string' ? { name: passes } : {}) }),
     remember: (text: string, onAbandoned?: () => void) => void remembered.push({ text, abandon: onAbandoned }),
     interject: () => undefined,
     creatorTalkingFor: () => 0,
@@ -89,6 +92,25 @@ async function open(t: import('node:test').TestContext, params: Record<string, s
     thinkWell: async () => null,
     judgeBid: async () => null,
     onLog: (entry) => void logs.push(entry),
+    // (A game being played, for what must wait for it: a scripted one that stays where it is put.)
+    ...(board
+      ? {
+          createGame: () =>
+            ({
+              rules: 'TEST RULES',
+              tools: [],
+              lines: [],
+              start: () => undefined,
+              onCreatorSaid: () => undefined,
+              onCohostMove: () => ({ ok: true }),
+              onAction: () => undefined,
+              tick: () => undefined,
+              state: () => board,
+              logEntry: () => ({ ...board }),
+              memories: () => [],
+            }) as unknown as ReturnType<SessionParts['createGame']>,
+        }
+      : {}),
   };
   const url = new URL(`ws://localhost/live?${new URLSearchParams({ persona: 'gremlin', memory: 'off', name: 'Joel', model: 'gemini', setup: MARVEL, ...params })}`);
   await handleLiveSocket(studio as unknown as import('ws').WebSocket, url, parts);
@@ -264,7 +286,7 @@ test('an item reaches the cohost; one the voice could not take is said to Joel a
 
     // Joel pauses: the pause is the cohost's way in, with the chat line and the whole item it missed.
     s.studio.say(watching(false, 33));
-    await s.pass(40);
+    await s.pass(800);
     const cue = s.notes.at(-1)!;
     assert.equal(cue.respond, true);
     assert.match(cue.text, /^You were not told about this yet\./);
@@ -279,7 +301,7 @@ test('an item reaches the cohost; one the voice could not take is said to Joel a
     s.studio.say(watching(true));
     await s.pass(40);
     s.studio.say(watching(false));
-    await s.pass(40);
+    await s.pass(4100);
     assert.match(s.notes.at(-1)!.text, /^You two are on: "The longest bridge ever filmed", from Some Channel\./);
     assert.deepEqual(s.marks(), ['own start', 'own end', 'own start', 'own end']);
 
@@ -298,7 +320,7 @@ test('an item reaches the cohost; one the voice could not take is said to Joel a
     await s.pass(40);
     assert.equal(s.notes.length, picked, 'held while it plays');
     s.studio.say(watching(false));
-    await s.pass(40);
+    await s.pass(4100);
     assert.ok(s.notes.at(-1)!.text.includes('kim says: "pause it there"'));
   } finally {
     s.studio.close();
@@ -475,4 +497,223 @@ test("Gemini's remember says when it gave up on a busy voice, and not when the c
   cohost.close();
   tick(25_000);
   assert.equal(abandoned, 1);
+});
+
+test("review: Gremlin's own stretch reopened after a studio clock running ahead still ends after it starts", async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START });
+  const id = await streamShow();
+  const s = await open(t, { show: id, segment: 'clips' });
+  try {
+    s.handlers().onEvent({ type: 'ready', voice: 'test' });
+    await s.pass(200);
+    s.studio.say(watching(true));
+    await s.pass(40);
+    // A phone studio whose clock is a minute ahead: Joel's End is stamped a minute from now.
+    s.studio.say({ type: 'mark', kind: 'exclude-end', atEpochMs: Date.now() + 60_000 });
+    await s.pass(40);
+    s.studio.say(watching(false));
+    await s.pass(40);
+  } finally {
+    s.studio.close();
+    await settle();
+  }
+  const marks = s.logs.filter((entry) => entry.type === 'marker' && 'seq' in entry).map((entry) => ({ kind: entry.marker.kind as string, at: entry.marker.at as number }));
+  assert.deepEqual(marks.map((m) => m.kind), ['exclude-start', 'exclude-end', 'exclude-start', 'exclude-end']);
+  // Read in time order, as the edit reads them: every start is followed by its end, nothing left open.
+  const sorted = [...marks].sort((a, b) => a.at - b.at);
+  assert.deepEqual(sorted.map((m) => m.kind), ['exclude-start', 'exclude-end', 'exclude-start', 'exclude-end']);
+  assert.ok(marks[3]!.at > marks[2]!.at);
+});
+
+test('review: money and a picked line held for a pause are handed over when the clip stops another way (next item, timeout)', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START });
+  const id = await streamShow();
+  const s = await open(t, { show: id, segment: 'clips' });
+  try {
+    s.handlers().onEvent({ type: 'ready', voice: 'test' });
+    await s.pass(200);
+    s.studio.say(watching(true));
+    await s.pass(40);
+    s.studio.say({ type: 'chat', who: 'kim', text: 'next one please', picked: true });
+    await s.pass(40);
+    const before = s.notes.length;
+    // The next item goes on while the clip plays: no pause comes, so the line is answered now.
+    await post(`/api/show/shows/${id}/item`, { itemId: 'bridge' });
+    await s.pass(100);
+    assert.ok(s.notes.slice(before).some((note) => note.text.includes('kim says "next one please"')), 'handed over at once');
+
+    // The watch window goes quiet mid-clip: the same.
+    s.studio.say(watching(true));
+    await s.pass(40);
+    s.studio.say({ type: 'chat', who: 'lee', text: 'what a clip', picked: true });
+    await s.pass(40);
+    const held = s.notes.length;
+    await s.pass(21_000);
+    assert.ok(s.notes.slice(held).some((note) => note.text.includes('lee says "what a clip"')));
+  } finally {
+    s.studio.close();
+    await settle();
+  }
+});
+
+test("review: when the watch window goes quiet, Gremlin's stretch ends where the clip most likely stopped, not 20 s later", async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START });
+  const id = await streamShow();
+  const s = await open(t, { show: id, segment: 'clips' });
+  try {
+    s.handlers().onEvent({ type: 'ready', voice: 'test' });
+    await s.pass(200);
+    s.studio.say(watching(true));
+    await s.pass(5_000);
+    const lastWord = Date.now();
+    s.studio.say(watching(true));
+    await s.pass(22_000);
+    const end = s.logs.filter((entry) => entry.type === 'marker' && 'seq' in entry && entry.marker.kind === 'exclude-end').at(-1);
+    assert.ok(end, 'closed');
+    assert.ok(end.marker.at <= lastWord + 5_000, `stamped ${end.marker.at - lastWord} ms after the last word`);
+    assert.ok(end.marker.at > lastWord);
+  } finally {
+    s.studio.close();
+    await settle();
+  }
+});
+
+test('review: a reply withheld under a clip never eats the next reply, even when its end never came', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START });
+  const id = await streamShow();
+  const s = await open(t, { show: id, segment: 'clips' });
+  try {
+    s.handlers().onEvent({ type: 'ready', voice: 'test' });
+    await s.pass(200);
+    s.studio.say(watching(true));
+    await s.pass(40);
+    s.handlers().onEvent({ type: 'cohost-start', reply: 7, latencyMs: 300 });
+    s.handlers().onAudio(Buffer.alloc(4800, 9));
+    await s.pass(200);
+    assert.equal(s.studio.voice.length, 0, 'not played over the clip');
+    // (Its end never arrives.)
+    s.studio.say(watching(false));
+    await s.pass(800);
+    s.handlers().onEvent({ type: 'cohost-start', reply: 8, latencyMs: 300 });
+    s.handlers().onAudio(Buffer.alloc(4800, 9));
+    s.handlers().onEvent({ type: 'cohost-text', delta: 'So that bridge.' });
+    s.handlers().onEvent({ type: 'cohost-done' });
+    await s.pass(1_000);
+    assert.ok(s.studio.voice.length > 0, 'the next reply is heard');
+    assert.ok(s.studio.received.some((event) => event.type === 'cohost-start' && event.reply === 8));
+  } finally {
+    s.studio.close();
+    await settle();
+  }
+});
+
+test('review: a pause asks for a line only once it holds, and at most one every few seconds', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START });
+  const id = await streamShow();
+  const s = await open(t, { show: id, segment: 'clips' });
+  const cues = () => s.notes.filter((note) => note.respond && /The clip is paused/.test(note.text));
+  try {
+    s.handlers().onEvent({ type: 'ready', voice: 'test' });
+    await s.pass(200);
+    // A blip: paused and played again at once. No cue.
+    s.studio.say(watching(true));
+    await s.pass(40);
+    s.studio.say(watching(false));
+    await s.pass(300);
+    s.studio.say(watching(true));
+    await s.pass(1_000);
+    assert.equal(cues().length, 0);
+    s.studio.say(watching(false));
+    await s.pass(400);
+    assert.equal(cues().length, 0, 'not yet: a pause must hold a moment');
+    await s.pass(400);
+    assert.equal(cues().length, 1);
+    // Played and paused again a second later: the next cue waits until a few seconds after the last.
+    s.studio.say(watching(true));
+    await s.pass(200);
+    s.studio.say(watching(false));
+    await s.pass(1_500);
+    assert.equal(cues().length, 1);
+    await s.pass(3_000);
+    assert.equal(cues().length, 2);
+  } finally {
+    s.studio.close();
+    await settle();
+  }
+});
+
+test('review: money sent while a clip plays is thanked after it, the newest three by name and the rest counted', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START });
+  // (An ordinary session: a show's chat budget lets only so much money through to the cohost at all.)
+  const s = await open(t, {});
+  try {
+    s.handlers().onEvent({ type: 'ready', voice: 'test' });
+    await s.pass(200);
+    s.studio.say(watching(true));
+    await s.pass(40);
+    for (const who of ['a1', 'b2', 'c3', 'd4', 'e5']) s.studio.say({ type: 'chat', who, text: 'love this', gift: '$5' });
+    await s.pass(40);
+    const before = s.notes.length;
+    assert.equal(s.notes.some((note) => note.text.includes('sent $5')), false, 'nothing while it plays');
+    s.studio.say(watching(false));
+    await s.pass(800);
+    const said = s.notes.slice(before).map((note) => note.text).join(' | ');
+    assert.match(said, /2 more people in the chat sent money while it played/);
+    for (const who of ['c3', 'd4', 'e5']) assert.ok(said.includes(`${who} in the chat sent $5`), who);
+    for (const who of ['a1', 'b2']) assert.equal(said.includes(`${who} in the chat`), false, who);
+  } finally {
+    s.studio.close();
+    await settle();
+  }
+});
+
+test('review: a headline the busy voice could not take rides in with the next cue, and no pause is promised for it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START });
+  const store = engineShows();
+  const show = store.create({
+    title: 'Headlines',
+    segments: [
+      {
+        id: 'news',
+        kind: 'conversation',
+        title: 'The news',
+        plan: { type: 'hits', items: [video('first', 'First thing'), { ...video('storm', 'Storm closes the bridge'), kind: 'headline', rights: 'link-only' }] },
+      },
+    ],
+  });
+  const id = show.rundown.showId;
+  await post(`/api/show/shows/${id}/begin`, {});
+  const s = await open(t, { show: id, segment: 'news' });
+  try {
+    s.handlers().onEvent({ type: 'ready', voice: 'test' });
+    await s.pass(200);
+    await post(`/api/show/shows/${id}/item`, { itemId: 'storm' });
+    await s.pass(100);
+    s.remembered.at(-1)!.abandon!();
+    const producer = s.studio.received.filter((event): event is Extract<LiveEvent, { type: 'producer' }> => event.type === 'producer').at(-1)!;
+    assert.equal(producer.text, 'Gremlin was not told about this item yet: it was mid-line. It will be told with the next thing it is asked.');
+    const queued = s.notes.at(-1)!;
+    assert.deepEqual([queued.name, queued.respond], ['item', false], 'a named note, which rides in with the next cue');
+    assert.ok(queued.text.includes('Storm closes the bridge'));
+  } finally {
+    s.studio.close();
+    await settle();
+  }
+});
+
+test('review: a line Joel picks during a running game is not asked for mid-round; it waits as an unread line', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START });
+  const s = await open(t, { deck: 'draft-bunker' }, { format: 'blind-auction', phase: 'bidding' });
+  try {
+    s.handlers().onEvent({ type: 'ready', voice: 'test' });
+    await s.pass(200);
+    const before = s.notes.length;
+    s.studio.say({ type: 'chat', who: 'kim', text: 'who is winning this one', picked: true });
+    await s.pass(100);
+    assert.equal(s.notes.slice(before).some((note) => note.text.includes('who is winning this one')), false);
+    assert.ok(s.logs.some((entry) => entry.type === 'trace' && /a picked chat line waits: a game is being played/.test(entry.what)));
+  } finally {
+    s.studio.close();
+    await settle();
+  }
 });

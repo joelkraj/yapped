@@ -36,6 +36,8 @@ export interface Watching {
   gated(): boolean;
   /** Looked at every second: 'expired' once when the studio has said nothing of a playing clip for staleMs. Its interval is then the caller's to close (onStopped). */
   tick(): 'expired' | null;
+  /** When the studio last said a clip was playing (0 before it ever has). */
+  heardAt(): number;
   /** True once a minute while a clip plays: something to keep so the session is not taken for idle. */
   minuteBeat(): boolean;
   /** n bytes of silence. */
@@ -51,6 +53,8 @@ export interface Watching {
 }
 
 export const WATCH_STALE_MS = 20_000;
+/** How often the studio says a clip is still playing. */
+export const WATCH_HEARTBEAT_MS = 5_000;
 const BEAT_MS = 60_000;
 
 export function createWatching(opts: { now?: () => number; listen?: boolean; staleMs?: number } = {}): Watching {
@@ -87,6 +91,7 @@ export function createWatching(opts: { now?: () => number; listen?: boolean; sta
       return onPlaying();
     },
     playing: () => on,
+    heardAt: () => heardAt,
     gated: () => on && !listen,
     tick() {
       if (!on || now() - heardAt < staleMs) return null;
