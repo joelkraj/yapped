@@ -486,7 +486,7 @@ export function Today({ go }: { go: Go }) {
         <PricedPress what="games" day={today} done={refresh} />
       </section>
 
-      <Pitches onBuilt={refresh} />
+      <Pitches onBuilt={refresh} shown={batch?.kind === 'batch' ? batch.batch.challenges.map((c) => c.deckId) : []} onRecord={(deckId) => record(go, deckId, 'produced-challenge')} />
 
       {hq && waiting.length > 0 && (
         <section className="panel">

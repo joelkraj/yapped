@@ -41,7 +41,7 @@ async function ask(path: string, init?: RequestInit): Promise<Answer> {
   return body;
 }
 
-export function Pitches({ onBuilt }: { onBuilt(): void }) {
+export function Pitches({ onBuilt, shown = [], onRecord }: { onBuilt(): void; /** Decks already in the games list above. */ shown?: string[]; onRecord?(deckId: string): void }) {
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState('');
@@ -94,17 +94,47 @@ export function Pitches({ onBuilt }: { onBuilt(): void }) {
   // Enough picked games still to record: the new pitches fold away until Joel wants more.
   const waiting = answer?.waiting ?? [];
   const enough = waiting.length >= minimum && !working && !ticked.size;
+  // Every pick not in the games list above, so none is out of sight: they lead the next days, in this order.
+  const later = waiting.filter((w) => !shown.includes(w.deckId));
+  const others = later.length > 0 && (
+    <section className="panel">
+      <h2>Your other picks · {later.length} up next</h2>
+      <p className="muted hq-small">Written and waiting. Four go on each day's list, these first, in this order; or record one now.</p>
+      <div className="hq-list">
+        {later.map((w) => (
+          <div key={w.deckId} className="hq-line">
+            <div>
+              <strong>{w.theme}</strong>
+              <span className="muted">picked {w.day}</span>
+            </div>
+            {onRecord && (
+              <button type="button" className="ghost" onClick={() => onRecord(w.deckId)}>
+                Record this
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
   if (enough && !wanted.length)
     return (
-      <details className="panel pitches">
-        <summary>
-          Pick more games · you still have {waiting.length} picked game{waiting.length === 1 ? '' : 's'} to record, so there's no need today
-        </summary>
-        <p className="muted hq-small">Still to record: {waiting.map((w) => w.theme).join(', ')}.</p>
-        {body()}
-      </details>
+      <>
+        {others}
+        <details className="panel pitches">
+          <summary>
+            Pick more games · you still have {waiting.length} picked game{waiting.length === 1 ? '' : 's'} to record, so there's no need today
+          </summary>
+          {body()}
+        </details>
+      </>
     );
-  return <section className="panel pitches">{body()}</section>;
+  return (
+    <>
+      {others}
+      <section className="panel pitches">{body()}</section>
+    </>
+  );
 
   function body() {
   return (

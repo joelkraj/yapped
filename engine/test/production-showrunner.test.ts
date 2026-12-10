@@ -257,11 +257,21 @@ test('no leaks: a blind or outline creator\'s view of every challenge names no i
   assert.ok(checked > 100, `checked ${checked} texts`);
 });
 
+/**
+ * Whether a text names an item: as a whole word, never inside another (Death Note's "L" is not the L of
+ * "PLANNED"). A name of one or two letters counts only in its own case. A name the deck's own title says
+ * (Harry Potter in "Harry Potter characters") is public: everyone sees the title.
+ */
+function names(text: string, name: string): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}($|[^\\p{L}\\p{N}])`, name.length <= 2 ? 'u' : 'iu').test(text);
+}
+
 test('a coached cohost in a semi-scripted challenge is never told an item, even its own position', () => {
   for (const deck of repoDecks) {
     const { brief } = prepareChallenge(deck, 'semi-scripted', research, { cohost: 'gremlin', now: NOW, pictureExists: research.pictureExists });
     // (Checked by name: the fuzzy check also flags the briefing's own stock words, "change your mind" against a "Mind reading" card.)
-    for (const item of deck.items) assert.ok(!brief.briefing.cohost.toLowerCase().includes(item.name.toLowerCase()), `${deck.id}: ${item.name}`);
+    for (const item of deck.items) assert.ok(names(deck.title, item.name) || !names(brief.briefing.cohost, item.name), `${deck.id}: ${item.name}`);
     const position = brief.briefing.cohost.match(/Your position: ([^]*?)(?= Beats to look for| Never name|$)/)?.[1] ?? '';
     assert.deepEqual(leaksIn(position, deck, 'blind'), [], `${deck.id}: ${position}`);
   }
@@ -474,7 +484,7 @@ test('the model path: a coached cohost is never told an item, whatever the model
     const { brief } = await prepareWithModel(deck, 'semi-scripted', research, { cohost: 'gremlin', now: NOW, pictureExists: research.pictureExists }, writer);
     assert.equal(brief.madeBy, 'model fake', deck.id);
     assert.equal(brief.policy.knowledge.cohost === 'coached' || brief.policy.knowledge.cohost === 'scripted', true);
-    for (const one of deck.items) assert.ok(!brief.briefing.cohost.toLowerCase().includes(one.name.toLowerCase()), `${deck.id}: "${one.name}" in ${brief.briefing.cohost}`);
+    for (const one of deck.items) assert.ok(names(deck.title, one.name) || !names(brief.briefing.cohost, one.name), `${deck.id}: "${one.name}" in ${brief.briefing.cohost}`);
     assert.ok(!leaksIn(brief.briefing.cohost, deck, 'blind').some((l) => l.id === item.id), `${deck.id}: ${brief.briefing.cohost}`);
     // What names nothing is kept: the cohost still has its beat.
     assert.match(brief.briefing.cohost, /Stay stubborn/, deck.id);
