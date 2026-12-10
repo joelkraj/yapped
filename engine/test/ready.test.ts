@@ -177,7 +177,7 @@ test('pnpm ready on an empty projects folder with no key: where first, ".env: no
   const engine = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const projects = fs.mkdtempSync(path.join(os.tmpdir(), 'yapped-ready-empty-'));
   const env: NodeJS.ProcessEnv = {};
-  for (const key of ['PATH', 'Path', 'PATHEXT', 'SYSTEMROOT', 'SystemRoot', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'COMSPEC', 'ComSpec']) if (process.env[key] !== undefined) env[key] = process.env[key];
+  for (const key of ['PATH', 'Path', 'PATHEXT', 'SYSTEMROOT', 'SystemRoot', 'SystemDrive', 'SYSTEMDRIVE', 'windir', 'WINDIR', 'ProgramData', 'ALLUSERSPROFILE', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'COMSPEC', 'ComSpec']) if (process.env[key] !== undefined) env[key] = process.env[key];
   env.YAPPED_PROJECTS = projects;
   // (No key of any kind, and the test runner's own marker is not passed on: this is the command as Joel runs it.)
   const tsx = path.join(engine, 'node_modules', 'tsx', 'dist', 'cli.mjs');
