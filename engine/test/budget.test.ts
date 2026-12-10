@@ -54,7 +54,7 @@ function standInFetch(t: TestContext, answer: () => Response) {
 test('the defaults stop only a runaway, and .env sets or switches off each limit', (t) => {
   fresh(t);
   const voice = budget.spendStatus('voice');
-  assert.deepEqual(voice.limits, { day: 25, month: 300 });
+  assert.deepEqual(voice.limits, { day: 40, month: 900 });
   assert.equal(voice.level, 'ok');
   assert.deepEqual(budget.spendStatus('posts').limits, { day: null, month: null });
 
