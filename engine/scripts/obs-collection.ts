@@ -82,7 +82,8 @@ for (const [name, text] of Object.entries(profile)) fs.writeFileSync(path.join(p
 
 // The address itself is not printed: it carries the program key.
 console.log(`Wrote ${collectionFile} (program on port ${port}) and ${profileDir}.`);
-console.log(`In OBS: Scene Collection > Import > ${collectionName}, then Scene Collection > ${COLLECTION_NAME}; Profile > Import > the Yapped-2-profile folder, then Profile > ${PROFILE_NAME}.`);
+if (example) console.log('This example has PROGRAM_KEY where the key goes, so OBS cannot open the program with it: run the command without --example for the files to import.');
+console.log(`In OBS: Scene Collection > Import > ${example ? 'Yapped-2.json' : collectionName}, then Scene Collection > ${COLLECTION_NAME}; Profile > Import > the Yapped-2-profile folder, then Profile > ${PROFILE_NAME}.`);
 console.log('OBS looks for two windows by their exact titles; keep both open, uncovered and not minimised:');
 console.log(`  camera: ${cameraTitle}`);
 console.log(`  watch:  ${watchTitle}`);
