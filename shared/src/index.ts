@@ -771,6 +771,8 @@ export interface TopTenState {
   missesAllowed: number;
   /** Each list a player has had. */
   tally: Record<Player, TopTenTally[]>;
+  /** Clues the producer has given the creator on this list, on their screen only (never the program), oldest first. */
+  hints?: string[];
 }
 
 export type GameState = AuctionState | WhoAmIState | DuelState | RankingState | TopTenState;
@@ -794,7 +796,9 @@ export type GameAction =
   /** Close the bidding now: the high bidder gets the item. */
   | { kind: 'sold' }
   /** Move on now. Mid-item this closes the bidding; nothing is ever skipped. */
-  | { kind: 'next' };
+  | { kind: 'next' }
+  /** Guess the top 10: the creator asks the producer for a private clue to one they have not found. */
+  | { kind: 'hint' };
 
 /** A realtime voice model the cohost can run on, and whether its key is set up. */
 export interface LiveModelInfo {

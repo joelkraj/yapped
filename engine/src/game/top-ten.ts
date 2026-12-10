@@ -91,6 +91,9 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
   let prodAt = 0;
   let arguedAt = 0;
   let hinted = false;
+  /** The producer's private clues to the creator on this list, and how far each card's clue has gone. */
+  let clues: string[] = [];
+  let clueLevel = new Map<number, number>();
   const stung = new Set<number>();
   const feelings = createFeelings();
   // It walks in the way its last game left it (see cohost/character.ts).
@@ -133,7 +136,7 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
       )
       .then((reply) => {
         if (!reply || mine !== turn || phase !== 'guessing') return;
-        const wrong = [...new Set(reply.split(/\r?\n/).map((line) => line.replace(/^[\s\-*\d.)]+/, '').trim()).filter((line) => line && line.split(/\s+/).length <= 5 && !list.items.some((item) => namesCard(line, item))))];
+        const wrong = [...new Set(reply.split(/\r?\n/).map((line) => line.replace(/^[\s\-*\d.)]+/, '').trim()).filter((line) => line && line.split(/\s+/).length <= 5 && !cards().some((item) => namesCard(line, item))))];
         // A couple go in among the ones it knows, from its third guess on; the rest come when it has run dry.
         const among = wrong.splice(0, 1 + Math.floor(Math.random() * 2));
         among.forEach((miss, i) => hand.splice(Math.min(hand.length, 2 + i * 2 + Math.floor(Math.random() * 2)), 0, miss));
@@ -142,9 +145,28 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
       .catch(() => undefined);
   }
 
+  /**
+   * The list's cards with only the names that are each one's own (ownNames): "Star Wars" said alone is no
+   * card when three of them start with it. Worked out once per list.
+   */
+  let own: GameItem[] = [];
+  let ownOf: unknown = null;
+  const cards = () => {
+    if (ownOf !== list) {
+      own = ownNames(list.items);
+      ownOf = list;
+    }
+    return own;
+  };
+  /** Whether a name is only the start several answers share ("Star Wars"): they are still naming one. */
+  const vague = (said: string) => {
+    const key = plain(said);
+    return !!key && list.items.filter((item) => plain(item.name).includes(key)).length >= 2;
+  };
+
   /** A name is put to the list. Returns what became of it: found at a place, a miss, or nothing new. */
   function name(said: string): { rank: number; item: GameItem } | { miss: number } | null {
-    const at = list.items.findIndex((item) => namesCard(said, item));
+    const at = cards().findIndex((item) => namesCard(said, item));
     if (at !== -1) {
       if (found.has(at)) return null;
       found.add(at);
@@ -154,7 +176,7 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
       return { rank: at + 1, item: list.items[at]! };
     }
     const key = plain(said);
-    if (!key || misses.some((miss) => plain(miss) === key)) return null;
+    if (!key || vague(said) || misses.some((miss) => plain(miss) === key)) return null;
     misses.push(said.trim().slice(0, 40));
     set.publish();
     return { miss: misses.length };
@@ -171,6 +193,8 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
     found = new Set();
     misses = [];
     hinted = false;
+    clues = [];
+    clueLevel = new Map();
     boards[guesser] = list.items.map(() => null);
     titles[guesser] = list.title;
     last = { by: 'nobody', text: '', at: 0 };
@@ -185,7 +209,7 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
     if (guesser === 'creator') {
       set.cue(
         `${turn === 1 ? 'The first list is THEIRS to guess.' : 'A new list, and this one is THEIRS to guess.'} It is the top ${numberInWords(size)} ${list.title}, and they cannot see it. You can. Here it is, first place first: ${numbered()}. ` +
-          `They name things. The moment they name one, you tell them: on the list and at what number ("That's on there. Number three."), or not on it ("Not on the list."), and a few words on what you think of that. Never name one they have not found, and never say how close a wrong one was. No hint unless they ask for one, or until two are left: then ONE hint that does not say the name. ` +
+          `They name things. The moment they name one, you tell them: on the list and at what number ("That's on there. Number three."), or not on it ("Not on the list."), and a few words on what you think of that. Never name one they have not found, and never say how close a wrong one was. Whenever they ask for a hint or for help, give ONE hint that does not say the name (what it is about, when it came out, who is in it); unasked, one hint when two are left. Never make up a rule about when hints are allowed. ${sharedStart(list.items) ? `Several names on it begin "${sharedStart(list.items)}": when they have said only that much, they are still in the middle of a name. Wait for the rest; never judge "${sharedStart(list.items)}" on its own. ` : ''}` +
           `The producer keeps the board and counts the misses: ${numberInWords(MISSES_ALLOWED)} wrong names and their turn is over. Tell them to start, in two or three words, and stop. ${ANCHOR}`,
         true,
         readMs + Math.random() * 300,
@@ -289,6 +313,7 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
     misses: [...misses],
     missesAllowed: MISSES_ALLOWED,
     tally: { creator: [...tally.creator], cohost: [...tally.cohost] },
+    hints: phase === 'guessing' && guesser === 'creator' ? [...clues] : [],
   });
 
   const api: Game = {
@@ -355,7 +380,7 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
       prodded = 0;
       if (guesser !== 'creator') return;
       // Names on the list are heard as they are said, however many in a line.
-      for (const item of list.items) if (namesCard(text, item)) name(item.name);
+      for (const item of cards()) if (namesCard(text, item)) name(item.name);
       const ended = over();
       if (ended) return void set.cue(ended, true);
       if (givesUp(text)) return void set.cue(settle(true), true);
@@ -378,7 +403,8 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
         const result = name(said);
         const ended = over();
         if (ended) return { ok: true, result: ended };
-        const at = list.items.findIndex((item) => namesCard(said, item));
+        if (vague(said)) return { ok: true, result: `"${said}" is only how several of them start: they are still naming one. Wait for the rest of the name and say nothing about it yet.` };
+        const at = cards().findIndex((item) => namesCard(said, item));
         if (at !== -1) return { ok: true, result: `${list.items[at]!.name} is on the list, at number ${at + 1}${result ? '' : ', and it is already up'}. ${found.size} of ${size} found, ${misses.length} wrong.${left() <= 2 && !hinted ? ` ${numberInWords(left())} left: you may give ONE hint that does not say a name.` : ''}` };
         return { ok: true, result: `${said} is not on the list${result ? '' : ', and they have said it before'}. That is ${numberInWords(misses.length)} wrong of the ${numberInWords(MISSES_ALLOWED)} they get. Tell them, and enjoy it.` };
       }
@@ -393,7 +419,7 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
       const result = name(guessed);
       const must = tokens(guessed).filter((word) => word.length > 2);
       if (!result) {
-        const at = list.items.findIndex((item) => namesCard(guessed, item));
+        const at = cards().findIndex((item) => namesCard(guessed, item));
         return { ok: true, result: at !== -1 ? `You already have ${list.items[at]!.name}, at number ${at + 1}. Call my_next_guess again.` : `You already tried ${guessed} and it is not on the list. Call my_next_guess again.` };
       }
       const ended = over();
@@ -418,6 +444,19 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
         case 'give-up':
           if (phase === 'guessing') set.cue(settle(true), true);
           break;
+        case 'hint': {
+          // A clue on the creator's screen only: the highest one not found that has had the least help.
+          if (phase !== 'guessing' || guesser !== 'creator') break;
+          const open = list.items.map((_, i) => i).filter((i) => !found.has(i));
+          if (!open.length) break;
+          const at = open.reduce((best, i) => ((clueLevel.get(i) ?? 0) < (clueLevel.get(best) ?? 0) ? i : best), open[0]!);
+          const level = (clueLevel.get(at) ?? 0) + 1;
+          clueLevel.set(at, level);
+          clues.push(clueFor(list.items[at]!, at + 1, level, sharedStart(list.items)));
+          set.publish();
+          set.cue(`The producer just slipped them a private clue on screen for number ${at + 1}. If they get it now, tease them for needing help, in a few words; never say the name yourself.`);
+          break;
+        }
         case 'next':
           // With a list on, this gives up on it.
           if (phase === 'guessing') set.cue(settle(true), true);
@@ -522,4 +561,52 @@ export function createTopTen(deck: TopTenDeck, set: Set, cohostName: string, rem
   };
   void other;
   return api;
+}
+
+/**
+ * Each card with only the names that are its own: an alias found inside another answer's name or alias
+ * ("Star Wars" in "Star Wars: The Last Jedi", "Jedi" in it too) says nothing on its own and is left out,
+ * so it never finds the wrong card. A card's own full name is always kept.
+ */
+export function ownNames(items: GameItem[]): GameItem[] {
+  const key = (name: string) => tokens(name).filter((word, i) => !(i === 0 && word === 'the')).join('');
+  const all = items.map((item) => [item.name, ...(item.aliases ?? [])].map(key).filter(Boolean));
+  return items.map((item, i) => {
+    const others = all.filter((_, j) => j !== i).flat();
+    const aliases = (item.aliases ?? []).filter((alias) => {
+      const k = key(alias);
+      return !!k && !others.some((other) => other.includes(k));
+    });
+    return { ...item, aliases };
+  });
+}
+
+/** The words three or more names on a list begin with ("Star Wars"), or '' when there are none. */
+export function sharedStart(items: GameItem[]): string {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const words = item.name.replace(/[:\-–—].*$/, '').trim().split(/\s+/);
+    for (let n = Math.min(3, words.length); n >= 1; n--) {
+      const start = words.slice(0, n).join(' ');
+      if (start.length < 4 || /^(the|a|an)$/i.test(start)) continue;
+      counts.set(start, (counts.get(start) ?? 0) + 1);
+    }
+  }
+  return [...counts].filter(([, n]) => n >= 3).sort((a, b) => b[0].length - a[0].length)[0]?.[0] ?? '';
+}
+
+/**
+ * A clue to one answer that never says it: how many words, then the first letters, then the first word in
+ * full, as the creator asks again. The start the list shares ("Star Wars") is left off, as it gives nothing.
+ */
+export function clueFor(item: GameItem, rank: number, level: number, shared = ''): string {
+  let name = item.name;
+  if (shared && name.toLowerCase().startsWith(shared.toLowerCase())) name = name.slice(shared.length).replace(/^[\s:\-–—]+/, '') || item.name;
+  const words = name.split(/\s+/).filter(Boolean);
+  const count = `${words.length} word${words.length === 1 ? '' : 's'}`;
+  if (level <= 1) return `#${rank}: ${count}, starts with "${name[0]!.toUpperCase()}"${shared && name !== item.name ? ` (after "${shared}")` : ''}`;
+  const masked = (word: string) => word[0]!.toUpperCase() + word.slice(1).replace(/[\p{L}\p{N}]/gu, '_');
+  if (level === 2 || words.length === 1) return `#${rank}: ${words.map(masked).join(' ')}`;
+  const key = Math.max(0, words.findIndex((word) => !/^(the|a|an|of|and)$/i.test(word)));
+  return `#${rank}: ${words.map((word, i) => (i === key ? word : masked(word))).join(' ')}`;
 }

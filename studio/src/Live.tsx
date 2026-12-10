@@ -12,6 +12,7 @@ import { closingLine } from './auction-closing';
 import { DirectorStrip } from './production/DirectorStrip';
 import { LiveControls } from './production/LiveControls';
 import { PrepPanel } from './production/PrepPanel';
+import { PhoneNotes } from './production/PhoneNotes';
 import { seeDevices } from './production/devices';
 import { useStartBlock } from './production/prep';
 import { ShowPanel } from './production/ShowPanel';
@@ -746,6 +747,8 @@ export function Live() {
 
       <ShowPanel status={status} camera={camera} recording={capture.current?.sessionId ?? null} chatSource={chatSource} solo={solo} />
 
+      {/* The producer's notes while recording: right above the board, where Joel is looking. */}
+      {status !== 'idle' && <PhoneNotes deckId={deckId} live wide />}
       {game?.format === 'blind-auction' && <AuctionBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
       {game?.format === 'who-am-i' && <WhoAmIBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
       {(game?.format === 'scale-battle' || game?.format === 'guess-number') && <DuelBoard game={game} cohostName={cohostName} live={status === 'live'} act={(action) => handle.current?.sendGame(action)} />}
@@ -1071,6 +1074,14 @@ function TopTenBoard({ game, cohostName, live, act }: { game: TopTenState; cohos
           Not on the list: {game.misses.join(', ')}
         </p>
       )}
+      {mine && guessing && !!game.hints?.length && (
+        <div className="topten-hints">
+          <strong>Your hints (only you see these)</strong>
+          {game.hints.map((h, i) => (
+            <span key={i}>{h}</span>
+          ))}
+        </div>
+      )}
       <p className="muted" style={{ textAlign: 'center' }}>
         You: {tallyOf(game.tally.creator)} · {cohostName}: {tallyOf(game.tally.cohost)}
       </p>
@@ -1079,6 +1090,11 @@ function TopTenBoard({ game, cohostName, live, act }: { game: TopTenState; cohos
         <button type="button" className="ghost" disabled={!live || !guessing} onClick={() => act({ kind: 'give-up' })}>
           {mine ? 'I give up' : `${cohostName} gives up`}
         </button>
+        {mine && guessing && (
+          <button type="button" disabled={!live} onClick={() => act({ kind: 'hint' })} title="A private clue on your screen only, never in the video">
+            Hint
+          </button>
+        )}
         <button type="button" className="ghost" disabled={!live || guessing || game.phase === 'finished'} onClick={() => act({ kind: 'next' })}>
           {game.phase === 'intro' ? 'Read the first list' : 'Next list'}
         </button>

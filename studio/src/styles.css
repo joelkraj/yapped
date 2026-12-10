@@ -321,3 +321,19 @@ main { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16
 .phone-notes-all .day-hints dt { color: #ffffff99; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
 .phone .phone-notes-line { justify-self: stretch; text-align: left; background: #000a; border: 1px solid #ffffff22; border-radius: 12px; padding: 6px 10px; color: #fff; font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .phone-notes-line span { color: #7dd3fc; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; margin-right: 4px; }
+
+/* Guess the top 10: the producer's private clues (Live TopTenBoard, Phone TopTenHud). */
+.topten-hints { display: grid; gap: 4px; justify-items: center; margin: 4px auto 10px; padding: 8px 14px; border: 1px solid #6b5a2c; border-radius: 10px; color: #e9c46a; max-width: 520px; }
+.topten-hints strong { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
+.topten-hints span { font-size: 16px; font-weight: 600; letter-spacing: 0.04em; }
+.phone .hud-hint { color: #e9c46a; font-weight: 700; letter-spacing: 0.04em; }
+
+/* The producer's notes on the computer while recording (Live.tsx, PhoneNotes wide). */
+.live-notes { display: grid; gap: 6px; border-color: rgba(155, 93, 229, 0.6); font-size: 15px; }
+.live-notes p { margin: 0; }
+.live-notes .phone-notes-head { display: flex; justify-content: space-between; align-items: center; }
+.live-notes .phone-notes-hook { font-style: italic; color: #d9c8f5; }
+.live-notes .you, .live-notes .gremlin { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; margin-right: 6px; }
+.live-notes .you { color: #7dd3fc; }
+.live-notes .gremlin { color: #c4a3f5; }
+.live-notes .phone-notes-more { justify-self: start; background: none; border: 0; padding: 2px 0; color: var(--muted); }

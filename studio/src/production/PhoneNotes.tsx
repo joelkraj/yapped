@@ -12,10 +12,10 @@ import { challengeForDeck, type ShownBatch, type ShownChallenge } from './prepar
  * closes on another, so the camera stays clear at arm's length. Reads only, like the computer's PrepPanel:
  * the brief armed from Today when there is one, else this deck's game in today's list.
  */
-export function PhoneNotes({ deckId, live }: { deckId: string; live: boolean }) {
+export function PhoneNotes({ deckId, live, wide = false }: { deckId: string; live: boolean; /** The computer: room for every note, open while recording, right above the board. */ wide?: boolean }) {
   const [today, setToday] = useState<ShownBatch | null>(null);
   const [behind, setBehind] = useState<ShownChallenge | null>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(wide);
 
   useEffect(() => {
     let gone = false;
@@ -44,7 +44,7 @@ export function PhoneNotes({ deckId, live }: { deckId: string; live: boolean }) 
     };
   }, [deckId, live]);
 
-  useEffect(() => setOpen(false), [live, deckId]);
+  useEffect(() => setOpen(wide), [live, deckId, wide]);
 
   const playing = behind ?? challengeForDeck(today, deckId);
   if (!deckId || !playing) return null;
@@ -59,7 +59,7 @@ export function PhoneNotes({ deckId, live }: { deckId: string; live: boolean }) 
     );
 
   return (
-    <div className={`phone-notes${live ? ' over' : ''}`}>
+    <div className={wide ? 'panel live-notes' : `phone-notes${live ? ' over' : ''}`}>
       <div className="phone-notes-head">
         <strong>{playing.title}</strong>
         {(live || open) && (

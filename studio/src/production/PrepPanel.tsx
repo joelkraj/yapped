@@ -112,7 +112,8 @@ export function PrepPanel(props: { idle: boolean; deckId: string; personaId: str
   if (!deckId) return null;
   // The game's own notes, from the chosen brief or today's batch: kept up while it records.
   const playing = behind ?? challengeForDeck(today, deckId);
-  if (!idle) return <ProducerCard challenge={playing} />;
+  // While recording, the notes sit right above the game board (Live.tsx, PhoneNotes wide).
+  if (!idle) return null;
 
   const makeBrief = () =>
     run('making', async () => {

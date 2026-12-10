@@ -759,6 +759,7 @@ function TopTenHud({ game, cohostName }: { game: TopTenState; cohostName: string
           ))}
         </div>
       )}
+      {game.phase === 'guessing' && game.guesser === 'creator' && !!game.hints?.length && <p className="hud-line hud-hint">Hint {game.hints[game.hints.length - 1]}</p>}
       <p className="hud-line">
         {game.misses.length > 0 && `Not on it: ${game.misses.join(', ')} · `}
         You {topTenTally(game.tally.creator)} | {cohostName} {topTenTally(game.tally.cohost)}
@@ -773,6 +774,7 @@ function TopTenControls({ game, cohostName, act }: { game: TopTenState; cohostNa
   const guessing = game.phase === 'guessing';
   return (
     <div className="chips">
+      {guessing && game.guesser === 'creator' && <button className="strong" onClick={() => act({ kind: 'hint' })}>Hint</button>}
       {guessing && <button onClick={() => act({ kind: 'give-up' })}>{game.guesser === 'creator' ? 'I give up' : `${cohostName} gives up`}</button>}
       {!guessing && <button onClick={() => act({ kind: 'next' })}>{game.phase === 'intro' ? 'Read the first list' : 'Next list'}</button>}
     </div>
