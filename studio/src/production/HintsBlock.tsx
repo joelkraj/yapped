@@ -6,7 +6,7 @@ import type { ShownChallenge } from './prepared-view';
  * payoff, what Gremlin will needle Joel about, one true callback and the likely clips. Today shows them on
  * each game's card; Live keeps them up beside the game while it records, where Joel needs them.
  */
-export function HintsBlock({ hints }: { hints: Hints }) {
+export function HintsBlock({ hints, skip = [] }: { hints: Hints; /** Rows already shown elsewhere on the card. */ skip?: string[] }) {
   const rows: [string, string | undefined][] = [
     ['Your play', hints.joelPlay],
     ["Gremlin's play", hints.gremlinPlay],
@@ -21,7 +21,7 @@ export function HintsBlock({ hints }: { hints: Hints }) {
     ['Gremlin will needle you about', hints.needle],
     ['True callback', hints.callback],
   ];
-  const shown = rows.filter(([, text]) => text);
+  const shown = rows.filter(([label, text]) => text && !skip.includes(label));
   if (!shown.length && !hints.clips.length) return null;
   return (
     <div className="day-hints">

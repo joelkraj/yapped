@@ -157,6 +157,8 @@ function PrepHeader({ day, prepare }: { day: Reach<DayAnswer> | null; prepare():
         <strong className={line.tone === 'pass' ? 'day-ok' : line.tone === 'bad' ? 'hq-bad' : ''}>{line.text}</strong>
         <button
           type="button"
+          className="ghost"
+          title="The score, this week's topics from free feeds, four games and tonight's stream plan, by the plain rules: no model, nothing paid."
           disabled={busy}
           onClick={() => {
             setBusy(true);
@@ -168,7 +170,6 @@ function PrepHeader({ day, prepare }: { day: Reach<DayAnswer> | null; prepare():
           {busy ? 'Preparing…' : 'Prepare today'}
         </button>
       </div>
-      <p className="muted hq-small">The score, this week's topics from free feeds, four games and tonight's stream plan, by the plain rules: no model, nothing paid.</p>
       {done && done.kind !== 'ok' && <p className="hq-small hq-bad">{done.why}</p>}
       {steps.length > 0 && (
         <ul className="day-steps">
@@ -184,108 +185,124 @@ function PrepHeader({ day, prepare }: { day: Reach<DayAnswer> | null; prepare():
   );
 }
 
-/** The producer's hints for the Short, shown plainly: what to open on, push, land, expect, and call back to. */
-function PlanCard({ row, next, go, readiness }: { row: PlanRow; next: boolean; go: Go; readiness?: BatchReadiness }) {
+/** What stands in the way of a game, in one plain line (the technical detail stays in the card's fold). */
+function issueLine(ready: ReturnType<typeof readinessFor>, row: PlanRow): string {
+  const out: string[] = [];
+  if (ready && !ready.brief) out.push('no brief saved');
+  if (ready?.pictures === 'missing' || ready?.pictures === 'fixable' || row.needs.some((a) => a.state === 'missing')) out.push('some pictures missing, name cards stand in');
+  else if (ready?.pictures === 'fallback') out.push('name cards stand in for some pictures');
+  return out.length ? out.join(' · ') : '';
+}
+
+const SHORT_PRESET: Record<string, string> = { 'produced-challenge': 'Challenge', 'blind-challenge': 'Blind challenge' };
+
+/** One game of the day: what it is, the hook, your play and Gremlin's, and the button; the rest folded. */
+function PlanCard({ row, index, next, go, readiness }: { row: PlanRow; index: number; next: boolean; go: Go; readiness?: BatchReadiness }) {
   const ready = readinessFor(readiness, row.challenge.id);
   const hints = producerHints(row.challenge);
   const c = row.challenge;
   const why = c.why?.[0];
+  const issue = issueLine(ready, row);
+  const press = () => record(go, c.deckId, c.preset, c.briefId);
+  if (row.state === 'recorded')
+    return (
+      <article className="g-card recorded">
+        <div className="g-head">
+          <span className="g-num done">✓</span>
+          <div className="g-title">
+            <strong>{c.title}</strong>
+            <span className="g-meta">Recorded {row.sessions.map(recordedWhen).join(', ')} · its edit shows under Waiting on you</span>
+          </div>
+          {/* A take that went wrong, or was cut off, is played again from the same brief. */}
+          <button type="button" className="ghost" onClick={press}>
+            Record again
+          </button>
+        </div>
+      </article>
+    );
   return (
-    <article className={`hq-card ${row.state}${next ? ' next' : ''}`}>
-      <div className="hq-card-top">
-        <div className="hq-card-title">
+    <article className={`g-card ${row.state}${next ? ' next' : ''}`}>
+      <div className="g-head">
+        <span className="g-num">{index + 1}</span>
+        <div className="g-title">
           <strong>{c.title}</strong>
-          <span className="muted">
-            {formatWord(c.format)} · {PRESET_WORD[c.preset] ?? c.preset}
-            {STYLE_WORD[c.style] ? `, ${STYLE_WORD[c.style]}` : ''}
-            {c.minutes ? ` · about ${c.minutes} min` : ''}
+          <span className="g-meta">
+            <span className="g-chip">{formatWord(c.format)}</span>
+            {SHORT_PRESET[c.preset] ?? PRESET_WORD[c.preset] ?? c.preset}
+            {STYLE_WORD[c.style] ? ` · ${STYLE_WORD[c.style]}` : ''}
+            {c.minutes ? ` · ~${c.minutes} min` : ''}
           </span>
         </div>
-        {row.state === 'ready' && (
-          <button type="button" className={next ? '' : 'ghost'} onClick={() => record(go, c.deckId, c.preset, c.briefId)}>
-            Record this
+        {row.state === 'ready' ? (
+          <button type="button" className={next ? 'g-go' : 'ghost'} onClick={press}>
+            {next ? 'Record now' : 'Record'}
           </button>
+        ) : (
+          <span className="hq-tag fail">Held back</span>
         )}
-        {row.state === 'recorded' && (
-          <span className="row" style={{ gap: 8, alignItems: 'center' }}>
-            <span className="hq-tag pass">✓ Recorded</span>
-            {/* A take that went wrong, or was cut off, is played again from the same brief. */}
-            <button type="button" className="ghost" onClick={() => record(go, c.deckId, c.preset, c.briefId)}>
-              Record again
-            </button>
-          </span>
-        )}
-        {row.state === 'blocked' && <span className="hq-tag fail">Held back</span>}
       </div>
-      {ready && row.state !== 'recorded' && (
+      {row.state === 'blocked' && row.why && <p className="g-issue bad">{row.why}</p>}
+      {row.state === 'ready' && (
+        <>
+          {hints.open && hints.hook && <p className="g-hook">“{hints.hook}”</p>}
+          {!hints.open && row.hooks.shown.length > 0 && <p className="g-hook">“{row.hooks.shown[0]}”</p>}
+          {hints.open && (hints.joelPlay || hints.gremlinPlay) && (
+            <div className="g-plays">
+              {hints.joelPlay && (
+                <div className="g-play you">
+                  <span>Your play</span>
+                  <p>{hints.joelPlay}</p>
+                </div>
+              )}
+              {hints.gremlinPlay && (
+                <div className="g-play gremlin">
+                  <span>Gremlin's play</span>
+                  <p>{hints.gremlinPlay}</p>
+                </div>
+              )}
+            </div>
+          )}
+          {!hints.open && hints.hidden && <p className="g-quiet">{hints.hidden}</p>}
+        </>
+      )}
+      {issue && <p className="g-issue">{issue}</p>}
+      <details className="g-more">
+        <summary>Producer notes, briefing and checks</summary>
+        {hints.open && <HintsBlock hints={hints} skip={['Your play', "Gremlin's play", 'Hook, first two seconds']} />}
+        {why && (
+          <p className="hq-why">
+            {why.text} <span className="muted">({why.source})</span>
+          </p>
+        )}
+        {c.briefing?.creator && (
+          <>
+            <p className="day-hints-label">Your briefing</p>
+            <p className="prep-briefing">{c.briefing.creator}</p>
+          </>
+        )}
+        {!hints.open && row.hooks.hidden > 0 && (
+          <details className="hq-more">
+            <summary>Show {row.hooks.hidden} hook{row.hooks.hidden === 1 ? '' : 's'} (may name items you'll be dealt)</summary>
+            <ul>
+              {c.hooks.map((h) => (
+                <li key={h}>{h}</li>
+              ))}
+            </ul>
+          </details>
+        )}
         <div className="hq-assets">
-          {readinessTags(ready).map((t, i) => (
+          {ready && readinessTags(ready).map((t, i) => (
             <span key={i} className={`hq-tag ${t.tone}`}>
               {t.text}
             </span>
           ))}
+          {row.needs.map((a, i) => (
+            <span key={`n${i}`} className={`hq-tag ${a.state === 'missing' ? 'fail' : 'warn'}`} title={ASSET_WORD[a.state]}>
+              {a.detail}
+            </span>
+          ))}
         </div>
-      )}
-      {row.state === 'blocked' && (
-        <>
-          {row.why && <p className="hq-bad">{row.why}</p>}
-          {row.needs.length > 0 && (
-            <div className="hq-assets">
-              {row.needs.map((a, i) => (
-                <span key={i} className={`hq-tag ${a.state === 'missing' ? 'fail' : 'warn'}`} title={ASSET_WORD[a.state]}>
-                  {a.detail}
-                </span>
-              ))}
-            </div>
-          )}
-        </>
-      )}
-      {row.state === 'ready' && (
-        <>
-          {why && (
-            <p className="hq-why">
-              {why.text} <span className="muted">({why.source})</span>
-            </p>
-          )}
-          {hints.open && <HintsBlock hints={hints} />}
-          {!hints.open && row.hooks.shown.length > 0 && <p className="hq-hook">“{row.hooks.shown[0]}”</p>}
-          <div className="hq-assets">
-            {row.needs.length === 0 && c.assets?.length > 0 && <span className="hq-tag pass">Assets ready</span>}
-            {row.needs.map((a, i) => (
-              <span key={i} className={`hq-tag ${a.state === 'missing' ? 'fail' : 'warn'}`} title={ASSET_WORD[a.state]}>
-                {a.detail}
-              </span>
-            ))}
-          </div>
-          {(c.briefing?.creator || (!hints.open && (row.hooks.hidden > 0 || row.hooks.shown.length > 1))) && (
-            <details className="hq-more">
-              <summary>Your briefing{!hints.open && row.hooks.hidden ? ' and hooks' : ''}</summary>
-              {c.briefing?.creator && <p className="prep-briefing">{c.briefing.creator}</p>}
-              {!hints.open && row.hooks.hidden > 0 && (
-                <>
-                  <p className="muted">The hooks are written for the edit and may name items you will be dealt. Read them after recording if you want to play it blind.</p>
-                  <details className="hq-more">
-                    <summary>Show {row.hooks.hidden} hook{row.hooks.hidden === 1 ? '' : 's'}</summary>
-                    <ul>
-                      {c.hooks.map((h) => (
-                        <li key={h}>{h}</li>
-                      ))}
-                    </ul>
-                  </details>
-                </>
-              )}
-              {!hints.open && row.hooks.shown.length > 1 && (
-                <ul>
-                  {row.hooks.shown.slice(1).map((h) => (
-                    <li key={h}>{h}</li>
-                  ))}
-                </ul>
-              )}
-            </details>
-          )}
-        </>
-      )}
-      {row.state === 'recorded' && <p className="muted hq-small">Recorded {row.sessions.map(recordedWhen).join(', ')}. Its edit shows under Waiting on you.</p>}
+      </details>
     </article>
   );
 }
@@ -358,8 +375,8 @@ function Plan({ hq, hqFailed, batch, dayStock, go, refresh }: { hq: Headquarters
         {hq && batch.batch.day && batch.batch.day !== hq.day ? ` · prepared for ${dayTitle(batch.batch.day)}` : ''}
       </p>
       <div className="hq-cards">
-        {rows.map((row) => (
-          <PlanCard key={row.challenge.id} row={row} next={row === next} go={go} readiness={batch.readiness} />
+        {rows.map((row, i) => (
+          <PlanCard key={row.challenge.id} row={row} index={i} next={row === next} go={go} readiness={batch.readiness} />
         ))}
       </div>
       {!next && rows.every((r) => r.state === 'recorded') && <p className="muted">Everything prepared for today is recorded.</p>}
