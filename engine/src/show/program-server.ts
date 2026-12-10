@@ -8,6 +8,7 @@ import type { ProgramEvent, ProgramSnapshot } from '@yapped/shared';
 import { projectsDir, repoRoot, studioDist } from '../config.js';
 import { env } from '../env.js';
 import { picturePath } from '../game/pictures.js';
+import { showPairOnScreen, type PairScreen } from './pair-screen.js';
 import { program as engineProgram, type Program } from './program.js';
 
 /**
@@ -272,12 +273,15 @@ export function programPortFor(enginePort: number): number | null {
 /**
  * Serve the program beside an engine on `enginePort` (on the next port up, YAPPED_PROGRAM_PORT, or none
  * with YAPPED_PROGRAM_PORT=off). The engine does not depend on it: if the port is taken, that is
- * written down and the studio works as it always has.
+ * written down and the studio works as it always has. Once it is serving, the pair's line is kept on it
+ * (pair-screen.ts; YAPPED_PAIR_ON_SCREEN=off leaves it off). Under the test runner the record is not
+ * read: a test that serves the program is not a show.
  */
 export function listenForProgram(enginePort: number): { close(): Promise<void> } {
   const port = programPortFor(enginePort);
   if (port === null) return { close: async () => undefined };
   let server: ProgramServer | null = null;
+  let pair: PairScreen | null = null;
   let closed = false;
   const started = (async () => {
     try {
@@ -286,6 +290,7 @@ export function listenForProgram(enginePort: number): { close(): Promise<void> }
       if (closed) return void (await serving.close());
       server = serving;
       running = { port: serving.port, key };
+      if (!process.env.NODE_TEST_CONTEXT) pair = showPairOnScreen();
       console.log(`[engine] the program for OBS is at http://127.0.0.1:${serving.port}/ (its address with the key is given by /api/show/program)`);
     } catch (err) {
       console.error(`[engine] the program for OBS could not start on port ${port} (the studio works without it):`, err instanceof Error ? err.message : err);
@@ -295,6 +300,7 @@ export function listenForProgram(enginePort: number): { close(): Promise<void> }
     close: async () => {
       closed = true;
       await started;
+      pair?.stop();
       running = null;
       await server?.close();
     },
