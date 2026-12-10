@@ -12,6 +12,7 @@
  * Each step that fails is one line; the rest still run. What was spent is the ledger's own count.
  */
 import { budgetBlock } from '../src/budget/budget.js';
+import { readVideoDep, sharpenDep } from '../src/stream/model-routes.js';
 import { estimate, localDay, localTime, modelByDefault, prepareDay, prepFile, videoReadsOn, type PrepResult } from '../src/day.js';
 
 const has = (flag: string) => process.argv.includes(`--${flag}`);
@@ -52,7 +53,7 @@ if (model) {
   }
 }
 
-const result: PrepResult = await prepareDay({ day, by: 'command', model, readVideos: model && (has('read-videos') || videoReadsOn()), now, ...(minutes ? { minutes: Math.round(minutes) } : {}) });
+const result: PrepResult = await prepareDay({ day, by: 'command', model, readVideos: model && (has('read-videos') || videoReadsOn()), now, ...(minutes ? { minutes: Math.round(minutes) } : {}) }, { sharpen: sharpenDep, readVideo: readVideoDep });
 
 console.log(`Day ${result.day}: prepared ${localTime(Date.parse(result.at))} by command, ${result.model ? 'with the paid steps' : 'free steps only'}.`);
 console.log('Steps:');

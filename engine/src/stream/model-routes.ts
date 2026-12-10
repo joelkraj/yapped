@@ -189,7 +189,7 @@ export async function readForDay(day: string, target: { itemId?: unknown; part?:
       else spent.usd += usd;
     }
   }
-  if (!results.size) return answer(reads.map((one) => one.said).join(' ') || 'Nothing was read.', reads);
+  if (!results.size) return answer([...new Set(reads.map((one) => one.said))].join(' ') || 'Nothing was read.', reads);
 
   const kept = await inTurn(day, projects, async () => {
     const now = await loadPlan(day, projects);
@@ -210,7 +210,7 @@ export async function readForDay(day: string, target: { itemId?: unknown; part?:
     return savePlan(now, projects);
   });
   const good = reads.filter((one) => one.ok && results.has(one.itemId)).length;
-  const said = `${good} of ${results.size} ${results.size === 1 ? 'video' : 'videos'} read. ${reads.map((one) => one.said).join(' ')}`.trim();
+  const said = `${good} of ${results.size} ${results.size === 1 ? 'video' : 'videos'} read. ${[...new Set(reads.map((one) => one.said))].join(' ')}`.trim();
   return answer(said, reads, spent, kept);
 }
 

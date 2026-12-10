@@ -1,17 +1,77 @@
 {
   "v": 1,
-  "youtubeChannels": [],
-  "feeds": [
-    { "name": "Dexerto", "url": "https://www.dexerto.com/feed/", "lane": "drama" },
-    { "name": "Tubefilter", "url": "https://www.tubefilter.com/feed/", "lane": "drama" },
-    { "name": "The Verge", "url": "https://www.theverge.com/rss/index.xml", "lane": "internet" },
-    { "name": "Kotaku", "url": "https://kotaku.com/rss", "lane": "internet" },
-    { "name": "Polygon", "url": "https://www.polygon.com/rss/index.xml", "lane": "internet" },
-    { "name": "404 Media", "url": "https://www.404media.co/rss/", "lane": "internet" },
-    { "name": "BBC News", "url": "https://feeds.bbci.co.uk/news/rss.xml", "lane": "news" },
-    { "name": "NPR", "url": "https://feeds.npr.org/1001/rss.xml", "lane": "news" }
+  "youtubeChannels": [
+    {
+      "id": "UCWWCHrEqzME9N6JTuL6YUaw",
+      "name": "Dexerto"
+    },
+    {
+      "id": "UCq6VFHwMzcMXbuKyG7SQYIg",
+      "name": "penguinz0"
+    },
+    {
+      "id": "UCzztaOtjmaZoiLvWLagq7bg",
+      "name": "Def Noodles"
+    },
+    {
+      "id": "UC11PvrGPzo6Y7Zc6-e9cAKg",
+      "name": "DramaAlert"
+    },
+    {
+      "id": "UCKy1dAqELo0zrOtPkf0eTMw",
+      "name": "IGN"
+    },
+    {
+      "id": "UCX6OQ3DkcsbYNE6H8uQQuVA",
+      "name": "MrBeast"
+    }
   ],
-  "bluesky": { "queries": [], "handles": [] },
+  "feeds": [
+    {
+      "name": "Dexerto",
+      "url": "https://www.dexerto.com/feed/",
+      "lane": "drama"
+    },
+    {
+      "name": "Tubefilter",
+      "url": "https://www.tubefilter.com/feed/",
+      "lane": "drama"
+    },
+    {
+      "name": "The Verge",
+      "url": "https://www.theverge.com/rss/index.xml",
+      "lane": "internet"
+    },
+    {
+      "name": "Kotaku",
+      "url": "https://kotaku.com/rss",
+      "lane": "internet"
+    },
+    {
+      "name": "Polygon",
+      "url": "https://www.polygon.com/rss/index.xml",
+      "lane": "internet"
+    },
+    {
+      "name": "404 Media",
+      "url": "https://www.404media.co/rss/",
+      "lane": "internet"
+    },
+    {
+      "name": "BBC News",
+      "url": "https://feeds.bbci.co.uk/news/rss.xml",
+      "lane": "news"
+    },
+    {
+      "name": "NPR",
+      "url": "https://feeds.npr.org/1001/rss.xml",
+      "lane": "news"
+    }
+  ],
+  "bluesky": {
+    "queries": [],
+    "handles": []
+  },
   "trendsGeo": "US",
   "hackerNews": true,
   "youtubeSearch": false

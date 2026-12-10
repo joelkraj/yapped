@@ -413,7 +413,7 @@ async function prepare(input: PrepareInput & { day: string }, given: PrepareDeps
         const found = await deps.paidTopics(now);
         const age = now - Date.parse(found.at);
         if (found.trends.length && Math.abs(age) < 60_000) step('paid topics', 'done', `Looked up this week's topics again: ${plural(found.trends.length, 'topic')}.`);
-        else if (found.trends.length) step('paid topics', 'done', `No search needed: the ${plural(found.trends.length, 'topic')} looked up ${found.at.slice(0, 16).replace('T', ' ')} are under a day and a half old.`);
+        else if (found.trends.length) step('paid topics', 'done', `No search needed: the ${plural(found.trends.length, 'topic')} looked up ${new Date(found.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} are under a day and a half old.`);
         else step('paid topics', 'done', "The search found nothing it could use (or there is no Gemini key): this week's topics come from the free feeds.");
       } catch (err) {
         step('paid topics', 'failed', `This week's topics could not be looked up: ${reason(err)}. The free feeds' topics are used.`);
