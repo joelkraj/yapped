@@ -276,7 +276,8 @@ export async function buildLiked(day: string, deps: ChooseDeps = {}): Promise<vo
   try {
     for (;;) {
       const file = await readPitches(day, projects);
-      const next = file?.pitches.find((p) => p.state === 'liked');
+      // (One left 'building' by an engine that stopped mid-write is written again.)
+      const next = file?.pitches.find((p) => p.state === 'liked') ?? file?.pitches.find((p) => p.state === 'building');
       if (!file || !next) break;
       next.state = 'building';
       file.working = `Writing "${next.theme}"`;
@@ -316,7 +317,8 @@ async function defaultAfterBuild(deckIds: string[]): Promise<void> {
   const batch = (await listBatches()).find((b) => b.day === day) ?? null;
   const recorded = batch ? await anyRecorded(batch.challenges.map((c) => c.briefId)) : false;
   if (!batch || !recorded) {
-    await makeBatch({ day, count: Math.min(6, Math.max(MINIMUM, deckIds.length)) });
+    // Four a day: the picks not played today lead the days after.
+    await makeBatch({ day, count: MINIMUM });
     return;
   }
   for (const id of deckIds) {
@@ -330,7 +332,10 @@ async function anyRecorded(briefIds: string[], projects = projectsDir): Promise<
   for (const name of await fsp.readdir(projects).catch(() => [] as string[])) {
     if (!/^\d{4}-\d\d-\d\d-/.test(name)) continue;
     const prod = await fsp.readFile(path.join(projects, name, 'production.json'), 'utf8').then((t) => JSON.parse(t) as { briefId?: string }, () => null);
-    if (prod?.briefId && want.has(prod.briefId)) return true;
+    if (!prod?.briefId || !want.has(prod.briefId)) continue;
+    // A take that never finished (the engine stopped, the session was cut off) is not a recording to keep.
+    const capture = await fsp.readFile(path.join(projects, name, 'capture.json'), 'utf8').then((t) => JSON.parse(t) as { finishedAt?: string | null }, () => null);
+    if (capture?.finishedAt) return true;
   }
   return false;
 }
