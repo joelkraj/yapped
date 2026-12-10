@@ -26,6 +26,8 @@ import { projectsDir, repoRoot } from '../src/config.js';
 import { env } from '../src/env.js';
 import { run } from '../src/ffmpeg.js';
 import { SPEND_KINDS, spendStatus } from '../src/budget/budget.js';
+import { COLLECTION_NAME, DEFAULT_COLLECTION, SOURCE_NAMES } from '../src/show/obs-collection.js';
+import { OBS_SCENES } from '../src/show/obs-link.js';
 
 export interface SetupDeps {
   env: (key: string) => string | undefined;
@@ -34,6 +36,8 @@ export interface SetupDeps {
   /** Whether something listens on this local port. */
   reachable: (port: number, timeoutMs: number) => Promise<boolean>;
   exists: (file: string) => boolean;
+  /** A file's text (the OBS collection), or a throw when it cannot be read. Left out: not read. */
+  readText?: (file: string) => string;
   listDir: (dir: string) => string[];
   freeBytes: (dir: string) => Promise<number | null>;
   home: string;
@@ -87,6 +91,24 @@ function cached(deps: SetupDeps, model: string): boolean {
   }
 }
 
+/** Whether the made collection has the React scene with the watch window in it. */
+function reactSceneLine(deps: SetupDeps, file: string): CheckLine {
+  const label = 'OBS React scene';
+  const scene = OBS_SCENES.react;
+  if (!deps.readText) return { step: 6, label, state: 'warn', detail: `config/obs/Yapped-2.json was not read here: whether it has "${scene}" is not known.` };
+  let parsed: { sources?: { name?: unknown; settings?: { items?: { name?: unknown }[] } }[] };
+  try {
+    parsed = JSON.parse(deps.readText(file)) as typeof parsed;
+  } catch (err) {
+    return { step: 6, label, state: 'missing', detail: `config/obs/Yapped-2.json could not be read: ${err instanceof Error ? err.message : String(err)}.`, fix: 'Make it again: pnpm --filter @yapped/engine obs-collection.' };
+  }
+  const sources = Array.isArray(parsed.sources) ? parsed.sources : [];
+  const react = sources.find((one) => one.name === scene);
+  const watch = !!react && (react.settings?.items ?? []).some((one) => one.name === SOURCE_NAMES.watch);
+  if (react && watch) return { step: 6, label, state: 'ok', detail: `"${scene}" is there with "${SOURCE_NAMES.watch}" in it.` };
+  return { step: 6, label, state: 'missing', detail: react ? `"${scene}" is there without "${SOURCE_NAMES.watch}".` : `There is no "${scene}" scene: this collection was made before the react scene.`, fix: 'Make it again (pnpm --filter @yapped/engine obs-collection) and import it in OBS again.' };
+}
+
 export async function checkSetup(deps: SetupDeps): Promise<SetupReport> {
   const lines: CheckLine[] = [];
   const set = (key: string) => !!deps.env(key);
@@ -133,8 +155,13 @@ export async function checkSetup(deps: SetupDeps): Promise<SetupReport> {
   }
 
   // 6. OBS.
-  const collection = deps.exists(path.join(deps.repoRoot, 'config', 'obs', 'Yapped.json'));
-  add({ step: 6, label: 'OBS scene collection', state: collection ? 'ok' : 'missing', detail: collection ? 'config/obs/Yapped.json is made.' : 'config/obs/Yapped.json is not made yet.', ...(collection ? {} : { fix: 'pnpm --filter @yapped/engine obs-collection, then import it in OBS (docs/studio/sources.md).' }) });
+  const collectionFile = path.join(deps.repoRoot, 'config', 'obs', 'Yapped-2.json');
+  const collection = deps.exists(collectionFile);
+  add({ step: 6, label: 'OBS scene collection', state: collection ? 'ok' : 'missing', detail: collection ? `config/obs/Yapped-2.json is made (the "${COLLECTION_NAME}" collection).` : `config/obs/Yapped-2.json is not made yet (the "${COLLECTION_NAME}" collection).`, ...(collection ? {} : { fix: 'pnpm --filter @yapped/engine obs-collection, then import it in OBS (docs/studio/sources.md).' }) });
+  if (collection) add(reactSceneLine(deps, collectionFile));
+  const watchPage = deps.exists(path.join(deps.repoRoot, 'studio', 'dist', 'watch.html'));
+  add({ step: 6, label: 'Watch page', state: watchPage ? 'ok' : 'missing', detail: watchPage ? 'studio/dist/watch.html is built.' : 'studio/dist/watch.html is not built.', ...(watchPage ? {} : { fix: 'pnpm build (pnpm start builds it too).' }) });
+  add({ step: 6, label: 'Window titles OBS looks for', state: 'ok', detail: `"${DEFAULT_COLLECTION.cameraWindow.title}" and "${DEFAULT_COLLECTION.watchWindow.title}". Keep both windows open, never minimised or covered.` });
   if (deps.env('YAPPED_OBS') !== 'on') add({ step: 6, label: 'OBS control', state: 'off', detail: 'YAPPED_OBS is not on: the studio does not switch OBS scenes or start its recording.', fix: 'Set YAPPED_OBS=on and OBS_WEBSOCKET_PASSWORD to use it.' });
   else {
     const port = Number(deps.env('OBS_WEBSOCKET_PORT')) || 4455;
@@ -232,6 +259,7 @@ export function realDeps(): SetupDeps {
         socket.once('error', () => done(false));
       }),
     exists: (file) => fs.existsSync(file),
+    readText: (file) => fs.readFileSync(file, 'utf8'),
     listDir: (dir) => fs.readdirSync(dir),
     freeBytes: async (dir) => {
       const stats = await fs.promises.statfs(dir);
