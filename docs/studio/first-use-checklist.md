@@ -84,7 +84,7 @@ Start with step 1. It checks most of Part A for you, without spending anything, 
 
 - **Do:** follow `docs/studio/sources.md`:
   1. Run `pnpm --filter @yapped/engine obs-collection`.
-  2. Import `config/obs/Yapped.json` and the profile into OBS.
+  2. Import `config/obs/Yapped-2.json` (the **Yapped 2** collection, with the Yapped React scene) and the `Yapped-2-profile` folder into OBS.
   3. Set `YAPPED_OBS=on` and `OBS_WEBSOCKET_PASSWORD` in `.env`.
   4. Run step 1 again until it shows `OBS WebSocket reachable`.
   5. Then run **the 11-step device test** in [sources.md, "The device test Joel must run"](sources.md#the-device-test-joel-must-run), with recording only.

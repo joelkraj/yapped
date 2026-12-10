@@ -73,10 +73,41 @@ Recording itself (`POST /api/sessions`, `/api/sessions/<id>/finish`, and the `/w
 | `POST /api/plan/restock` | Body `{channel?, count?}`. Picks fresh themes for the channel and writes that many new games (3 by default), steering by which games drew views. Several minutes, in the background. |
 | `GET /api/plan/restock` | How that is going, and the games it made with why each was picked. |
 
+## The day: games, tonight's stream and the score (9 Dec 2026)
+
+Mounted after the engine's own routes in `engine/src/server.ts` (`engineHandlers`), in this order: the pair record, the stream plan's model steps, the stream plan, the day. Opening any of the GETs costs nothing.
+
+| Call | Body | What it does |
+|---|---|---|
+| `GET /api/day?day=YYYY-MM-DD` | | The day: `status` (`prepared` with the whole prep result and a `line` like "Prepared 06:00 by the morning prep.", `preparing`, or `not-prepared` with `why`), `paid` (every step that can cost money: when, its estimate, whether it was measured, whether its key is set, what happens without it), `stock` (unplayed decks per kind) and `keeper` (the publish keeper's state and line). |
+| `POST /api/day/prepare` | `{day?, model?, readVideos?, minutes?}` | Prepares the day (today or tomorrow): the pair record, the topics, four games, tonight's plan. `model: false` is the free press. `model: true` asks for the paid steps and answers 409 with the budget's sentence when the models budget is spent; left out, the producer's model decides (on when a key is set). Returns the prep result. Two a minute at most. |
+| `GET /api/day/estimate?what=games\|sharpen\|read\|day` | | What a priced press is expected to cost (lines), the models budget, and why it is blocked, if it is. |
+| `GET /api/day/callbacks?day=` | | Lines born on the latest show that ended that day or the day before, less those already kept: `{day, show, lines: [{text, from}]}`. |
+| `GET /api/stream/topics?day=` / `POST /api/stream/topics/refresh` | `{day?}` | The day's raw material from the public feeds (free). |
+| `GET /api/stream/inbox` / `POST /api/stream/inbox` / `DELETE /api/stream/inbox/<id>` | `{url?, text?, author?, via?, note?, pictureDataUrl?}` | Joel's own finds: a link, or a post's words and handle with an optional screenshot. Nothing is read from X, TikTok, Reddit or Instagram. `GET /api/stream/inbox/picture/<id>` gives a kept screenshot. |
+| `GET /api/stream/plan?day=` / `POST /api/stream/plan` | `{day?, minutes?}` | Tonight's plan with its voice forecast; POST makes one by plain rules when there is none. |
+| `POST /api/stream/plan/edit` | `{day, op, ...}` | Joel's edits: move, drop, pin, unpin, promote a backup, restore something left out, notes, minutes. |
+| `POST /api/stream/plan/refresh` | `{day?}` | New things since the plan was made, with Joel's edits kept. |
+| `POST /api/stream/plan/show` | `{day?, purpose: 'run-through'\|'tonight'}` | The show for that purpose, made from the plan (remade when the plan changed before it began). `tonight` is not a rehearsal. |
+| `GET /api/stream/plan/sheet?day=` | | The run sheet, as text. |
+| `GET /api/stream/forecast?day=&voice=` | | `{day, forecast, watchNudgeSec}`: the planned minutes with Gremlin on against what is left of the voice budget today and this month and a show's ceiling, and how long a clip may play before the desk says "Pause and talk" (`YAPPED_WATCH_NUDGE_SEC`, 90). |
+| `GET /api/stream/chapters?show=&offsetSec=` | | Chapter lines for a played show. |
+| `POST /api/stream/plan/sharpen` | `{day?, confirm?}` | One model call that sharpens the plan's angles and Gremlin's positions (paid). Without `YAPPED_STREAM_MODEL=on` it needs `confirm: true`. |
+| `POST /api/stream/plan/read-video` | `{day?, itemId? \| part?, confirm?}` | The model reads a planned YouTube video for Gremlin (paid, three a plan at most). |
+| `GET /api/pair` | | The record between Joel and Gremlin: score, last games, disputed and open games, receipts, stake, kept lines, the screen line and the stake line. Needs the token like everything else (the path is also the phone's pairing POST). |
+| `POST /api/pair/rebuild` / `settle` / `stake` / `canon`, `DELETE /api/pair/canon/<id>` | `{sessionId, winner}` / `{text}` / `{text, from?}` | Make the record again from the recordings, rule on a disputed game, set the stake, keep or drop a line to call back to. Each answers with the whole record. |
+| `POST /api/show/shows/<id>/item` | `{itemId}` or `{step: 1\|-1}` | Put an item of the part that is on on screen (the scene goes to React). Also `item-status {itemId, status}`, `item-add {segmentId, item}` and `abandon {}`. |
+| `GET\|POST /api/show/chat/mode` | `{mode: 'open'\|'paused'\|'raid'}` | Chat on the desk: open, paused, or raid mode. |
+| `GET /api/publishing/keeper` | | The publish keeper: off, no key, waiting for its account check, on, or refused, in one line. |
+| `GET\|POST /api/publishing/autopilot-kinds` | `{profileId, kinds}` | Which kinds of Short autopilot may post for a profile (the game kept whole and its parts, great moments). |
+
+`pnpm ready` says in plain lines whether tonight can be recorded and streamed (exit 1 when not), and `pnpm --filter @yapped/engine evidence-day` walks the whole day offline.
+
 ## Where things are kept
 
 - `projects/<session id>/`: one session. `timeline.json`, `tracks/`, `events/`, `edits/<id>.json` and `edits/<id>/speaker.mp4` (a Short), `episode/`, `produce.json`, `session.json`.
 - `projects/_posting/posts.json`: every post and skip.
+- `projects/_stream/`: the day's topics, inbox, plans and prep results (`prep/<day>.json`). `projects/_pair/<persona>.json`: the score. `projects/_publishing/keeper.json`: the keeper's account check.
 - `channels/<id>.json`: a channel. `personas/<id>.json` and `personas/<id>-avatar/`, `personas/<id>-den/`: a cohost.
 - `editing/taste.jsonl`: what the creator posted and rejected, which the picker reads.
 - `.env`: keys. Never print or send them.

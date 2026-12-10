@@ -13,11 +13,21 @@ Evidence labels used throughout:
 
 ## Start here: setup and first use
 
-Everything is on branch `personal-studio`. It is not merged to `main`. Nothing has met a real device yet, and the only provider call was the approved model run of the editorial evaluation ($1.08); the M0–M7 sections, "Phase 2" and "Phase 3" at the end say exactly what was tested how. Phase 3 is the last round before recording: "Phase 3: ready to record" below ends with the decisions waiting for Joel and a first-recording checklist.
+Everything is on branch `personal-studio`. It is not merged to `main`. **The newest part is "Ready to run (9 Dec 2026)" at the end:** start there for how a day runs now. Nothing has met a real device yet, and the only provider call was the approved model run of the editorial evaluation ($1.08); the M0–M7 sections, "Phase 2" and "Phase 3" at the end say exactly what was tested how. Phase 3 is the last round before recording: "Phase 3: ready to record" below ends with the decisions waiting for Joel and a first-recording checklist.
 
 ### Setup, once
 
-1. **Get the branch.** `git switch personal-studio` in the main checkout, then `pnpm install`. Ordinary recording works exactly as before with no new settings.
+1. **Where to run: one place only, the main checkout** (`C:\Users\Yeyian PC\yapped`), where your `.env` and your recordings are. The work lands on `personal-studio`, which a worktree already holds, and git refuses to check one branch out in two places, so do not `git switch` to it. Bring the main checkout up to it with a fast-forward merge instead, in a terminal:
+
+   ```
+   cd "C:\Users\Yeyian PC\yapped"
+   git status
+   git merge --ff-only personal-studio
+   pnpm install
+   pnpm ready
+   ```
+
+   `git status` first: commit or set aside any changes of your own before the merge. If `--ff-only` refuses, the two have drifted apart: stop and ask, rather than merging by hand. Run everything (`pnpm start`, `pnpm day`, `pnpm ready`) from that folder. The engine's first three lines and `pnpm ready`'s first three lines say which folder, which projects folder and whether a `.env` was found, so a wrong folder shows at once. Ordinary recording works exactly as before with no new settings.
 2. **`.env` keys.** Every new key is in `.env.example`. All are optional, and blank means the defaults below.
    - **OBS control** (only if you want the studio to switch OBS scenes and start or stop its recording):
      - `YAPPED_OBS=on`;
@@ -25,12 +35,12 @@ Everything is on branch `personal-studio`. It is not merged to `main`. Nothing h
      - `OBS_WEBSOCKET_PORT` if it is not 4455.
      - The engine never starts a stream itself.
    - **Show limits:** `YAPPED_SHOW_MAX_HOURS` (6), `YAPPED_SHOW_IDLE_MINUTES` (20) and `YAPPED_SHOW_MAX_USD` (40, the live voice cost across a show).
-   - **Budgets:** `YAPPED_BUDGET_<KIND>_DAY` and `_MONTH` for the live voice, models, paid transcription, images and the reader (defaults $25/$300, $10/$100, $5/$30, $5/$40, $3/$20; `off` for none), warned at 80%. A spent budget never stops a recording: the cohost sits out, the producer uses plain rules, editing waits with the reason.
+   - **Budgets:** `YAPPED_BUDGET_<KIND>_DAY` and `_MONTH` for the live voice, models, paid transcription, images and the reader (defaults $40/$900 for the voice since 9 Dec, so four games and a two to three hour stream fit, then $10/$100, $5/$30, $5/$40, $3/$20; `off` for none), warned at 80%. A spent budget never stops a recording: the cohost sits out, the producer uses plain rules, editing waits with the reason.
    - **Auction close:** left blank, the adaptive close (the default since 5 Dec): a lot sells after about 4 s of quiet when nothing is going on, and 6 s while you two are still on it. Gremlin's own bid always gets the 6 s. A sale waits for a break in your talk and Gremlin's, for a bid of yours still being written down (up to 2 s) and for the referee checking one (up to 18 s). Only the backstops sell over talk, so a noisy room cannot hang a game: a bid nobody can beat after 15 s, a lot open 70 s, a voice heard 20 s straight, and Gremlin's own voice 9 s after the sale was due. `YAPPED_CLOSE_ADAPTIVE=off` brings back the old close: 8 s after Gremlin's bid, 5 s after yours (`YAPPED_CLOSE_AFTER_ITS_BID_MS` and `YAPPED_CLOSE_AFTER_MS` change those, and setting either keeps the old close).
    - **Production:**
      - `YAPPED_BRIEF_MODEL`, the model that writes a brief (default `anthropic/claude-sonnet-5.5`; with no model, plain rules write it);
      - `YAPPED_DIRECTOR_REWORD=on`, if the quick model should reword cues;
-     - `YAPPED_SHOWRUNNER_MODEL=on`, if "Make a new batch" may use a model to prepare challenges (blank: plain rules, free).
+     - `YAPPED_SHOWRUNNER_MODEL`: blank is on whenever a language-model key is set (since 9 Dec), so the day's four games get model-written briefs and new decks inside the models budget; `off` keeps it to plain rules, free.
    - **Gremlin's version and language:**
      - `YAPPED_PERSONA_VERSION`: blank runs Gremlin v2 (grudging credit, questions about your picks, an opinion when a game stalls, lines rested across decks, a beat before a reluctant reply); `v1` is Gremlin exactly as before. Each session's log and `session.json` say which ran. See `docs/studio/persona-v2.md`.
      - `YAPPED_LANGUAGE`: blank is the persona's own (stand-in swears, about once a game); `clean` is no swearing at all, for a family profile; `soft` turns real swears into stand-ins. Other channels set `"language"` in `channels/<id>.json`.
@@ -52,7 +62,7 @@ Everything is on branch `personal-studio`. It is not merged to `main`. Nothing h
    - **Program page:** `YAPPED_PROGRAM_PORT` and `YAPPED_PROGRAM_KEY`. Blank gives port 4748 and a made key.
 3. **OBS** (`docs/studio/sources.md`):
    - Run `pnpm --filter @yapped/engine obs-collection`. Add `--record-path E:/Yapped/obs` to record on E:.
-   - In OBS, import `config/obs/Yapped.json` as a scene collection, and import the profile.
+   - In OBS, import `config/obs/Yapped-2.json` as a scene collection (it appears as **Yapped 2**, with the Yapped React scene), and import the `Yapped-2-profile` folder as the profile. The older "Yapped" collection is not used any more.
    - Your "Just Chatting" collection and the shorts_factory profile are left alone.
    - Then run the 11-step device test in `sources.md`, with recording only and nothing streaming.
 4. **New decks from a folder (optional).** `pnpm --filter @yapped/engine import-decks <full path of the folder>` checks every JSON deck in it and writes nothing; add `--apply` to keep the good ones as drafts. They wait on Today under new decks to accept or discard; nothing joins `games/decks` until you accept it. Free.
@@ -225,7 +235,7 @@ Two other measures:
 
 *M4: the live program (`ps/show`)*
 - `engine/src/show/{obs,shows,health,routes}.ts`.
-- `engine/scripts/obs-collection.ts`, which writes `config/obs/Yapped.json`.
+- `engine/scripts/obs-collection.ts`, which wrote `config/obs/Yapped.json` (since 9 Dec it writes `config/obs/Yapped-2.json`, the "Yapped 2" collection).
 - `docs/studio/sources.md`.
 - `studio/src/production/ShowPanel.tsx`.
 - The segment flow in `studio/src/Live.tsx`.
@@ -387,7 +397,7 @@ At merge (`cec5566`), the show's state and direction's state became one combined
 
 **What changed.**
 - OBS control over obs-websocket 5 (`engine/src/show/obs.ts`): password from `OBS_WEBSOCKET_PASSWORD`, 127.0.0.1 only, explicit operations, never a toggle. After a reconnect it reads the actual scene, recording and stream before acting on the latest wish. StartStream needs an explicit confirm and nothing calls it. Off unless `YAPPED_OBS=on`. (**tested with fixtures/replays**, against a stand-in OBS)
-- `obs-collection` writes a Yapped scene collection (five scenes: Challenge, Conversation, Chat, Break, Ending) and a profile (hybrid MP4, NVENC, 1920x1080, 30 fps, three audio tracks, no stream service). It refuses OBS's own folder and never touches "Just Chatting". (**tested with fixtures/replays**)
+- `obs-collection` writes a Yapped scene collection (then five scenes: Challenge, Conversation, Chat, Break, Ending; since 9 Dec the "Yapped 2" collection with a sixth, Yapped React, and the watch window) and a profile (hybrid MP4, NVENC, 1920x1080, 30 fps, three audio tracks, no stream service). It refuses OBS's own folder and never touches "Just Chatting". (**tested with fixtures/replays**)
 - The studio keeps the camera; with `?obs=1` a clean "Yapped camera" window shares its stream for OBS to capture. (**implemented**)
 - Shows (`projects/_shows/<id>/`) have a rundown and change segment only at a legal boundary: nobody mid-line, the reader done, no challenge mid-round. Manual changes bump a revision; older automation is dropped. Every new show starts in rehearsal. (**tested with fixtures/replays**)
 - The studio opens one live connection per segment while the camera keeps recording. End ends an armed show. A dropped connection reopens up to 3 times in 2 minutes. (**tested with fixtures/replays**, with a fake host)
@@ -959,11 +969,55 @@ On `0fce44c` (6 Dec), with every key unset, `YAPPED_STT=local`, `HF_HUB_OFFLINE=
 
 ### First recording checklist
 
-1. `git switch personal-studio`, `pnpm install`, `pnpm --filter @yapped/studio build`.
+1. In the main checkout, `git merge --ff-only personal-studio` (see "Where to run" at the top; not `git switch`), `pnpm install`, `pnpm --filter @yapped/studio build`.
 2. `.env`: leave `YAPPED_PERSONA_VERSION` and `YAPPED_CLOSE_ADAPTIVE` blank (v2, adaptive close) unless you want the old ones. Keep `YAPPED_PICTURE_DOWNLOAD` blank unless you want licensed downloads. Decide `YAPPED_EDIT_FACES`: blank keeps the model's faces at a small cost (decision 6), `off` is free. Leave `YAPPED_CUTOUT_SAMPLE` blank.
 3. `pnpm --filter @yapped/engine check-setup`: nothing it lists as missing should be something you need.
-4. OBS: the Yapped collection (never "Just Chatting"), recording only, nothing streaming. Frame the camera so your shoulders show when you lean in and your face shows when you look down at the screen.
+4. OBS: the Yapped 2 collection (never "Just Chatting"), recording only, nothing streaming. Frame the camera so your shoulders show when you lean in and your face shows when you look down at the screen.
 5. Today, "Check the set": camera, mic and voice all OK. With no cohost voice ready, Start now refuses before anything is recorded, so fix the voice first.
 6. Record one prepared challenge (an auction draft is the best tested). Use Mark and Leave-out as you go.
 7. Afterwards, in Review: check the session log says `personaVersion` v2 and the adaptive close, then watch the moments, the fast cut, the whole game and the edited episode. Listen to the last second of each Short: endings are the part this round changed most. Approve nothing you have not watched. Busy hours for the schedule come only when you press "Ask Upload-Post" on Today.
 8. Tell Claude what felt wrong in the room (the close, Gremlin's timing, the cues). That is the test this document cannot do.
+
+## Ready to run (9 Dec 2026)
+
+Eighteen packages built on Joel's green light of 9 December ("4 games recorded ... a livestream ... planned ... I want this on and ready now"). They are joined on `personal-studio`. Every part below is **tested with fixtures/replays** only: no real camera, OBS, YouTube player, stream, Restream chat, Upload-Post account or paid model has met any of it. What is still unproven is at the end.
+
+### What now exists
+
+- **Running from the right place** (P01): the engine reads `.env` from its own folder, says in its first three lines which folder, which projects folder and whether a `.env` was found, writes a crash to `projects/_logs/crash.log`, and `pnpm engine:forever` starts it again after a crash. Tests never write into the real projects folder.
+- **The day prepares itself** (P18, docs/studio/day.md): at 06:00 while the engine runs (`YAPPED_PREP_AT`, `off` to stop), or `pnpm day`, or Today's Prepare. In order: the pair record rebuilt from the recordings, the day's topics from public feeds, four games, tonight's stream plan; with the producer's model on (a key is set), the briefs, new decks, a stale topic search, sharpening and up to three video reads, each through the models budget and falling back to plain rules when it is spent. The result is kept in `projects/_stream/prep/<day>.json`; Today says "Prepared 06:00" or why not.
+- **Four games a day** (P05, P06): one or two on this week's topics (only when one is big and fits a copied format), the rest evergreen, spread over different formats, never a deck already played unless stock ran out (said on the card). Each has the producer's hints for its Short: the hook for the first two seconds, the item to bring the heat on, the payoff, what Gremlin will needle Joel about, one true callback, the likely clips. Stock per kind and "gives no rule-built Short" are counted.
+- **Tonight's stream, planned** (P05, P07, P16): an Asmongold and Joe Bartolozzi shape in ten parts (opening chat and catch-up, news and trends, the top story, creator and internet drama, a react block of clips and of posts, a break, a challenge game with Gremlin, chat time, a close on a callback) from free feeds and Joel's own finds, with an off-limits list (deaths, crimes, minors, health; music videos never), "left out, and why", a refresh that keeps Joel's edits, a run sheet, chapters, and the voice forecast against the budget. One show per purpose: a run-through (never streamed) and tonight's.
+- **On air** (P02, P03, P08, P09, P11, P12, P15): items on a show's parts; the React scene whenever an item is on; the watch window ("Yapped watch") that OBS captures, showing a clip, a post or a headline card; the "Yapped 2" OBS collection with the Yapped React scene; Gremlin told what is on, quiet while a clip plays, in when Joel pauses, with exactly one leave-out start and end per clip for the edit; chat safety (abuse, personal details, pause, raid mode, the Twitch rule); the stream desk driven from the keyboard (Space, arrows, L, S, C); solo mode when Gremlin's voice drops, with the recording and camera carrying on.
+- **The pair** (P04, P09, P10): a true record of Joel against Gremlin from the recordings (`projects/_pair/gremlin.json`), with receipts, a stake, kept callbacks, one true line on the program page (`YAPPED_PAIR_ON_SCREEN`, on) and on a game Short's opening card (`YAPPED_PAIR_STAKE`, on).
+- **Shorts out, four a day** (P10, P17): each Short that clears the bar has its words written once when it is made; the publish keeper sends approved and autopilot posts without the Publish tab open, after running the read-only account check with Upload-Post itself once (and refusing to post if it fails); autopilot kinds are the game kept whole and its parts and great moments. The four-a-day switch (09:00, 13:00, 17:00, 21:00) lives in `channels/main.json` (`autopost`, `posting.times`); the copy in the repository still says off, three a day.
+- **Today** (P13): the day's one sheet: when it was prepared, the four games with their hints and readiness, tonight's plan to read and change, the score and callbacks, what costs money today, and the one free Prepare press.
+- **Joined** (P14): every route is mounted in one exported chain (`engineHandlers` in `engine/src/server.ts`: the pair record, the stream plan's model steps, the stream plan, the day); the keeper and the morning prep start inside the engine's listen callback and stop when it closes (neither starts under the test runner, and both print only to the error output); the stream forecast carries the desk's nudge (`watchNudgeSec`). `pnpm ready` and `pnpm --filter @yapped/engine evidence-day` are new (below). `check-setup` looks for `config/obs/Yapped-2.json`, its React scene with the watch window, and the built watch page. New docs: `docs/studio/day.md` (the day, the Windows tasks, the screen layouts) and `docs/studio/first-contact.md` (the seven-step ladder to real devices). Routes are listed in `docs/engine-api.md`.
+
+### How Joel runs a day
+
+1. Once: bring the main checkout up to `personal-studio` ("Where to run" at the top of this document), `pnpm install`, then the OBS import and the keys `pnpm ready` names. Optionally the Windows task that starts the engine at login (`docs/studio/day.md`).
+2. Start the engine: `pnpm start` (or `pnpm engine:forever`). The day prepares itself at 06:00, or press Prepare on Today.
+3. `pnpm ready`: it answers "Tonight can be recorded" and "Tonight can be streamed", yes or no with why, and exits 1 when either is no. It lists today's games (ready or not, which give no rule-built Short), stock per kind (a kind with no unplayed deck is a PROBLEM line), tonight's plan with its problems and the voice forecast (a plan that does not fit the voice budget blocks, naming what it needs and what is left), the OBS collection and watch page, the pair record, Restream (not signed in is a named gap: "Chat will not be read"), the keeper, every step that costs money, and the keys that are missing, by name only. It spends nothing.
+4. Record the four games from Today. Approve Shorts in Publish, or let autopilot post them; the keeper sends them at their times.
+5. Stream: on Today read and adjust the plan, "Make tonight's show", go to Live, arm it, open the camera and watch windows, pick **Yapped 2** in OBS, and press Start Streaming yourself. Work down the desk. End the show; stop the stream in OBS.
+6. The first time, climb `docs/studio/first-contact.md` one step at a time instead.
+
+### The proof offline
+
+- `pnpm --filter @yapped/engine evidence-day` walks the whole day in a temporary projects folder with P05's made-up stream day and three hand-made recorded games, with fetch replaced by one that throws: the free prep (pair record 2 to 1 from three games, four games, a ten-part plan), tonight's show made through the stream routes and every part and item walked on a fake clock (React whenever an item is on, the part's own scene otherwise, chapter lines), a scripted live session on the react part (the program names the item, scene React, exactly one leave-out start and one end, the item's on and off in the session's events), a solo stretch with no connection in which item ops still work, and the pair record through its route. It writes `lab/out/evidence-day.json` with every step and exits 1 if any failed. On 9 Dec all six steps passed, with no request made.
+- `engine/test/day-walk.test.ts` walks both days through the mounted chain the way the studio does (GET /api/day, the free prepare, the batch, the plan, the forecast, tonight's show, begin, items, the pair record and a kept line), every answer 200, read by Today's own readers so the two sides are known to agree, with no provider asked.
+- `engine/test/ready.test.ts` checks each `pnpm ready` line from hand-made states, including a five hour plan against a $25 voice day (blocks, naming $31.00 and $25.00), and runs the real command on an empty projects folder with no key (exit 1, "No games are prepared", "There is no stream plan").
+- The real engine was started once on spare ports (47911, 47912) with an empty projects folder, no `.env` and no key: GET /api/day, /api/stream/plan, /api/pair and /api/publishing/keeper all answered 200 (not prepared, then no plan, no games yet, keeper "no-key"). Its time, 06:00, had passed, so the morning prep ran by itself about 20 seconds after start, free: pair record, topics (196 things in 22 topics from 3 public feeds, which it does fetch), four games by plain rules, a 150 minute plan in 10 parts forecast at $14.98 of voice against $40 left, the three paid steps skipped, spent $0.00. The engine printed only its five start lines; its error output stayed empty.
+- Tests on the joined branch: `pnpm typecheck` clean in all four workspaces; `pnpm test` 62 of 62 (core) and 2,235 of 2,235 (engine), no reruns needed; `pnpm --filter @yapped/studio build` succeeds.
+
+### Still unproven: everything on real devices and providers
+
+- OBS capturing the camera and watch windows by title, the React scene's layout on a real canvas, and whether Chrome blanks a covered or minimised window.
+- YouTube playback and sound in the watch window, adverts in the embedded player, videos that refuse to embed.
+- A real stream through Restream to any destination; Restream chat being read; the Twitch rule against a real destination list.
+- Gremlin's live voice on a real stream part: how each voice takes an item note, the pause cue, solo mode when the network really drops.
+- Upload-Post: the keeper's own account check, a first real upload, autopilot posting four a day at the set times, the outbox following posts to the end.
+- The cost of everything not yet in the ledger: the producer's model per batch, sharpening, video reads, a topic search, the chain voice per hour. They are shown as calls of unknown cost, never as $0, until measured.
+- The long path on a real long recording with several parts, and how the edit cuts a show recording with more than one game.
+- Whether the plans, the hints and Gremlin's part are any good: Joel's judgement, on the first run-through.

@@ -528,7 +528,8 @@ This is the device test in `docs/studio/sources.md` ("The device test Joel must 
 only, with nothing streaming. In short:
 
 1. Make the collection with `pnpm --filter @yapped/engine obs-collection`, import it, and check the
-   "Just Chatting" collection is unchanged.
+   "Just Chatting" collection is unchanged. (Since 9 Dec the collection is "Yapped 2",
+   `config/obs/Yapped-2.json`, with a sixth scene, Yapped React.)
 2. Set `OBS_WEBSOCKET_PASSWORD` and `YAPPED_OBS=on` in `.env`. Check `/api/show/obs` reports ready,
    OBS 33.0.1, with nothing missing.
 3. Check the camera window is matched by exact title. Closing it must show black, never another
