@@ -503,6 +503,14 @@ export async function rememberSession(persona: string, lines: string[], sessionI
   return changed;
 }
 
+/** Put facts written elsewhere (Joel's interest profile) into the cohost's table, as the session writer would. */
+export async function rememberFacts(persona: string, found: Found[], at = new Date().toISOString()): Promise<Memory[]> {
+  const rows = await readTable(persona);
+  const changed = mergeMemories(rows, found, at);
+  if (changed.length) await saveMemories(persona, tidy(rows, new Date(at).getTime()));
+  return changed;
+}
+
 /** One word of a recording's transcript: what was said, by whom, and when (seconds into the session). */
 export interface SaidWord {
   text: string;

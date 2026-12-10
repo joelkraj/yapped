@@ -20,6 +20,7 @@ import { handlePair } from './cohost/pair-routes.js';
 import { handleStreamModel, readVideoDep, sharpenDep } from './stream/model-routes.js';
 import { handleStream } from './stream/routes.js';
 import { handleDay } from './day-routes.js';
+import { handlePitches } from './production/pitch-routes.js';
 import { startDayPrep } from './day.js';
 import { keeperLine, startPublishKeeper } from './publish/keeper.js';
 import type { Guard } from './guard.js';
@@ -100,6 +101,7 @@ export async function engineHandlers(req: http.IncomingMessage, res: http.Server
   // The model's part of the stream plan before the plan's own routes, which pass those two paths on.
   if (await handleStreamModel(req, res, url, guard)) return true;
   if (await handleStream(req, res, url, guard)) return true;
+  if (await handlePitches(req, res, url)) return true;
   if (await handleDay(req, res, url, guard, { keeper: async () => keeperLine(), deps: modelSteps })) return true;
   return false;
 }

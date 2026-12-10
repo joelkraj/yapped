@@ -1,3 +1,4 @@
+import { matchDeck } from '../creator/interests.js';
 import { randomBytes } from 'node:crypto';
 import type { AssetState, Deck, DeckCheck, GameItem, KnowledgeLevel, Opportunity, PreparedChallenge, PreparedStyle, PresetId, ProductionBrief } from '@yapped/shared';
 import { dealCount, deckChecks, redactChecks, showsPictures } from '../game/decks.js';
@@ -253,6 +254,12 @@ function talkingPointsOf(deck: Deck, dealt: ItemRead[], research: Research): str
   const trend = trendOf(deck, research.trends);
   if (trend?.argued) out.push(`What people are split on this week: ${trend.argued}`);
   if ('news' in deck && deck.news) out.push(`What is new, for Gremlin's sake as well: ${deck.news}`);
+  // His lane or not (projects/_memory/creator.interests.json): argue from what he knows, or own not knowing.
+  if (research.interests?.length) {
+    const best = matchDeck(deck as never, research.interests).find((m) => m.row.kind !== 'dislike');
+    if (best && best.sure >= 0.6) out.push(`Your lane: you're into ${best.row.topic}. Argue it from what you've actually seen and played; that is what lands.`);
+    else if (trend) out.push(`Outside your lane: if you don't know one, say so. Owning it is funnier than faking it, and Gremlin gets to roast you for it.`);
+  }
   // A real fact about an item gives Joel something to say; its one-line blurb ("Pizza: Cheese, sauce,
   // dough") does not, and in a guessing game it names a secret answer on his sheet.
   const guessed = deck.format === 'scale-battle' || deck.format === 'guess-number' || deck.format === 'who-am-i' || deck.format === 'top-ten';
@@ -424,6 +431,88 @@ function withRecord(briefing: { creator: string; cohost: string }, deck: Deck, r
   const said = `${pairBlock(facts, { for: 'cohost' })}${mood}`;
   const safe = (said.match(/[^.!?]+[.!?]*/g) ?? []).map((part) => part.trim()).filter((part) => part && !leaksIn(part, deck, 'blind').some((leak) => leak.kind === 'item')).join(' ');
   return { creator, cohost: safe ? `${briefing.cohost} ${safe}` : briefing.cohost };
+}
+
+/**
+ * The viral playbook (Joel, 2026-12-09: "farm viral clips and reactions"): direct moves for both
+ * performers, aimed at what the Short is judged on. Comments come from a take people want to correct;
+ * retention from a stake said in the first seconds and a reveal held to the end; subs from a rivalry
+ * that is not over. Item-free on purpose, so a blind player can be told and nothing is spoiled. A deck
+ * gets its own variant of each move (chosen by its id), so the days do not all sound the same.
+ */
+export const PLAY = { joel: 'Your play: ', gremlin: "Gremlin's play: ", comments: 'Comment bait: ', retention: 'Keep them watching: ', subs: 'Sub ask: ' } as const;
+
+const PLAYS: Record<string, { joel: string[]; gremlin: string[]; comments: string; retention: string }> = {
+  'blind-ranking': {
+    joel: [
+      'Put one fan favourite way lower than anyone would, and defend it to the death. A take people want to correct is a comment.',
+      'Lock your number one with total confidence before you have seen the rest, then react big when a better one shows up.',
+      'Call one of them "the most overrated thing ever" out loud. Pick the one the comments will fight you on.',
+    ],
+    gremlin: [
+      "Call Joel's boldest placement the worst take of the week and demand a recount.",
+      'Accuse Joel of ranking to look cool, not honest, and make him swear he means it.',
+      'Insist your own board is objectively correct and refuse to budge, even when it is obviously wrong.',
+    ],
+    comments: 'End by asking the viewer: "Whose list is right, mine or Gremlin\'s? Drop your number one."',
+    retention: 'First three seconds: say the stakes ("Gremlin says I can\'t rank these"). Hold the full side-by-side boards to the very last beat.',
+  },
+  'blind-auction': {
+    joel: [
+      'Blow most of your budget on one early item and never admit it was a mistake.',
+      'Bid on something you do not even want, just to drain Gremlin\'s money, and say that out loud.',
+      'Hype one cheap pickup as the steal of the century, way more than it deserves.',
+    ],
+    gremlin: [
+      "Mock Joel's biggest overpay every single time money comes up.",
+      'Gloat over every cheap steal like it was a genius move.',
+      'Declare your lineup wins easily, before the end, and dare Joel to prove otherwise.',
+    ],
+    comments: 'End by asking the viewer: "Which lineup wins? Comment who you\'re picking."',
+    retention: 'First three seconds: the budget and the stakes in one line. Hold the "who wins" verdict to the last line.',
+  },
+  'who-am-i': {
+    joel: ['Throw out an absurd guess early on purpose: the reaction is the clip.', 'Make one confident wrong guess and argue you were basically right.'],
+    gremlin: ["Count Joel's questions out loud and roast every wasted one.", 'Give a dramatic "oh no" whenever Joel gets close, even when he is not.'],
+    comments: 'End by asking the viewer: "How fast would you have got it? Comment your question count."',
+    retention: 'First three seconds: "Gremlin thinks I can\'t get this in ten questions." Hold the answer to the end.',
+  },
+  'top-ten': {
+    joel: ['Miss one obvious answer for ages, then act personally betrayed when it comes up.', 'Commit hard to one answer that is surely not on the list.'],
+    gremlin: ["Keep a running count of Joel's misses and announce every new one.", 'Act shocked that Joel does not know the easiest one on the list.'],
+    comments: 'End by asking the viewer: "Which one did we both miss? Comment it."',
+    retention: 'First three seconds: the list and the challenge in one line. Hold the last answer to the very end.',
+  },
+  guess: {
+    joel: ['Lock in a wild guess with full confidence: being way off is the clip.', 'Trash-talk Gremlin\'s guess before yours is revealed.'],
+    gremlin: ['Gasp at how far off Joel is and repeat the number back to him.', 'Claim you knew the answer all along, after it is revealed.'],
+    comments: 'End by asking the viewer: "What would you have guessed? Comment before you scroll."',
+    retention: 'First three seconds: the question and the stakes. Hold the final score to the end.',
+  },
+};
+
+/** The playbook for one deck: lines for the producer's notes (prefixed with PLAY), the same moves for both performers. */
+export function playsOf(deck: Deck, research: Research): { lines: string[]; joel: string; gremlin: string; comments: string } {
+  const set = PLAYS[deck.format] ?? PLAYS.guess!;
+  const pick = (list: string[]) => list[[...deck.id].reduce((n, c) => n + c.charCodeAt(0), 0) % list.length]!;
+  const joel = pick(set.joel);
+  const gremlin = pick(set.gremlin);
+  const facts = recordOf(research);
+  const subs = facts ? `Close on the score: "${recordLine(facts)}. Subscribe for the rematch."` : 'Close with: "Rematch tomorrow. Subscribe if you think Gremlin\'s wrong."';
+  return { lines: [`${PLAY.joel}${joel}`, `${PLAY.gremlin}${gremlin}`, `${PLAY.comments}${set.comments}`, `${PLAY.retention}${set.retention}`, `${PLAY.subs}${subs}`], joel, gremlin, comments: set.comments };
+}
+
+/**
+ * The moves told to the performers themselves: Joel's on his sheet, and Gremlin's to its voice, as "you",
+ * even when it plays blind (none names an item; a sentence that would is left out all the same).
+ */
+function withPlays(briefing: { creator: string; cohost: string }, deck: Deck, research: Research): { creator: string; cohost: string } {
+  const plays = playsOf(deck, research);
+  const creator = `${briefing.creator} Your play for the clip: ${plays.joel}`.trim();
+  const asYou = plays.gremlin.replace(/^\w/, (c) => c.toLowerCase());
+  const said = `YOUR PLAY FOR THE CLIP (this is a show, and the arguments are what people watch): ${asYou} Near the end, turn to the viewers and ask who is right.`;
+  const safe = (said.match(/[^.!?]+[.!?]*/g) ?? []).map((part) => part.trim()).filter((part) => part && !leaksIn(part, deck, 'blind').some((leak) => leak.kind === 'item')).join(' ');
+  return { creator, cohost: safe ? `${briefing.cohost} ${safe}`.trim() : briefing.cohost };
 }
 
 /** The payoff each format ends on: what the Short is for. */
@@ -636,7 +725,7 @@ function layer(deck: Deck, style: PreparedStyle, research: Research, brief: Prod
     const cohost = `Hold ${own}. You can still change your mind if they win the argument.`;
     positions = { ...(leaksIn(cohost, deck, 'blind').length ? {} : { cohost }), creator: `Take the other side from Gremlin on ${top.name}, and see if you can move him.` };
   }
-  brief.briefing = withRecord(briefingsFor(brief, deck, positions), deck, research);
+  brief.briefing = withPlays(withRecord(briefingsFor(brief, deck, positions), deck, research), deck, research);
 
   const why = [...whyNow(deck, research, opts.now)];
   const plays = research.past.filter((p) => p.deckId === deck.id);
@@ -661,7 +750,7 @@ function layer(deck: Deck, style: PreparedStyle, research: Research, brief: Prod
     assets: assetsOf(deck, brief, research),
     blocked: brief.checks.filter((c) => c.severity === 'block'),
     minutes: minutesOf(deck, research),
-    plan: { conflicts: [...conflictsOf(dealt, deck, research), ...ifsOf(deck, dealt, order, research)].slice(0, 9), talkingPoints: [...hintsOf(deck, dealt, order, research), ...talkingPointsOf(deck, dealt, research)], callbacks: callbacksOf(deck, dealt, research, opts.bitsUsed, opts.challengesLeft), clipBets: clipBetsOf(deck, dealt, order, research) },
+    plan: { conflicts: [...conflictsOf(dealt, deck, research), ...ifsOf(deck, dealt, order, research)].slice(0, 9), talkingPoints: [...playsOf(deck, research).lines, ...hintsOf(deck, dealt, order, research), ...talkingPointsOf(deck, dealt, research)], callbacks: callbacksOf(deck, dealt, research, opts.bitsUsed, opts.challengesLeft), clipBets: clipBetsOf(deck, dealt, order, research) },
     briefing: brief.briefing,
     madeBy: brief.madeBy === 'plain' ? 'plain rules on this computer' : brief.madeBy,
   };

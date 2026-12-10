@@ -8,7 +8,13 @@ import type { ShownChallenge } from './prepared-view';
  */
 export function HintsBlock({ hints }: { hints: Hints }) {
   const rows: [string, string | undefined][] = [
+    ['Your play', hints.joelPlay],
+    ["Gremlin's play", hints.gremlinPlay],
     ['Hook, first two seconds', hints.hook],
+    ['Keep them watching', hints.retention],
+    ['Comment bait', hints.comments],
+    ['Sub ask', hints.subs],
+    ['Your lane', hints.lane],
     ['Rematch', hints.rematch],
     ['Bring the heat on', hints.heat],
     ['Payoff to land', hints.payoff],

@@ -1,4 +1,5 @@
-import { rememberRecording } from '../cohost/memory.js';
+import { learnInterests } from '../creator/interests.js';
+import { linesFromWords, rememberRecording } from '../cohost/memory.js';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -240,6 +241,8 @@ export async function rememberFromTranscript(projectDir: string, words: Word[]):
     // No log of the reader: its lines stay in, as the cohost's.
   }
   const result = await rememberRecording(note.persona, words, note.names, note.sessionId, { ...(note.game ? { game: note.game } : {}), ...(note.deck ? { deck: note.deck } : {}) }, read);
+  // What Joel is into, read again from the recording's truer words (a session counts once per interest).
+  void learnInterests(linesFromWords(words, note.names, read), note.names.creator, note.sessionId).catch(() => undefined);
   if (!result) return false;
   await fsp.writeFile(file, JSON.stringify({ ...note, done: true, at: new Date().toISOString(), removed: result.removed.map((row) => row.text), written: result.written.map((row) => row.text) }, null, 2));
   console.log(`[memory] rewrote this session's memories from its recording: ${result.removed.length} taken out, ${result.written.length} written`);

@@ -79,13 +79,19 @@ if (process.env.PREPARED_PAIR_SNAPSHOT === 'write') {
 
 const before = JSON.parse(fs.readFileSync(SNAPSHOT, 'utf8')) as Record<string, { callbacks: string[]; hooks: string[]; briefing: { creator: string; cohost: string } }>;
 
+/** The briefings without the viral playbook's moves (production-plays.test.ts checks those), as the record left them. */
+const noPlays = (b: { creator: string; cohost: string }) => ({
+  creator: b.creator.replace(/ ?Your play for the clip: .*$/, ''),
+  cohost: b.cohost.replace(/ ?YOUR PLAY FOR THE CLIP .*ask who is right\.$/, ''),
+});
+
 test('with no pair record the callbacks, hooks and briefings are what they were before the record was read', () => {
   for (const pair of DECKS) {
     const { challenge } = prep(baseResearch(), pair);
     const was = before[`${pair[0]} ${pair[1]}`]!;
     assert.deepEqual(challenge.plan.callbacks, was.callbacks, `${pair.join(' ')} callbacks`);
     assert.deepEqual(challenge.hooks, was.hooks, `${pair.join(' ')} hooks`);
-    assert.deepEqual(challenge.briefing, was.briefing, `${pair.join(' ')} briefing`);
+    assert.deepEqual(noPlays(challenge.briefing), noPlays(was.briefing), `${pair.join(' ')} briefing`);
   }
 });
 
@@ -113,13 +119,13 @@ test('the same deck\'s last game says who won it, a rematch hook names it truthf
   assert.deepEqual(checkPairClaims(challenge.hooks[0]!, research.pair, NAMES, { deckId: 'marvel-team' }), []);
   assert.deepEqual(challenge.hooks.slice(1), before['marvel-team directed']!.hooks);
   // The briefings carry the record: plainly for Joel, to a coached Gremlin as "you"; a blind one is told nothing here.
-  assert.ok(challenge.briefing.creator.endsWith('The record between you and Gremlin: Joel 2, Gremlin 1, 1 disputed (from 5 recorded games). On the line today: Loser wears the hat.'), challenge.briefing.creator);
-  assert.ok(challenge.briefing.creator.startsWith(before['marvel-team directed']!.briefing.creator));
-  assert.equal(challenge.briefing.cohost, '');
+  assert.ok(noPlays(challenge.briefing).creator.endsWith('The record between you and Gremlin: Joel 2, Gremlin 1, 1 disputed (from 5 recorded games). On the line today: Loser wears the hat.'), challenge.briefing.creator);
+  assert.ok(challenge.briefing.creator.startsWith(noPlays(before['marvel-team directed']!.briefing).creator));
+  assert.equal(noPlays(challenge.briefing).cohost, '');
   const coached = prep(research, ['marvel-team', 'semi-scripted']).challenge;
-  assert.ok(coached.briefing.cohost.startsWith(before['marvel-team semi-scripted']!.briefing.cohost), coached.briefing.cohost);
+  assert.ok(coached.briefing.cohost.startsWith(noPlays(before['marvel-team semi-scripted']!.briefing).cohost), coached.briefing.cohost);
   assert.match(coached.briefing.cohost, /Your record against Joel, from the recordings only: Joel has won 2 and you 1\./);
-  assert.match(coached.briefing.cohost, /You are behind: you want this one back, and it stings\.$/);
+  assert.match(noPlays(coached.briefing).cohost, /You are behind: you want this one back, and it stings\.$/);
   // A deck never played has no rematch hook: its hooks are as before.
   const ranking = prep(research, ['rank-fast-food', 'directed']).challenge;
   assert.deepEqual(ranking.hooks, before['rank-fast-food directed']!.hooks, 'its last game was a ranking, which has no winner');
@@ -139,7 +145,7 @@ test('a mystery draft gets no line that could name its category: no rematch, no 
   const goalWords = mystery.goal.toLowerCase().split(/\W+/).filter((w) => w.length > 4);
   for (const line of [score, challenge.plan.callbacks[1]!]) for (const word of goalWords) assert.ok(!line.toLowerCase().includes(word), `"${word}" in "${line}"`);
   // The blind cohost is told nothing in its brief, record or not (the session gives it the record).
-  assert.equal(challenge.briefing.cohost, '');
+  assert.equal(noPlays(challenge.briefing).cohost, '');
   // Played before, with a result on the record: still no rematch and no result on the line about its deck.
   research.past.push({ sessionId: '2026-11-30-19-00-00-eeeeee', deckId: 'mystery-b94d', format: 'blind-auction', at: '2026-11-30T19:00:00Z', creator: [{ item: 'A clean shirt', price: 8 }], cohost: [{ item: 'A samurai sword', price: 2 }], shorts: [] });
   const won = { ...research, pair: { ...research.pair, rows: research.pair.rows.map((row) => (row.deckId === 'mystery-b94d' ? { ...row, winner: 'cohost' as const, score: { creator: 0, cohost: 1 } } : row)) } };

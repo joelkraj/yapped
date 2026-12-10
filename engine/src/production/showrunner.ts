@@ -1,3 +1,4 @@
+import { interestWeight, matchDeck } from '../creator/interests.js';
 import { randomBytes } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -121,7 +122,20 @@ export function weighDecks(research: Research, now: number): DeckPick[] {
         score += 0.5;
         reasons.push(`evergreen: ${title.match(EVERGREEN)![0]!.toLowerCase()}`);
       }
+      // What Joel is into: the game he argues best is one he knows (projects/_memory/creator.interests.json).
+      if (research.interests?.length) {
+        const mine = interestWeight(matchDeck(deck as never, research.interests, now));
+        if (mine.reason) {
+          score += mine.score;
+          reasons.push(mine.reason);
+        }
+      }
       const plays = research.past.filter((p) => p.deckId === deck.id);
+      // Picked by Joel from a morning pitch and not played yet: it leads.
+      if (research.picked?.has(deck.id) && !plays.length) {
+        score += 4;
+        reasons.push('Joel picked it from the pitches');
+      }
       if (!plays.length) {
         score += 1.5;
         reasons.push('never recorded');

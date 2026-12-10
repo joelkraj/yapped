@@ -43,8 +43,8 @@ export const researchFile = path.join(repoRoot, 'research', 'themes.md');
 const dir = path.join(projectsDir, '_plan');
 const ideasFile = path.join(dir, 'ideas.json');
 const restockFile = path.join(dir, 'restock.json');
-const FORMATS: GameFormat[] = ['who-am-i', 'blind-ranking', 'blind-auction', 'guess-number', 'scale-battle', 'top-ten'];
-const KINDS: Record<string, string> = {
+export const FORMATS: GameFormat[] = ['who-am-i', 'blind-ranking', 'blind-auction', 'guess-number', 'scale-battle', 'top-ten'];
+export const KINDS: Record<string, string> = {
   'who-am-i': 'Who am I: each player has a character on their head and asks yes/no questions to work out who. Theme is a kind of character or thing ("Disney villains", "NBA players").',
   'blind-ranking': 'Blind ranking: items are revealed one at a time and each player must lock it into a rank without knowing what comes next. Theme is a thing to rank ("breakfast cereals", "Marvel movies").',
   'blind-auction': 'Auction draft: both bid from a small budget to build the best lineup. Theme is what is being built ("zombie apocalypse team", "dream sandwich").',
@@ -135,7 +135,7 @@ export async function viewsByDeck(posts: Post[], channel: string, profiles: read
   return out;
 }
 
-const PICK = `You plan what a YouTube Shorts channel records next. On the channel a creator plays quick party games against an AI cohost who badly wants to win, and the videos work when the two of them argue.
+export const PICK = `You plan what a YouTube Shorts channel records next. On the channel a creator plays quick party games against an AI cohost who badly wants to win, and the videos work when the two of them argue.
 
 Pick themes for new games. A good theme:
 - is something millions of people already have strong, different opinions about (food, films, athletes, games, brands, cartoons), so a stranger scrolling past takes a side at once;

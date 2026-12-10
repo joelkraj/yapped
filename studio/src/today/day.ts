@@ -218,7 +218,7 @@ export function prepLine(status: PrepStatus | null | undefined): { text: string;
   return { text: `Not prepared: ${why}`, tone: status.state === 'failed' ? 'bad' : 'warn' };
 }
 
-const STEP_WORD: Record<string, string> = { pair: 'Score between you and Gremlin', topics: "This week's topics", 'paid topics': "This week's topics, looked up", games: "Today's games", stream: "Tonight's stream plan", sharpen: 'Sharpen the plan', read: 'Video reads', 'video reads': 'Video reads' };
+const STEP_WORD: Record<string, string> = { pair: 'Score between you and Gremlin', topics: "This week's topics", 'paid topics': "This week's topics, looked up", pitches: 'Pitches to pick from', games: "Today's games", stream: "Tonight's stream plan", sharpen: 'Sharpen the plan', read: 'Video reads', 'video reads': 'Video reads' };
 /** What the press did, step by step, as the engine returns it. */
 export function stepLines(result: PrepResult): { text: string; tone: 'pass' | 'warn' | 'bad' }[] {
   return result.steps.map((s) => {
@@ -309,6 +309,14 @@ export interface Hints {
   needle?: string;
   /** One true callback: the score line, or the last game on this deck. */
   callback?: string;
+  /** The viral playbook: direct moves for each of them, and the asks that farm comments, retention and subs. */
+  joelPlay?: string;
+  gremlinPlay?: string;
+  comments?: string;
+  retention?: string;
+  subs?: string;
+  /** Whether the game is in Joel's lane (his interests), and what to do about it. */
+  lane?: string;
   /** The likely clip moments (the producer's clip bets). */
   clips: string[];
 }
@@ -344,6 +352,13 @@ export function producerHints(c: Pick<PreparedChallenge, 'hooks' | 'plan' | 'pre
   if (payoff) out.payoff = payoff;
   const needle = after(points, NEEDLE);
   if (needle) out.needle = needle;
+  const plays: [keyof Hints, string][] = [['joelPlay', 'Your play: '], ['gremlinPlay', "Gremlin's play: "], ['comments', 'Comment bait: '], ['retention', 'Keep them watching: '], ['subs', 'Sub ask: ']];
+  for (const [key, prefix] of plays) {
+    const line = after(points, prefix);
+    if (line) (out as unknown as Record<string, string>)[key] = line;
+  }
+  const lane = points.find((l) => l.startsWith('Your lane: ') || l.startsWith('Outside your lane: '));
+  if (lane) out.lane = lane.replace(/^Your lane: /, '');
   const callback = (c.plan?.callbacks ?? [])[0];
   if (callback) out.callback = callback;
   return out;

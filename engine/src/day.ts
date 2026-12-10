@@ -44,7 +44,7 @@ import type { StreamPlan } from './stream/plan.js';
 // ---------- Shapes ----------
 
 export type PrepBy = 'button' | 'command' | 'timer' | 'start';
-export type StepName = 'pair' | 'topics' | 'paid topics' | 'games' | 'stream' | 'sharpen' | 'video reads';
+export type StepName = 'pair' | 'topics' | 'paid topics' | 'pitches' | 'games' | 'stream' | 'sharpen' | 'video reads';
 
 export interface PrepStep {
   name: StepName;
@@ -144,6 +144,8 @@ export interface PrepareDeps {
   spent?: () => { usd: number; unknown: number };
   sharpen?: SharpenDep;
   readVideo?: ReadVideoDep;
+  /** The morning pitch: about twenty games for Joel to pick from (only ever asked for with the model). */
+  pitch?: (day: string, now: number) => Promise<{ pitches: { state: string }[] }>;
 }
 
 // ---------- Settings ----------
@@ -275,6 +277,12 @@ function engineDeps(deps: PrepareDeps, projects: string, repo: string, timeZone:
       (async () => {
         const { modelBriefWriter } = await import('./production/brief.js');
         return modelBriefWriter();
+      }),
+    pitch:
+      deps.pitch ??
+      (async (day, now) => {
+        const { pitchDay } = await import('./production/pitches.js');
+        return pitchDay(day, { now, projects });
       }),
     cohost: deps.cohost ?? cohostOf,
     modelBudget: deps.modelBudget ?? (() => budgetBlock('models')),
@@ -417,6 +425,22 @@ async function prepare(input: PrepareInput & { day: string }, given: PrepareDeps
         else step('paid topics', 'done', "The search found nothing it could use (or there is no Gemini key): this week's topics come from the free feeds.");
       } catch (err) {
         step('paid topics', 'failed', `This week's topics could not be looked up: ${reason(err)}. The free feeds' topics are used.`);
+      }
+  }
+
+  // The morning pitch: twenty games for Joel to tick, written only once he picks (see production/pitches.ts).
+  if (!model) step('pitches', 'skipped', "Not asked for: the producer's model is off, so there are no pitches to pick from today.");
+  else if (!deps.pitch) step('pitches', 'skipped', 'No pitcher on this computer.');
+  else {
+    const spent = deps.modelBudget?.() ?? null;
+    if (spent) step('pitches', 'skipped', spent);
+    else
+      try {
+        const pitched = await deps.pitch(day, clock());
+        const open = pitched.pitches.filter((p) => p.state === 'open').length;
+        step('pitches', 'done', `${plural(open, 'game')} pitched for you to pick from on Today; only the ones you like are written.`);
+      } catch (err) {
+        step('pitches', 'failed', `The games could not be pitched: ${reason(err)}.`);
       }
   }
 

@@ -101,6 +101,10 @@ function fakes(over: Partial<Deps> = {}) {
     research: async () => ({ decks: [], past: [] }) as never,
     spent: () => ({ usd: 0, unknown: 0 }),
     // (P16's sharpenDep and readVideoDep: the day and the options the prep hands them.)
+    pitch: async () => {
+      note('pitch');
+      return { pitches: [{ state: 'open' }, { state: 'open' }] };
+    },
     sharpen: async (day, opts) => {
       note('sharpen');
       assert.equal(day, DAY);
@@ -124,12 +128,12 @@ test('the steps run in their order and the result is written whole', async () =>
   const result = await prepareDay({ day: DAY, by: 'command', now: NOW }, deps);
   assert.deepEqual(
     result.steps.map((s) => s.name),
-    ['pair', 'topics', 'paid topics', 'games', 'stream', 'sharpen', 'video reads'],
+    ['pair', 'topics', 'paid topics', 'pitches', 'games', 'stream', 'sharpen', 'video reads'],
   );
   assert.deepEqual(calls, ['pair', 'topics', 'find batch', 'make batch', 'plan']);
   assert.deepEqual(
     result.steps.map((s) => s.state),
-    ['done', 'done', 'skipped', 'done', 'done', 'skipped', 'skipped'],
+    ['done', 'done', 'skipped', 'skipped', 'done', 'done', 'skipped', 'skipped'],
   );
   // The file is the result, as kept.
   const kept = await loadPrep(DAY, deps.projects);
@@ -178,14 +182,14 @@ test('every step failing still writes the file, each failure a line', async () =
   for (const name of ['pair', 'topics', 'games', 'stream'] as const) assert.equal(result.steps.find((s) => s.name === name)?.state, 'failed', name);
   assert.equal(result.games, null);
   assert.equal(result.stream, null);
-  assert.equal((await loadPrep(DAY, deps.projects))?.steps.length, 7);
+  assert.equal((await loadPrep(DAY, deps.projects))?.steps.length, 8);
 });
 
 test('with model false the writer, the paid search, sharpen and the video reads are never called', async () => {
   const { deps, calls, setPlan } = fakes();
   setPlan(fakePlan(DAY, { videos: 3 }));
   const result = await prepareDay({ day: DAY, by: 'command', model: false, readVideos: true, now: NOW }, deps);
-  for (const paid of ['writer', 'paid topics', 'sharpen', 'make batch with writer']) assert.ok(!calls.includes(paid), paid);
+  for (const paid of ['writer', 'paid topics', 'pitch', 'sharpen', 'make batch with writer']) assert.ok(!calls.includes(paid), paid);
   assert.ok(!calls.includes('read react'));
   assert.equal(result.steps.find((s) => s.name === 'paid topics')?.state, 'skipped');
   assert.equal(result.steps.find((s) => s.name === 'sharpen')?.state, 'skipped');
@@ -201,6 +205,8 @@ test("with the model: the paid search, the writer, sharpen and the react part's 
   assert.ok(calls.includes('make batch with writer'));
   assert.ok(calls.includes('sharpen'));
   assert.ok(calls.includes('read react'));
+  assert.ok(calls.includes('pitch'));
+  assert.match(result.steps.find((s) => s.name === 'pitches')!.detail, /2 games pitched/);
   assert.match(result.steps.find((s) => s.name === 'games')!.detail, /fake-model/);
   assert.equal(result.steps.find((s) => s.name === 'sharpen')?.detail, 'Sharpened 3 items.');
   assert.equal(result.steps.find((s) => s.name === 'video reads')?.state, 'done');

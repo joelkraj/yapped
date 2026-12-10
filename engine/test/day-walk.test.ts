@@ -96,7 +96,7 @@ test('both days through the mounted routes: every answer 200, read by Today as i
   const result = today.readPrepResult(prepared.body);
   assert.ok(result, 'Today reads the prepare answer');
   assert.equal(prepared.body.model, false);
-  assert.deepEqual(prepared.body.steps.map((s: { name: string }) => s.name), ['pair', 'topics', 'paid topics', 'games', 'stream', 'sharpen', 'video reads']);
+  assert.deepEqual(prepared.body.steps.map((s: { name: string }) => s.name), ['pair', 'topics', 'paid topics', 'pitches', 'games', 'stream', 'sharpen', 'video reads']);
   for (const name of ['paid topics', 'sharpen', 'video reads']) assert.equal(prepared.body.steps.find((s: { name: string }) => s.name === name).state, 'skipped', `${name} is not run on the free press`);
   for (const name of ['games', 'stream']) assert.equal(prepared.body.steps.find((s: { name: string }) => s.name === name).state, 'done', JSON.stringify(prepared.body.steps));
   assert.equal(prepared.body.spent.usd, 0);

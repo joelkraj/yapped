@@ -8,6 +8,8 @@ import { projectsDir, repoRoot } from '../config.js';
 import { check, hasPicture } from '../game/decks.js';
 import type { PairFacts, PairWinner } from '../cohost/pair.js';
 import { pairFacts } from '../cohost/pair-store.js';
+import { loadInterests, type Interest } from '../creator/interests.js';
+import { pickedDecks } from './pitches.js';
 import { freeTrends } from '../stream/candidates.js';
 import { FRESH_FOR_MS, keptTrends, STALE_AFTER_MS, type Trend } from '../trends.js';
 
@@ -83,6 +85,10 @@ export interface Research {
   /** Picture files a person looked at and turned down (games/decks/pictures/rejected.json): never offered as an item's picture. */
   rejectedPictures?: ReadonlySet<string>;
   sources: PreparedBatch['sources'];
+  /** What Joel is into (projects/_memory/creator.interests.json), when there is a memory of it. */
+  interests?: Interest[];
+  /** Decks Joel picked from a morning pitch: they lead until played. */
+  picked?: ReadonlySet<string>;
 }
 
 /** Research with nothing in it: the plain rules still prepare a deck from the deck alone. */
@@ -274,6 +280,14 @@ export async function gatherResearch(opts: ResearchOptions = {}): Promise<Resear
     const read = themesText.match(/Read on (\d{4}-\d\d-\d\d)/)?.[1];
     source('Research notes', 'used', `${out.themes.length} themes with view counts from research/themes.md${read ? ` (read ${read})` : ''}, and research/what-works.md.`);
   } else source('Research notes', 'unavailable', 'research/themes.md is missing.');
+
+  // What Joel is into, and what he picked from the morning pitches.
+  const interests = await loadInterests(projects).catch(() => null);
+  if (interests) {
+    out.interests = interests.interests;
+    source('Joel\'s interests', 'used', `${interests.interests.length} interests on file (projects/_memory/creator.interests.json), updated ${interests.updatedAt.slice(0, 10)}.`);
+  }
+  out.picked = await pickedDecks(projects).catch(() => new Set<string>());
 
   // The decks, whole.
   for (const file of (await fsp.readdir(decksFolder).catch(() => [] as string[])).filter((f) => f.endsWith('.json'))) {

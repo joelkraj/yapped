@@ -1,3 +1,4 @@
+import { learnInterests } from '../creator/interests.js';
 import type { RawData, WebSocket } from 'ws';
 import type { LiveCommand, LiveEvent, Persona } from '@yapped/shared';
 import { LIVE_SAMPLE_RATE } from '@yapped/shared';
@@ -2881,6 +2882,10 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       // (With the deck's id: every mystery draft has the same title. See MemoryDesk.keepDeck.)
       void rememberSession(personaUsed.id, desk.transcript, sessionId, new Date().toISOString(), deckUsed ? { game: deckUsed.format, deck: deckUsed.title, deckId: deckUsed.id } : {})
         .then((added) => added.length && console.log(`[memory] ${personaUsed!.name} will remember ${added.length} thing${added.length === 1 ? '' : 's'} from this session`))
+        .catch(() => undefined);
+      // What the session showed about what Joel is into (creator/interests.ts): read once more from the recording later.
+      void learnInterests(desk.transcript, creatorUsed || 'Creator', sessionId)
+        .then((changed) => changed.length && console.log(`[interests] ${changed.length} interest${changed.length === 1 ? '' : 's'} brought up to date from this session`))
         .catch(() => undefined);
     }
     // If the studio vanished without asking, still write what was recorded.

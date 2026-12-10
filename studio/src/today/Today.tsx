@@ -8,6 +8,8 @@ import { NewDecks } from './NewDecks';
 import { PairCard } from './PairCard';
 import { PricedPress, StreamPlanCard } from './StreamPlanCard';
 import { HintsBlock } from '../production/HintsBlock';
+import { Pitches } from './Pitches';
+import { Interests } from './Interests';
 import { DAY_PATH, paidRows, prepareRequest, prepLine, producerHints, readDay, readinessFor, readinessTags, readPrepResult, send, spentLine, stepLines, stockRows, type DayAnswer, type EngineCall, type Hints, type PrepResult, type Reach } from './day';
 import { ASSET_WORD, deckSummary, findTodayBatch, localDay, nextRow, planRows, planSummary, PRESET_WORD, PROFILE_MARK, STYLE_WORD, voiceSummary, waitingLines, type BatchAnswer, type BatchReadiness, type BatchStock, type Headquarters, type PlanRow } from './view';
 import './today.css';
@@ -470,6 +472,8 @@ export function Today({ go }: { go: Go }) {
 
       <PrepHeader day={day} prepare={prepare} />
 
+      <Pitches onBuilt={refresh} />
+
       <section className="panel hq-plan">
         <h2>Today's games</h2>
         <Plan hq={hq} hqFailed={!!hqProblem} batch={batch} dayStock={day?.kind === 'ok' ? day.value.stock : null} go={go} refresh={refresh} />
@@ -485,6 +489,8 @@ export function Today({ go }: { go: Go }) {
         <h2>You and Gremlin</h2>
         <PairCard day={today} reload={prepared} />
       </section>
+
+      <Interests />
 
       <details className="panel day-money">
         <summary>What costs money today{paid.length ? ` · ${paid.length} paid steps` : ''}</summary>
