@@ -7,7 +7,10 @@ import { projectsDir, repoRoot } from './config.js';
 import { episodeDir, episodeOf, withChapters } from './episode.js';
 import { env } from './env.js';
 import { UserError } from './http-util.js';
-import { getLlm } from './llm/llm.js';
+import { getLlm, type LlmProvider } from './llm/llm.js';
+import { checkPairClaims, nameOf, pairBlock } from './cohost/pair.js';
+import { pairFacts, pairNames, type PairRecord } from './cohost/pair-store.js';
+import { captionContext, factsForSession, pairOn, showLineFor, type CaptionContext } from './publish/pair-words.js';
 import { recordAsset } from './publish/assets.js';
 import { cameraOffNote, cameraOffReason, cutCameraOff, longCameraOff } from './publish/camera.js';
 import { creditsFor, picturesShown, withCredits } from './publish/credits.js';
@@ -232,14 +235,35 @@ async function readEdit(sessionId: string, editId: string) {
   }
 }
 
-const CAPTIONS = `You write the words that go with a short comedy video on TikTok, YouTube Shorts and Instagram Reels.
-The show: a creator plays party games against Gremlin, a smug AI cohost, and they argue.
-Write like a person posting their own clip, not like a brand. Plain words, lowercase is fine, no exclamation marks in a row, no emojis unless one really lands, never "hilarious", "epic", "you won't believe", "wait for it" or "POV".
-The title is what makes someone stop. The shape that works on channels like this one is a provocative question about ONE thing in the clip, the pick or claim that sounds wrong, which the viewer already has an opinion on before they have watched: "Does Lord Farquaad solo???", "Is pickleball the greatest sport of all time???", "Can Thanos actually fly???". Take the question from what is really argued about in the clip. Name the thing. Do not describe the video ("AI refuses to...", "Joel beats...") and do not give the answer away.
+const STYLE = `Write like a person posting their own clip, not like a brand. Plain words, lowercase is fine, no exclamation marks in a row, no emojis unless one really lands, never "hilarious", "epic", "you won't believe", "wait for it" or "POV".`;
+const REPLY = `Reply with JSON only: {"caption":"...","youtube_title":"...","youtube_description":"..."}`;
+
+/**
+ * The prompt for a Short's words. `show` is the sentence that says what the show is (publish/pair-words.ts
+ * showLine). A game clip is captioned as the game; a clip cut from inside a stream item as the two of them
+ * reacting to that item.
+ */
+export function captionPrompt(show: string, context: CaptionContext = { kind: 'game' }): string {
+  if (context.kind === 'item') {
+    return `You write the words that go with a short comedy video on TikTok, YouTube Shorts and Instagram Reels.
+The show: ${show}
+This clip is not a game: it is the two of them reacting to a ${context.itemKind || 'thing'} on their stream, "${context.title}"${context.source ? ` (from ${context.source})` : ''}. The viewer sees them, not the ${context.itemKind || 'thing'} itself.
+${STYLE}
+The title is what makes someone stop: a provocative question about the ONE thing they argue about in the clip, which a stranger already has an opinion on before they have watched. Take it from what is really argued about. Name the thing. Do not describe the video and do not give the answer away. The caption may name both of them with what one did to the other when the clip turns on that.
+- youtube_title: that question, under 60 characters, ending in three question marks. No hashtags.
+- caption: the same question or a second angle on it, as one short line (under 100 characters), then 3 to 5 hashtags. Always include #ai and one tag for the topic (never one for a game). Never tag or name the channel, creator or show the ${context.itemKind || 'thing'} came from, or any other channel, creator or show.
+- youtube_description: one or two sentences, then the same hashtags plus #shorts.
+${REPLY}`;
+  }
+  return `You write the words that go with a short comedy video on TikTok, YouTube Shorts and Instagram Reels.
+The show: ${show}
+${STYLE}
+The title is what makes someone stop. The shape that works on channels like this one is a provocative question about ONE thing in the clip, the pick or claim that sounds wrong, which the viewer already has an opinion on before they have watched: "Does Lord Farquaad solo???", "Is pickleball the greatest sport of all time???", "Can Thanos actually fly???". Take the question from what is really argued about in the clip. Name the thing. Do not describe the video ("AI refuses to...", "Joel beats...") and do not give the answer away. The caption may name both of them with what one did to the other when the clip turns on that.
 - youtube_title: that question, under 60 characters, ending in three question marks. No hashtags.
 - caption: the same question or a second angle on it, as one short line (under 100 characters), then 3 to 5 hashtags. Always include #ai and one tag for the game or topic. Never tag another channel, creator or show by name, including any named in the notes below.
 - youtube_description: one or two sentences, then the same hashtags plus #shorts.
-Reply with JSON only: {"caption":"...","youtube_title":"...","youtube_description":"..."}`;
+${REPLY}`;
+}
 
 /** What the research says about titles that are working now, if anyone has written it down. */
 async function titleNotes(): Promise<string> {
@@ -248,29 +272,157 @@ async function titleNotes(): Promise<string> {
   return section ? `\n\nWhat is working on similar channels this week:\n${section.slice(0, 700)}` : '';
 }
 
-/** Words to post a Short with, written from its title and what is said in it. */
-export async function draftCaptions(sessionId: string, editId: string, picturesDir?: string): Promise<Captions> {
-  const { edit } = await readEdit(sessionId, editId);
+/**
+ * A Short's words as they were drafted, kept beside its edit (<session>/edits/<edit>.words.json) so they
+ * are written once: the review card shows them, the phone's sheet and autopilot are handed them, and no
+ * second model call is paid for the same Short.
+ */
+export interface StoredWords extends Captions {
+  v: 1;
+  at: string;
+  /** Written by a model, or the plain words (no model, the models budget spent, or the model failed). */
+  by: 'model' | 'plain';
+  /** Why the words are plain, or what was put back to plain and why. */
+  why?: string;
+  context: CaptionContext;
+  /** The edit decision they were drafted for (its title and cuts): words for an older cut are not its words. */
+  edit: string;
+}
+
+const wordsFile = (sessionDir: string, editId: string) => path.join(sessionDir, 'edits', `${editId}.words.json`);
+const editMark = (edit: Pick<EditDecision, 'title' | 'cuts'>) => sha256(JSON.stringify({ title: edit.title, cuts: edit.cuts ?? [] }));
+
+/**
+ * The words kept for a Short, or null when there are none for its edit as it is now. A file that cannot
+ * be read, or that was written for an earlier cut of the edit, is treated as missing.
+ */
+export async function storedWords(sessionDir: string, editId: string, edit?: Pick<EditDecision, 'title' | 'cuts'>): Promise<StoredWords | null> {
+  if (!PART.test(editId)) return null;
+  try {
+    const raw = JSON.parse(await fsp.readFile(wordsFile(sessionDir, editId), 'utf8')) as Partial<StoredWords>;
+    if (raw?.v !== 1 || (raw.by !== 'model' && raw.by !== 'plain')) return null;
+    if (typeof raw.caption !== 'string' || typeof raw.youtubeTitle !== 'string' || typeof raw.youtubeDescription !== 'string' || !raw.caption.trim() || !raw.youtubeTitle.trim()) return null;
+    let mark = edit ? editMark(edit) : undefined;
+    if (!edit) {
+      const now = await fsp.readFile(path.join(sessionDir, 'edits', `${editId}.json`), 'utf8').then((text) => JSON.parse(text) as EditDecision).catch(() => null);
+      if (!now) return null;
+      mark = editMark(now);
+    }
+    if (!mark || raw.edit !== mark) return null;
+    const context: CaptionContext = raw.context?.kind === 'item' ? raw.context : { kind: 'game' };
+    return { v: 1, at: String(raw.at ?? ''), by: raw.by, ...(typeof raw.why === 'string' && raw.why ? { why: raw.why } : {}), caption: raw.caption, youtubeTitle: raw.youtubeTitle, youtubeDescription: raw.youtubeDescription, context, edit: mark };
+  } catch {
+    return null;
+  }
+}
+
+async function keepWords(sessionDir: string, editId: string, words: StoredWords): Promise<void> {
+  const file = wordsFile(sessionDir, editId);
+  const part = `${file}.${Date.now().toString(36)}.part`;
+  await fsp.writeFile(part, `${JSON.stringify(words, null, 2)}\n`);
+  await fsp.rename(part, file);
+}
+
+/** A session's events, or none. */
+async function eventsOf(sessionDir: string): Promise<Record<string, unknown>[]> {
+  const timeline = await fsp.readFile(path.join(sessionDir, 'timeline.json'), 'utf8').then((text) => JSON.parse(text) as { events?: string }).catch(() => null);
+  const text = await fsp.readFile(path.join(sessionDir, timeline?.events ?? path.join('events', 'session.jsonl')), 'utf8').catch(() => '');
+  return text.split('\n').flatMap((line) => {
+    if (!line.trim()) return [];
+    try {
+      return [JSON.parse(line) as Record<string, unknown>];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** The deck a session played, by its file name, for checking a line about the last game on it. */
+async function deckIdOf(sessionDir: string): Promise<string | undefined> {
+  const names = await fsp.readdir(path.join(sessionDir, 'deck')).catch(() => [] as string[]);
+  return names.filter((name) => name.endsWith('.json')).sort()[0]?.slice(0, -'.json'.length);
+}
+
+export interface DraftOptions {
+  /** Draft again even when words are kept for it (a paid call when a model is set up). */
+  fresh?: boolean;
+  /** The language model, for a test: null for none. Unset: the configured one. */
+  llm?: LlmProvider | null;
+  /** The record between the two, for a test: null for none. Unset: read from the projects folder. */
+  pair?: PairRecord | null;
+}
+
+/**
+ * Words to post a Short with, written from its title and what is said in it, once: the words kept for
+ * it are handed back unless `fresh` is asked for. Plain words kept because no model was set up, or its
+ * budget was spent, are drafted again once a model can be asked. A model is told the true record going
+ * into the game (YAPPED_PAIR), and anything it writes about a score, a win, a lead or a streak that the
+ * record does not hold is put back to the plain words. A clip cut from inside a stream item is captioned
+ * as the two of them reacting to it.
+ */
+export async function draftCaptions(sessionId: string, editId: string, picturesDir?: string, opts: DraftOptions = {}): Promise<Captions> {
+  const { edit, dir } = await readEdit(sessionId, editId);
   // The credit lines owed for CC BY / BY-SA deck pictures the Short shows, at the end of its description.
   const credits = await creditsFor(picturesShown(edit), picturesDir).catch(() => [] as string[]);
-  const plain: Captions = { caption: `${edit.title} #ai #gaming`, youtubeTitle: edit.title.slice(0, 100), youtubeDescription: withCredits(`${edit.title} #ai #shorts`, credits) };
-  const llm = getLlm();
-  if (!llm) return plain;
+  const llm = opts.llm === undefined ? getLlm() : opts.llm;
+  const kept = opts.fresh ? null : await storedWords(dir, editId, edit);
+  if (kept && (kept.by === 'model' || !llm)) return { caption: kept.caption, youtubeTitle: kept.youtubeTitle, youtubeDescription: withCredits(kept.youtubeDescription, credits) };
+
+  const context = captionContext(await eventsOf(dir), edit);
+  const tag = context.kind === 'item' ? '#reaction' : '#gaming';
+  const plain: Captions = { caption: `${edit.title} #ai ${tag}`, youtubeTitle: edit.title.slice(0, 100), youtubeDescription: withCredits(`${edit.title} #ai #shorts`, credits) };
+  const store = async (words: Captions, by: StoredWords['by'], why?: string) => {
+    const record: StoredWords = { v: 1, at: new Date().toISOString(), by, ...(why ? { why } : {}), ...words, context, edit: editMark(edit) };
+    await keepWords(dir, editId, record).catch((err: unknown) => console.warn(`[posting] the words for ${sessionId}/${editId} could not be kept: ${err instanceof Error ? err.message : String(err)}`));
+    return words;
+  };
+  if (!llm) return store(plain, 'plain', 'No language model is set up, so these are the plain words: the title and two tags.');
+
+  // Who the two are and the record between them, going into this game.
+  const info = await sessionInfo(dir).catch(() => ({ channel: 'main' }) as Awaited<ReturnType<typeof sessionInfo>>);
+  const channel = await findChannel(info.channel ?? 'main').catch(() => null);
+  const persona = info.persona ?? channel?.persona ?? 'gremlin';
+  const record = opts.pair !== undefined ? opts.pair : pairOn() && !info.test ? await pairFacts(persona).catch(() => null) : null;
+  const names = record?.names ?? (await pairNames(persona).catch(() => ({ creator: nameOf(info.creator ?? channel?.creator), cohost: persona.charAt(0).toUpperCase() + persona.slice(1) })));
+  const facts = factsForSession(record, sessionId, { ...(info.test ? { test: true } : {}) });
+  const block = facts ? pairBlock(facts, { for: 'caption', names }) : '';
+  const show = await showLineFor(persona, names);
+
   const script = verdictFor(edit, true).script.join('\n');
-  const reply = await llm.complete(env('YAPPED_CAPTION_MODEL') ?? 'anthropic/claude-sonnet-5.5', [
-    { role: 'system', content: CAPTIONS + (await titleNotes()) },
-    { role: 'user', content: `Working title: ${edit.title}\n\nWhat is said:\n${script}` },
-  ]);
+  let reply: string;
   try {
-    const got = JSON.parse(reply.text.match(/\{[\s\S]*\}/)?.[0] ?? '') as { caption?: string; youtube_title?: string; youtube_description?: string };
-    return {
-      caption: got.caption?.trim() || plain.caption,
-      youtubeTitle: (got.youtube_title?.trim() || plain.youtubeTitle).replace(/[<>]/g, '').slice(0, 100),
-      youtubeDescription: withCredits(got.youtube_description?.trim() || plain.youtubeDescription, credits),
-    };
-  } catch {
-    return plain;
+    reply = (
+      await llm.complete(env('YAPPED_CAPTION_MODEL') ?? 'anthropic/claude-sonnet-5.5', [
+        { role: 'system', content: captionPrompt(show, context) + (await titleNotes()) },
+        { role: 'user', content: `Working title: ${edit.title}\n\nWhat is said:\n${script}${block ? `\n\nTrue facts you may use, or leave out (never say anything else about who has won what):\n${block}` : ''}` },
+      ])
+    ).text;
+  } catch (err) {
+    // (The models budget spent, or the service down: the plain words, with the reason, and a model is asked again next time.)
+    return store(plain, 'plain', `The model could not write them, so these are the plain words: ${err instanceof Error ? err.message : String(err)}`);
   }
+  let got: { caption?: string; youtube_title?: string; youtube_description?: string };
+  try {
+    got = JSON.parse(reply.match(/\{[\s\S]*\}/)?.[0] ?? '') as typeof got;
+  } catch {
+    return store(plain, 'plain', 'The model did not answer in the shape asked for, so these are the plain words.');
+  }
+  const written: Captions = {
+    caption: got.caption?.trim() || plain.caption,
+    youtubeTitle: (got.youtube_title?.trim() || plain.youtubeTitle).replace(/[<>]/g, '').slice(0, 100),
+    youtubeDescription: withCredits(got.youtube_description?.trim() || plain.youtubeDescription, credits),
+  };
+  // Nothing about the two of them that the record does not hold: each field that says so is put back to plain.
+  const against = facts ?? { rows: [], score: { creator: 0, cohost: 0, draws: 0, disputed: 0, games: 0, streak: null, last: null }, receipts: [], stake: null, canon: [], names };
+  const deckId = await deckIdOf(dir);
+  const replaced: string[] = [];
+  for (const [field, said] of [['caption', 'the caption'], ['youtubeTitle', 'the title'], ['youtubeDescription', 'the description']] as const) {
+    const claims = checkPairClaims(written[field], against, names, deckId ? { deckId } : {});
+    if (!claims.length) continue;
+    written[field] = plain[field];
+    replaced.push(`${said} said "${claims[0]!.text}" (${claims[0]!.why})`);
+  }
+  return store(written, 'model', replaced.length ? `Put back to the plain words because ${replaced.join('; ')}` : undefined);
 }
 
 type Fetch = typeof fetch;
