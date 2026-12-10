@@ -18,6 +18,18 @@ import { batchFrom, blockingIssues, destinationWords, editorialLabel, healthTone
 const nice = (platform: string) => ({ tiktok: 'TikTok', youtube: 'YouTube', instagram: 'Instagram', facebook: 'Facebook' })[platform] ?? platform;
 const TONE_COLOR = { good: 'var(--pass)', unknown: '#e9c46a', bad: 'var(--fail)' } as const;
 
+/** What /api/publishing/autopilot-kinds answers: the keeper's state and each profile's autopilot. */
+interface AutopilotInfo {
+  keeper: { state: string; line: string };
+  profiles: { id: string; on: boolean; perDay: number; kinds: string[] }[];
+}
+
+/** The kinds autopilot may post, in the words the settings show. Full episodes always wait for Joel. */
+const AUTO_KINDS = [
+  { kind: 'whole-game', label: 'whole games (and their parts)' },
+  { kind: 'moment', label: 'great moments' },
+] as const;
+
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const res = await engineFetch(path, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
@@ -44,6 +56,7 @@ export function Publish() {
   const [results, setResults] = useState<ApprovalResult[]>([]);
   const [cancelNote, setCancelNote] = useState<string[]>([]);
   const [drawer, setDrawer] = useState<{ id?: string; body: unknown } | null>(null);
+  const [auto, setAuto] = useState<AutopilotInfo | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -53,6 +66,8 @@ export function Publish() {
       setWords((typed) => keptTypedWords(typed, r));
       setOutbox(o);
       setProblem('');
+      // An engine from before the keeper answers 404 here: the rest of the tab still works.
+      setAuto(await call<AutopilotInfo>('/api/publishing/autopilot-kinds').catch(() => null));
     } catch (err) {
       setProblem(err instanceof Error ? err.message : String(err));
     }
@@ -103,6 +118,7 @@ export function Publish() {
   const setEditorial = (card: ReviewCard, approved: boolean) => act(`editorial-${card.key}`, async () => void (await call('/api/publishing/editorial', { sessionId: card.sessionId, editId: card.editId, approved })));
   const saveLongTimes = (profileId: string, text: string) =>
     act('long-times', async () => void (await call('/api/publishing/long-times', { profileId, longTimes: text.split(/[,\s]+/).filter(Boolean) })));
+  const saveKinds = (profileId: string, kinds: string[]) => act('kinds', async () => void (await call('/api/publishing/autopilot-kinds', { profileId, kinds })));
   const openDrawer = async (id?: string) => {
     try {
       setDrawer({ ...(id ? { id } : {}), body: await call(`/api/publishing/diagnostics${id ? `?id=${encodeURIComponent(id)}` : ''}`) });
@@ -136,6 +152,7 @@ export function Publish() {
               </header>
               <p className="today-note">{p.standingLabel}</p>
               <LongTimes profile={p} busy={!!busy} save={saveLongTimes} />
+              <AutoKinds kinds={auto?.profiles.find((a) => a.id === p.id)?.kinds} busy={!!busy} save={(kinds) => saveKinds(p.id, kinds)} />
               <ul className="saved">
                 {p.destinations.length === 0 && <li className="muted">No destinations.</li>}
                 {p.destinations.map((d) => {
@@ -216,6 +233,7 @@ export function Publish() {
             </button>
           </div>
           <p className={outbox.stop.everythingStopped ? 'today-note' : outbox.stop.paused ? 'today-note bad' : 'today-note'}>{outbox.stop.label}</p>
+          {auto && <p className={auto.keeper.state === 'refused' ? 'today-note bad' : 'today-note'}>{auto.keeper.line}</p>}
           {outbox.summary.authBlocked && (
             <div className="post-row">
               <p className="today-note bad">Upload-Post refused the API key: {outbox.summary.authBlocked.detail}</p>
@@ -397,6 +415,23 @@ function ReviewEntry(props: { card: ReviewCard; busy: boolean; words: Captions; 
           {text}
         </p>
       ))}
+    </div>
+  );
+}
+
+/** Which kinds of Short this profile's autopilot may post. Shown whether autopilot is on or off; ticking never switches it on. */
+function AutoKinds({ kinds, busy, save }: { kinds: string[] | undefined; busy: boolean; save(kinds: string[]): void }) {
+  if (!kinds) return null;
+  return (
+    <div className="post-row">
+      <span className="today-note">Autopilot may post:</span>
+      {AUTO_KINDS.map(({ kind, label }) => (
+        <label className="check" key={kind}>
+          <input type="checkbox" disabled={busy} checked={kinds.includes(kind)} onChange={(e) => save(e.target.checked ? [...kinds, kind] : kinds.filter((k) => k !== kind))} />
+          {label}
+        </label>
+      ))}
+      <span className="muted">Never anything below the bar, never a full episode.</span>
     </div>
   );
 }
