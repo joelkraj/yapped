@@ -7,7 +7,7 @@ import { engineShows } from '../show/show-link.js';
 import { ShowError, type Shows } from '../show/shows.js';
 import { gather, isDay, loadSources, localDay, readTopics, type Fetcher } from './candidates.js';
 import { addToInbox, dropFromInbox, listInbox, readPicture } from './inbox.js';
-import { forecastOf, type ShowPurpose, type StreamPlan } from './plan.js';
+import { forecastOf, nudgeSec, type ShowPurpose, type StreamPlan } from './plan.js';
 import { chapters, runSheet } from './sheet.js';
 import { editPlan, inTurn, loadPlan, planForDay, PlanError, refreshForDay, savePlan, type DayDeps } from './store.js';
 
@@ -249,7 +249,8 @@ export async function handleStream(req: http.IncomingMessage, res: http.ServerRe
     const day = dayAsked(url.searchParams.get('day'), now());
     const plan = await loadPlan(day, projects);
     if (!plan) throw new UserError(`There is no plan for ${day} yet.`, 404);
-    sendJson(res, 200, { day, forecast: forecastOf(plan, voice(), now()) });
+    // The desk's pause-and-talk nudge comes with it (YAPPED_WATCH_NUDGE_SEC, 90 by default).
+    sendJson(res, 200, { day, forecast: forecastOf(plan, voice(), now()), watchNudgeSec: nudgeSec() });
     return true;
   }
 
