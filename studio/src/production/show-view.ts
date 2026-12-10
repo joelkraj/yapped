@@ -1,4 +1,4 @@
-import type { HealthState, Participation, PreflightReport, PresetId, ProgramScene, Rundown, Segment, ShowState } from '@yapped/shared';
+import type { HealthState, ItemStatus, Participation, PreflightReport, PresetId, ProgramScene, PublicItem, Rundown, Segment, ShowState, StreamItem } from '@yapped/shared';
 
 /**
  * What the Show panel shows, worked out in plain functions (the studio has no test runner of its own: the
@@ -39,7 +39,27 @@ export interface ShowView {
     autoAdvance: boolean;
     rehearsal: boolean;
     presets: Record<string, PresetId>;
+    /** Where each item of the show stands, by item id. A show made before items existed has none. */
+    items?: Record<string, ItemProgressView>;
+    /** The local day it was made for (YYYY-MM-DD), when it was made for one. */
+    day?: string;
+    purpose?: 'run-through' | 'tonight';
   };
+  /**
+   * Each item as viewers may see it named, by item id (engine/src/show/items.ts publicItem): an item
+   * whose words are held back is named only by what it is and where it is from. The watch window is
+   * only ever given these words.
+   */
+  publicItems?: Record<string, PublicItem>;
+}
+
+/** Where one item stands, as the show record keeps it. */
+export interface ItemProgressView {
+  status: ItemStatus;
+  startedAt?: number;
+  endedAt?: number;
+  /** Why its words are held back from Gremlin and the program: 'instruction', 'abuse' or 'personal'. */
+  held?: string[];
 }
 
 export interface ShowSummary {
@@ -67,7 +87,8 @@ export interface ChatCandidate {
   id: string;
   who: string;
   text: string;
-  platform?: string;
+  /** Where it was said; null when it must not be named (the Twitch rule). */
+  platform?: string | null;
   gift?: string;
   at: number;
   flags: string[];
@@ -177,4 +198,92 @@ export function newShowRequest(title: string, rows: DraftSegment[], preset: Pres
     };
   });
   return { title: title.trim(), segments, presets };
+}
+
+// ---------- A stream part's items (the stream desk, StreamDesk.tsx) ----------
+
+/** Whether a show was made with stream parts: any segment carries a plan. The stream desk is shown for these. */
+export const hasStreamPlan = (view: ShowView | null): boolean => !!view && view.show.rundown.segments.some((segment) => !!segment.plan);
+
+/** The segment on now, or null before the show begins and after it ends. */
+export function currentSegment(view: ShowView): Segment | null {
+  const id = view.show.state.segmentId;
+  if (!id || view.show.endedAt !== null) return null;
+  return view.show.rundown.segments.find((segment) => segment.id === id) ?? null;
+}
+
+/** The item on now, or null when none is (or it is not in this view yet). */
+export function currentItem(view: ShowView): StreamItem | null {
+  const id = view.show.state.itemId;
+  if (!id) return null;
+  return currentSegment(view)?.plan?.items.find((item) => item.id === id) ?? null;
+}
+
+/** Why an item's words are held, in plain words, from the store's flags; null when nothing is held. */
+export function heldNote(held: readonly string[] | undefined): string | null {
+  if (!held?.length) return null;
+  const words: Record<string, string> = { instruction: 'reads like an instruction', abuse: 'abuse', personal: 'personal details' };
+  return `held: ${held.map((flag) => words[flag] ?? flag).join(' / ')}`;
+}
+
+export interface ItemRow {
+  item: StreamItem;
+  status: ItemStatus;
+  current: boolean;
+  /** "held: reads like an instruction / personal details", when the store held some of its words back. */
+  held: string | null;
+}
+
+/** The items of the segment on now, in order, with where each stands. Empty when no segment is on. */
+export function itemRows(view: ShowView): ItemRow[] {
+  const items = currentSegment(view)?.plan?.items ?? [];
+  return items.map((item) => {
+    const progress = view.show.items?.[item.id];
+    const current = view.show.state.itemId === item.id;
+    return { item, status: current ? 'current' : (progress?.status ?? 'pending'), current, held: heldNote(progress?.held) };
+  });
+}
+
+/** What may be done to one item row now. Every one of them is checked again by the engine. */
+export interface RowAllowed {
+  /** Put it on by hand. */
+  putOn: boolean;
+  skip: boolean;
+  cannotShow: boolean;
+  /** Put an item that was left out, or could not be shown, back on the list. */
+  backOnList: boolean;
+  /** Its timed beats can be cued in the player: it is on and it is a clip. */
+  cue: boolean;
+}
+
+/** Whether the show is on (begun and not over), so its items can be worked. */
+const onAir = (view: ShowView) => view.show.endedAt === null && view.show.state.segmentIndex >= 0 && view.show.state.segmentId !== null;
+
+export function allowed(view: ShowView, row: ItemRow): RowAllowed {
+  const on = onAir(view);
+  const waiting = row.status === 'pending' || row.status === 'current';
+  return {
+    putOn: on && !row.current,
+    skip: on && waiting,
+    cannotShow: on && waiting,
+    backOnList: on && (row.status === 'skipped' || row.status === 'unshowable'),
+    cue: on && row.current && !!row.item.embed && (row.item.beats ?? []).some((beat) => beat.atSec !== undefined),
+  };
+}
+
+/** Whether Next item and Previous may be pressed: the show is on and the part on now has items. */
+export const canStep = (view: ShowView): boolean => onAir(view) && (currentSegment(view)?.plan?.items.length ?? 0) > 0;
+
+/**
+ * The parts a find from the desk can be added to: a talk part (never a game or a break) that is not over.
+ * The part on now comes first when it is one of them.
+ */
+export function addTargets(view: ShowView): Segment[] {
+  if (view.show.endedAt !== null) return [];
+  const open = view.show.rundown.segments.filter((segment) => {
+    const status = view.show.progress[segment.id]?.status ?? 'pending';
+    return segment.kind !== 'challenge' && segment.kind !== 'break' && status !== 'done' && status !== 'skipped';
+  });
+  const now = view.show.state.segmentId;
+  return [...open.filter((s) => s.id === now), ...open.filter((s) => s.id !== now)];
 }
