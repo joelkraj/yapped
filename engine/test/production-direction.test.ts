@@ -60,7 +60,7 @@ const entryOf = (board: GameState, seq: number) => {
   };
 };
 
-function rig(t: TestContext, opts: { preset?: PresetId; deck?: string; opportunities?: Opportunity[]; think?: DirectionDeps['think']; createDirector?: DirectionDeps['createDirector']; noProduction?: boolean } = {}) {
+function rig(t: TestContext, opts: { preset?: PresetId; deck?: string; opportunities?: Opportunity[]; think?: DirectionDeps['think']; createDirector?: DirectionDeps['createDirector']; noProduction?: boolean; echo?: boolean } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START });
   const deck = realDeck<AuctionDeck>(opts.deck ?? 'mystery-b94d');
   const brief: ProductionBrief = plainBrief({ deck, preset: opts.preset ?? 'produced-challenge', cohost: 'gremlin', now: START - 60_000, pictureExists: () => true, id: 'test-brief' });
@@ -73,14 +73,17 @@ function rig(t: TestContext, opts: { preset?: PresetId; deck?: string; opportuni
   let board = auctionBoard(deck, 1, 'bidding');
   const game = withRevision({ state: () => board } as unknown as Game);
   let seq = 0;
-  const direction = createDirection({
+  const direction: ReturnType<typeof createDirection> = createDirection({
     connectionId: 'conn',
     production: opts.noProduction ? null : { policy: brief.policy, brief },
     deck,
     cohostName: 'Gremlin',
     send: (event) => void sent.push(event),
     keep: (entry) => void kept.push(entry),
-    log: () => undefined,
+    // With echo, every line it logs comes back to it, as the live session's log hands each entry on.
+    log: (entry) => {
+      if (opts.echo) direction.observe(entry);
+    },
     game: () => game,
     quietFor: () => quiet,
     aside: (text, name) => void asides.push([text, name]),
@@ -186,6 +189,19 @@ test('one cue at a time: the next waits for the first to go and for the interval
     // (Its own life ran out while it waited: a cue is not shown late.)
     assert.equal(run.cues().filter((e) => e.cue).length, shown);
     assert.ok(run.outcomes().some((e) => e.outcome === 'dropped' && /expired|moment passed/.test(String(e.why))));
+  } finally {
+    await run.direction.close();
+  }
+});
+
+test('a cue cleared when the board moves on goes once, even when its own log line comes straight back to it', async (t) => {
+  const run = rig(t, { echo: true });
+  try {
+    run.show(auctionBoard(run.deck, 1, 'sold', { creator: [['A samurai sword', 9]] }));
+    assert.equal(run.cues().filter((e) => e.cue).length, 1, 'a cue is up');
+    // The next item: the cue goes. (Before, clearing it logged a line that cleared it again, until the stack ran out.)
+    run.show(auctionBoard(run.deck, 2, 'bidding', { creator: [['A samurai sword', 9]] }));
+    assert.equal(run.cues().filter((e) => e.cue === null).length, 1, 'it was taken down once');
   } finally {
     await run.direction.close();
   }

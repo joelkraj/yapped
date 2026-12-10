@@ -7,6 +7,7 @@ import { nextStep, type FirstUse as Path } from '../learning/view';
 import { NewDecks } from './NewDecks';
 import { PairCard } from './PairCard';
 import { PricedPress, StreamPlanCard } from './StreamPlanCard';
+import { HintsBlock } from '../production/HintsBlock';
 import { DAY_PATH, paidRows, prepareRequest, prepLine, producerHints, readDay, readinessFor, readinessTags, readPrepResult, send, spentLine, stepLines, stockRows, type DayAnswer, type EngineCall, type Hints, type PrepResult, type Reach } from './day';
 import { ASSET_WORD, deckSummary, findTodayBatch, localDay, nextRow, planRows, planSummary, PRESET_WORD, PROFILE_MARK, STYLE_WORD, voiceSummary, waitingLines, type BatchAnswer, type BatchReadiness, type BatchStock, type Headquarters, type PlanRow } from './view';
 import './today.css';
@@ -182,41 +183,6 @@ function PrepHeader({ day, prepare }: { day: Reach<DayAnswer> | null; prepare():
 }
 
 /** The producer's hints for the Short, shown plainly: what to open on, push, land, expect, and call back to. */
-function HintsBlock({ hints }: { hints: Hints }) {
-  const rows: [string, string | undefined][] = [
-    ['Hook, first two seconds', hints.hook],
-    ['Rematch', hints.rematch],
-    ['Bring the heat on', hints.heat],
-    ['Payoff to land', hints.payoff],
-    ['Gremlin will needle you about', hints.needle],
-    ['True callback', hints.callback],
-  ];
-  const shown = rows.filter(([, text]) => text);
-  if (!shown.length && !hints.clips.length) return null;
-  return (
-    <div className="day-hints">
-      <dl>
-        {shown.map(([label, text]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>{text}</dd>
-          </div>
-        ))}
-      </dl>
-      {hints.clips.length > 0 && (
-        <>
-          <p className="day-hints-label">Likely clips</p>
-          <ul>
-            {hints.clips.map((c) => (
-              <li key={c}>{c}</li>
-            ))}
-          </ul>
-        </>
-      )}
-    </div>
-  );
-}
-
 function PlanCard({ row, next, go, readiness }: { row: PlanRow; next: boolean; go: Go; readiness?: BatchReadiness }) {
   const ready = readinessFor(readiness, row.challenge.id);
   const hints = producerHints(row.challenge);
@@ -238,7 +204,15 @@ function PlanCard({ row, next, go, readiness }: { row: PlanRow; next: boolean; g
             Record this
           </button>
         )}
-        {row.state === 'recorded' && <span className="hq-tag pass">✓ Recorded</span>}
+        {row.state === 'recorded' && (
+          <span className="row" style={{ gap: 8, alignItems: 'center' }}>
+            <span className="hq-tag pass">✓ Recorded</span>
+            {/* A take that went wrong, or was cut off, is played again from the same brief. */}
+            <button type="button" className="ghost" onClick={() => record(go, c.deckId, c.preset, c.briefId)}>
+              Record again
+            </button>
+          </span>
+        )}
         {row.state === 'blocked' && <span className="hq-tag fail">Held back</span>}
       </div>
       {ready && row.state !== 'recorded' && (

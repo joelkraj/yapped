@@ -315,8 +315,10 @@ export function createDirection(deps: DirectionDeps): Direction {
   const clearCue = (why: string) => {
     clearTimeout(showingTimer);
     if (!showing) return;
-    deps.log({ type: 'trace', what: `the cue on the monitor went: ${why}` });
+    // Gone before the trace is written: the session's log hands every entry back to observe(), which
+    // would find the cue still showing and clear it again, without end (it crashed a recorded game).
     showing = null;
+    deps.log({ type: 'trace', what: `the cue on the monitor went: ${why}` });
     deps.send({ type: 'direction', cue: null });
   };
   const pump = () => {
@@ -477,9 +479,9 @@ export function createDirection(deps: DirectionDeps): Direction {
   /** Whether it may answer this, said to it. */
   const mayAnswer = (text?: string) => !cohostMuted && participation !== 'offstage' && (participation !== 'listening' || (text !== undefined ? invites(text) : invitedNow()));
 
-  return {
-    observe(entry) {
+  const observeOne = (entry: Record<string, unknown>): void => {
       if (closed || typeof entry.type !== 'string' || OWN.has(entry.type) || entry.from === 'creator' && entry.type !== 'text') return;
+
       if (entry.type === 'you-text' || entry.type === 'text') theirLine = { text: String(entry.text ?? ''), at: now() };
       if (entry.type === 'you-start') talkOpenAt = now();
       if (entry.type === 'you-stop' || entry.type === 'you-text' || entry.type === 'ears-heard') {
@@ -506,8 +508,20 @@ export function createDirection(deps: DirectionDeps): Direction {
       if (showing && showing.revision !== revision()) clearCue('the board moved on');
       if (!directionMuted) ask('observe', (d) => d.observe(entry, added));
       pump();
-    },
-    command(command) {
+    };
+
+  /** Inside observe(): a line it writes on its own account comes straight back here, and is not news to it. */
+  let observing = false;
+  return {
+    observe(entry) {
+      if (observing) return;
+      observing = true;
+      try {
+        observeOne(entry);
+      } finally {
+        observing = false;
+      }
+    },    command(command) {
       switch (command.type) {
         case 'direction-dismiss':
           if (showing && showing.id === command.id) {

@@ -5,6 +5,7 @@ import type { DevicesSeen } from './devices';
 import { takePrepared } from '../learning/prepared';
 import { findTodayBatch, localDay } from '../today/view';
 import { applyProductionChoice, changedFields, setStartBlock, startBlockReason } from './prep';
+import { ProducerCard } from './HintsBlock';
 import { challengeForDeck, choiceOf, noteSections, whyLine, type ShownBatch, type ShownChallenge } from './prepared-view';
 
 type Preset = { id: string; name: string; about: string };
@@ -108,7 +109,10 @@ export function PrepPanel(props: { idle: boolean; deckId: string; personaId: str
   useEffect(() => setStartBlock(idle ? blockReason : null), [idle, blockReason]);
   useEffect(() => () => setStartBlock(null), []);
 
-  if (!idle || !deckId) return null;
+  if (!deckId) return null;
+  // The game's own notes, from the chosen brief or today's batch: kept up while it records.
+  const playing = behind ?? challengeForDeck(today, deckId);
+  if (!idle) return <ProducerCard challenge={playing} />;
 
   const makeBrief = () =>
     run('making', async () => {
@@ -154,6 +158,8 @@ export function PrepPanel(props: { idle: boolean; deckId: string; personaId: str
   const needsCommit = brief && brief.policy.reveal === 'curated' && !brief.order.committedAt;
 
   return (
+    <>
+    <ProducerCard challenge={playing} />
     <details className="panel prep" open={produced}>
       <summary>Production {produced ? `· ${presets.find((p) => p.id === preset)?.name ?? preset}${briefId ? ' · brief' : ''}` : offered ? '· prepared for today' : '· none (plays as before)'}</summary>
       {offered && offered.briefId !== briefId && (
@@ -290,5 +296,6 @@ export function PrepPanel(props: { idle: boolean; deckId: string; personaId: str
         </ul>
       )}
     </details>
+    </>
   );
 }
