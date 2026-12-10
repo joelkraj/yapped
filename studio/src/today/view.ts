@@ -86,7 +86,42 @@ export interface Headquarters {
  * What asking the producer for today's batch came to. A missing route or no batch yet is not a fault;
  * `canPrepare` says the producer is there and could prepare one on Joel's press.
  */
-export type BatchAnswer = { kind: 'none'; why: string; canPrepare?: boolean } | { kind: 'batch'; batch: PreparedBatch } | { kind: 'error'; why: string };
+export type BatchAnswer = { kind: 'none'; why: string; canPrepare?: boolean } | { kind: 'batch'; batch: PreparedBatch; readiness?: BatchReadiness; stock?: BatchStock } | { kind: 'error'; why: string };
+
+/** One challenge as ready or not (engine/src/production/showrunner.ts ChallengeReadiness), as every batch answer carries it. */
+export interface ChallengeReady {
+  challengeId: string;
+  deckId: string;
+  title: string;
+  ready: boolean;
+  pictures: 'ready' | 'fallback' | 'fixable' | 'missing';
+  brief: boolean;
+  blocked: string[];
+  ruleBuiltShort: boolean;
+}
+export interface BatchReadiness {
+  challenges: ChallengeReady[];
+  ready: number;
+  lines: string[];
+}
+/** The decks of one kind, and how many Joel has not played (showrunner.ts KindStock). */
+export interface KindStock {
+  kind: string;
+  word: string;
+  decks: number;
+  unplayed: number;
+  daysLeftAtTwoADay: number;
+  line: string;
+}
+export interface BatchStock {
+  kinds: KindStock[];
+  decks: number;
+  unplayed: number;
+  lines: string[];
+}
+
+const isReadiness = (x: unknown): x is BatchReadiness => !!x && typeof x === 'object' && Array.isArray((x as BatchReadiness).challenges) && Array.isArray((x as BatchReadiness).lines);
+const isStock = (x: unknown): x is BatchStock => !!x && typeof x === 'object' && Array.isArray((x as BatchStock).kinds);
 
 /**
  * The producer's GET for today's batch MAKES one when there is none (a batch file and a brief per
@@ -149,7 +184,13 @@ export function readBatch(status: number, body: unknown): BatchAnswer {
   if (raw === null) return { kind: 'none', why: 'The producer has not prepared a batch for today.' };
   const batch = raw as Partial<PreparedBatch> | undefined;
   if (!batch || typeof batch !== 'object' || !Array.isArray(batch.challenges)) return { kind: 'error', why: 'The batch could not be read.' };
+  // Each challenge's readiness and the stock per kind ride beside the batch (the producer's answer since P06).
+  const beside = (key: 'readiness' | 'stock') => (body as Record<string, unknown>)[key] ?? (batch as Record<string, unknown>)[key];
+  const readiness = beside('readiness');
+  const stock = beside('stock');
   return {
+    ...(isReadiness(readiness) ? { readiness } : {}),
+    ...(isStock(stock) ? { stock } : {}),
     kind: 'batch',
     batch: {
       v: 1,
