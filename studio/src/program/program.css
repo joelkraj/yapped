@@ -5,8 +5,12 @@
  *   conversation  camera 48,48 1280x720 · cohost 1352,48 520x924 · caption under the camera
  *   chat          camera 48,48 960x540  · cohost 1032,48 · chat line 48,612 1824x420
  *   ending        camera 48,48 768x432  · cohost 840,48 · final board 48,504 1824x528
- *   react         camera 1416,48 456x256 (small: the large place at 48,48 is for what is being reacted to)
+ *   react         watch window 48,48 1344x756 · camera 1416,48 456x256 · cohost 1416,328 456x504
+ *                 · lower third 48,828 1344x204 · chat line 1416,856 456 wide · caption over the cohost's foot
  *   break         no camera: a card with the cohost
+ * In every scene the pair line (.p-pair, only when there is one) sits in the strip along the bottom right,
+ * clear of every hole. The holes here are read by engine/test/obs-collection.test.ts and must stay equal
+ * to CAMERA_HOLES and WATCH_HOLE in engine/src/show/obs-collection.ts.
  */
 :root {
   --p-bg: #14161c;
@@ -122,5 +126,36 @@ body.clear .p-cam { box-shadow: none; }
 .scene-ending .p-caption { left: 64px; bottom: 616px; max-width: 736px; font-size: 32px; }
 .scene-ending .p-chat { left: 1131px; top: 360px; max-width: 700px; }
 
-/* React: an item is on. */
+/* React: an item is on. The watch window (clip, headline card, post or screenshot) is captured by OBS
+   under the large hole, the camera under the small one. Two holes cannot each paint the background round
+   themselves (one's shadow would cover the other), so here the background is one sheet with both holes cut
+   out of it, and the holes themselves paint nothing. */
 .scene-react .p-cam { left: 1416px; top: 48px; width: 456px; height: 256px; }
+.scene-react .p-watch { left: 48px; top: 48px; width: 1344px; height: 756px; }
+.scene-react .p-cam,
+.scene-react .p-watch { box-shadow: none; }
+.p-watch { position: absolute; border-radius: 18px; }
+.p-stage.scene-react::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--p-bg);
+  clip-path: path(evenodd, 'M0 0H1920V1080H0Z M66 48H1374A18 18 0 0 1 1392 66V786A18 18 0 0 1 1374 804H66A18 18 0 0 1 48 786V66A18 18 0 0 1 66 48Z M1434 48H1854A18 18 0 0 1 1872 66V286A18 18 0 0 1 1854 304H1434A18 18 0 0 1 1416 286V66A18 18 0 0 1 1434 48Z');
+}
+body.clear .p-stage.scene-react::before { display: none; }
+.scene-react .p-cohost { left: 1416px; top: 328px; width: 456px; height: 504px; }
+.scene-react .p-caption { left: 1416px; bottom: 272px; width: 456px; max-height: 480px; overflow: hidden; font-size: 28px; }
+.scene-react .p-caption span { font-size: 18px; }
+.scene-react .p-chat { left: 1416px; top: 856px; width: 456px; max-height: 176px; overflow: hidden; }
+.scene-react .p-chat p { font-size: 24px; }
+
+/* The lower third: what is being reacted to and where it is from. It is drawn even when the watch window
+   is missing, so viewers are always told what it is. */
+.p-item { position: absolute; box-sizing: border-box; padding: 16px 28px; border-radius: 18px; background: var(--p-panel); border: 2px solid var(--p-line); border-left: 8px solid var(--p-accent); display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+.scene-react .p-item { left: 48px; top: 828px; width: 1344px; height: 204px; }
+.p-item-kind { font-size: 20px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--p-accent); }
+.p-item-title { margin: 0; font-size: 40px; line-height: 1.15; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.p-item-from { font-size: 24px; color: var(--p-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* One true line about the pair, small, bottom right: below every hole, board, lower third and chat line. */
+.p-pair { position: absolute; right: 48px; bottom: 6px; height: 30px; max-width: 720px; box-sizing: border-box; padding: 0 16px; border-radius: 999px; background: #000b; color: var(--p-text); font-size: 20px; line-height: 30px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

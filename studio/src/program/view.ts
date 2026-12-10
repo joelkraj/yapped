@@ -1,4 +1,4 @@
-import type { ProgramScene, ProgramSnapshot } from '@yapped/shared';
+import type { ProgramScene, ProgramSnapshot, PublicItem } from '@yapped/shared';
 import type { Link } from './connection';
 
 /**
@@ -44,4 +44,44 @@ export function programView(snapshot: ProgramSnapshot | null, link: Link, now: n
     badge: snapshot.status === 'hold' ? 'Technical hold' : null,
     breakLine: snapshot.status === 'idle' && !snapshot.board ? 'Starting soon' : 'Be right back',
   };
+}
+
+/** The lower third in the react scene: what is on, in at most three lines. */
+export interface ItemView {
+  /** What kind of thing it is, in a word: Clip, Post, Headline or Topic. */
+  kind: string;
+  /** Its title, as the engine let it go public (two lines at most on the page). */
+  title: string;
+  /** Where it is from: the source, the author and the platform, each said once, joined by a dot. '' for none. */
+  from: string;
+}
+
+const KIND_WORDS: Record<PublicItem['kind'], string> = { video: 'Clip', post: 'Post', headline: 'Headline', topic: 'Topic' };
+
+const said = (value: unknown): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
+
+/**
+ * The item named on the page, or null when none is on. Only the item's kind, title, source, author and
+ * via are used: its text (a post's own words) is shown large in the watch window, not here, and nothing
+ * else of an item ever reaches the program. A snapshot's item is already the public form the engine made
+ * (a held item comes as "Headline from Kotaku"); this only tidies it and says each name once.
+ */
+export function itemView(snapshot: ProgramSnapshot | null): ItemView | null {
+  const item = snapshot?.item;
+  if (!item) return null;
+  const title = said(item.title);
+  if (!title) return null;
+  const from: string[] = [];
+  for (const part of [item.source, item.author, item.via].map(said)) {
+    if (part && !from.some((one) => one.toLowerCase() === part.toLowerCase())) from.push(part);
+  }
+  return { kind: KIND_WORDS[item.kind] ?? 'On now', title, from: from.join(' · ') };
+}
+
+/**
+ * The pair's one line ("Gremlin leads 4-2"), or null when there is none to draw. The engine sets it only
+ * from the pair record, and only while YAPPED_PAIR_ON_SCREEN is not off; an empty line draws nothing.
+ */
+export function pairView(snapshot: ProgramSnapshot | null): string | null {
+  return said(snapshot?.pairLine) || null;
 }
