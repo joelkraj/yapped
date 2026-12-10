@@ -585,7 +585,11 @@ export interface ReviewCard {
   cameraOff?: string;
   /** The rendered version that would be sent. */
   rendered: { layout: string; bytes: number; madeAt: string; url?: string };
-  /** The words last used for it, if it was ever approved; otherwise empty, to be written (the description starts with its picture credits). */
+  /**
+   * The words last used for it, if it was ever approved; otherwise, for a Short, the words drafted for it when
+   * it was made (<session>/edits/<id>.words.json, with its picture credits added to the description); empty,
+   * to be written, only when neither exists (episodes and segments have no drafted words).
+   */
   captions: { caption: string; youtubeTitle: string; youtubeDescription: string };
   /** The credit lines owed for the CC BY / BY-SA deck pictures it shows, to go in its description. */
   credits?: string[];
