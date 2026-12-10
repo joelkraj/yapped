@@ -36,7 +36,7 @@ import { gatherResearch, topicsSource, trendOf, weekTopics, type Research, type 
  * Every challenge's brief is saved (projects/_briefs) with its order committed, so the Live screen opens
  * it with one press; the batch is kept in projects/_production/batches/<id>.json.
  *
- * The configured model writes the briefs' words only when Joel has turned it on (YAPPED_SHOWRUNNER_MODEL=on)
+ * The configured model writes the briefs' words when it is on (by default whenever a language-model key is set; YAPPED_SHOWRUNNER_MODEL=off turns it off)
  * and asks for a new batch: about one call per challenge, one or two per new deck drafted (two decks at
  * most), plus one search for this week's topics when those are more than a day and a half old. Otherwise,
  * and whenever it fails, the plain rules do it all.
@@ -216,6 +216,8 @@ export interface BatchOptions {
   timeZone?: string;
   /** How many new decks to draft for topics no deck covers (2 by default; 0 for none). */
   drafts?: number;
+  /** Why the producer's model was not used though it is on (its budget spent, say): said in the batch's sources instead of "Off". */
+  modelOff?: string;
   /** The day the batch is for (YYYY-MM-DD): today in Joel's time zone by default, or tomorrow, prepared the night before. */
   day?: string;
   /** How a newly drafted deck's topic is looked up on the web (drafts.ts); a test's fake. */
@@ -300,7 +302,8 @@ export async function makeBatch(opts: BatchOptions = {}): Promise<PreparedBatch>
   const ordered = runningOrder(challenges);
   if (ordered.length > 1 && !ordered[0]!.blocked.length) sources.push({ name: 'Running order', state: 'used', detail: `Opens on ${ordered[0]!.title} (a game a stranger gets in seconds), then alternates formats; anything held back goes last.` });
   if (opts.writer) sources.push({ name: 'The producer\'s model', state: modelFailed ? 'unavailable' : 'used', detail: modelFailed ? `${opts.writer.name} gave no usable brief for ${modelFailed} of ${plan.length}: the plain rules wrote those.` : `${opts.writer.name} wrote the briefs' words; the order and the notes are the plain rules'.` });
-  else sources.push({ name: 'The producer\'s model', state: 'unavailable', detail: 'Off: the plain rules on this computer prepared everything. Set YAPPED_SHOWRUNNER_MODEL=on to let the configured model write the briefs (about one call per challenge) and new decks (one or two calls per deck, two decks at most).' });
+  else if (opts.modelOff) sources.push({ name: 'The producer\'s model', state: 'unavailable', detail: `Not used: ${opts.modelOff} The plain rules on this computer prepared everything.` });
+  else sources.push({ name: 'The producer\'s model', state: 'unavailable', detail: "Off: the plain rules on this computer prepared everything. The producer's model is on whenever a language-model key is set (YAPPED_SHOWRUNNER_MODEL=off turns it off, =on forces it): it writes the briefs (about one call per challenge) and new decks (one or two calls per deck, two decks at most)." });
   const batch: PreparedBatch = { v: 1, id: `${day}-${randomBytes(3).toString('hex')}`, createdAt: new Date(now).toISOString(), day, challenges: ordered, sources, ...(drafts.length ? { drafts: drafts.map((d) => d.id) } : {}) };
   await saveBatch(batch);
   return batch;

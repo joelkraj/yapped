@@ -116,3 +116,17 @@ test('the producer\'s model is on by default with a language-model key, off with
   // And here, under the runner with the switch blank, it is off whatever this machine holds.
   assert.equal(showrunnerModelOn(), false);
 });
+
+test('with the model on and its budget spent, the plain rules make the batch, the model is never asked, and the batch says why', async () => {
+  let asked = 0;
+  const api = await serve(batchRoutes({ getDeck, modelOn: () => true, modelBudget: () => 'The models budget for today is spent.', writer: async () => ((asked += 1), null), refreshTrends: async () => ((asked += 1), null), cohost: async () => 'gremlin', now: () => NOW, timeZone: TZ }));
+  try {
+    const made = await api.call('POST', '/api/production/batches', {});
+    assert.equal(made.status, 200, JSON.stringify(made.json));
+    assert.equal(asked, 0);
+    const model = (made.json.sources as { name: string; detail: string }[]).find((s) => s.name === "The producer's model")!;
+    assert.equal(model.detail, 'Not used: The models budget for today is spent. The plain rules on this computer prepared everything.');
+  } finally {
+    await api.close();
+  }
+});

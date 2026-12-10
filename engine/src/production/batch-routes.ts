@@ -3,6 +3,7 @@ import type { Deck, PreparedBatch } from '@yapped/shared';
 import { getDeck } from '../game/decks.js';
 import type { Guard } from '../guard.js';
 import { readJson, sendJson, UserError } from '../http-util.js';
+import { budgetBlock } from '../budget/budget.js';
 import { getLlm } from '../llm/llm.js';
 import { currentTrends, FRESH_FOR_MS, keptTrends, type Trend } from '../trends.js';
 import { modelBriefWriter, type BriefWriter } from './brief.js';
@@ -49,6 +50,8 @@ export interface BatchRouteDeps {
   cohost: () => Promise<string>;
   researchOptions?: ResearchOptions;
   now?: () => number;
+  /** Why the models budget allows no call now, or null (budget.ts by default): a test's stand-in. */
+  modelBudget?: () => string | null;
   /** Joel's time zone, for which day it is (this computer's by default). */
   timeZone?: string;
   /** Where an accepted deck and its name cards go, and how cards are drawn (a test's folders and fake). */
@@ -148,7 +151,9 @@ export function batchRoutes(deps: BatchRouteDeps) {
         sendJson(res, 429, { error: 'A new batch was made a moment ago. Wait a minute.' });
         return true;
       }
-      const useModel = deps.modelOn() && body.useModel !== false;
+      // With the model on but its budget spent, the plain rules make the batch and the batch says why.
+      const spent = deps.modelOn() && body.useModel !== false ? (deps.modelBudget ?? (() => budgetBlock('models')))() : null;
+      const useModel = deps.modelOn() && body.useModel !== false && !spent;
       const writer = useModel ? await deps.writer() : null;
       const topicsAt = { ...(deps.researchOptions?.projects ? { projects: deps.researchOptions.projects } : {}), day, ...(deps.timeZone ? { timeZone: deps.timeZone } : {}) };
       const batch = await makeBatch({
@@ -157,6 +162,7 @@ export function batchRoutes(deps: BatchRouteDeps) {
         cohost: await deps.cohost(),
         ...(body.count ? { count: body.count } : {}),
         ...(deps.timeZone ? { timeZone: deps.timeZone } : {}),
+        ...(spent ? { modelOff: spent } : {}),
         writer,
         // With the model: the paid search when the topics are stale, else the free ones. Without: the free way.
         researchOptions: { ...deps.researchOptions, trends: useModel ? modelTopics(deps.refreshTrends, topicsAt) : (deps.researchOptions?.trends ?? ((n: number) => weekTopics(n, topicsAt))) },
