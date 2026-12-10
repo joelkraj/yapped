@@ -3246,6 +3246,30 @@ test('told to concede with the worse board, by the judge, it concedes naming its
   assert.match(better.context.at(-1) ?? '', /^They are settling a point about "surviving a zombie outbreak"\./);
 });
 
+test('the end of a mystery draft logs how the game was called, as a build-off does, so the pair record can count it', async () => {
+  const run = async (judge: Record<string, unknown> | null, concede = false) => {
+    const table = await endTable(LIVE, judge);
+    table.buys(3);
+    table.buys(7);
+    await table.toTheEnd(0.5, (cue) => /^The category is out/.test(cue));
+    // Nothing is called while the boards are still being read back.
+    assert.equal(table.game.logEntry().verdict, undefined);
+    if (concede) table.they('Just concede, mine is better.');
+    await table.toTheEnd(0.5);
+    for (let i = 0; i < 6; i++) withDice(0.5, () => table.wait(20_000));
+    assert.equal(table.state().phase, 'finished');
+    return table.game.logEntry().verdict;
+  };
+  // Its own board the worse: it is told to own it.
+  assert.equal(await run(CREATOR_BETTER), 'conceded');
+  // Its own board the better: it claims it.
+  assert.equal(await run({ ...CREATOR_BETTER, better: 'B' }), 'claimed');
+  // No judge: close, and it may call it either way, so nobody called it.
+  assert.equal(await run(null), 'open');
+  // Told to concede before the end, with the worse board: that was its last line.
+  assert.equal(await run(CREATOR_BETTER, true), 'conceded');
+});
+
 test('when the creator reads the boards out himself, what he reads is left out of the reader\'s, and it reacts to it instead', async () => {
   const table = await endTable(LIVE, CREATOR_BETTER);
   table.buys(3);

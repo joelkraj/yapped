@@ -1,0 +1,84 @@
+{
+  "marvel-team directed": {
+    "callbacks": [
+      "Last time on this deck (2026-12-01): Joel ended with Iron Man; Gremlin with Thor.",
+      "Running bit: Joel overpaid $14 for the pizza guy in the auction, and you tease him about paying that much."
+    ],
+    "hooks": [
+      "Build the Marvel team that would win a fight with $20.",
+      "Is Thor worth half the budget?",
+      "Doctor Strange: must-have or waste of money?"
+    ],
+    "briefing": {
+      "creator": "A $20 auction: the Marvel team that would win a fight. The rule: Items come up one at a time and the highest bid takes each, and the $20 has to last the whole lineup. How it opens: Who opens the bidding on the first item, and how much of the $20 goes early. How it ends: Compare the two lineups and keep the strongest final exchange. If nothing sparks: If no real disagreement develops, finish the game cleanly and keep its best actual moment. You will not be told any item before it is read. A short cue may appear on your monitor now and then: only a suggestion, never an item.",
+      "cohost": ""
+    }
+  },
+  "marvel-team semi-scripted": {
+    "callbacks": [
+      "Last time on this deck (2026-12-01): Joel ended with Iron Man; Gremlin with Thor.",
+      "Running bit: Joel overpaid $14 for the pizza guy in the auction, and you tease him about paying that much."
+    ],
+    "hooks": [
+      "Build the Marvel team that would win a fight with $20.",
+      "Is Black Widow worth half the budget?",
+      "Captain America: must-have or waste of money?"
+    ],
+    "briefing": {
+      "creator": "A $20 auction: the Marvel team that would win a fight. The rule: Items come up one at a time and the highest bid takes each, and the $20 has to last the whole lineup. How it opens: Who opens the bidding on the first item, and how much of the $20 goes early. How it ends: Compare the two lineups and keep the strongest final exchange. If nothing sparks: If no real disagreement develops, finish the game cleanly and keep its best actual moment. Your position: Take the other side from Gremlin on Captain America, and see if you can move him. Beats to look for, only if they really happen: You spend $8 or more on one item: Sell why you paid that. The cohost spends $8 or more on one item: Make him defend that purchase. A choice goes against something said earlier: Compare his earlier claim. Nothing happens for 20 seconds: Ask what he is thinking. The game ends: Compare the final lineups. The items, in order: Captain America, Hawkeye, Spider-Man, Hulk, Black Panther, Scarlet Witch, Doctor Strange, Black Widow. Nothing here is decided: who wins, and how anyone feels, is still up to what happens.",
+      "cohost": "THIS IS A PLANNED BIT, NOT A BLIND GAME. A $20 auction: the Marvel team that would win a fight. Your position: Hold the views you already hold, whatever comes up. You can still change your mind if they win the argument. Beats to look for, only if they really happen: They spend $8 or more on one item: They just paid a lot. Ask once what it adds, then let them answer. You spend $8 or more on one item: You just spent big. Say briefly why it matters, then answer their actual objection. A choice goes against something said earlier: If their choice goes against something they said earlier, you may point it out once, then let them answer. Never name an item before it is read. You can still change your mind, concede or get it wrong: answer what they actually say."
+    }
+  },
+  "rank-fast-food directed": {
+    "callbacks": [
+      "Last time on this deck (2026-12-02): Joel ended with Taco Bell; Gremlin with Wendy's.",
+      "Running bit: Joel overpaid $14 for the pizza guy in the auction, and you tease him about paying that much."
+    ],
+    "hooks": [
+      "Rank fast food chains, best to worst without knowing what comes next.",
+      "Where does Arby's go when only the bottom is left?"
+    ],
+    "briefing": {
+      "creator": "A blind ranking of fast food chains, best to worst: each one is locked in before the next is revealed. How it opens: Where the first item goes: high, low, or held back in case something better comes. How it ends: Read the two boards side by side and keep the biggest split. If nothing sparks: If no real disagreement develops, finish the game cleanly and keep its best actual moment. You will not be told any item before it is read. A short cue may appear on your monitor now and then: only a suggestion, never an item.",
+      "cohost": ""
+    }
+  },
+  "mystery-b94d authentic": {
+    "callbacks": [
+      "Running bit: Joel overpaid $14 for the pizza guy in the auction, and you tease him about paying that much."
+    ],
+    "hooks": [
+      "Neither of them knows what they are drafting for.",
+      "A samurai sword or that: which one would you bring?",
+      "Would you pay $8 for a samurai sword?"
+    ],
+    "briefing": {
+      "creator": "Blind challenge: you know the rules and nothing else. Items come up one at a time and the highest bid takes each; each player fills 4 slots, and the $20 has to last. Nothing will be told to you before it is read. A cue on your monitor will only ever be about pace or a technical problem.",
+      "cohost": ""
+    }
+  },
+  "who-marvel authentic": {
+    "callbacks": [
+      "Joel has had Iron Man before (2026-12-01 for $6)."
+    ],
+    "hooks": [
+      "Can an AI guess its Marvel character in fewer questions than me?"
+    ],
+    "briefing": {
+      "creator": "Blind challenge: you know the rules and nothing else. Yes-or-no questions only; whoever needs fewer questions wins. Nothing will be told to you before it is read. A cue on your monitor will only ever be about pace or a technical problem.",
+      "cohost": ""
+    }
+  },
+  "scale-food directed": {
+    "callbacks": [
+      "Running bit: Joel overpaid $14 for the pizza guy in the auction, and you tease him about paying that much."
+    ],
+    "hooks": [
+      "Guess my secret food before I guess yours."
+    ],
+    "briefing": {
+      "creator": "Each player hides a food; the other names things and hears how close each one is, out of 100. The rule: Name one thing at a time; the score says how close it is, and the first to name the secret wins. How it opens: The first guess: a safe one, or a long shot. How it ends: Compare who got there first, and keep the closest call. If nothing sparks: If no real disagreement develops, finish the game cleanly and keep its best actual moment. You will not be told any item before it is read. A short cue may appear on your monitor now and then: only a suggestion, never an item.",
+      "cohost": ""
+    }
+  }
+}
