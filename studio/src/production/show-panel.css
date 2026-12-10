@@ -28,3 +28,35 @@
 .show-chat button { padding: 2px 10px; min-height: 0; margin-left: 8px; }
 .show-builder { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
 .show-minutes { width: 56px; }
+
+/* Solo: Gremlin's voice is down and the show carries on (ShowPanel.tsx). Plain to see, not alarming. */
+.show-solo { margin-top: 10px; padding: 8px 12px; border: 1px solid #8a6a12; border-radius: 10px; background: rgba(138, 106, 18, 0.18); align-items: center; gap: 10px; }
+.show-solo strong { color: #ffd27a; }
+
+/* The stream desk (StreamDesk.tsx): the part on now, its items, the watch window, the keys. */
+.stream-desk { margin-top: 14px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; display: grid; gap: 8px; }
+.stream-desk h3 { margin: 0; font-size: 15px; }
+.stream-desk p { margin: 0; }
+.stream-desk-head { align-items: baseline; gap: 12px; }
+.desk-offline { color: #ffb347; }
+.desk-notes { font-style: italic; }
+.desk-items { margin: 0; padding-left: 22px; display: grid; gap: 5px; }
+.desk-items li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.desk-items li.now { font-weight: 700; }
+.desk-items li.now::marker { color: #ffb347; }
+.desk-items li.done, .desk-items li.skipped, .desk-items li.unshowable { opacity: 0.5; }
+.desk-items li.skipped > span:nth-child(2), .desk-items li.unshowable > span:nth-child(2) { text-decoration: line-through; }
+.desk-items button, .desk-controls button, .desk-watch button, .desk-beats button { padding: 2px 10px; min-height: 0; }
+.desk-held { font-size: 12px; color: #ffb347; }
+.desk-private { border-left: 3px solid var(--line); padding: 4px 0 4px 12px; display: grid; gap: 4px; font-size: 14px; }
+.desk-beats { margin: 0; padding-left: 18px; display: grid; gap: 3px; }
+.desk-beats button { margin-left: 8px; }
+.desk-watch { align-items: center; gap: 10px; }
+.desk-watch-line.ok { color: var(--muted); }
+.desk-watch-line.warn { color: #ffb347; }
+.desk-watch-line.bad { color: #ff7a6b; font-weight: 600; }
+.desk-nudge { color: #fff; background: #8a6a12; border-radius: 8px; padding: 4px 10px; font-weight: 700; font-variant-numeric: tabular-nums; justify-self: start; }
+.desk-controls { gap: 8px; flex-wrap: wrap; align-items: center; }
+.desk-find { border: 1px dashed var(--line); border-radius: 10px; padding: 8px 12px; display: grid; gap: 6px; }
+.desk-find textarea { width: 100%; resize: vertical; }
+.desk-keys { font-size: 12px; }

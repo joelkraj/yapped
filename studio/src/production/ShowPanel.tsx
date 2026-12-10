@@ -4,8 +4,10 @@ import { engineFetch } from '../engine';
 import { deckLabel } from '../Phone';
 import { cameraWindowState, openCameraWindow, showInCameraWindow } from './camera-window';
 import { chatLine, localDay, panelShown, showOptions, SOLO_BANNER, windowWarning, type CameraWindowState } from './on-air';
+import { liveCommand } from './bus';
 import { showFlow } from './segment-flow';
-import { blankSegment, broadcastAllowed, budgetLine, chipName, chipTone, movedOrder, newShowRequest, PARTICIPATIONS, rundownRows, SCENES, STREAM_CONFIRM, type ChatCandidate, type DraftSegment, type PreflightView, type ShowSummary, type ShowView } from './show-view';
+import { blankSegment, broadcastAllowed, budgetLine, chipName, chipTone, hasStreamPlan, movedOrder, newShowRequest, PARTICIPATIONS, rundownRows, SCENES, STREAM_CONFIRM, type ChatCandidate, type DraftSegment, type PreflightView, type ShowSummary, type ShowView } from './show-view';
+import { StreamDesk } from './StreamDesk';
 import './show-panel.css';
 
 type Status = 'idle' | 'connecting' | 'live' | 'saving';
@@ -63,6 +65,9 @@ export function ShowPanel({ status, camera, recording, chatSource = '', solo = n
     </section>
   );
 }
+
+/** Chat flags that the engine refuses to put on the program: a link, abuse, someone's personal details. */
+const CANNOT_SHOW = new Set(['link', 'abuse', 'personal']);
 
 /** A show as the list gives it; `day` is the local day it was made for, when it was made for one. */
 type DayShow = ShowSummary & { day?: string };
@@ -193,6 +198,20 @@ function ShowDesk({ status, recording, shows, refreshList, chatSource, solo }: {
     }
   };
 
+  // A chat line Joel picks goes on the program, and is handed to Gremlin to answer (now, or at the next
+  // pause while a clip plays). With no live session it is only put on the program.
+  const approve = async (c: ChatCandidate) => {
+    setProblem('');
+    try {
+      await call(`/api/show/chat/${c.id}/approve`, {});
+      const handed = liveCommand({ type: 'chat', who: c.who, text: c.text, picked: true });
+      setSaid(handed ? `${c.who}'s line is on the program, and Gremlin has it to answer.` : `${c.who}'s line is on the program. Gremlin is offline, so it was not handed on.`);
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+    }
+    void call<ChatCandidate[]>('/api/show/chat').then(setChat, () => undefined);
+  };
+
   const line = view ? budgetLine(view, now) : null;
   const chatSays = view ? chatLine(health, { rehearsal: view.show.rehearsal, chatOff }, chatSource) : null;
   const rows = view ? rundownRows(view) : [];
@@ -317,6 +336,7 @@ function ShowDesk({ status, recording, shows, refreshList, chatSource, solo }: {
             {chatSays && <span className="meta">{chatSays}{armed && status === 'live' ? ' (a change counts from the next part)' : ''}</span>}
             <button type="button" className="ghost" onClick={() => void checkPreflight()}>Broadcast preflight</button>
           </div>
+          {hasStreamPlan(view) && <StreamDesk view={view} call={call} act={act} status={status} solo={armed ? solo : null} />}
           {preflight && (
             <div className="show-preflight">
               <ul>
@@ -351,7 +371,7 @@ function ShowDesk({ status, recording, shows, refreshList, chatSource, solo }: {
                   <span className="meta"> on the program</span>
                 ) : (
                   <>
-                    {!c.flags.includes('link') && <button type="button" className="ghost" onClick={() => void call(`/api/show/chat/${c.id}/approve`, {}).then(() => call<ChatCandidate[]>('/api/show/chat').then(setChat), (err: Error) => setProblem(err.message))}>Show</button>}
+                    {!c.flags.some((flag) => CANNOT_SHOW.has(flag)) && <button type="button" className="ghost" onClick={() => void approve(c)}>Show</button>}
                     <button type="button" className="ghost" onClick={() => void call<ChatCandidate[]>(`/api/show/chat/${c.id}/dismiss`, {}).then(setChat, () => undefined)}>Dismiss</button>
                   </>
                 )}
