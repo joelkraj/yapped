@@ -126,7 +126,8 @@ const isStock = (x: unknown): x is BatchStock => !!x && typeof x === 'object' &&
 /**
  * The producer's GET for today's batch MAKES one when there is none (a batch file and a brief per
  * challenge, by the plain rules, no model). So opening Today never asks it: Today lists the kept batches
- * and reads today's by id, both plain reads, and only "Prepare today's plan", a press, uses this path.
+ * and reads today's by id, both plain reads. Today's one press now prepares the whole day through
+ * POST /api/day/prepare (day.ts prepareRequest); prepareTodayBatch is kept for the tests that pin this path.
  */
 export const PREPARE_TODAY_PATH = '/api/production/batches/today';
 export const BATCH_LIST_PATH = '/api/production/batches';
