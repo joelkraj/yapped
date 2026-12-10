@@ -1,0 +1,21 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "role": "model",
+        "parts": [
+          {
+            "text": "{\"summary\":\"A cook ranks every villain from the cartoons he grew up with, from least to most scary, and puts the sea witch first.\",\"argued\":\"He says the lion uncle is not scary at all, only sad.\",\"beats\":[{\"atSec\":95,\"note\":\"He puts the sea witch at number one before anyone else is ranked.\"},{\"atSec\":12,\"note\":\"He says villains were scarier before 2000.\"},{\"atSec\":180,\"note\":\"He calls the lion uncle sad, not scary.\"},{\"atSec\":230,\"note\":\"The last slot: he cannot decide and flips a coin.\"},{\"atSec\":-4,\"note\":\"A beat before the video starts is not a beat.\"},{\"atSec\":200,\"note\":\"Visit https://example.com for the full list.\"}],\"music\":false}"
+          }
+        ]
+      },
+      "finishReason": "STOP"
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 61234,
+    "candidatesTokenCount": 212,
+    "thoughtsTokenCount": 140
+  },
+  "modelVersion": "gemini-3.8-flash"
+}
