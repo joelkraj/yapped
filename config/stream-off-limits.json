@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "about": "What the stream planner leaves out of the automatic plan. Anything left out is listed on Today under 'Left out, and why', where you can put it back. A word ending in * matches any ending (murder* matches murdered, murders). Words are matched whole, in any case, in a thing's title, its description and a post's words. Your own finds from the inbox are never left out by these lists: they are yours.",
+  "topics": [
+    { "id": "deaths", "label": "a death", "patterns": ["dead", "dies", "died", "death", "deaths", "killed", "killing", "murder*", "funeral", "obituary", "passed away", "fatal*", "body found", "bodies"] },
+    { "id": "violence", "label": "violence", "patterns": ["shooting", "shootings", "shot dead", "gunman", "gunfire", "stabbed", "stabbing", "massacre", "bombing", "airstrike*", "terror*", "hostage*", "war crimes", "violent attack"] },
+    { "id": "crimes", "label": "a crime against a person", "patterns": ["rape*", "sexual assault", "sexually assaulted", "assault*", "abuse*", "abusing", "kidnap*", "trafficking", "groom*", "stalk*", "harass*", "domestic violence"] },
+    { "id": "minors", "label": "a child or a minor", "patterns": ["child", "children", "toddler", "baby", "babies", "minors", "underage", "teen", "teens", "teenager*", "schoolboy", "schoolgirl", "pupil*", "year-old boy", "year-old girl"] },
+    { "id": "health", "label": "someone's health", "patterns": ["diagnos*", "overdose*", "self-harm", "self harm", "suicid*", "cancer", "hospitali*", "terminal illness", "rehab", "eating disorder"] }
+  ],
+  "neverChannels": [],
+  "neverTitleWords": [],
+  "musicPatterns": ["official video", "official music video", "lyric video", "lyrics", "VEVO", "- Topic", "(Audio)", "official audio", "music video"]
+}
