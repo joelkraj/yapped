@@ -13,7 +13,7 @@ import type { Research } from './production/research.js';
 import type { BatchOptions, Readiness, Stock } from './production/showrunner.js';
 import type { Fetcher, SourceReport, TopicsFile } from './stream/candidates.js';
 import type { Forecast } from './stream/forecast.js';
-import type { PlanItem, StreamPlan } from './stream/plan.js';
+import type { StreamPlan } from './stream/plan.js';
 
 /**
  * The day, prepared: four games and tonight's stream plan, in one fixed order, written down with what it
@@ -81,17 +81,27 @@ export interface PrepResult {
   spent: { usd: number; unknownCalls: number; line: string };
 }
 
-/** What P16's sharpen or one video read gave back: the plan as it now is, a line, or why not. */
-export interface ModelStepOutcome {
+/**
+ * What P16's sharpen or video read gives back (engine/src/stream/model-routes.ts SharpenDayResult and
+ * ReadDayResult): the plan as it now is (kept by P16 itself, in the plan's turn), what was done in words,
+ * a problem when nothing was, and for reads one line per video.
+ */
+export interface ModelStepResult {
   plan?: StreamPlan | null;
-  detail?: string;
+  said?: string;
   problem?: string;
+  reads?: { itemId: string; ok: boolean; said: string }[];
 }
-export type ModelStepAnswer = ModelStepOutcome | StreamPlan | null | void;
-/** P16's sharpen for prepareDay: the day's plan in, the plan sharpened (kept by either side) or a problem out. */
-export type SharpenDep = (input: { day: string; plan: StreamPlan; projects: string; now: number }) => Promise<ModelStepAnswer>;
-/** P16's read of one video in the day's plan. */
-export type ReadVideoDep = (input: { day: string; itemId: string; plan: StreamPlan; projects: string; now: number }) => Promise<ModelStepAnswer>;
+/** What prepareDay hands P16: the projects folder, the models budget, and that the prep confirmed the paid step. */
+export interface ModelStepOptions {
+  projects: string;
+  budget: () => string | null;
+  confirm: true;
+}
+/** P16's sharpenDep: sharpen the day's kept plan and keep it. */
+export type SharpenDep = (day: string, opts: ModelStepOptions) => Promise<ModelStepResult | null | void>;
+/** P16's readVideoDep: read the react part's videos (at most three a plan) and keep what was read. */
+export type ReadVideoDep = (day: string, opts: ModelStepOptions) => Promise<ModelStepResult | null | void>;
 
 export interface PrepareInput {
   /** The day (YYYY-MM-DD): today in Joel's time zone by default. */
@@ -128,7 +138,6 @@ export interface PrepareDeps {
   loadPlan?: (day: string) => Promise<StreamPlan | null>;
   planForDay?: (day: string, opts: { minutes?: number; now: number; batch: () => Promise<PreparedBatch | null> }) => Promise<StreamPlan>;
   refreshForDay?: (day: string, opts: { now: number; batch: () => Promise<PreparedBatch | null> }) => Promise<StreamPlan>;
-  savePlan?: (plan: StreamPlan) => Promise<unknown>;
   /** Decks and past games, read from this computer, for the stock and readiness. */
   research?: (now: number) => Promise<Research>;
   /** What the models budget has spent today so far: dollars, and calls of unknown cost. */
@@ -287,12 +296,6 @@ function engineDeps(deps: PrepareDeps, projects: string, repo: string, timeZone:
         const { refreshForDay } = await import('./stream/store.js');
         return refreshForDay(day, { projects, repo, now: opts.now, batch: opts.batch });
       }),
-    savePlan:
-      deps.savePlan ??
-      (async (plan) => {
-        const { inTurn, savePlan } = await import('./stream/store.js');
-        return inTurn(plan.day, projects, () => savePlan(plan, projects));
-      }),
     research:
       deps.research ??
       (async (now) => {
@@ -313,12 +316,6 @@ function engineDeps(deps: PrepareDeps, projects: string, repo: string, timeZone:
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const reason = (err: unknown) => (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim().slice(0, 300) || 'an unknown error';
 const isPlan = (value: unknown): value is StreamPlan => !!value && typeof value === 'object' && Array.isArray((value as StreamPlan).segments) && typeof (value as StreamPlan).day === 'string';
-
-function outcomeOf(answer: ModelStepAnswer): ModelStepOutcome {
-  if (!answer) return {};
-  if (isPlan(answer)) return { plan: answer };
-  return answer as ModelStepOutcome;
-}
 
 /** The spend in one line: "$0.00, 0 calls of unknown cost". */
 export const spentLine = (usd: number, unknownCalls: number) => `${amount('usd', usd)}, ${plural(unknownCalls, 'call')} of unknown cost`;
@@ -485,64 +482,48 @@ async function prepare(input: PrepareInput & { day: string }, given: PrepareDeps
     step('stream', 'failed', `Tonight's stream could not be planned: ${reason(err)}.`);
   }
 
-  const kept = async (outcome: ModelStepOutcome) => {
-    if (!outcome.plan || !isPlan(outcome.plan)) return;
-    plan = outcome.plan;
-    await deps.savePlan(plan).catch(() => undefined);
+  /** The plan as P16 left it (P16 keeps it in the plan's turn, so an edit of Joel's meanwhile is never overwritten here). */
+  const took = (answer: ModelStepResult | null | void) => {
+    if (answer && isPlan(answer.plan)) plan = answer.plan;
+    return answer ?? {};
   };
+  const modelOpts: ModelStepOptions = { projects, budget: spentBudget, confirm: true };
 
   if (!plan) {
     step('sharpen', 'skipped', 'There is no plan to sharpen.');
   } else if (!model) step('sharpen', 'skipped', "Not asked for: the producer's model is off for this prep.");
   else if (!sharpenOn()) step('sharpen', 'skipped', 'Sharpening is turned off (YAPPED_STREAM_MODEL=off).');
-  else if (!given.sharpen) step('sharpen', 'skipped', 'Sharpening the plan is not available in this engine yet: the plan is as the rules made it.');
+  else if (!given.sharpen) step('sharpen', 'skipped', 'Sharpening the plan is not available in this engine: the plan is as the rules made it.');
   else {
     const spent = spentBudget();
     if (spent) step('sharpen', 'skipped', `${spent} The plan is as the rules made it.`);
     else
       try {
-        const outcome = outcomeOf(await given.sharpen({ day, plan, projects, now }));
-        await kept(outcome);
-        if (outcome.problem) step('sharpen', 'failed', `${outcome.problem} The plan is as the rules made it.`);
-        else step('sharpen', 'done', outcome.detail ?? "Sharpened the angles and Gremlin's positions.");
+        const answer = took(await given.sharpen(day, modelOpts));
+        if (answer.problem) step('sharpen', 'failed', `${answer.said ?? answer.problem} The plan is as the rules made it.`);
+        else step('sharpen', 'done', answer.said ?? "Sharpened the angles and Gremlin's positions.");
       } catch (err) {
         step('sharpen', 'failed', `The plan could not be sharpened: ${reason(err)}. It is as the rules made it.`);
       }
   }
 
-  const wantReads = input.readVideos === true;
-  if (!wantReads) step('video reads', 'skipped', 'Not asked for: no video is read in this prep.');
+  if (input.readVideos !== true) step('video reads', 'skipped', 'Not asked for: no video is read in this prep.');
   else if (!model) step('video reads', 'skipped', "Not asked for: the producer's model is off for this prep, so Gremlin's brief rests on each video's feed description.");
   else if (!plan) step('video reads', 'skipped', 'There is no plan with videos to read.');
-  else if (!given.readVideo) step('video reads', 'skipped', "Reading videos is not available in this engine yet: Gremlin's brief rests on each video's feed description.");
+  else if (!given.readVideo) step('video reads', 'skipped', "Reading videos is not available in this engine: Gremlin's brief rests on each video's feed description.");
   else {
-    const react = (plan as StreamPlan).segments.find((segment) => segment.part === 'react');
-    const videos = (react?.plan.items ?? []).filter((item: PlanItem) => item.kind === 'video' && item.embed && !(item.beats ?? []).some((beat) => typeof beat.atSec === 'number')).slice(0, 3);
-    if (!videos.length) step('video reads', 'skipped', 'No video in the react part to read (or each one was read already).');
-    else {
-      const said: string[] = [];
-      let read = 0;
-      let failed = 0;
-      for (const video of videos) {
-        const spent = spentBudget();
-        if (spent) {
-          said.push(`${spent} The rest keep their feed descriptions.`);
-          break;
-        }
-        try {
-          const outcome = outcomeOf(await given.readVideo({ day, itemId: video.id, plan: plan as StreamPlan, projects, now }));
-          await kept(outcome);
-          if (outcome.problem) {
-            failed += 1;
-            said.push(`"${video.title}": ${outcome.problem}`);
-          } else read += 1;
-        } catch (err) {
-          failed += 1;
-          said.push(`"${video.title}": ${reason(err)}`);
-        }
+    const spent = spentBudget();
+    if (spent) step('video reads', 'skipped', `${spent} The videos keep their feed descriptions.`);
+    else
+      try {
+        const answer = took(await given.readVideo(day, modelOpts));
+        const reads = answer.reads ?? [];
+        const ok = reads.filter((one) => one.ok).length;
+        const state: PrepStep['state'] = answer.problem ? 'failed' : ok ? 'done' : reads.length ? 'failed' : 'skipped';
+        step('video reads', state, answer.said ?? answer.problem ?? `${ok} of ${plural(reads.length, 'video')} read.`);
+      } catch (err) {
+        step('video reads', 'failed', `The videos could not be read: ${reason(err)}. They keep their feed descriptions.`);
       }
-      step('video reads', read ? 'done' : failed ? 'failed' : 'skipped', [`Read ${read} of ${plural(videos.length, 'video')} in the react part.`, ...said].join(' '));
-    }
   }
 
   // Tonight's plan as it now stands.

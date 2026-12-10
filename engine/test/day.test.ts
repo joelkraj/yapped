@@ -98,19 +98,21 @@ function fakes(over: Partial<Deps> = {}) {
       note('refresh');
       return plan ?? fakePlan(day);
     },
-    savePlan: async (saved) => {
-      note('save plan');
-      plan = saved;
-    },
     research: async () => ({ decks: [], past: [] }) as never,
     spent: () => ({ usd: 0, unknown: 0 }),
-    sharpen: async () => {
+    // (P16's sharpenDep and readVideoDep: the day and the options the prep hands them.)
+    sharpen: async (day, opts) => {
       note('sharpen');
-      return { detail: 'Sharpened.' };
+      assert.equal(day, DAY);
+      assert.equal(opts.confirm, true);
+      assert.equal(typeof opts.budget, 'function');
+      return { said: 'Sharpened 3 items.', plan: null };
     },
-    readVideo: async ({ itemId }) => {
-      note(`read ${itemId}`);
-      return { detail: 'read' };
+    readVideo: async (day, opts) => {
+      note('read react');
+      assert.equal(day, DAY);
+      assert.equal(opts.projects, deps.projects);
+      return { said: '2 of 3 videos read.', plan: null, reads: [{ itemId: 'vid-0', ok: true, said: '' }, { itemId: 'vid-1', ok: true, said: '' }, { itemId: 'vid-2', ok: false, said: 'refused' }] };
     },
     ...over,
   };
@@ -184,13 +186,13 @@ test('with model false the writer, the paid search, sharpen and the video reads 
   setPlan(fakePlan(DAY, { videos: 3 }));
   const result = await prepareDay({ day: DAY, by: 'command', model: false, readVideos: true, now: NOW }, deps);
   for (const paid of ['writer', 'paid topics', 'sharpen', 'make batch with writer']) assert.ok(!calls.includes(paid), paid);
-  assert.ok(!calls.some((c) => c.startsWith('read ')));
+  assert.ok(!calls.includes('read react'));
   assert.equal(result.steps.find((s) => s.name === 'paid topics')?.state, 'skipped');
   assert.equal(result.steps.find((s) => s.name === 'sharpen')?.state, 'skipped');
   assert.equal(result.steps.find((s) => s.name === 'video reads')?.state, 'skipped');
 });
 
-test('with the model: the paid search, the writer, sharpen and up to three video reads of the react part', async () => {
+test("with the model: the paid search, the writer, sharpen and the react part's video reads, each confirmed by the prep", async () => {
   const { deps, calls, setPlan } = fakes();
   setPlan(fakePlan(DAY, { videos: 4 }));
   const result = await prepareDay({ day: DAY, by: 'command', model: true, readVideos: true, now: NOW }, deps);
@@ -198,12 +200,11 @@ test('with the model: the paid search, the writer, sharpen and up to three video
   assert.ok(calls.includes('writer'));
   assert.ok(calls.includes('make batch with writer'));
   assert.ok(calls.includes('sharpen'));
-  assert.deepEqual(
-    calls.filter((c) => c.startsWith('read ')),
-    ['read vid-0', 'read vid-1', 'read vid-2'],
-  );
+  assert.ok(calls.includes('read react'));
   assert.match(result.steps.find((s) => s.name === 'games')!.detail, /fake-model/);
+  assert.equal(result.steps.find((s) => s.name === 'sharpen')?.detail, 'Sharpened 3 items.');
   assert.equal(result.steps.find((s) => s.name === 'video reads')?.state, 'done');
+  assert.equal(result.steps.find((s) => s.name === 'video reads')?.detail, '2 of 3 videos read.');
 });
 
 test('a spent models budget runs no paid step: the plain rules, and the reason said', async () => {
@@ -212,7 +213,7 @@ test('a spent models budget runs no paid step: the plain rules, and the reason s
   setPlan(fakePlan(DAY, { videos: 2 }));
   const result = await prepareDay({ day: DAY, by: 'timer', model: true, readVideos: true, now: NOW }, deps);
   assert.ok(!calls.includes('paid topics') && !calls.includes('writer') && !calls.includes('sharpen'));
-  assert.ok(!calls.some((c) => c.startsWith('read ')));
+  assert.ok(!calls.includes('read react'));
   assert.ok(calls.includes('make batch model off'));
   assert.ok(result.steps.find((s) => s.name === 'paid topics')!.detail.includes(sentence));
   assert.match(result.steps.find((s) => s.name === 'games')!.detail, /plain rules, because the language models budget/);
@@ -261,7 +262,7 @@ test('calls of unknown cost are counted from the ledger, never taken as nothing'
 
 test('a problem from sharpen or a video read is a line, and the plan is kept as the rules made it', async () => {
   const { deps, setPlan } = fakes({
-    sharpen: async () => ({ problem: 'The reply could not be read.' }),
+    sharpen: async () => ({ problem: 'unreadable', said: 'The reply could not be read.', plan: null }),
     readVideo: async () => {
       throw new Error('403 from the service');
     },
@@ -274,11 +275,10 @@ test('a problem from sharpen or a video read is a line, and the plan is kept as 
   assert.match(result.steps.find((s) => s.name === 'video reads')!.detail, /403/);
 });
 
-test('a plan handed back by sharpen is kept and is what the result describes', async () => {
+test('the plan P16 hands back (and keeps) is what the result describes', async () => {
   const sharpened = { ...fakePlan(), madeBy: 'rules+model' } as StreamPlan;
-  const { deps, calls } = fakes({ sharpen: async () => sharpened });
+  const { deps } = fakes({ sharpen: async () => ({ plan: sharpened, said: 'Sharpened.' }) });
   const result = await prepareDay({ day: DAY, by: 'command', model: true, now: NOW }, deps);
-  assert.ok(calls.includes('save plan'));
   assert.equal(result.stream?.madeBy, 'rules+model');
 });
 
