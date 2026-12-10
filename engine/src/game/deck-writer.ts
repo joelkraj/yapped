@@ -165,9 +165,30 @@ function cleanItems(raw: unknown, numbers: boolean): GameItem[] {
   return out;
 }
 
+/**
+ * The first whole JSON object in a reply. A writer sometimes adds a note, or a second object, after the
+ * deck ("Every Spider-Man movie" failed twice that way): from the first "{" to the last "}" is then not JSON.
+ */
+export function firstObject(reply: string): string | null {
+  const start = reply.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < reply.length; i++) {
+    const c = reply[i];
+    if (inString) {
+      if (c === '\\') i++;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return reply.slice(start, i + 1);
+  }
+  return reply.match(/\{[\s\S]*\}/)?.[0] ?? null;
+}
+
 /** Turn the writer's reply into a deck, with the fixed settings for its format. Throws if it is not usable. */
 export function assemble(req: DeckRequest, reply: string, id: string): Deck {
-  const json = reply.match(/\{[\s\S]*\}/)?.[0];
+  const json = firstObject(reply);
   if (!json) throw new UserError('The deck came back in the wrong shape.', 502);
   const raw = JSON.parse(json) as Record<string, unknown>;
   const theme = text(req.theme, 60);
