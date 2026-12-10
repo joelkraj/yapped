@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { AssetState, Deck, DeckCheck, GameItem, KnowledgeLevel, Opportunity, PreparedChallenge, PreparedStyle, PresetId, ProductionBrief } from '@yapped/shared';
 import { dealCount, deckChecks, redactChecks, showsPictures } from '../game/decks.js';
 import { pictureState } from '../assets/resolve.js';
+import { checkPairClaims, newestFirst, pairBlock, recordLine, resultSaid, type PairFacts, type PairNames } from '../cohost/pair.js';
 import { FRESH_FOR_MS } from '../trends.js';
 import { briefChecks, briefingsFor, cueFits, goalAsSaid, makeBrief, plainBrief, type BriefWriter } from './brief.js';
 import { hidesCategory, leaksIn, mayKnowItems, shownTitle, withinKnowledge } from './knowledge.js';
@@ -261,14 +262,35 @@ function talkingPointsOf(deck: Deck, dealt: ItemRead[], research: Research): str
   return out.slice(0, 5);
 }
 
+/** The record, when it holds a game with a result or a disputed one: what every pair line is made from. */
+const recordOf = (research: Research): PairFacts | null => {
+  const facts = research.pair;
+  return facts && (facts.score.games > 0 || facts.score.disputed > 0) ? facts : null;
+};
+const namesOf = (facts: PairFacts): PairNames => facts.names ?? { creator: '', cohost: 'Gremlin' };
+const ended = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
+
+/** The score between them in one line for the producer's notes: as the caption block states it, or as Joel's own sheet does when his name is not known. */
+export function scoreCallback(facts: PairFacts): string {
+  return pairBlock(facts, { for: 'caption' }) || `The record: ${recordLine(facts)}`;
+}
+
 function callbacksOf(deck: Deck, dealt: ItemRead[], research: Research, bitsUsed?: Map<string, number>, challengesLeft = 1): string[] {
   const out: string[] = [];
+  // The record between them first: the score as it stands (never anything about this deck's category).
+  const facts = recordOf(research);
+  if (facts) out.push(scoreCallback(facts));
   const last = research.past.find((p) => p.deckId === deck.id);
   if (last) {
     const joel = last.creator.map((r) => r.item).slice(0, 4).join(', ');
     const his = last.cohost.map((r) => r.item).slice(0, 4).join(', ');
-    out.push(`Last time on this deck (${day(last.at)}): ${joel ? `Joel ended with ${joel}` : 'Joel ended with nothing'}; ${his ? `Gremlin with ${his}` : 'Gremlin with nothing'}.`);
+    // Who won it, as the record has it (not for a mystery draft: its lines stay as they were).
+    const row = facts && !hidesCategory(deck) ? facts.rows.find((r) => r.sessionId === last.sessionId) : undefined;
+    const names = facts ? namesOf(facts) : null;
+    const said = row && names && !((row.winner === 'creator' || row.winner === 'cohost') && !names[row.winner]) ? resultSaid(row, names) : '';
+    out.push(`Last time on this deck (${day(last.at)}): ${joel ? `Joel ended with ${joel}` : 'Joel ended with nothing'}; ${his ? `Gremlin with ${his}` : 'Gremlin with nothing'}.${said ? ` ${ended(cap(said))}` : ''}`);
   }
+  if (research.pair?.stake) out.push(ended(`On the line today: ${research.pair.stake.text}`));
   for (const r of dealt) {
     if (r.joelTook && !last) out.push(`Joel has had ${r.name} before (${day(r.joelTook.at)}${money(r.joelTook.price)}).`);
   }
@@ -361,6 +383,91 @@ function hooksOf(deck: Deck, dealt: ItemRead[], order: { opener?: string; closer
     case 'top-ten':
       return ['Guess the top ten, one name at a time.'];
   }
+}
+
+/**
+ * With the record, a rematch hook first: who took the last game on this deck, checked against the record
+ * (checkPairClaims, the deck's own last game). Only for a deck played before whose last game there has a
+ * result, never for a mystery draft; otherwise the hooks are exactly as they were.
+ */
+function withRematch(deck: Deck, research: Research, hooks: string[]): string[] {
+  const facts = recordOf(research);
+  if (!facts || hidesCategory(deck) || !research.past.some((p) => p.deckId === deck.id)) return hooks;
+  const names = namesOf(facts);
+  const last = newestFirst(facts.rows).find((row) => row.deckId === deck.id && row.winner !== 'none');
+  const winner = last?.winner;
+  if (!winner || winner === 'none') return hooks;
+  const line = winner === 'draw' ? 'Rematch: the last one was a draw.' : names[winner] ? `Rematch: ${names[winner]} took the last one.` : '';
+  if (!line || checkPairClaims(line, facts, names, { deckId: deck.id }).length) return hooks;
+  return [line, ...hooks];
+}
+
+/**
+ * The briefings with the record: plainly for Joel (his own sheet's line, and the stake), and for a cohost
+ * that is briefed at all, to it as "you", sore when behind and never sure of a win it has not had. A blind
+ * cohost is told nothing here, record or not: the session gives it the record. A sentence that would name
+ * an item (a kept line can) is left out of what a coached cohost is told.
+ */
+function withRecord(briefing: { creator: string; cohost: string }, deck: Deck, research: Research): { creator: string; cohost: string } {
+  const facts = recordOf(research);
+  if (!facts) return briefing;
+  const stake = facts.stake ? ` ${ended(`On the line today: ${facts.stake.text}`)}` : '';
+  const creator = `${briefing.creator} The record between you and ${namesOf(facts).cohost}: ${recordLine(facts)}${stake}`.trim();
+  if (!briefing.cohost) return { creator, cohost: briefing.cohost };
+  const { score } = facts;
+  const mood = score.creator > score.cohost ? ' You are behind: you want this one back, and it stings.' : score.cohost > score.creator ? ' You are ahead, but this one is not won yet.' : '';
+  const said = `${pairBlock(facts, { for: 'cohost' })}${mood}`;
+  const safe = (said.match(/[^.!?]+[.!?]*/g) ?? []).map((part) => part.trim()).filter((part) => part && !leaksIn(part, deck, 'blind').some((leak) => leak.kind === 'item')).join(' ');
+  return { creator, cohost: safe ? `${briefing.cohost} ${safe}` : briefing.cohost };
+}
+
+/** The payoff each format ends on: what the Short is for. */
+function payoffOf(deck: Deck): string {
+  switch (deck.format) {
+    case 'blind-auction':
+      return hidesCategory(deck) ? 'the category coming out over both lineups, then one line each on who won' : 'the two lineups side by side, and who would win, called in one line each';
+    case 'blind-ranking':
+      return 'both boards side by side, and the one thing they ranked furthest apart';
+    case 'who-am-i':
+      return 'the question that cracks it, and the guess';
+    case 'scale-battle':
+    case 'guess-number':
+      return `the guess that lands on the ${deck.noun}, and who got there first`;
+    case 'top-ten':
+      return 'the last name found, or the miss that ends it';
+  }
+}
+
+/**
+ * The producer's hints for the Short, for every challenge (the hook for the first two seconds is hooks[0],
+ * the likely clips are the clip bets): the thing to bring the heat on, the payoff to land, and what
+ * Gremlin will needle Joel about. Judgement, said as such; a needle about the record says only what the
+ * record holds, and with no record or past game it is about the game itself, never an invented fact.
+ */
+function hintsOf(deck: Deck, dealt: ItemRead[], order: { opener?: string; closer?: string; surprise?: string }, research: Research): string[] {
+  const name = (id?: string) => inline(id ? deck.items.find((i) => i.id === id)?.name : undefined);
+  const top = [...dealt].filter((r) => r.stake > 0).sort((a, b) => b.stake - a.stake)[0];
+  let heat: string;
+  if ((deck.format === 'blind-auction' || deck.format === 'blind-ranking') && top) heat = `Bring the heat on ${inline(top.name)}: it is the one Gremlin is most likely to see differently.`;
+  else if ((deck.format === 'blind-auction' || deck.format === 'blind-ranking') && name(order.closer)) heat = `Bring the heat on ${name(order.closer)}: it comes last, when ${deck.format === 'blind-auction' ? 'the money is nearly gone' : 'only the worst slots are left'}.`;
+  else if (deck.format === 'blind-auction') heat = 'Bring the heat on the first big bid: make whoever pays it defend it.';
+  else if (deck.format === 'blind-ranking') heat = 'Bring the heat on number one: where the first thing goes decides the game.';
+  else if (deck.format === 'who-am-i') heat = 'Bring the heat on the question count: every question is one more for the other to laugh at.';
+  else if (deck.format === 'top-ten') heat = 'Bring the heat on the misses: each wrong name is one the other gets to count.';
+  else heat = `Bring the heat on how far off each guess is: say it in a word, and enjoy it.`;
+  const facts = recordOf(research);
+  let needle: string;
+  // (An answer card of a guessing game is never the needle: it would say the answer.)
+  const took = (deck.format === 'blind-auction' || deck.format === 'blind-ranking' ? dealt : []).filter((r) => r.joelTook?.price !== undefined).sort((a, b) => (b.joelTook!.price ?? 0) - (a.joelTook!.price ?? 0))[0];
+  if (facts && facts.score.creator > facts.score.cohost) needle = `Gremlin will needle Joel about this game, not the record, since Gremlin is behind: ${recordLine(facts)}`;
+  else if (facts && facts.score.cohost > facts.score.creator) needle = `Gremlin will needle Joel about the record: ${recordLine(facts)}`;
+  else if (facts && facts.score.disputed > 0) needle = `Gremlin will needle Joel about the game still disputed: he called it his, and it has not been settled.`;
+  else if (took) needle = `Gremlin will needle Joel about paying $${took.joelTook!.price} for ${inline(took.name)} on ${day(took.joelTook!.at)}.`;
+  else
+    needle = `Gremlin will needle Joel about ${
+      deck.format === 'blind-auction' ? 'how he spends: an early big bid is his to mock' : deck.format === 'blind-ranking' ? 'where he puts number one' : deck.format === 'who-am-i' ? 'how many questions he needs' : deck.format === 'top-ten' ? 'the names he misses' : 'how far off his guesses are'
+    }.`;
+  return [heat, `Payoff to land: ${payoffOf(deck)}.`, needle];
 }
 
 /** Rough minutes of recording, from the format and, when there are some, the same deck's past games. */
@@ -524,7 +631,7 @@ function layer(deck: Deck, style: PreparedStyle, research: Research, brief: Prod
     const cohost = `Hold ${own}. You can still change your mind if they win the argument.`;
     positions = { ...(leaksIn(cohost, deck, 'blind').length ? {} : { cohost }), creator: `Take the other side from Gremlin on ${top.name}, and see if you can move him.` };
   }
-  brief.briefing = briefingsFor(brief, deck, positions);
+  brief.briefing = withRecord(briefingsFor(brief, deck, positions), deck, research);
 
   const why = [...whyNow(deck, research, opts.now)];
   const plays = research.past.filter((p) => p.deckId === deck.id);
@@ -542,14 +649,14 @@ function layer(deck: Deck, style: PreparedStyle, research: Research, brief: Prod
     format: hidesCategory(deck) ? 'mystery-draft' : deck.format,
     title: shownTitle(deck),
     why,
-    hooks: hooksOf(deck, dealt, order, research.past.some((p) => p.deckId === deck.id)),
+    hooks: withRematch(deck, research, hooksOf(deck, dealt, order, research.past.some((p) => p.deckId === deck.id))),
     style,
     preset: policy.preset,
     briefId: brief.id,
     assets: assetsOf(deck, brief, research),
     blocked: brief.checks.filter((c) => c.severity === 'block'),
     minutes: minutesOf(deck, research),
-    plan: { conflicts: [...conflictsOf(dealt, deck, research), ...ifsOf(deck, dealt, order, research)].slice(0, 9), talkingPoints: talkingPointsOf(deck, dealt, research), callbacks: callbacksOf(deck, dealt, research, opts.bitsUsed, opts.challengesLeft), clipBets: clipBetsOf(deck, dealt, order, research) },
+    plan: { conflicts: [...conflictsOf(dealt, deck, research), ...ifsOf(deck, dealt, order, research)].slice(0, 9), talkingPoints: [...hintsOf(deck, dealt, order, research), ...talkingPointsOf(deck, dealt, research)], callbacks: callbacksOf(deck, dealt, research, opts.bitsUsed, opts.challengesLeft), clipBets: clipBetsOf(deck, dealt, order, research) },
     briefing: brief.briefing,
     madeBy: brief.madeBy === 'plain' ? 'plain rules on this computer' : brief.madeBy,
   };
