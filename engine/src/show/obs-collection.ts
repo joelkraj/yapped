@@ -3,15 +3,22 @@ import type { ProgramScene } from '@yapped/shared';
 import { OBS_SCENES } from './obs-link.js';
 
 /**
- * The "Yapped" scene collection and profile for OBS 33, made as files Joel imports by hand (Scene
+ * The "Yapped 2" scene collection and profile for OBS 33, made as files Joel imports by hand (Scene
  * Collection, Import; Profile, Import). Nothing here writes into OBS's own settings, and the collection
- * and profile he already has ("Just Chatting", "shorts_factory") are never touched.
+ * and profile he already has ("Just Chatting", "shorts_factory", and the first "Yapped" if he imported
+ * it) are never touched. The name changed with the react scene, so an import of this one can never be
+ * taken for the old one.
  *
  * The camera arrangement (docs/studio/sources.md says why): the studio keeps the camera. Chrome opens it
  * once, records the 4K original as it always has, and shows the same picture in a small clean window of
  * its own ("Yapped camera"). OBS captures that one window, and only that one: the match is on its exact
  * title, so if the window is missing OBS shows nothing rather than another studio window. Each scene is
  * then the camera under the program page, which leaves a clear hole where the camera goes.
+ *
+ * The react scene has a second hole, the large one: the studio's watch window ("Yapped watch"), where
+ * the clip, headline card, post or screenshot being reacted to is shown. It is captured the same way,
+ * by its exact title, so a closed watch window leaves a dark hole and never shows another window; the
+ * page's lower third still names the item.
  *
  * Sound: the creator's mic is opened by OBS as well (Windows lets more than one program read a mic), and
  * the studio's own sound (the cohost, the reader, effects) is taken from Chrome by OBS's application
@@ -38,11 +45,20 @@ export const CAMERA_HOLES: Record<ProgramScene, { x: number; y: number; width: n
   react: { x: 1416, y: 48, width: 456, height: 256 },
 };
 
+/** Where the program page leaves room for the watch window in the react scene (.scene-react .p-watch). */
+export const WATCH_HOLE = { x: 48, y: 48, width: 1344, height: 756 } as const;
+
+/** What the collection is called in OBS. Not "Yapped": that is the first one, which had no watch window. */
+export const COLLECTION_NAME = 'Yapped 2';
+/** What the profile is called in OBS. */
+export const PROFILE_NAME = 'Yapped 2';
+
 const SCENE_ORDER: ProgramScene[] = ['challenge', 'conversation', 'chat', 'react', 'break', 'ending'];
 
 export const SOURCE_NAMES = {
   program: 'Yapped program',
   camera: 'Yapped camera window',
+  watch: 'Yapped watch window',
   mic: 'Creator mic',
   studio: 'Studio sound (cohost, reader, effects)',
 } as const;
@@ -52,6 +68,8 @@ export interface CollectionOptions {
   programUrl: string;
   /** The studio's camera window, as Windows names it. */
   cameraWindow: { title: string; windowClass: string; exe: string };
+  /** The studio's watch window (what is being reacted to), as Windows names it. */
+  watchWindow: { title: string; windowClass: string; exe: string };
   /** The WASAPI id of the creator's mic, or "default" for Windows' default recording device. */
   micDevice: string;
   /** The program running the studio, whose sound OBS takes (Chrome). */
@@ -62,6 +80,7 @@ export interface CollectionOptions {
 
 export const DEFAULT_COLLECTION: Omit<CollectionOptions, 'programUrl'> = {
   cameraWindow: { title: 'Yapped camera - Google Chrome', windowClass: 'Chrome_WidgetWin_1', exe: 'chrome.exe' },
+  watchWindow: { title: 'Yapped watch - Google Chrome', windowClass: 'Chrome_WidgetWin_1', exe: 'chrome.exe' },
   micDevice: 'default',
   studioExe: 'chrome.exe',
   fps: 30,
@@ -145,6 +164,24 @@ function scene(name: string, items: ReturnType<typeof item>[]) {
   };
 }
 
+/**
+ * One window, captured by its exact title. 1 is "window title must match": no fallback to another Chrome
+ * window, so a missing window is blank, never the studio with its directions on it.
+ */
+function windowCapture(name: string, window: CollectionOptions['cameraWindow']) {
+  return source(name, 'window_capture', {
+    window: obsWindow(window.title, window.windowClass, window.exe),
+    priority: 1,
+    // Windows Graphics Capture: the only method that sees Chrome's GPU-drawn windows.
+    method: 2,
+    cursor: false,
+    client_area: true,
+    force_sdr: false,
+    compatibility: false,
+    capture_audio: false,
+  }, 0);
+}
+
 export function buildCollection(options: CollectionOptions) {
   const { cameraWindow } = options;
   const sources: Record<string, unknown>[] = [
@@ -164,19 +201,10 @@ export function buildCollection(options: CollectionOptions) {
       webpage_control_level: 0,
       css: 'body { background-color: rgba(0, 0, 0, 0); margin: 0px auto; overflow: hidden; }',
     }, 0),
-    source(SOURCE_NAMES.camera, 'window_capture', {
-      window: obsWindow(cameraWindow.title, cameraWindow.windowClass, cameraWindow.exe),
-      // 1 is "window title must match": no fallback to another Chrome window, so a missing camera
-      // window is blank, never the studio with its directions on it.
-      priority: 1,
-      // Windows Graphics Capture: the only method that sees Chrome's GPU-drawn windows.
-      method: 2,
-      cursor: false,
-      client_area: true,
-      force_sdr: false,
-      compatibility: false,
-      capture_audio: false,
-    }, 0),
+    windowCapture(SOURCE_NAMES.camera, cameraWindow),
+    // The same for the watch window. Its sound is not taken here: the clip plays in Chrome, so it already
+    // reaches the program mix and the studio track through the studio sound below, once.
+    windowCapture(SOURCE_NAMES.watch, options.watchWindow),
     source(SOURCE_NAMES.mic, 'wasapi_input_capture', { device_id: options.micDevice, use_device_timing: false }, track(TRACKS.program, TRACKS.mic)),
     source(SOURCE_NAMES.studio, 'wasapi_process_output_capture', {
       window: obsWindow('Yapped', cameraWindow.windowClass, options.studioExe),
@@ -186,18 +214,19 @@ export function buildCollection(options: CollectionOptions) {
   ];
   for (const which of SCENE_ORDER) {
     const hole = CAMERA_HOLES[which];
-    const items = [
-      // Bottom first: the camera under the page, showing through the page's hole.
-      ...(hole ? [item(1, SOURCE_NAMES.camera, hole)] : []),
-      item(2, SOURCE_NAMES.program, null),
-      item(3, SOURCE_NAMES.mic, null),
-      item(4, SOURCE_NAMES.studio, null),
+    // Bottom first: the camera (and in the react scene the watch window) under the page, each showing
+    // through a hole of its own.
+    const under = [
+      ...(hole ? [{ name: SOURCE_NAMES.camera, place: hole }] : []),
+      ...(which === 'react' ? [{ name: SOURCE_NAMES.watch, place: WATCH_HOLE }] : []),
     ];
+    const order = [...under, { name: SOURCE_NAMES.program, place: null }, { name: SOURCE_NAMES.mic, place: null }, { name: SOURCE_NAMES.studio, place: null }];
+    const items = order.map((one, i) => item(i + 1, one.name, one.place));
     sources.push(scene(OBS_SCENES[which], items));
   }
   const first = OBS_SCENES.challenge;
   return {
-    name: 'Yapped',
+    name: COLLECTION_NAME,
     current_scene: first,
     current_program_scene: first,
     scene_order: SCENE_ORDER.map((which) => ({ name: OBS_SCENES[which] })),
@@ -224,7 +253,7 @@ export interface ProfileOptions {
 }
 
 /**
- * The "Yapped" profile: a 1920x1080 canvas, NVENC on the graphics card (the CPU is left to the studio and
+ * The "Yapped 2" profile: a 1920x1080 canvas, NVENC on the graphics card (the CPU is left to the studio and
  * the renders), and hybrid MP4, which OBS 33 writes so that a recording cut off by a crash or a power cut
  * still opens. Three audio tracks are recorded; the stream (if Joel ever starts one) carries track 1 only.
  * No stream service is set here: where a stream goes stays in OBS, set by Joel.
@@ -232,7 +261,7 @@ export interface ProfileOptions {
 export function buildProfile(options: ProfileOptions): { 'basic.ini': string; 'recordEncoder.json': string } {
   const lines = [
     '[General]',
-    'Name=Yapped',
+    `Name=${PROFILE_NAME}`,
     '',
     '[Video]',
     'BaseCX=1920',

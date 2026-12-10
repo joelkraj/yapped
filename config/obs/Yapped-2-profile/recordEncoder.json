@@ -1,0 +1,9 @@
+{
+  "rate_control": "CQP",
+  "cqp": 20,
+  "preset": "p5",
+  "tune": "hq",
+  "multipass": "qres",
+  "profile": "high",
+  "bf": 2
+}
