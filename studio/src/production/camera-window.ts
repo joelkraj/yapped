@@ -43,3 +43,18 @@ export function showInCameraWindow(stream: MediaStream | null): void {
   // The picture only: the window makes no sound, so OBS cannot take the mic a second time through it.
   video.srcObject = stream && stream.getVideoTracks().length ? new MediaStream(stream.getVideoTracks()) : null;
 }
+
+/**
+ * Whether the camera window is there for OBS: closed, hidden (Chrome says its page is not visible, as when
+ * it is minimised), or visible. Whether Chrome also reports a window covered by others as hidden depends
+ * on the PC, so 'visible' is not a promise that nothing covers it.
+ */
+export function cameraWindowState(): 'closed' | 'hidden' | 'visible' {
+  if (!popup || popup.closed) return 'closed';
+  try {
+    return popup.document.visibilityState === 'hidden' ? 'hidden' : 'visible';
+  } catch {
+    // A window that can no longer be read is as good as closed for OBS.
+    return 'closed';
+  }
+}
