@@ -16,6 +16,13 @@ import { handleLearning } from './learning/routes.js';
 import { handleShow } from './show/routes.js';
 import { handleReview, sendReviewMedia } from './review/routes.js';
 import { handleHq } from './hq/routes.js';
+import { handlePair } from './cohost/pair-routes.js';
+import { handleStreamModel, readVideoDep, sharpenDep } from './stream/model-routes.js';
+import { handleStream } from './stream/routes.js';
+import { handleDay } from './day-routes.js';
+import { startDayPrep } from './day.js';
+import { keeperLine, startPublishKeeper } from './publish/keeper.js';
+import type { Guard } from './guard.js';
 import { listenForProgram } from './show/program-server.js';
 import { listDecks } from './game/decks.js';
 import { writeDeck, type DeckRequest } from './game/deck-writer.js';
@@ -67,6 +74,34 @@ export interface Engine {
   /** Emits 'finished' with a CaptureReport when a capture session completes. */
   events: EventEmitter;
   close(): Promise<void>;
+}
+
+/**
+ * The day's prep hands the model's two steps to P16 as they are: sharpening the plan and reading its videos.
+ * (Each still goes through the models budget, and runs only when the prep runs with the model.)
+ */
+const modelSteps = { sharpen: sharpenDep, readVideo: readVideoDep };
+
+/**
+ * The route handlers after the engine's own routes, in order. Each answers the paths it owns and returns
+ * true, or false to pass the request on. Exported so a test can walk the mounted routes without a port.
+ * Called only after the guard has passed the request (token and origin).
+ */
+export async function engineHandlers(req: http.IncomingMessage, res: http.ServerResponse, url: URL, guard: Guard): Promise<boolean> {
+  if (await handleLab(req, res, url)) return true;
+  if (await handleProduction(req, res, url, guard)) return true;
+  if (await handlePublishing(req, res, url, guard)) return true;
+  if (await handleLearning(req, res, url, guard)) return true;
+  if (await handleShow(req, res, url, guard)) return true;
+  if (await handleReview(req, res, url, guard)) return true;
+  if (await handleHq(req, res, url, guard)) return true;
+  // The score between the two (GET /api/pair checks the token itself: the server lets that path through for phone pairing).
+  if (await handlePair(req, res, url, guard)) return true;
+  // The model's part of the stream plan before the plan's own routes, which pass those two paths on.
+  if (await handleStreamModel(req, res, url, guard)) return true;
+  if (await handleStream(req, res, url, guard)) return true;
+  if (await handleDay(req, res, url, guard, { keeper: async () => keeperLine(), deps: modelSteps })) return true;
+  return false;
 }
 
 export function startEngine(port: number): Promise<Engine> {
@@ -265,13 +300,7 @@ export function startEngine(port: number): Promise<Engine> {
         return sendJson(res, 200, report);
       }
 
-      if (await handleLab(req, res, url)) return;
-      if (await handleProduction(req, res, url, guard)) return;
-      if (await handlePublishing(req, res, url, guard)) return;
-      if (await handleLearning(req, res, url, guard)) return;
-      if (await handleShow(req, res, url, guard)) return;
-      if (await handleReview(req, res, url, guard)) return;
-      if (await handleHq(req, res, url, guard)) return;
+      if (await engineHandlers(req, res, url, guard)) return;
 
       if (url.pathname.startsWith('/api/')) return sendJson(res, 404, { error: 'not found' });
       if (req.method === 'GET') return serveStatic(url.pathname, res);
@@ -331,6 +360,11 @@ export function startEngine(port: number): Promise<Engine> {
       // Carry on with any session that was being cut when the engine last stopped.
       void resumeProductions().catch(() => undefined);
       void settleRestock().catch(() => undefined);
+      // Sends approved and autopilot posts at their times without the Publish tab open, after a read-only
+      // account check it runs once itself. It decides for itself whether it may run (no key, off, tests).
+      const stopKeeper = startPublishKeeper();
+      // The day's prep, by itself once a day at YAPPED_PREP_AT (06:00 unless set; off turns it off).
+      const stopPrep = startDayPrep(modelSteps);
       // The public program for OBS, on a port of its own (see show/program-server.ts). The engine does not wait on it.
       const programServer = listenForProgram(port);
       if (guard.phoneHost) console.log(`[engine] phone: open https://${guard.phoneHost} and pair it with the code ${guard.pairingCode()}`);
@@ -339,6 +373,8 @@ export function startEngine(port: number): Promise<Engine> {
         events,
         close: () =>
           new Promise<void>((done) => {
+            stopKeeper();
+            stopPrep();
             wss.close();
             server.closeAllConnections();
             server.close(() => void programServer.close().then(done, done));
