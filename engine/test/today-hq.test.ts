@@ -12,6 +12,7 @@ import { handleHq, headquarters, type HqDeps } from '../src/hq/routes.js';
 import { reviewQueue } from '../src/publish/routes.js';
 import { openPublishing } from '../src/publish/service.js';
 import { deckSummary, hooksOpen, nextRow, planRows, planSummary, readBatch, startTab, voiceSummary, waitingLines, type Headquarters as StudioHq } from '../../studio/src/today/view.js';
+import { producerHints } from '../../studio/src/today/day.js';
 
 /**
  * Today as the daily headquarters, over fixture records: what there is to work with, what is waiting on
@@ -421,13 +422,33 @@ test('hooks that may name an item stay folded in a blind or produced challenge; 
   // A hook that names an item (the fixture's SECRET-HOOK-ITEM) is not among what a blind row shows openly.
   assert.ok(!JSON.stringify(rows.map((r) => r.hooks.shown)).includes('SECRET-HOOK-ITEM'));
   // The row keeps the whole challenge for the hand-over, so what keeps the producer's plan (SECRET-ITEM-NAME)
-  // and Gremlin's briefing (SECRET-COHOST-NOTE) off the screen is that the screens never read them: checked
-  // in their source, so a later line rendering c.plan or briefing.cohost fails here.
-  for (const file of ['Today.tsx', 'PhonePlan.tsx']) {
+  // and Gremlin's briefing (SECRET-COHOST-NOTE) off the screen is that the screens never read them directly:
+  // checked in their source, so a later line rendering c.plan or briefing.cohost fails here. The producer's
+  // hints reach Today only through day.ts producerHints, which shows them only from the engine's creator
+  // view (where every sentence naming a blind item is already gone) or for planned entertainment.
+  for (const file of ['Today.tsx', 'PhonePlan.tsx', 'StreamPlanCard.tsx', 'PairCard.tsx']) {
     const source = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'studio', 'src', 'today', file), 'utf8');
     const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     assert.doesNotMatch(code, /\??\.plan\b|\[['"]plan['"]\]|briefing\??\.cohost|talkingPoints|clipBets|\.conflicts\b|\.callbacks\b/, `${file} reads the producer's plan or Gremlin's briefing`);
   }
+  // This fixture is the producer's full copy (no creator view): its blind challenges' hints stay hidden.
+  for (const row of rows.filter((r) => !hooksOpen(r.challenge.preset))) {
+    const hints = producerHints(row.challenge);
+    assert.equal(hints.open, false, `${row.challenge.id}: a full copy of a blind game shows no hints`);
+    assert.ok(!JSON.stringify(hints).includes('SECRET'), `${row.challenge.id}: nothing secret in what is shown`);
+  }
+});
+
+test("the batch answer keeps each challenge's readiness and the stock per kind beside the batch", () => {
+  const readiness = { challenges: [{ challengeId: 'pc-pixar', deckId: 'd', title: 't', ready: true, pictures: 'ready', brief: true, blocked: [], ruleBuiltShort: true }], ready: 1, lines: ['Ready to record: 1 of 1.'] };
+  const stock = { kinds: [{ kind: 'mystery-draft', word: 'Mystery draft', decks: 2, unplayed: 0, daysLeftAtTwoADay: 0, line: 'x' }], decks: 2, unplayed: 0, lines: ['x'] };
+  const read = readBatch(200, { ...batch, readiness, stock });
+  assert.equal(read.kind, 'batch');
+  assert.deepEqual(read.kind === 'batch' && read.readiness, readiness);
+  assert.deepEqual(read.kind === 'batch' && read.stock, stock);
+  // Something that is not a readiness or a stock is left out rather than half-read.
+  const odd = readBatch(200, { ...batch, readiness: 'soon', stock: { kinds: 3 } });
+  assert.ok(odd.kind === 'batch' && !('readiness' in odd) && !('stock' in odd));
 });
 
 test('waiting on you: what needs a look first, then the review, the long-show queue, edits and the schedule', async () => {

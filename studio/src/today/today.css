@@ -56,3 +56,51 @@ button.hq-link { background: none; border: 0; padding: 0; color: var(--muted); f
 .hq-setup[open] > summary { margin-bottom: 12px; }
 .hq-setup .first-use { display: grid; gap: 12px; }
 .hq-draft-buttons { display: flex; gap: 6px; flex: none; }
+
+/* The day's one sheet: the prep line, the producer's hints, the stream plan, the pair and the paid steps. */
+.day-prep-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.day-prep-top strong { font-size: 15px; }
+.day-ok { color: var(--pass); }
+.day-steps { margin: 6px 0 0; padding-left: 20px; }
+.day-warn { color: #e9c46a; }
+.day-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.day-row input, .day-row select { min-width: 0; }
+.day-priced { margin-top: 12px; }
+.day-estimate { display: grid; gap: 4px; border: 1px solid #6b5a2c; border-radius: 10px; padding: 10px 12px; }
+.day-estimate p { margin: 0; }
+.day-estimate button { justify-self: start; }
+
+.day-hints { margin-top: 8px; border-left: 3px solid var(--accent); padding: 2px 0 2px 10px; font-size: 14px; }
+.day-hints dl { margin: 0; display: grid; gap: 4px; }
+.day-hints dl > div { display: grid; grid-template-columns: minmax(120px, 190px) 1fr; gap: 8px; }
+.day-hints dt { color: var(--muted); font-size: 13px; }
+.day-hints dd { margin: 0; overflow-wrap: anywhere; }
+.day-hints-label { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+.day-hints ul { margin: 2px 0 0; padding-left: 20px; font-size: 13px; }
+.day-stock ul { margin: 0; padding-left: 20px; }
+
+.day-parts { display: grid; gap: 4px; }
+.day-part h3 { margin: 12px 0 4px; color: inherit; }
+.day-items { list-style: none; margin: 0; padding: 0; }
+.day-item { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); }
+.day-item:first-child { border-top: 0; }
+.day-item > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.day-item p { margin: 2px 0 0; }
+.day-item.stale { opacity: 0.7; }
+.day-item.backup strong { font-weight: 500; }
+.day-item-buttons { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; flex: none; max-width: 50%; }
+button.day-mini { padding: 2px 8px; font-size: 12px; }
+.day-fresh { color: var(--accent); margin: 8px 0 0; }
+.day-problems { margin: 0 0 8px; padding-left: 20px; }
+.day-forecast { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.day-forecast.bad { border-color: #6e3434; }
+.day-forecast p { margin: 2px 0; }
+.day-find { display: grid; gap: 6px; margin-top: 6px; }
+
+.day-score { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
+.day-receipts { margin: 0; padding-left: 20px; }
+
+.day-money > summary { cursor: pointer; font-weight: 600; }
+.day-paid { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+.day-paid th, .day-paid td { text-align: left; padding: 6px 8px 6px 0; border-top: 1px solid var(--line); vertical-align: top; }
+.day-paid th { color: var(--muted); font-weight: 600; }
