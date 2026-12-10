@@ -177,11 +177,26 @@ const rides = (pick: DeckPick) => pick.reasons.some((r) => r.startsWith('rides "
  * at most two riding this week's topics, and an unplayed deck before any Joel has played. A played deck
  * comes in only when the unplayed ones have run out, and is marked as a replay.
  */
-export function chooseBatch(picks: DeckPick[], count: number, research: Research): { deck: Deck; style: PreparedStyle; replay?: true }[] {
+export function chooseBatch(picks: DeckPick[], count: number, research: Research, lead: readonly string[] = []): { deck: Deck; style: PreparedStyle; replay?: true }[] {
   const chosen: DeckPick[] = [];
   const perFormat = new Map<string, number>();
   const kind = (deck: Deck) => (hidesCategory(deck) ? 'mystery' : deck.format);
   const played = (pick: DeckPick) => pick.played ?? research.past.some((p) => p.deckId === pick.deck.id);
+  // Joel's picks from the pitches go first, before any rule of mix: he chose them. The ones he was shown
+  // last (`lead`, the batch before this one) keep their order, so a day that rolls over at midnight shows
+  // the same games he had not got to yet; then the rest of his picks, best first. Never one he has played.
+  if (research.picked?.size) {
+    const rank = (pick: DeckPick) => {
+      const at = lead.indexOf(pick.deck.id);
+      return at === -1 ? lead.length : at;
+    };
+    const waiting = picks.filter((pick) => research.picked!.has(pick.deck.id) && !played(pick) && !pick.spent && !pick.blocked);
+    for (const pick of [...waiting].sort((a, b) => rank(a) - rank(b))) {
+      if (chosen.length >= count) break;
+      chosen.push(pick);
+      perFormat.set(kind(pick.deck), (perFormat.get(kind(pick.deck)) ?? 0) + 1);
+    }
+  }
   // Unplayed first, one of each kind then a second; then, only when those ran out, played decks the
   // same way; the cap on topics is let go last of all, rather than leave the day short.
   const passes: { replay: boolean; perKind: 1 | 2; capTopics: boolean }[] = [
@@ -286,7 +301,9 @@ export async function makeBatch(opts: BatchOptions = {}): Promise<PreparedBatch>
   const day = opts.day ?? dayOf(now, opts.timeZone);
   const research = opts.research ?? (await gatherResearch({ now, ...withWeekTopics(opts.researchOptions, day, opts.timeZone) }));
   const count = Math.min(6, Math.max(3, Math.round(opts.count ?? 4)));
-  const plan = chooseBatch(weighDecks(research, now), count, research);
+  // The newest batch up to this day, for the order of Joel's picks he has not played yet.
+  const before = research.picked?.size ? (await listBatches()).find((b) => b.day <= day) : undefined;
+  const plan = chooseBatch(weighDecks(research, now), count, research, before?.challenges.map((c) => c.deckId) ?? []);
   const unplayed = plan.filter((p) => !p.replay).length;
   const challenges: PreparedChallenge[] = [];
   const sources = [...research.sources];

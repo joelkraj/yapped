@@ -318,6 +318,8 @@ function Plan({ hq, hqFailed, batch, dayStock, go, refresh }: { hq: Headquarters
       <>
         <p className={batch.kind === 'error' ? 'hq-bad' : 'muted'}>{batch.kind === 'batch' ? 'The producer prepared nothing for today.' : batch.why}</p>
         {batch.kind === 'none' && batch.canPrepare && <p className="muted hq-small">Prepare today, at the top, makes four games by the plain rules: no model, nothing paid.</p>}
+        <details className="hq-more">
+        <summary>Decks left, other games to record, and new decks to accept</summary>
         <StockLines stock={(batch.kind === 'batch' ? batch.stock : null) ?? dayStock} />
         {ideas.length > 0 && (
           <>
@@ -340,14 +342,17 @@ function Plan({ hq, hqFailed, batch, dayStock, go, refresh }: { hq: Headquarters
           </>
         )}
         <NewDecks changed={refresh} />
+        </details>
       </>
     );
   }
-  const rows = planRows(batch.batch, hq);
+  const carried = batch.kind === 'batch' && batch.carried;
+  const rows = planRows(batch.batch, hq).filter((r) => !carried || r.state !== 'recorded');
   const next = nextRow(rows);
   const unavailable = batch.batch.sources.filter((s) => s.state !== 'used');
   return (
     <>
+      {carried && <p className="hq-small">Still up from {dayTitle(batch.batch.day)}: the games you have not recorded yet. Today's list is made at 06:00, with your picks first.</p>}
       <p className="muted hq-summary">
         {planSummary(rows)}
         {hq && batch.batch.day && batch.batch.day !== hq.day ? ` · prepared for ${dayTitle(batch.batch.day)}` : ''}
@@ -357,16 +362,19 @@ function Plan({ hq, hqFailed, batch, dayStock, go, refresh }: { hq: Headquarters
           <PlanCard key={row.challenge.id} row={row} next={row === next} go={go} readiness={batch.readiness} />
         ))}
       </div>
-      {batch.readiness && batch.readiness.lines.length > 0 && <p className="muted hq-small">{batch.readiness.lines.filter((l) => !/unplayed deck/.test(l)).join(' ')}</p>}
-      <StockLines stock={batch.stock ?? dayStock} />
       {!next && rows.every((r) => r.state === 'recorded') && <p className="muted">Everything prepared for today is recorded.</p>}
-      <NewDecks batchId={batch.batch.id} changed={refresh} />
-      {batch.batch.sources.length > 0 && (
-        <p className="muted hq-small">
-          Researched from {batch.batch.sources.filter((s) => s.state === 'used').map((s) => s.name).join(', ') || 'nothing it could reach'}
-          {unavailable.length ? `. Not reached: ${unavailable.map((s) => `${s.name} (${s.state})`).join(', ')}` : ''}.
-        </p>
-      )}
+      <details className="hq-more">
+        <summary>Decks left, new decks to accept, and where the plan came from</summary>
+        {batch.readiness && batch.readiness.lines.length > 0 && <p className="muted hq-small">{batch.readiness.lines.filter((l) => !/unplayed deck/.test(l)).join(' ')}</p>}
+        <StockLines stock={batch.stock ?? dayStock} />
+        <NewDecks batchId={batch.batch.id} changed={refresh} />
+        {batch.batch.sources.length > 0 && (
+          <p className="muted hq-small">
+            Researched from {batch.batch.sources.filter((s) => s.state === 'used').map((s) => s.name).join(', ') || 'nothing it could reach'}
+            {unavailable.length ? `. Not reached: ${unavailable.map((s) => `${s.name} (${s.state})`).join(', ')}` : ''}.
+          </p>
+        )}
+      </details>
     </>
   );
 }
@@ -472,14 +480,39 @@ export function Today({ go }: { go: Go }) {
 
       <PrepHeader day={day} prepare={prepare} />
 
-      <Pitches onBuilt={refresh} />
-
       <section className="panel hq-plan">
         <h2>Today's games</h2>
         <Plan hq={hq} hqFailed={!!hqProblem} batch={batch} dayStock={day?.kind === 'ok' ? day.value.stock : null} go={go} refresh={refresh} />
         <PricedPress what="games" day={today} done={refresh} />
       </section>
 
+      <Pitches onBuilt={refresh} />
+
+      {hq && waiting.length > 0 && (
+        <section className="panel">
+          <h2>Waiting on you</h2>
+          <div className="hq-list">
+            {waiting.map((w) => (
+              <div key={w.key} className={`hq-line ${w.tone}`}>
+                <div>
+                  <strong>{w.text}</strong>
+                  {w.detail && <span className="muted">{w.detail}</span>}
+                </div>
+                {/* The long-show Review tab is named in the line itself; the shell decides which tabs it has. */}
+                {w.link && w.link !== 'review' && (
+                  <button type="button" className={w.tone === 'go' ? '' : 'ghost'} onClick={() => go(w.link as Place)}>
+                    {LINK_WORD[w.key] ?? LINK_WORD[w.link]}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          {hq.inventory.tooShort > 0 && <p className="muted hq-small">{hq.inventory.tooShort} test recordings too short to cut are left out.</p>}
+        </section>
+      )}
+
+      <details className="panel hq-rest">
+        <summary>More: tonight's stream, you and Gremlin, your interests, kit and costs</summary>
       <section className="panel">
         <h2>Tonight's stream</h2>
         <StreamPlanCard day={today} reload={prepared} go={go} />
@@ -523,31 +556,8 @@ export function Today({ go }: { go: Go }) {
         )}
       </details>
 
-      {hq && (
-        <section className="panel">
-          <h2>Waiting on you</h2>
-          {waiting.length === 0 && <p className="muted">Nothing. Every recording is cut and every Short has a decision.</p>}
-          <div className="hq-list">
-            {waiting.map((w) => (
-              <div key={w.key} className={`hq-line ${w.tone}`}>
-                <div>
-                  <strong>{w.text}</strong>
-                  {w.detail && <span className="muted">{w.detail}</span>}
-                </div>
-                {/* The long-show Review tab is named in the line itself; the shell decides which tabs it has. */}
-                {w.link && w.link !== 'review' && (
-                  <button type="button" className={w.tone === 'go' ? '' : 'ghost'} onClick={() => go(w.link as Place)}>
-                    {LINK_WORD[w.key] ?? LINK_WORD[w.link]}
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-          {hq.inventory.tooShort > 0 && <p className="muted hq-small">{hq.inventory.tooShort} test recordings too short to cut are left out.</p>}
-        </section>
-      )}
-
       {hq && <Kit hq={hq} go={go} />}
+      </details>
 
       <details className="panel hq-setup" open={setupOpen} onToggle={(e) => setSetupOpen((e.target as HTMLDetailsElement).open)}>
         <summary>Set-up, first use and preflight{path ? ` · ${done} of ${path.steps.length} done` : ''}</summary>

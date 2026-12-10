@@ -90,6 +90,27 @@ export async function pickedDecks(projects = projectsDir): Promise<Set<string>> 
   return out;
 }
 
+/**
+ * Picks written but not played yet, oldest pitch day first: a deck counts as played once a session folder
+ * holds it (research.ts pastGame reads the same deck/ folder).
+ */
+export async function waitingPicks(projects = projectsDir): Promise<{ deckId: string; theme: string; day: string }[]> {
+  const played = new Set<string>();
+  for (const name of await fsp.readdir(projects).catch(() => [] as string[])) {
+    if (!/^\d{4}-\d\d-\d\d-\d\d-\d\d-\d\d-[0-9a-f]{6}$/.test(name)) continue;
+    for (const f of await fsp.readdir(path.join(projects, name, 'deck')).catch(() => [] as string[])) if (f.endsWith('.json')) played.add(f.slice(0, -5));
+  }
+  const out: { deckId: string; theme: string; day: string }[] = [];
+  const seen = new Set<string>();
+  for (const day of [...(await recentPitches(projects))].sort((a, b) => a.day.localeCompare(b.day)))
+    for (const p of day.pitches)
+      if (p.state === 'built' && p.deckId && !played.has(p.deckId) && !seen.has(p.deckId)) {
+        seen.add(p.deckId);
+        out.push({ deckId: p.deckId, theme: p.theme, day: day.day });
+      }
+  return out;
+}
+
 const PITCH_EXTRA = `
 
 THIS IS A PITCH LIST. The creator reads it over coffee and ticks the games he wants to play today; only those are written. So:

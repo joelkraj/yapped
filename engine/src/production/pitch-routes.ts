@@ -3,7 +3,7 @@ import { budgetBlock } from '../budget/budget.js';
 import { addInterest, forgetInterest, INTEREST_KINDS, loadInterests, setInterest, type InterestKind } from '../creator/interests.js';
 import { localDay } from '../day.js';
 import { readJson, sendJson, UserError } from '../http-util.js';
-import { choosePitches, MINIMUM, pitchDay, readPitches } from './pitches.js';
+import { choosePitches, MINIMUM, pitchDay, readPitches, waitingPicks } from './pitches.js';
 
 /**
  * The morning pitch and Joel's interest memory.
@@ -19,7 +19,7 @@ export async function handlePitches(req: http.IncomingMessage, res: http.ServerR
   const { pathname } = url;
   const day = url.searchParams.get('day') ?? localDay(Date.now());
   if (pathname === '/api/pitches' && req.method === 'GET') {
-    sendJson(res, 200, { day, minimum: MINIMUM, pitches: await readPitches(day) });
+    sendJson(res, 200, { day, minimum: MINIMUM, pitches: await readPitches(day), waiting: await waitingPicks().catch(() => []) });
     return true;
   }
   if (pathname === '/api/pitches' && req.method === 'POST') {

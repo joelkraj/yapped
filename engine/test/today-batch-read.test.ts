@@ -101,8 +101,13 @@ test('opening Today (and refreshing it) reads only: no batch is made until Joel 
     // The creator's view, as the making path gives it.
     assert.deepEqual(found.kind === 'batch' && found.batch.challenges.map((c) => c.id), made.kind === 'batch' && made.batch.challenges.map((c) => c.id));
 
-    // Another day's batch is not today's.
-    assert.equal((await findTodayBatch(api.get, '2026-12-05')).kind, 'none');
+    // A later day with nothing made yet keeps the newest earlier list up, marked as carried over, so
+    // games Joel has not recorded do not vanish at midnight; an earlier day never sees a later one.
+    const next = await findTodayBatch(api.get, '2099-01-01');
+    assert.equal(next.kind === 'batch' && next.carried, true);
+    assert.equal(next.kind === 'batch' && made.kind === 'batch' && next.batch.id, made.kind === 'batch' && made.batch.id);
+    assert.equal((await findTodayBatch(api.get, '2000-01-01')).kind, 'none');
+    assert.deepEqual(fingerprint(projects), after1);
   } finally {
     await api.close();
   }

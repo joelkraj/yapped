@@ -86,7 +86,7 @@ export interface Headquarters {
  * What asking the producer for today's batch came to. A missing route or no batch yet is not a fault;
  * `canPrepare` says the producer is there and could prepare one on Joel's press.
  */
-export type BatchAnswer = { kind: 'none'; why: string; canPrepare?: boolean } | { kind: 'batch'; batch: PreparedBatch; readiness?: BatchReadiness; stock?: BatchStock } | { kind: 'error'; why: string };
+export type BatchAnswer = { kind: 'none'; why: string; canPrepare?: boolean } | { kind: 'batch'; batch: PreparedBatch; readiness?: BatchReadiness; stock?: BatchStock; carried?: true } | { kind: 'error'; why: string };
 
 /** One challenge as ready or not (engine/src/production/showrunner.ts ChallengeReadiness), as every batch answer carries it. */
 export interface ChallengeReady {
@@ -156,7 +156,17 @@ export async function findTodayBatch(get: EngineGet, day: string): Promise<Batch
   const todays = (list as { id?: unknown; day?: unknown; createdAt?: unknown }[])
     .filter((b) => b && b.day === day && typeof b.id === 'string' && /^[a-z0-9-]{1,40}$/.test(b.id))
     .sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
-  if (!todays.length) return { kind: 'none', why: NO_PLAN_YET, canPrepare: true };
+  if (!todays.length) {
+    // Nothing made for today yet (the day rolled over at midnight; the morning prep runs at 06:00): the
+    // newest earlier list stays up, so games Joel picked and has not recorded never vanish at midnight.
+    const earlier = (list as { id?: unknown; day?: unknown; createdAt?: unknown }[])
+      .filter((b) => b && typeof b.day === 'string' && b.day < day && typeof b.id === 'string' && /^[a-z0-9-]{1,40}$/.test(b.id))
+      .sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')))[0];
+    if (!earlier) return { kind: 'none', why: NO_PLAN_YET, canPrepare: true };
+    const res = await get(`${BATCH_LIST_PATH}/${earlier.id as string}`);
+    const answer = readBatch(res.status, await res.json().catch(() => null));
+    return answer.kind === 'batch' ? { ...answer, carried: true } : { kind: 'none', why: NO_PLAN_YET, canPrepare: true };
+  }
   const res = await get(`${BATCH_LIST_PATH}/${todays[0]!.id as string}`);
   const answer = readBatch(res.status, await res.json().catch(() => null));
   // Gone between the two reads: as if there were none.

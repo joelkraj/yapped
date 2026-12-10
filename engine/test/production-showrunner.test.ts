@@ -660,3 +660,21 @@ test('never a deck Joel has played while an unplayed one is left; a replay says 
   assert.ok(batch.sources.some((s) => s.name === 'The mix' && /are replays|is a replay/.test(s.detail)));
   assert.equal(fetched, 0);
 });
+
+test("Joel's picks lead the batch, in the order he was last shown them, and a played pick drops out", () => {
+  const weighed = weighDecks(research, NOW);
+  const ids = weighed.filter((p) => !p.blocked && !p.spent && !research.past.some((g) => g.deckId === p.deck.id)).map((p) => p.deck.id);
+  assert.ok(ids.length >= 5, ids.join(', '));
+  // Five picks; yesterday's list showed three of them in this order.
+  const picks = [ids[4]!, ids[3]!, ids[2]!, ids[1]!, ids[0]!];
+  const withPicks = { ...research, picked: new Set(picks) };
+  const lead = [ids[2]!, 'not-a-deck', ids[4]!, ids[3]!];
+  const plan = chooseBatch(weighDecks(withPicks, NOW), 4, withPicks, lead).map((p) => p.deck.id);
+  assert.deepEqual(plan.slice(0, 3), [ids[2], ids[4], ids[3]]);
+  assert.ok(picks.includes(plan[3]!), 'the fourth is still a pick');
+  // One played since: it is no longer a pick to lead with.
+  const played = { ...withPicks, past: [...research.past, { sessionId: '2026-12-03-10-00-00-abcdef', deckId: ids[2]!, format: 'blind-ranking', at: '2026-12-03T10:00:00Z', creator: [], cohost: [], shorts: [] }] } as typeof research;
+  const after = chooseBatch(weighDecks(played, NOW), 4, played, lead).map((p) => p.deck.id);
+  assert.equal(after[0], ids[4]);
+  assert.ok(!after.slice(0, 3).includes(ids[2]!));
+});

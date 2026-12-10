@@ -28,6 +28,8 @@ interface PitchDay {
 interface Answer {
   minimum: number;
   pitches: PitchDay | null;
+  /** Picks written and not recorded yet, from any day (GET only). */
+  waiting?: { deckId: string; theme: string; day: string }[];
 }
 
 const FORMAT_WORD: Record<string, string> = { 'who-am-i': 'Who am I', 'blind-ranking': 'Blind ranking', 'blind-auction': 'Auction', 'guess-number': 'Guess the number', 'scale-battle': 'Scale battle', 'top-ten': 'Guess the top 10' };
@@ -66,7 +68,8 @@ export function Pitches({ onBuilt }: { onBuilt(): void }) {
     setBusy(what);
     setProblem('');
     try {
-      setAnswer(await fn());
+      const next = await fn();
+      setAnswer((was) => ({ ...next, waiting: next.waiting ?? was?.waiting }));
       setTicked(new Set());
     } catch (err) {
       setProblem(err instanceof Error ? err.message : String(err));
@@ -88,8 +91,24 @@ export function Pitches({ onBuilt }: { onBuilt(): void }) {
   const wanted = day?.pitches.filter((p) => ['liked', 'building', 'built'].includes(p.state)) ?? [];
   const toggle = (id: string) => setTicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
+  // Enough picked games still to record: the new pitches fold away until Joel wants more.
+  const waiting = answer?.waiting ?? [];
+  const enough = waiting.length >= minimum && !working && !ticked.size;
+  if (enough && !wanted.length)
+    return (
+      <details className="panel pitches">
+        <summary>
+          Pick more games · you still have {waiting.length} picked game{waiting.length === 1 ? '' : 's'} to record, so there's no need today
+        </summary>
+        <p className="muted hq-small">Still to record: {waiting.map((w) => w.theme).join(', ')}.</p>
+        {body()}
+      </details>
+    );
+  return <section className="panel pitches">{body()}</section>;
+
+  function body() {
   return (
-    <section className="panel pitches">
+    <>
       <h2>Pick today's games</h2>
       {!day && (
         <>
@@ -137,7 +156,7 @@ export function Pitches({ onBuilt }: { onBuilt(): void }) {
                 .map((p) => (
                   <li key={p.id}>
                     <strong>{p.theme}</strong> <span className="muted">({FORMAT_WORD[p.format] ?? p.format})</span>{' '}
-                    {p.state === 'built' ? <span className="hq-tag pass">Written · in today's games</span> : p.state === 'failed' ? <span className="hq-tag fail" title={p.problem}>Could not be written</span> : <span className="hq-tag warn">{p.state === 'building' ? 'Writing now' : 'Waiting to be written'}</span>}
+                    {p.state === 'built' ? <span className="hq-tag pass">Written · waiting to be played</span> : p.state === 'failed' ? <span className="hq-tag fail" title={p.problem}>Could not be written</span> : <span className="hq-tag warn">{p.state === 'building' ? 'Writing now' : 'Waiting to be written'}</span>}
                   </li>
                 ))}
             </ul>
@@ -145,6 +164,7 @@ export function Pitches({ onBuilt }: { onBuilt(): void }) {
         </>
       )}
       {problem && <p className="hq-bad">{problem}</p>}
-    </section>
+    </>
   );
+  }
 }
