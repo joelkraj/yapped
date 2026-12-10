@@ -6,14 +6,15 @@ import type { Deck, DeckCheck, DeckDraft, DeckDraftView, GameFormat } from '@yap
 import { fallbackPicture } from '../assets/paths.js';
 import { applyPlan, fallbacksOn, onDisk, planFromDisk, type ApplyOptions } from '../assets/resolve.js';
 import { projectsDir } from '../config.js';
-import { assemble, deckPrompt, newDeckId, type DeckRequest } from '../game/deck-writer.js';
+import { budgetBlock } from '../budget/budget.js';
+import { assemble, deckPrompt, looked, newDeckId, withFacts, type DeckRequest } from '../game/deck-writer.js';
 import { check, deckChecks, decksDir as liveDecksDir, redactChecks, showsPictures } from '../game/decks.js';
 import { UserError } from '../http-util.js';
 import { claudeCost } from '../llm/claude.js';
-import { FRESH_FOR_MS, type Trend } from '../trends.js';
+import { FRESH_FOR_MS, lookUp as lookUpOnTheWeb, type LookedUp, type Trend } from '../trends.js';
 import { briefModel, type BriefWriter } from './brief.js';
 import { hidesCategory, shownTitle } from './knowledge.js';
-import { trendOf, type Research } from './research.js';
+import { topicsSource, trendOf, type Research } from './research.js';
 
 /**
  * New decks, for this week's topics that no deck covers, kept apart from the decks a recording can use
@@ -21,9 +22,12 @@ import { trendOf, type Research } from './research.js';
  *
  * - Only the formats that already work are drafted (format-direction: copy the viral games unchanged):
  *   Who Am I, a blind ranking, a mystery draft, an auction draft, a top ten, a scale battle, guess the
- *   number. The topic rides inside the format; the format never changes for the topic.
+ *   number. The topic rides inside the format; the format never changes for the topic. A kind with no
+ *   unplayed deck left is drafted first, so a spent mystery draft is restocked before anything else.
  * - With the producer's model on, the model writes the deck with the deck writer's own instructions
- *   (game/deck-writer.ts), told this week's topic and its names. The deck is checked like any other
+ *   (game/deck-writer.ts), told this week's topic and its names, and what a search of the web says about
+ *   it today (trends.ts lookUp, one call a deck, only while the models budget allows: a spent budget
+ *   writes the deck from the topic alone, as before). The deck is checked like any other
  *   (game/decks.ts check and deckChecks); an item with no picture counts as getting a plain name card,
  *   which is made on this computer when the deck is accepted.
  * - With no model, nothing is made up: the topics' structured data is a mixed list of names (characters,
@@ -222,9 +226,10 @@ const NEEDS_MODEL_SOURCE = 'engine/src/production/drafts.ts';
  * A 'needs-model' item written by the model, in place: same id, same kind, same reasons (less the
  * "needs the model" line). When the model gives nothing usable it stays waiting, and says so.
  */
-async function writeWaiting(draft: DeckDraft, trend: Trend, writer: { write: BriefWriter; name: string }, opts: { now: number; exists?: (rel: string) => boolean }): Promise<DeckDraft> {
+async function writeWaiting(draft: DeckDraft, trend: Trend, writer: { write: BriefWriter; name: string }, opts: { now: number; exists?: (rel: string) => boolean; find?: (req: DeckRequest, kind: DraftKind) => Promise<LookedUp | null> }): Promise<DeckDraft> {
   const kind = draft.format as DraftKind;
-  const deck = await writeDraftDeck(requestFor(trend, kind), writer);
+  const req = requestFor(trend, kind);
+  const deck = await writeDraftDeck(req, writer, opts.find ? await opts.find(req, kind) : null);
   const why = draft.why.filter((w) => w.source !== NEEDS_MODEL_SOURCE);
   if (!deck) return saveDraft({ ...draft, why: [...why, needsModelLine(`${writer.name} gave no usable deck this time. `, draft.estimate)] });
   const { estimate: _e, ...rest } = draft;
@@ -249,14 +254,14 @@ export async function writeNeedsModel(id: string, writer: { write: BriefWriter; 
 }
 
 /** Write one deck with the model, as the deck writer does: two tries at most. Null when it gave nothing usable. */
-export async function writeDraftDeck(req: DeckRequest, writer: { write: BriefWriter }): Promise<Deck | null> {
+export async function writeDraftDeck(req: DeckRequest, writer: { write: BriefWriter }, found: LookedUp | null = null): Promise<Deck | null> {
   const id = newDeckId(req);
-  const prompt = deckPrompt(req);
+  const prompt = deckPrompt(req, looked(found));
   for (let attempt = 0; attempt < 2; attempt++) {
     const reply = await writer.write(prompt.system, prompt.user).catch(() => null);
     if (!reply) continue;
     try {
-      return assemble(req, reply, id);
+      return withFacts(assemble(req, reply, id), found);
     } catch {
       // The wrong shape, or a deck the checks refuse: one more go.
     }
@@ -273,38 +278,78 @@ export interface DraftOptions {
   /** At most this many new decks per batch (2 by default). */
   max?: number;
   exists?: (rel: string) => boolean;
+  /**
+   * How a topic is looked up on the web before the model writes its deck (trends.ts lookUp by default: one
+   * paid search a deck). Asked only with a model writing, and only while the models budget allows.
+   */
+  lookUp?: (theme: string, game: string, notes: string) => Promise<LookedUp | null>;
+  /** Why the models budget allows no call now, or null when it does (budget.ts by default). */
+  budgetBlock?: () => string | null;
 }
 
-/** The next kind for a new deck: the first not in the batch nor drafted this time; else the first not drafted this time; else the first. */
-export function nextKind(taken: ReadonlySet<DraftKind>, drafted: ReadonlySet<DraftKind> = new Set()): DraftKind {
-  return DRAFT_KINDS.find((kind) => !taken.has(kind) && !drafted.has(kind)) ?? DRAFT_KINDS.find((kind) => !drafted.has(kind)) ?? DRAFT_KINDS[0]!;
+/** What each kind of game is, for the web search that looks a topic up. */
+const GAME_FOR_SEARCH: Readonly<Record<DraftKind, string>> = {
+  'who-am-i': 'a guessing game where each player works out a secret character by asking yes-or-no questions',
+  'blind-ranking': 'a game of ranking things one at a time without knowing what comes next',
+  'mystery-draft': 'an auction draft where the players buy things without knowing what they are for',
+  'blind-auction': 'an auction draft where two players bid on things to build the better team',
+  'top-ten': 'a game of naming what is on a top-ten list',
+  'scale-battle': 'a game of guessing a secret thing on a scale',
+  'guess-number': 'a game of guessing a secret number',
+};
+
+/** The web's word on a topic before its deck is written, or null: no search when the models budget is spent, and a failed one is no answer. */
+async function lookedUp(req: DeckRequest, kind: DraftKind, look: NonNullable<DraftOptions['lookUp']>, blocked: () => string | null = () => budgetBlock('models')): Promise<LookedUp | null> {
+  if (!req.theme || blocked()) return null;
+  // (The search itself asks the budget again and notes what it cost: trends.ts lookUp.)
+  return look(req.theme, GAME_FOR_SEARCH[kind], req.notes ?? '').catch(() => null);
+}
+
+/**
+ * The next kind for a new deck: a kind with no unplayed deck left first (so a spent mystery draft is
+ * restocked), then the first not in the batch nor drafted this time; else the first not drafted this
+ * time; else the first. Always one of DRAFT_KINDS.
+ */
+export function nextKind(taken: ReadonlySet<DraftKind>, drafted: ReadonlySet<DraftKind> = new Set(), empty: ReadonlySet<DraftKind> = new Set()): DraftKind {
+  return DRAFT_KINDS.find((kind) => empty.has(kind) && !drafted.has(kind)) ?? DRAFT_KINDS.find((kind) => !taken.has(kind) && !drafted.has(kind)) ?? DRAFT_KINDS.find((kind) => !drafted.has(kind)) ?? DRAFT_KINDS[0]!;
+}
+
+/** The kinds a new deck can be that have no deck Joel has not played (a mystery draft once played is spent). */
+export function emptyKinds(research: Pick<Research, 'decks'> & Partial<Pick<Research, 'past'>>): Set<DraftKind> {
+  const played = new Set((research.past ?? []).map((p) => p.deckId));
+  return new Set(DRAFT_KINDS.filter((kind) => !research.decks.some((deck) => kindOf(deck) === kind && !played.has(deck.id))));
 }
 
 /**
  * Draft new decks for this week's topics that no deck covers, and keep them as drafts (never in
  * games/decks). With a model: decks written and checked. Without: honest 'needs-model' items.
  */
-export async function draftNewDecks(research: Pick<Research, 'trends' | 'decks' | 'trendsAt'>, opts: DraftOptions = {}): Promise<DeckDraft[]> {
+export async function draftNewDecks(research: Pick<Research, 'trends' | 'decks' | 'trendsAt'> & Partial<Pick<Research, 'past' | 'trendsSource'>>, opts: DraftOptions = {}): Promise<DeckDraft[]> {
   const now = opts.now ?? Date.now();
   const max = Math.max(0, Math.min(4, opts.max ?? 2));
   const all = await listDrafts({ all: true });
   const made: DeckDraft[] = [];
+  // Each topic is looked up on the web before the model writes its deck, while the budget allows.
+  const look = opts.writer ? (opts.lookUp ?? ((theme: string, game: string, notes: string) => lookUpOnTheWeb(theme, game, notes, new Date(now)))) : undefined;
+  const lookFor = async (req: DeckRequest, kind: DraftKind) => (look ? lookedUp(req, kind, look, opts.budgetBlock) : null);
   // With the model on, the items that were waiting for it are written first, in place.
-  if (opts.writer) for (const { draft, trend } of waitingForModel(research.trends, all).slice(0, max)) made.push(await writeWaiting(draft, trend, opts.writer, { now, ...(opts.exists ? { exists: opts.exists } : {}) }));
+  if (opts.writer)
+    for (const { draft, trend } of waitingForModel(research.trends, all).slice(0, max)) made.push(await writeWaiting(draft, trend, opts.writer, { now, ...(opts.exists ? { exists: opts.exists } : {}), find: lookFor }));
   const topics = uncoveredTopics(research, all).slice(0, max - made.length);
   const taken = new Set<DraftKind>([...(opts.taken ?? []), ...made.map((d) => d.format as DraftKind)]);
   const drafted = new Set<DraftKind>(made.map((d) => d.format as DraftKind));
+  const empty = emptyKinds(research);
   const age = research.trendsAt ? now - Date.parse(research.trendsAt) : null;
   for (const trend of topics) {
-    const kind = nextKind(taken, drafted);
+    const kind = nextKind(taken, drafted, empty);
     drafted.add(kind);
     const why: DeckDraft['why'] = [
-      { text: age !== null && age < FRESH_FOR_MS ? `Rides "${trend.topic}", this week: ${trend.what}` : `Rides "${trend.topic}", from topics looked up ${age === null ? 'at an unknown time' : `${Math.floor(age / 86_400_000)} days ago`} (check people still talk about it): ${trend.what}`, source: 'projects/_plan/trends.json', ...(research.trendsAt ? { at: research.trendsAt } : {}) },
-      { text: `No deck rides it yet. ${KIND_WORD[kind]} is one of the formats that already work: the topic goes inside it unchanged.`, source: 'research/themes.md' },
+      { text: age !== null && age < FRESH_FOR_MS ? `Rides "${trend.topic}", this week: ${trend.what}` : `Rides "${trend.topic}", from topics looked up ${age === null ? 'at an unknown time' : `${Math.floor(age / 86_400_000)} days ago`} (check people still talk about it): ${trend.what}`, source: topicsSource(research), ...(research.trendsAt ? { at: research.trendsAt } : {}) },
+      { text: `No deck rides it yet. ${KIND_WORD[kind]} is one of the formats that already work: the topic goes inside it unchanged.${empty.has(kind) ? ` You have no unplayed ${KIND_WORD[kind].toLowerCase()} deck left, so this kind is drafted first.` : ''}`, source: 'research/themes.md' },
     ];
     const base = { v: 1 as const, id: newDraftId(now), createdAt: new Date(now).toISOString(), format: kind, topic: trend.topic, why };
     const req = requestFor(trend, kind);
-    const deck = opts.writer ? await writeDraftDeck(req, opts.writer) : null;
+    const deck = opts.writer ? await writeDraftDeck(req, opts.writer, await lookFor(req, kind)) : null;
     let draft: DeckDraft;
     if (deck) {
       draft = { ...base, state: 'draft', title: draftTitle(kind, deck, trend.topic), madeBy: opts.writer!.name, deck, checks: draftChecks(deck, { exists: opts.exists, now }) };
