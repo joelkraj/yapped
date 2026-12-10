@@ -5,7 +5,10 @@ import { handToLive } from '../learning/prepared';
 import { phoneLayoutNow } from '../Phone';
 import { nextStep, type FirstUse as Path } from '../learning/view';
 import { NewDecks } from './NewDecks';
-import { ASSET_WORD, deckSummary, findTodayBatch, localDay, nextRow, planRows, planSummary, prepareTodayBatch, PRESET_WORD, PROFILE_MARK, STYLE_WORD, voiceSummary, waitingLines, type BatchAnswer, type Headquarters, type PlanRow } from './view';
+import { PairCard } from './PairCard';
+import { PricedPress, StreamPlanCard } from './StreamPlanCard';
+import { DAY_PATH, paidRows, prepareRequest, prepLine, producerHints, readDay, readinessFor, readinessTags, readPrepResult, send, spentLine, stepLines, stockRows, type DayAnswer, type EngineCall, type Hints, type PrepResult, type Reach } from './day';
+import { ASSET_WORD, deckSummary, findTodayBatch, localDay, nextRow, planRows, planSummary, PRESET_WORD, PROFILE_MARK, STYLE_WORD, voiceSummary, waitingLines, type BatchAnswer, type BatchReadiness, type BatchStock, type Headquarters, type PlanRow } from './view';
 import './today.css';
 
 /**
@@ -13,9 +16,13 @@ import './today.css';
  * on Joel, and what there is to work with, with the first-use path and preflight folded underneath.
  *
  * Opening it only reads: GET /api/hq (engine/src/hq), the producer's list of kept batches and today's by
- * id (never GET /api/production/batches/today, which makes a batch when there is none: that waits for the
- * "Prepare today's plan" press), the new decks waiting on Joel (NewDecks), and the first-use path's GET. Nothing here starts a recording, posts, connects an account or asks a
- * provider anything. "Record this" hands the deck, preset and brief to the familiar Live screen (the
+ * id (never GET /api/production/batches/today, which makes a batch when there is none), GET /api/day (when
+ * the day was prepared, the paid steps, the stock), tonight's stream plan (StreamPlanCard), the pair record
+ * and last night's callbacks (PairCard), the new decks waiting on Joel (NewDecks), and the first-use path's
+ * GET. One press, "Prepare today", prepares the whole day for free (POST /api/day/prepare with model false:
+ * the pair record, free topics, the games, the stream plan). The presses that spend show the engine's
+ * estimate first and need a second press. Nothing here starts a recording, posts, connects an account or asks a
+ * provider anything on opening. "Record this" hands the deck, preset and brief to the familiar Live screen (the
  * same hand-over the first-use path uses), where PrepPanel shows the brief and checks and Start works
  * as it always has.
  */
@@ -51,8 +58,13 @@ function record(go: Go, deckId: string, preset: string, briefId?: string) {
   go('live');
 }
 
+const call: EngineCall = (path, init) => engineFetch(path, init);
+
 function useReads() {
   const [hq, setHq] = useState<Headquarters | null>(null);
+  const [day, setDay] = useState<Reach<DayAnswer> | null>(null);
+  /** Bumped after a prepare press: the stream plan and the pair card read again. */
+  const [prepared, setPrepared] = useState(0);
   const [hqProblem, setHqProblem] = useState('');
   const [batch, setBatch] = useState<BatchAnswer | null>(null);
   const [path, setPath] = useState<Path | null>(null);
@@ -65,7 +77,7 @@ function useReads() {
   }, []);
   // A read still on its way is not asked again: on a busy computer (rendering) the records can take
   // longer than the refresh, and asking again would only queue more of the same work.
-  const asking = useRef({ hq: false, batch: false, path: false });
+  const asking = useRef({ hq: false, batch: false, path: false, day: false });
 
   useEffect(() => {
     const once = (key: keyof typeof asking.current, read: () => Promise<void>) => {
@@ -90,6 +102,9 @@ function useReads() {
         .then((got) => void (!gone.current && setBatch(got)))
         .catch((err: unknown) => void (!gone.current && setBatch({ kind: 'error', why: err instanceof Error ? err.message : String(err) }))),
     );
+    once('day', () =>
+      send(call, { path: `${DAY_PATH}?day=${encodeURIComponent(localDay())}`, method: 'GET' }, "The day's prep", readDay).then((got) => void (!gone.current && setDay(got))),
+    );
     once('path', () =>
       engineFetch('/api/learning/first-use')
         .then(async (res) => (res.ok ? ((await res.json()) as Path) : null))
@@ -108,20 +123,103 @@ function useReads() {
       document.removeEventListener('visibilitychange', back);
     };
   }, []);
-  /** Joel's press: the producer prepares today's batch by the plain rules (free, no model). */
-  const prepare = async () => {
-    try {
-      setBatch(await prepareTodayBatch(engineFetch));
-    } catch (err) {
-      setBatch({ kind: 'error', why: err instanceof Error ? err.message : String(err) });
-    }
+  /** Read everything again now (after Joel accepted a new deck, or the day was prepared: the plan and the decks have changed). */
+  const refresh = () => {
+    setTick((n) => n + 1);
+    setPrepared((n) => n + 1);
   };
-  /** Read everything again now (after Joel accepted a new deck: the plan and the decks have changed). */
-  const refresh = () => setTick((n) => n + 1);
-  return { hq, hqProblem, batch, path, prepare, refresh };
+  /** Joel's one press: the whole day, free (the pair record, free topics, the games, the stream plan). */
+  const prepare = async (): Promise<Reach<PrepResult>> => {
+    const got = await send(call, prepareRequest(localDay()), 'Preparing the whole day', readPrepResult);
+    if (!gone.current) refresh();
+    return got;
+  };
+  return { hq, hqProblem, batch, day, path, prepare, refresh, prepared };
 }
 
-function PlanCard({ row, next, go }: { row: PlanRow; next: boolean; go: Go }) {
+/**
+ * The header line, always shown: "Prepared 07:02 (by the morning timer)" or "Not prepared: <why>", with the
+ * one button that prepares the day, and under it what the press did, step by step.
+ */
+function PrepHeader({ day, prepare }: { day: Reach<DayAnswer> | null; prepare(): Promise<Reach<PrepResult>> }) {
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<Reach<PrepResult> | null>(null);
+  const status = done?.kind === 'ok' ? done.value : day?.kind === 'ok' ? day.value.status : null;
+  const line = !day && !done ? { text: 'Asking when today was prepared…', tone: 'warn' as const } : day?.kind === 'absent' && !done ? { text: 'Not prepared: this engine cannot prepare the whole day yet.', tone: 'warn' as const } : day?.kind === 'error' && !done ? { text: `Not prepared: ${day.why}`, tone: 'bad' as const } : prepLine(status);
+  const steps = done?.kind === 'ok' ? stepLines(done.value) : [];
+  const spent = done?.kind === 'ok' ? spentLine(done.value.spent) : '';
+  return (
+    <section className="panel day-prep">
+      <div className="day-prep-top">
+        <strong className={line.tone === 'pass' ? 'day-ok' : line.tone === 'bad' ? 'hq-bad' : ''}>{line.text}</strong>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void prepare()
+              .then(setDone)
+              .finally(() => setBusy(false));
+          }}
+        >
+          {busy ? 'Preparing…' : 'Prepare today'}
+        </button>
+      </div>
+      <p className="muted hq-small">The score, this week's topics from free feeds, four games and tonight's stream plan, by the plain rules: no model, nothing paid.</p>
+      {done && done.kind !== 'ok' && <p className="hq-small hq-bad">{done.why}</p>}
+      {steps.length > 0 && (
+        <ul className="day-steps">
+          {steps.map((s, i) => (
+            <li key={i} className={`hq-small ${s.tone === 'bad' ? 'hq-bad' : s.tone === 'warn' ? 'muted' : ''}`}>
+              {s.text}
+            </li>
+          ))}
+        </ul>
+      )}
+      {spent && <p className="hq-small muted">{spent}</p>}
+    </section>
+  );
+}
+
+/** The producer's hints for the Short, shown plainly: what to open on, push, land, expect, and call back to. */
+function HintsBlock({ hints }: { hints: Hints }) {
+  const rows: [string, string | undefined][] = [
+    ['Hook, first two seconds', hints.hook],
+    ['Rematch', hints.rematch],
+    ['Bring the heat on', hints.heat],
+    ['Payoff to land', hints.payoff],
+    ['Gremlin will needle you about', hints.needle],
+    ['True callback', hints.callback],
+  ];
+  const shown = rows.filter(([, text]) => text);
+  if (!shown.length && !hints.clips.length) return null;
+  return (
+    <div className="day-hints">
+      <dl>
+        {shown.map(([label, text]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{text}</dd>
+          </div>
+        ))}
+      </dl>
+      {hints.clips.length > 0 && (
+        <>
+          <p className="day-hints-label">Likely clips</p>
+          <ul>
+            {hints.clips.map((c) => (
+              <li key={c}>{c}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+function PlanCard({ row, next, go, readiness }: { row: PlanRow; next: boolean; go: Go; readiness?: BatchReadiness }) {
+  const ready = readinessFor(readiness, row.challenge.id);
+  const hints = producerHints(row.challenge);
   const c = row.challenge;
   const why = c.why?.[0];
   return (
@@ -143,6 +241,15 @@ function PlanCard({ row, next, go }: { row: PlanRow; next: boolean; go: Go }) {
         {row.state === 'recorded' && <span className="hq-tag pass">✓ Recorded</span>}
         {row.state === 'blocked' && <span className="hq-tag fail">Held back</span>}
       </div>
+      {ready && row.state !== 'recorded' && (
+        <div className="hq-assets">
+          {readinessTags(ready).map((t, i) => (
+            <span key={i} className={`hq-tag ${t.tone}`}>
+              {t.text}
+            </span>
+          ))}
+        </div>
+      )}
       {row.state === 'blocked' && (
         <>
           {row.why && <p className="hq-bad">{row.why}</p>}
@@ -164,7 +271,8 @@ function PlanCard({ row, next, go }: { row: PlanRow; next: boolean; go: Go }) {
               {why.text} <span className="muted">({why.source})</span>
             </p>
           )}
-          {row.hooks.shown.length > 0 && <p className="hq-hook">“{row.hooks.shown[0]}”</p>}
+          {hints.open && <HintsBlock hints={hints} />}
+          {!hints.open && row.hooks.shown.length > 0 && <p className="hq-hook">“{row.hooks.shown[0]}”</p>}
           <div className="hq-assets">
             {row.needs.length === 0 && c.assets?.length > 0 && <span className="hq-tag pass">Assets ready</span>}
             {row.needs.map((a, i) => (
@@ -173,11 +281,11 @@ function PlanCard({ row, next, go }: { row: PlanRow; next: boolean; go: Go }) {
               </span>
             ))}
           </div>
-          {(c.briefing?.creator || row.hooks.hidden > 0 || row.hooks.shown.length > 1) && (
+          {(c.briefing?.creator || (!hints.open && (row.hooks.hidden > 0 || row.hooks.shown.length > 1))) && (
             <details className="hq-more">
-              <summary>Your briefing{row.hooks.hidden ? ' and hooks' : ''}</summary>
+              <summary>Your briefing{!hints.open && row.hooks.hidden ? ' and hooks' : ''}</summary>
               {c.briefing?.creator && <p className="prep-briefing">{c.briefing.creator}</p>}
-              {row.hooks.hidden > 0 && (
+              {!hints.open && row.hooks.hidden > 0 && (
                 <>
                   <p className="muted">The hooks are written for the edit and may name items you will be dealt. Read them after recording if you want to play it blind.</p>
                   <details className="hq-more">
@@ -190,7 +298,7 @@ function PlanCard({ row, next, go }: { row: PlanRow; next: boolean; go: Go }) {
                   </details>
                 </>
               )}
-              {row.hooks.shown.length > 1 && (
+              {!hints.open && row.hooks.shown.length > 1 && (
                 <ul>
                   {row.hooks.shown.slice(1).map((h) => (
                     <li key={h}>{h}</li>
@@ -206,8 +314,26 @@ function PlanCard({ row, next, go }: { row: PlanRow; next: boolean; go: Go }) {
   );
 }
 
-function Plan({ hq, hqFailed, batch, go, prepare, refresh }: { hq: Headquarters | null; hqFailed: boolean; batch: BatchAnswer | null; go: Go; prepare(): Promise<void>; refresh(): void }) {
-  const [preparing, setPreparing] = useState(false);
+/** One stock line per kind; a kind with no unplayed deck in the warning colour, with what to do. */
+function StockLines({ stock }: { stock: BatchStock | null | undefined }) {
+  const rows = stockRows(stock);
+  if (!rows.length) return null;
+  return (
+    <div className="day-stock">
+      <h3>Decks left to play</h3>
+      <ul>
+        {rows.map((r) => (
+          <li key={r.text} className={`hq-small${r.warn ? ' day-warn' : ''}`}>
+            {r.text}
+            {r.advice ? <span className="muted"> · {r.advice}</span> : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function Plan({ hq, hqFailed, batch, dayStock, go, refresh }: { hq: Headquarters | null; hqFailed: boolean; batch: BatchAnswer | null; dayStock: BatchStock | null; go: Go; refresh(): void }) {
   // Wait for both answers: a plan shown before the records are read could offer a deck that is gone.
   if (!batch || (!hq && !hqFailed)) return <p className="muted">Asking the producer for today's plan…</p>;
   if (batch.kind !== 'batch' || !batch.batch.challenges.length) {
@@ -215,21 +341,8 @@ function Plan({ hq, hqFailed, batch, go, prepare, refresh }: { hq: Headquarters 
     return (
       <>
         <p className={batch.kind === 'error' ? 'hq-bad' : 'muted'}>{batch.kind === 'batch' ? 'The producer prepared nothing for today.' : batch.why}</p>
-        {batch.kind === 'none' && batch.canPrepare && (
-          <p>
-            <button
-              type="button"
-              disabled={preparing}
-              onClick={() => {
-                setPreparing(true);
-                void prepare().finally(() => setPreparing(false));
-              }}
-            >
-              {preparing ? 'Preparing…' : "Prepare today's plan"}
-            </button>{' '}
-            <span className="muted">From what this computer knows, by the plain rules: no model, nothing paid.</span>
-          </p>
-        )}
+        {batch.kind === 'none' && batch.canPrepare && <p className="muted hq-small">Prepare today, at the top, makes four games by the plain rules: no model, nothing paid.</p>}
+        <StockLines stock={(batch.kind === 'batch' ? batch.stock : null) ?? dayStock} />
         {ideas.length > 0 && (
           <>
             <h3>Or record one of these as a produced challenge</h3>
@@ -265,9 +378,11 @@ function Plan({ hq, hqFailed, batch, go, prepare, refresh }: { hq: Headquarters 
       </p>
       <div className="hq-cards">
         {rows.map((row) => (
-          <PlanCard key={row.challenge.id} row={row} next={row === next} go={go} />
+          <PlanCard key={row.challenge.id} row={row} next={row === next} go={go} readiness={batch.readiness} />
         ))}
       </div>
+      {batch.readiness && batch.readiness.lines.length > 0 && <p className="muted hq-small">{batch.readiness.lines.filter((l) => !/unplayed deck/.test(l)).join(' ')}</p>}
+      <StockLines stock={batch.stock ?? dayStock} />
       {!next && rows.every((r) => r.state === 'recorded') && <p className="muted">Everything prepared for today is recorded.</p>}
       <NewDecks batchId={batch.batch.id} changed={refresh} />
       {batch.batch.sources.length > 0 && (
@@ -359,7 +474,9 @@ function Kit({ hq, go }: { hq: Headquarters; go: Go }) {
 }
 
 export function Today({ go }: { go: Go }) {
-  const { hq, hqProblem, batch, path, prepare, refresh } = useReads();
+  const { hq, hqProblem, batch, day, path, prepare, refresh, prepared } = useReads();
+  const today = localDay();
+  const paid = day?.kind === 'ok' ? paidRows(day.value.paid) : [];
   const [setupOpen, setSetupOpen] = useState(false);
   const waiting = hq ? waitingLines(hq) : [];
   const step = path ? nextStep(path.steps) : null;
@@ -377,10 +494,54 @@ export function Today({ go }: { go: Go }) {
       </div>
       {hqProblem && <p className="notice">{hqProblem}</p>}
 
+      <PrepHeader day={day} prepare={prepare} />
+
       <section className="panel hq-plan">
-        <h2>Today's plan</h2>
-        <Plan hq={hq} hqFailed={!!hqProblem} batch={batch} go={go} prepare={prepare} refresh={refresh} />
+        <h2>Today's games</h2>
+        <Plan hq={hq} hqFailed={!!hqProblem} batch={batch} dayStock={day?.kind === 'ok' ? day.value.stock : null} go={go} refresh={refresh} />
+        <PricedPress what="games" day={today} done={refresh} />
       </section>
+
+      <section className="panel">
+        <h2>Tonight's stream</h2>
+        <StreamPlanCard day={today} reload={prepared} go={go} />
+      </section>
+
+      <section className="panel">
+        <h2>You and Gremlin</h2>
+        <PairCard day={today} reload={prepared} />
+      </section>
+
+      <details className="panel day-money">
+        <summary>What costs money today{paid.length ? ` · ${paid.length} paid steps` : ''}</summary>
+        {!day && <p className="muted hq-small">Reading…</p>}
+        {day && day.kind !== 'ok' && <p className={`hq-small ${day.kind === 'absent' ? 'muted' : 'hq-bad'}`}>{day.why}</p>}
+        {day?.kind === 'ok' && paid.length === 0 && <p className="muted hq-small">The engine listed no paid steps.</p>}
+        {paid.length > 0 && (
+          <table className="day-paid">
+            <thead>
+              <tr>
+                <th>Step</th>
+                <th>When it runs</th>
+                <th>Cost</th>
+                <th>Key</th>
+                <th>Without it</th>
+              </tr>
+            </thead>
+            <tbody>
+              {paid.map((p) => (
+                <tr key={p.step}>
+                  <td>{p.step}</td>
+                  <td>{p.when}</td>
+                  <td>{p.cost}</td>
+                  <td>{p.key}</td>
+                  <td>{p.fallback}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </details>
 
       {hq && (
         <section className="panel">
