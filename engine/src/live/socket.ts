@@ -70,8 +70,16 @@ import type { Deck, GameItem, GameState } from '@yapped/shared';
 import { isChain, openCohost } from './cohost.js';
 import type { LiveCohost } from './grok-voice.js';
 import { programTap } from '../show/program.js';
-import { checkChat, showTap } from '../show/show-link.js';
-import { chatDesk } from '../show/chat-desk.js';
+import { checkChat, engineShows, showTap } from '../show/show-link.js';
+import { chatDesk, chatFlags } from '../show/chat-desk.js';
+import { itemOn } from '../show/shows.js';
+import { briefOf } from '../show/items.js';
+import type { ItemBrief } from '@yapped/shared';
+import { contextBlock } from '../cohost/context.js';
+import { itemText, pauseCue, segmentSetup } from '../cohost/stream-setup.js';
+import { pairBlock, type PairFacts, type PairNames } from '../cohost/pair.js';
+import { pairFacts } from '../cohost/pair-store.js';
+import { createWatching, WATCH_STALE_MS } from './watching.js';
 
 /**
  * What the cohost is told the show is when no game is on. It used to be told to react to whatever the
@@ -81,6 +89,68 @@ import { chatDesk } from '../show/chat-desk.js';
  */
 export const DEFAULT_SETUP =
   'No game is running. You are half of this conversation, not its audience: answer what they bring up and ask about it, and when it goes quiet bring something up yourself (something you watched, something they told you before, a question about their day).';
+
+const ITEM_KINDS: ReadonlySet<string> = new Set(['video', 'post', 'headline', 'topic']);
+const ITEM_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/**
+ * An item as the show hands it to the session (show/items.ts briefOf), checked again here: it arrives as
+ * a command, and a command can be anything. Null for one that is not an item; words over their size are cut.
+ */
+export function readBrief(raw: unknown): ItemBrief | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const words = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max).trim() : '');
+  const title = words(r.title, 120);
+  const source = words(r.source, 60);
+  if (typeof r.id !== 'string' || !ITEM_ID.test(r.id) || typeof r.kind !== 'string' || !ITEM_KINDS.has(r.kind) || !title || !source) return null;
+  const brief: ItemBrief = { id: r.id, kind: r.kind as ItemBrief['kind'], title, source };
+  for (const [key, max] of [['text', 600], ['author', 60], ['via', 20], ['summary', 600], ['cohost', 700]] as const) {
+    const kept = words(r[key], max);
+    if (kept) brief[key] = kept;
+  }
+  if (Array.isArray(r.beats)) {
+    const beats = r.beats.slice(0, 6).flatMap((one) => {
+      const b = (one && typeof one === 'object' ? one : {}) as Record<string, unknown>;
+      const note = words(b.note, 160);
+      if (!note) return [];
+      return typeof b.atSec === 'number' && Number.isFinite(b.atSec) && b.atSec >= 0 ? [{ note, atSec: b.atSec }] : [{ note }];
+    });
+    if (beats.length) brief.beats = beats;
+  }
+  return brief;
+}
+
+/**
+ * The platform a chat line may be said to come from, as the chat desk rules (show/chat-desk.ts): its
+ * verdict names it, or says null when it must not be named (the Twitch rule). A desk that says nothing of
+ * it leaves the line's own platform.
+ */
+export function chatPlace(checked: object, place: string): string {
+  const said = (checked as { platform?: unknown }).platform;
+  if (said === null) return '';
+  return typeof said === 'string' ? said : place;
+}
+
+/** Whether a chat line not put in front of the cohost is kept for it to bring up later: only a clean line, and only while the chat is open. */
+export function keepsUnread(checked: { flags: readonly unknown[] }): boolean {
+  const mode = (checked as { mode?: unknown }).mode;
+  return !checked.flags.length && (mode === undefined || mode === 'open');
+}
+
+/** The longest a session waits for the record between the two of them before it starts without it. */
+const PAIR_WAIT_MS = 3000;
+
+/** Why a chat line was not handed over, in words for the creator's desk. */
+const FLAG_WORDS: Record<string, string> = {
+  instruction: 'an instruction to the cohost',
+  leak: 'a request for something hidden',
+  publish: 'a request to post something',
+  move: 'a game move',
+  command: 'a bot command',
+  link: 'a link',
+  abuse: 'abuse',
+  personal: 'personal details',
+};
 /**
  * The small words of the languages the voice service drifts into. (None that is also an English word.)
  * The second line since 2026-11-25: "Necesito ese perro en mi búnker." (test game auction-gemini-replay
@@ -1013,6 +1083,11 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     url.searchParams,
     (state) => {
       showNow = state;
+      // The show has moved on to another segment: a clip of this one has stopped, and its item is off.
+      if (state.segmentId !== url.searchParams.get('segment')) {
+        clipStopped('the show moved on to another part');
+        itemOff();
+      }
       sendShow(directed ? directed.state() : state);
     },
     undefined,
@@ -1024,6 +1099,143 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     log(stamped);
     recording.note(stamped);
   };
+
+  /**
+   * A part of a stream (see cohost/stream-setup.ts and live/watching.ts). The item that is on is kept
+   * here, as the cohost was told it: a voice that was busy, or that was opened again, never loses it,
+   * and every pause of a clip is the cohost's way in. While a clip plays the cohost hears silence (the
+   * clip's sound in the mic would be answered as if they had said it), what it starts saying is held
+   * back, chat waits for the pause, and the clip's stretch is marked for the edit to leave out, without
+   * ever fighting the creator's own Leave out marks.
+   */
+  const watch = createWatching({ listen: env('YAPPED_WATCH_LISTEN') === 'on' });
+  let itemBrief: ItemBrief | null = null;
+  /** Its words did not reach the cohost (the voice was mid-line for too long): the next pause carries all of it. */
+  let itemUntold = false;
+  /** The item open talk has already offered as a thread (see openTalk). */
+  let itemOffered = '';
+  /** When the clip now playing began, and what reached this session from the chat while it did. */
+  let clipFrom = 0;
+  let pickedHeld: { who: string; text: string } | null = null;
+  let giftsHeld: string[] = [];
+  /** A reply that began while a clip played: never played, recorded or shown (see send). */
+  let clipWithheld: number | null = null;
+  /** One of its own leave-out marks, through the creator's own mark path (production/direction.ts). */
+  const ownMark = (kind: 'exclude-start' | 'exclude-end', atEpochMs = Date.now()) => {
+    directed?.command({ type: 'mark', kind, atEpochMs, note: `clip playing: ${itemBrief?.title ?? 'a clip'}`.slice(0, 200) });
+  };
+  /** The clip stopped, for whatever reason: its own interval, if one is open, is closed. */
+  const clipStopped = (why: string) => {
+    if (watch.onStopped() !== 'close') return;
+    ownMark('exclude-end');
+    log({ type: 'trace', what: `the clip's leave-out stretch was closed: ${why}` });
+  };
+  /** The item's span, in the session's events and its recording: for chapters, captions and later clipping. */
+  const itemKept = (brief: ItemBrief, state: 'on' | 'off') => keep({ type: 'item', id: brief.id, kind: brief.kind, title: brief.title, source: brief.source, state });
+  const itemOff = () => {
+    if (!itemBrief) return;
+    itemKept(itemBrief, 'off');
+    itemBrief = null;
+    itemUntold = false;
+  };
+  const cohostName = () => personaUsed?.name ?? 'The cohost';
+  const itemAbandoned = (id: string) => {
+    if (ended || itemBrief?.id !== id) return;
+    itemUntold = true;
+    log({ type: 'trace', what: `the voice could not take the item "${itemBrief.title.slice(0, 60)}" (it was mid-line for too long): it goes in whole at the next pause` });
+    send({ type: 'producer', text: `${cohostName()} was not told about this item yet: it was mid-line. It will be told at the next pause.` });
+  };
+  /**
+   * Tell the cohost about the item now: into its mind at once where the voice can take that (the same
+   * rule as `quietly`), else as a named note, so a newer item takes the place of one still waiting.
+   */
+  const tellItem = (brief: ItemBrief) => {
+    const text = contextBlock('item', itemText(brief));
+    if (!cohost) return void (itemUntold = true);
+    if (cohost.remember && (!game || (game.state() as { phase?: string }).phase === 'finished')) cohost.remember(text, () => itemAbandoned(brief.id));
+    else cohost.note(text, false, 0, 'item');
+  };
+  /** The show put an item on, or took it off (`item: null`). Anything that is not an item is ignored. */
+  const itemCommand = (raw: unknown) => {
+    if (raw === null) {
+      // (Taken off: the show has none on in this segment now.)
+      if (!itemBrief) return;
+      clipStopped('the item was taken off');
+      itemOff();
+      return;
+    }
+    const brief = readBrief(raw);
+    if (!brief) return void log({ type: 'trace', what: 'an item command that is not an item was ignored' });
+    // (Told again what it already has: the item it was opened on, as the show attaches the connection.)
+    if (itemBrief?.id === brief.id) return void (itemBrief = brief);
+    if (itemBrief) clipStopped('another item went on');
+    itemOff();
+    itemBrief = brief;
+    itemKept(brief, 'on');
+    tellItem(brief);
+  };
+  /** The clip was paused (or ended): the pause is the cohost's way in, with what it missed. */
+  const clipPaused = (atSec: number | undefined) => {
+    const fromChat = chatUnread && chatUnread.at >= clipFrom ? { who: chatUnread.who, text: chatUnread.text } : null;
+    const chat = pickedHeld ?? fromChat;
+    const gifts = giftsHeld;
+    giftsHeld = [];
+    const mayStart = !directed || directed.mayStartItself();
+    if (itemBrief && mayStart) {
+      cueAskedAt = Date.now();
+      cohost?.note(pauseCue(itemBrief, { ...(atSec !== undefined ? { atSec } : {}), chat, untold: itemUntold, gifts }), true);
+      log({ type: 'trace', what: `the clip was paused: the cohost is asked in${itemUntold ? ', told the whole item' : ''}${chat ? ', with a chat line' : ''}` });
+      itemUntold = false;
+      pickedHeld = null;
+      if (chat === fromChat && fromChat) chatUnread = null;
+      return;
+    }
+    // (It may not start a line now, muted, offstage or listening: it is still told what it missed.)
+    if (itemBrief && itemUntold) {
+      cohost?.note(contextBlock('item', itemText(itemBrief)), false, 0, 'item');
+      itemUntold = false;
+    }
+    for (const gift of gifts) cohost?.note(gift, !game);
+    if (pickedHeld) {
+      pickChat(pickedHeld.who, pickedHeld.text);
+      pickedHeld = null;
+    }
+  };
+  /** The studio's word on the clip in the watch window. Anything that is not one is ignored. */
+  const watchingCommand = (c: { on?: unknown; atSec?: unknown }) => {
+    if (typeof c.on !== 'boolean') return;
+    const was = watch.playing();
+    const asked = watch.command({ on: c.on });
+    if (asked === 'open') ownMark('exclude-start');
+    else if (asked === 'close') ownMark('exclude-end');
+    if (c.on && !was) {
+      clipFrom = Date.now();
+      log({ type: 'trace', what: `a clip is playing${watch.gated() ? ': the cohost hears silence until it stops' : ''}` });
+    }
+    if (!c.on && was) clipPaused(typeof c.atSec === 'number' && Number.isFinite(c.atSec) && c.atSec >= 0 ? c.atSec : undefined);
+  };
+  /** A chat line the creator picked from the desk for the two of them: never checked as a candidate again. */
+  const pickChat = (who: string, text: string) => {
+    const flags = [...new Set([...chatFlags(who), ...chatFlags(text)])];
+    if (flags.length) {
+      log({ type: 'trace', what: `a picked chat line was not handed over: ${flags.join(', ')}` });
+      return void send({ type: 'producer', text: `That chat line was not handed to ${cohostName()}: it reads like ${flags.map((flag) => FLAG_WORDS[flag] ?? flag).join(' and ')}.` });
+    }
+    if (watch.playing()) return void (pickedHeld = { who, text });
+    cueAskedAt = Date.now();
+    cohost?.note(`${creatorUsed || 'The creator'} picked this from the chat for you both: ${who} says "${text}". Answer it in one line.`, true);
+  };
+  // Looked at every second: a watch window that has gone quiet opens the gate again, and a clip that
+  // plays on keeps the session from being taken for idle (the idle clock reads what is kept).
+  const watchTicker = setInterval(() => {
+    if (ended) return;
+    if (watch.tick() === 'expired') {
+      log({ type: 'trace', what: `no word from the watch window for ${WATCH_STALE_MS / 1000} s: the cohost hears the microphone again` });
+      clipStopped('the watch window stopped saying a clip was playing');
+    }
+    if (watch.minuteBeat()) keep({ type: 'watching', beat: true });
+  }, 1000);
+  watchTicker.unref?.();
 
   /**
    * In a game where the cohost moves by speaking (see Game.onCohostSentence), each sentence it finishes
@@ -1088,6 +1300,19 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
         cohost?.interrupted(0);
         textBeforeStart = ''; // (the words of a reply never heard are not the next one's)
       }
+      return;
+    }
+    // A reply that begins while a clip plays is withheld the same way (it would talk over the clip),
+    // whatever of it arrives after the clip stops.
+    if (event.type === 'cohost-start' && watch.gated()) {
+      clipWithheld = event.reply;
+      cohost?.interrupted(0);
+      textBeforeStart = '';
+      keep({ type: 'held-back', reply: event.reply, why: 'clip playing' });
+      return;
+    }
+    if (clipWithheld !== null && (event.type === 'cohost-text' || event.type === 'cohost-done')) {
+      if (event.type === 'cohost-done') clipWithheld = null;
       return;
     }
     if (event.type === 'cohost-text') {
@@ -1818,6 +2043,8 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   function deliverReplyAudio(pcm: Buffer, laughTake?: Buffer): void {
     // Muted, or a reply nobody may hear: what was waiting to be played is not played, or recorded.
     if (directed && !directed.audible()) return;
+    // (Nor one that began while a clip played.)
+    if (clipWithheld !== null) return;
     if (currentReply !== cutReply) audibleUntil = Math.max(audibleUntil, Date.now()) + (pcm.length / (LIVE_SAMPLE_RATE * 2)) * 1000;
     for (let at = 0, size = Math.round(LIVE_SAMPLE_RATE / 50) * 2; at + size <= pcm.length; at += size) {
       let sum = 0;
@@ -2484,7 +2711,6 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     const text = said.trim().replace(/\s+/g, ' ').slice(0, 300);
     const gift = sent.trim().slice(0, 40);
     if (ended || !who || !text) return;
-    const on = place ? ` on ${place}` : '';
     log({ type: 'chat', who, text, ...(gift ? { gift } : {}), ...(place ? { platform: place } : {}) });
     recording.note({ from: 'chat', who, text, ...(gift ? { gift } : {}), ...(place ? { platform: place } : {}) });
     passesGate ??= chatGate(personaUsed?.name ?? '');
@@ -2492,13 +2718,26 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     // secret, a move or a post out of it) is not handed over word for word, and a show's chat has a budget
     // (see show/chat-desk.ts). Every line also becomes a highlight the creator may approve for the program.
     const checked = checkChat({ who, text, ...(gift ? { gift } : {}), ...(place ? { platform: place } : {}) }, url.searchParams, () => passesGate!({ text, gift }));
+    // (Where the line was said is the desk's to name: never under the Twitch rule. See chatPlace.)
+    const platformSaid = chatPlace(checked, place);
+    const on = platformSaid ? ` on ${platformSaid}` : '';
+    // (Paused or in raid mode, a line is not kept to be brought up later either. See keepsUnread.)
+    const unread = keepsUnread(checked);
     const forCohost = checked.said;
     const named = checked.who;
     const passes = checked.inspire;
+    // While a clip plays nothing is put in front of the cohost: the line waits as an unread one, and the
+    // newest such line goes into the pause (see clipPaused). Money is still thanked, after the pause.
+    if (watch.playing()) {
+      if (passes && gift) giftsHeld.push(`${named} in the chat${on} sent ${gift} while it played, with this message: "${forCohost}". Thank them${named === who ? ' by name' : ''}${checked.flags.length ? '' : ' and answer the message'}, in one line of your own.`);
+      else if (unread) chatUnread = { who, text, at: Date.now() };
+      desk?.personSpoke(named, forCohost, Date.now(), gift);
+      return;
+    }
     if (passes && gift) cohost?.note(`${named} in the chat${on} has just sent ${gift} with this message: "${forCohost}". Thank them${named === who ? ' by name' : ''}${checked.flags.length ? '' : ' and answer the message'}, in one line of your own.`, !game);
     else if (passes && !game) (cohost?.remember ?? cohost?.note)?.call(cohost, `In the chat${on}, ${named} says: "${forCohost}". Answer it if it is to you or worth a line; otherwise carry on.`);
     // A line it was not shown is one it can still bring up itself when the talk has gone quiet (see openTalk).
-    else if (!checked.flags.length) chatUnread = { who, text, at: Date.now() };
+    else if (unread) chatUnread = { who, text, at: Date.now() };
     desk?.personSpoke(named, forCohost, Date.now(), gift);
   };
   let readerLines = 0;
@@ -2509,6 +2748,11 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
   let ended = false;
   const end = () => {
     if (ended) return;
+    // A clip's stretch it opened is closed before the recording is written (one never ended would leave
+    // out the rest of the recording), and the item's span ends with the connection.
+    clipStopped('the connection closed');
+    itemOff();
+    clearInterval(watchTicker);
     ended = true;
     clearTimeout(heldTimer);
     clearTimeout(outputTimer);
@@ -2594,6 +2838,9 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
 
   /** End the session cleanly: hang up on the voice service at once, then write the recording and say where it went. */
   const finalize = async () => {
+    clipStopped('the session was ended');
+    itemOff();
+    clearInterval(watchTicker);
     clearInterval(ticker);
     clearInterval(talkTicker);
     cohost?.close();
@@ -2635,7 +2882,26 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
     // session runs v1 rather than not starting at all, and says so (see sessionPersonaOf).
     if (chosen.fellBack) console.warn(`[live] ${chosen.fellBack}`);
     const deckId = url.searchParams.get('deck');
-    let setup = (url.searchParams.get('setup') ?? '').slice(0, 4000).trim() || DEFAULT_SETUP;
+    // The true record between the two of them (cohost/pair.ts), for a real session: never a test's, and
+    // never waited on for long. YAPPED_PAIR=off leaves it out.
+    const pairNow = async (): Promise<{ facts: PairFacts; names: PairNames } | null> => {
+      if (isTest || env('YAPPED_PAIR') === 'off') return null;
+      let waited: NodeJS.Timeout | undefined;
+      try {
+        const record = await Promise.race([pairFacts(persona.id), new Promise<null>((resolve) => (waited = setTimeout(() => resolve(null), PAIR_WAIT_MS)))]);
+        if (!record) {
+          log({ type: 'trace', what: `the record between the two of them took over ${PAIR_WAIT_MS / 1000} s to read: left out of the setup` });
+          return null;
+        }
+        return { facts: record, names: { creator: creatorUsed || record.names.creator, cohost: persona.name } };
+      } catch (err) {
+        log({ type: 'trace', what: `the record between the two of them could not be read: ${err instanceof Error ? err.message : String(err)}` });
+        return null;
+      } finally {
+        clearTimeout(waited);
+      }
+    };
+    let setup =(url.searchParams.get('setup') ?? '').slice(0, 4000).trim() || DEFAULT_SETUP;
     const voice = /^[a-z]{2,12}$/.test(url.searchParams.get('voice') ?? '') ? url.searchParams.get('voice')! : undefined;
     pace = paceMultiplier(Number(url.searchParams.get('pace')) || 50);
     // (A phone that has never had a name typed into it sends none: the cohost then went a whole game
@@ -2889,6 +3155,33 @@ export async function handleLiveSocket(ws: WebSocket, url: URL, given: Partial<S
       if (news) setup += `\n\nNEWER THAN YOU KNOW, AND TRUE: ${news} You know this the way everyone does this week. Never talk about it as something still to come.`;
       // What the production has the cohost told, within its knowledge: nothing more for a blind cohost.
       if (production) setup += production.cohostSetup;
+      // The score between the two of them, from the recordings only: it knows where it stands going in.
+      const pair = await pairNow();
+      const record = pair ? pairBlock(pair.facts, { for: 'cohost', names: pair.names }) : '';
+      if (record) setup += `\n\nBETWEEN YOU TWO:\n${record}`;
+    }
+    // A part of a show with no game: what this part is and the item on now, built from the show itself.
+    // (Not the setup the studio sent: that is a game's text by default, and this is not a game.)
+    const showParam = url.searchParams.get('show');
+    const segmentParam = url.searchParams.get('segment');
+    if (!deckId && showParam && segmentParam) {
+      try {
+        const record = engineShows().get(showParam);
+        const segment = record.rundown.segments.find((one) => one.id === segmentParam);
+        if (!segment) throw new Error(`it has no segment ${segmentParam}`);
+        const item = record.state.segmentId === segmentParam ? itemOn(record) : null;
+        const brief = item ? briefOf(item) : null;
+        const pair = await pairNow();
+        setup = segmentSetup({ segment: { title: segment.title, ...(segment.plan ? { type: segment.plan.type } : {}) }, item: brief, pair: pair?.facts ?? null, ...(pair ? { names: pair.names } : {}) });
+        if (brief) {
+          itemBrief = brief;
+          itemKept(brief, 'on');
+        }
+        log({ type: 'trace', what: `the setup is the show's part "${segment.title.slice(0, 60)}" (${segment.plan?.type ?? 'talk'})${brief ? `, with "${brief.title.slice(0, 60)}" on` : ''}` });
+      } catch (err) {
+        setup = DEFAULT_SETUP;
+        log({ type: 'trace', what: `the show could not be read (${err instanceof Error ? err.message : String(err)}): the setup is the plain conversation one` });
+      }
     }
     // A segment of a show carries the show's story so far, and keeps it for the next (see cohost/story.ts).
     const showStory = url.searchParams.get('show') ? await loadShowStory(url.searchParams.get('show')!).catch(() => null) : null;
@@ -3058,6 +3351,8 @@ ${storyTold}`;
     const openTalk = () => {
       // (YAPPED_INITIATIVE=off is for a scripted session that counts its own lines.)
       if (ended || !cohost || env('YAPPED_INITIATIVE') === 'off') return;
+      // (Never over a clip: the pause is its way in, see clipPaused.)
+      if (watch.playing()) return;
       // (Offstage, listening, muted, or an occasional contributor that has spoken lately: see production/direction.ts.)
       if (directed && !directed.mayStartItself()) return;
       const now = Date.now();
@@ -3103,9 +3398,23 @@ ${storyTold}`;
       // (Three of its lines back at least, and never their latest line: see bitReady.)
       const theirLatest = lastSaid?.wholeJoke ?? lastSaid?.text ?? '';
       const bit = sessionBit && now - sessionBit.at >= BIT_AGES_MS && sessionBit.back < BIT_COMES_BACK && bitReady(sessionBit, linesSaid, theirLatest) ? sessionBit : null;
+      // While an item is on, it is the topic: offered once, and none of this week's topics over it.
+      const onNow = itemBrief && itemOffered !== itemBrief.id ? itemBrief : null;
+      const topic = itemBrief
+        ? onNow
+          ? {
+              topic: () => {
+                itemOffered = onNow.id;
+                return { topic: onNow.title, what: onNow.summary ?? (onNow.text ? `${onNow.author ?? 'Someone'} wrote: "${onNow.text}"` : `It is from ${onNow.source}.`) };
+              },
+            }
+          : {}
+        : topics.length
+          ? { topic: () => topics.splice(Math.floor(Math.random() * topics.length), 1)[0] ?? null }
+          : {};
       const { kind, cue } = initiative.thread({
         theirs: () => desk?.toAskAfter(now) ?? null,
-        ...(topics.length ? { topic: () => topics.splice(Math.floor(Math.random() * topics.length), 1)[0] ?? null } : {}),
+        ...topic,
         ...(unread
           ? {
               chat: () => {
@@ -3277,6 +3586,7 @@ ${storyTold}`;
             if (replyOpen && currentReply === mutedCut) replyAudioMs += ms;
             return;
           }
+          if (clipWithheld !== null) return;
           voiceHeard = true;
           replyAudioMs += ms;
           queuedAudioMs += ms;
@@ -3335,6 +3645,8 @@ ${storyTold}`;
             // (And the show's story, which a fresh connection was not there for.)
             const story = directed?.storyForCohost();
             if (story) cohost?.remember?.(story);
+            // (And the item on now, which may not be the one its setup was written with.)
+            if (itemBrief) tellItem(itemBrief);
           }
         },
         onSent: (kind, text) => log({ type: 'sent', kind, text }),
@@ -3480,6 +3792,14 @@ ${storyTold}`;
       audioBytes += buf.length;
       if (audioBytes <= MAX_AUDIO_BYTES_PER_SECOND) {
         used.heard(buf.length);
+        // While a clip plays the voice and the ears get silence of the same length, and the mic is not
+        // listened to, so nothing of the clip's sound counts as the creator talking.
+        if (watch.gated()) {
+          const quiet = watch.silence(buf.length);
+          ears?.hear(quiet);
+          cohost?.appendAudio(quiet);
+          return;
+        }
         ears?.hear(buf);
         cohost?.appendAudio(forService(buf, hearMic(buf)));
         endEarly(); // after the quiet block has gone up
@@ -3508,7 +3828,16 @@ ${storyTold}`;
     // Direction, the mutes, participation, hold and marks (see production/direction.ts). A cohost retired for
     // its budget stays offstage (budget/retire.ts).
     if (refusedWhileRetired(lifespan.retiredBy() !== null, command)) return;
-    if (directed?.command(command)) return;
+    // The creator's own leave-out marks are also shown to the clip's watch (see watching.ts), so its own
+    // marks never fight his. His end mid-clip starts its own stretch again, after his.
+    const reopen = command.type === 'mark' ? watch.onCreatorMark(command.kind) : null;
+    const markAt = command.type === 'mark' && Number.isFinite(command.atEpochMs) ? command.atEpochMs : 0;
+    if (directed?.command(command)) {
+      if (reopen === 'open') ownMark('exclude-start', Math.max(Date.now(), markAt + 1));
+      return;
+    }
+    if (command.type === 'item') return void itemCommand((command as { item?: unknown }).item);
+    if (command.type === 'watching') return void watchingCommand(command);
     if (command.type === 'text' || command.type === 'game') recording.note({ from: 'creator', ...command });
     if (command.type === 'text' && typeof command.text === 'string' && command.text.trim()) {
       const text = hisWords(command.text.trim().slice(0, 2000));
@@ -3605,7 +3934,9 @@ ${storyTold}`;
       cohost.see(Buffer.from(command.jpeg, 'base64'));
       if (seen === 1 || seen % 10 === 0) log({ type: 'trace', what: `the cohost has been shown ${seen} still${seen === 1 ? '' : 's'} from the camera` });
     } else if (command.type === 'chat' && typeof command.who === 'string' && typeof command.text === 'string' && command.who.trim() && command.text.trim()) {
-      chatSaid(command.who, command.text, typeof command.gift === 'string' ? command.gift : '');
+      // A line the creator picked on the desk was already a candidate once: it is not checked as one again.
+      if (command.picked === true) pickChat(command.who.trim().replace(/\s+/g, ' ').slice(0, 40), command.text.trim().replace(/\s+/g, ' ').slice(0, 300));
+      else chatSaid(command.who, command.text, typeof command.gift === 'string' ? command.gift : '');
     } else if (command.type === 'finalize') {
       void finalize();
     } else if (command.type === 'pace' && Number.isFinite(command.value)) {
