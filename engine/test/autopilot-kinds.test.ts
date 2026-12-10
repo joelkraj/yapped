@@ -7,10 +7,11 @@ import { forbidNetwork } from './fake-upload-post.js';
 
 /**
  * Autopilot end to end, through approve (2026-12-07 review of the game-first policy): a show's autopilot
- * takes only the kinds its publishing profile covers. A profile that covers moments only (the default, and
- * every profile made from a channel) leaves a whole game and its parts for the creator: nothing of them is
+ * takes only the kinds its publishing profile covers. A profile that covers moments only (a channel whose
+ * autopost.kinds says so) leaves a whole game and its parts for the creator: nothing of them is
  * sent to be held as "does not cover whole-game cuts", and part 2 is not taken behind a part 1 that was not.
- * A profile that covers whole games takes the game first and its parts in order. No key is set, so nothing
+ * A profile that covers whole games (the default for a channel since 2026-12-09) takes the game first and
+ * its parts in order. No key is set, so nothing
  * is sent anywhere: a covered Short reaches approve and stops at the missing key.
  */
 
@@ -24,7 +25,7 @@ for (const key of ['UPLOAD_POST_API_KEY', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_K
 
 fs.mkdirSync(channelsDir, { recursive: true });
 const channel = (id: string, body: object) => fs.writeFileSync(path.join(channelsDir, `${id}.json`), JSON.stringify(body, null, 2));
-channel('main', { name: 'Main', autopost: { on: true, perDay: 9 }, posting: { profile: 'up-main', platforms: ['youtube'], times: ['17:00'], tiktokPrivacy: '' } });
+channel('main', { name: 'Main', autopost: { on: true, perDay: 9, kinds: ['moment'] }, posting: { profile: 'up-main', platforms: ['youtube'], times: ['17:00'], tiktokPrivacy: '' } });
 channel('games', { name: 'Games', autopost: { on: true, perDay: 9 }, posting: { profile: 'up-games', platforms: ['youtube'], times: ['18:00'], tiktokPrivacy: '' } });
 
 const SHORTS = [
@@ -57,7 +58,7 @@ const itemsFor = async (key: string) => (await (await publishing()).outbox.list(
 test("a profile whose autopilot covers moments only: the game is left for the creator, never sent to be held", async () => {
   const pub = await publishing();
   const profile = (await pub.profiles.list()).find((p) => p.channels.includes('main'))!;
-  assert.deepEqual(profile.policy.autopilot.kinds, ['moment'], 'a profile made from a channel covers moments only');
+  assert.deepEqual(profile.policy.autopilot.kinds, ['moment'], 'the channel file says moments only');
   const said: string[] = [];
   await autopost('sess-main', production('main'), (line) => said.push(line));
   // Nothing of the game went to the outbox: no "does not cover whole-game cuts" hold, no part 2 behind it.
@@ -69,10 +70,10 @@ test("a profile whose autopilot covers moments only: the game is left for the cr
   assert.ok(!said.some((line) => /whole-game-p\d/.test(line) && /could not post/.test(line)), said.join('\n'));
 });
 
-test('a profile whose autopilot covers whole games takes the game first and its parts in order', async () => {
+test('a channel that says nothing covers every Shorts kind: the game first and its parts in order, then the moment', async () => {
   const pub = await publishing();
   const profile = (await pub.profiles.list()).find((p) => p.channels.includes('games'))!;
-  await pub.profiles.save({ ...profile, policy: { ...profile.policy, autopilot: { ...profile.policy.autopilot, kinds: ['moment', 'whole-game'] } } });
+  assert.deepEqual(profile.policy.autopilot.kinds, ['whole-game', 'moment']);
   const said: string[] = [];
   await autopost('sess-games', production('games'), (line) => said.push(line));
   const tried = said.map((line) => line.match(/could not post (\S+):/)?.[1]).filter(Boolean);

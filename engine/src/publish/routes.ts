@@ -2,6 +2,7 @@ import fsp from 'node:fs/promises';
 import type http from 'node:http';
 import path from 'node:path';
 import type { ApprovalResult, ContentKind, CreatorProfile, Destination, OutboxItem, OutboxView, ProfileView, PublishPlatform, ReviewCard, ReviewSection } from '@yapped/shared';
+import { autopilotKinds, findChannel, setAutopostKinds } from '../channels.js';
 import { projectsDir } from '../config.js';
 import { LONG_DIR } from '../editing/long.js';
 import { env } from '../env.js';
@@ -19,8 +20,9 @@ import { dispatchOne, keyFixed, type DispatchDeps } from './dispatch.js';
 import { discover } from './discovery.js';
 import { allEditorial, editorialState, readEditorial, sectionFor, setEditorial, type Rendered } from './editorial.js';
 import { duplicateOf, sharedAccounts, targetOfItem, destinationName } from './identity.js';
+import { keeperLine, noteAccountCheck } from './keeper.js';
 import { resolveProfile } from './profiles.js';
-import { publishing, type Publishing } from './service.js';
+import { bringInChannels, publishing, publishingDir, type Publishing } from './service.js';
 import { outboxRow, profileView, reviewCard } from './views.js';
 
 /**
@@ -31,7 +33,8 @@ import { outboxRow, profileView, reviewCard } from './views.js';
  *
  * Reading never sends anything: the lists here do not look after the outbox (that is /api/posts' job), so
  * opening the Publishing tab cannot post. Only an approval sends, only a cancel asks Upload-Post to drop a
- * schedule, and only discovery reads the accounts, each on a person's tap. Stopping this computer's sending
+ * schedule, and only discovery reads the accounts, each on a person's tap (the publish keeper, keeper.ts,
+ * runs that same read-only check once by itself before its first unattended contact). Stopping this computer's sending
  * and cancelling what Upload-Post holds are separate routes, because they are separate things.
  */
 
@@ -436,7 +439,36 @@ export async function handlePublishing(req: http.IncomingMessage, res: http.Serv
   if (post && route === 'discover') {
     const body = await readJson<{ record?: unknown }>(req);
     const apiKey = deps.apiKey();
-    return answer(await discover({ profiles: pub.profiles, outbox: pub.outbox, ...(apiKey ? { apiKey } : {}), doFetch: deps.doFetch, now: deps.now }, { record: body.record === true }));
+    const report = await discover({ profiles: pub.profiles, outbox: pub.outbox, ...(apiKey ? { apiKey } : {}), doFetch: deps.doFetch, now: deps.now }, { record: body.record === true });
+    // A recorded check is the keeper's say-so too: a pass lets it send, a failure stops it until the next pass.
+    if (body.record === true && apiKey) noteAccountCheck(report, 'account-check', publishingDir());
+    return answer(report);
+  }
+  if (get && route === 'keeper') return answer(keeperLine(undefined, publishingDir()));
+  if (get && route === 'autopilot-kinds') {
+    const profiles = await pub.profiles.list();
+    return answer({ keeper: keeperLine(undefined, publishingDir()), profiles: profiles.map((p) => ({ id: p.id, on: p.policy.autopilot.on, perDay: p.policy.autopilot.perDay, kinds: p.policy.autopilot.kinds })) });
+  }
+  if (post && route === 'autopilot-kinds') {
+    // Which kinds a profile's autopilot may post: whole games (and their parts) and great moments. Episodes
+    // always wait for the creator. This never switches autopilot on or off.
+    const body = await readJson<{ profileId?: string; kinds?: unknown }>(req);
+    const profile = body.profileId ? await pub.profiles.get(body.profileId) : undefined;
+    if (!profile) throw new UserError('No such profile.', 404);
+    const kinds = autopilotKinds(body.kinds);
+    if (!kinds) throw new UserError('Give the kinds as a list, like ["whole-game", "moment"].');
+    const channel = profile.migratedFrom?.channel && (await findChannel(profile.migratedFrom.channel)) ? profile.migratedFrom.channel : undefined;
+    let saved: CreatorProfile;
+    if (channel) {
+      // A profile made from a channel follows that channel's file, so the kinds are kept there, or the next
+      // sync would put them back.
+      await setAutopostKinds(channel, kinds);
+      await bringInChannels(pub);
+      saved = (await pub.profiles.get(profile.id)) ?? profile;
+    } else {
+      saved = await pub.profiles.save({ id: profile.id, name: profile.name, policy: { ...profile.policy, autopilot: { ...profile.policy.autopilot, kinds } } });
+    }
+    return answer({ id: saved.id, on: saved.policy.autopilot.on, perDay: saved.policy.autopilot.perDay, kinds: saved.policy.autopilot.kinds });
   }
   return false;
 }

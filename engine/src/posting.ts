@@ -927,15 +927,38 @@ async function measureSome(pub: Publishing, deps: DispatchDeps, limit = 6) {
   }
 }
 
+/**
+ * Look after the outbox's open work: send what is ready, ask Upload-Post about what it holds, and read the
+ * numbers of a few published posts. Nothing happens without an Upload-Post key. listPosts and the publish
+ * keeper (publish/keeper.ts) both run this.
+ */
+export async function lookAfterOutbox(doFetch: Fetch = fetch, pub?: Publishing): Promise<void> {
+  const p = pub ?? (await publishing());
+  const deps = depsFor(p, doFetch);
+  if (!deps.apiKey) return;
+  await tick(p.outbox, deps).catch((err) => console.error('[publish] looking after the outbox failed:', err instanceof Error ? err.message : err));
+  await measureSome(p, deps).catch(() => undefined);
+}
+
+/** Outbox states with something still to do: to send, or to hear back about. Settled, draft and failed ones wait for nobody. */
+const OPEN_STATES: OutboxState[] = ['ready', 'submitting', 'processing', 'remotely-scheduled', 'outcome-unknown', 'cancel-requested'];
+
+/**
+ * Whether the outbox holds a post that is not final: one to send, or one Upload-Post holds and could still
+ * publish (a held item whose job the provider still has counts too, as the outbox's look-after checks it).
+ * A draft, a failed item and a held item with no job there wait for a person, so they are not open work.
+ */
+export async function openWork(pub?: Publishing): Promise<boolean> {
+  const { items } = await (pub ?? (await publishing())).outbox.list();
+  return items.some((i) => OPEN_STATES.includes(i.state) || (i.state === 'blocked' && !!i.hold?.remoteJobId));
+}
+
 /** Every post this computer has made or skipped, after looking after the outbox's open work. */
 export async function listPosts(doFetch: Fetch = fetch) {
   const channels = await listChannels();
   const pub = await publishing();
   const deps = depsFor(pub, doFetch);
-  if (deps.apiKey) {
-    await tick(pub.outbox, deps).catch((err) => console.error('[publish] looking after the outbox failed:', err instanceof Error ? err.message : err));
-    await measureSome(pub, deps).catch(() => undefined);
-  }
+  await lookAfterOutbox(doFetch, pub);
   const [{ items }, decisions] = await Promise.all([pub.outbox.list(), load()]);
   const snapshots = new Map(await Promise.all(items.filter((i) => i.state === 'published').map(async (i) => [i.plan.id, await readSnapshots(pub.store, i.plan.id)] as const)));
   const posts = projectPosts(items, decisions, snapshots, Date.now());
