@@ -55,10 +55,11 @@ interface KindInfo {
 /**
  * The defaults sit well above what Joel spends now (under $1.50 a day, research/costs.md) and above the
  * goal of a daily 2-5 hour stream ($4-22 a day), so they only stop a runaway: a loop, a forgotten
- * connection, a test left calling a paid service.
+ * connection, a test left calling a paid service. The voice's were raised on 9 December 2026 so a day of
+ * four recorded games and a two to three hour stream fits ($40 a day, $900 a month: Joel's green light).
  */
 export const KINDS: Record<SpendKind, KindInfo> = {
-  voice: { label: 'Live voice', unit: 'usd', day: 25, month: 300, whenSpent: 'the cohost says a short line and sits out; the recording and the game carry on' },
+  voice: { label: 'Live voice', unit: 'usd', day: 40, month: 900, whenSpent: 'the cohost says a short line and sits out; the recording and the game carry on' },
   models: { label: 'Language models', unit: 'usd', day: 10, month: 100, whenSpent: 'the producer writes with plain rules and editing stops with the reason; cut again once the budget allows it' },
   transcription: { label: 'Paid transcription', unit: 'usd', day: 5, month: 30, whenSpent: 'transcription by the paid service waits; this computer\'s Whisper is free and carries on' },
   images: { label: 'Image generation', unit: 'usd', day: 5, month: 40, whenSpent: 'new pictures wait' },
