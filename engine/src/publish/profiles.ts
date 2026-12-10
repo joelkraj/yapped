@@ -1,6 +1,6 @@
 import type { CapabilitySnapshot, ConnectionHealth, ContentKind, CreatorProfile, Destination, ProfileStanding, PublishPlatform } from '@yapped/shared';
 import { PUBLISH_PLATFORMS } from '@yapped/shared';
-import type { Channel } from '../channels.js';
+import { AUTOPILOT_KINDS, type Channel } from '../channels.js';
 import { UserError } from '../http-util.js';
 import type { JsonStore } from './store.js';
 
@@ -213,7 +213,9 @@ export async function syncChannels(profiles: Profiles, channels: Channel[], time
       shortTimes: times,
       // Long-video times set in Publishing are the profile's own; otherwise they follow the channel's times.
       longTimes: managed?.policy.longOwn ? managed.policy.longTimes : times,
-      autopilot: { on: channel.autopost?.on === true, perDay: channel.autopost?.perDay ?? 3, kinds: managed?.policy.autopilot.kinds ?? (['moment'] as ContentKind[]) },
+      // The channel says which kinds its autopilot may post; left unsaid, every Shorts kind that clears the
+      // bar (the game kept whole and its parts, great moments). Never an episode: those wait for the creator.
+      autopilot: { on: channel.autopost?.on === true, perDay: channel.autopost?.perDay ?? 3, kinds: [...(channel.autopost?.kinds ?? AUTOPILOT_KINDS)] as ContentKind[] },
     };
     const same = managed && JSON.stringify(managed.policy) === JSON.stringify(policy) && managed.name === channel.name;
     // The kinds of game the show plays are the one content preference the settings already hold. Its remit

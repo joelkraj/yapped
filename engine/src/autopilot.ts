@@ -4,6 +4,7 @@ import { projectsDir } from './config.js';
 import type { ContentKind } from '@yapped/shared';
 import { approve, draftCaptions, listPosts, type Post } from './posting.js';
 import type { ProducedShort, Production } from './produce.js';
+import { accountCheckFirst } from './publish/keeper.js';
 import { resolveProfile } from './publish/profiles.js';
 import { publishing } from './publish/service.js';
 
@@ -14,9 +15,12 @@ import { publishing } from './publish/service.js';
  * cleared the reviewer's bar are sent to the next free posting times, best first, up to the channel's
  * limit for a day: the game kept whole first (its parts in order), then any great moment beside it. Nothing
  * below the bar is offered at all, and full episodes wait for the creator. Only the kinds the show's
- * publishing profile lets its autopilot post are taken (a profile's autopilot covers moments only unless the
- * creator adds whole games, `kinds` in its policy): a kind it does not cover is left for the creator, never
- * sent to be held.
+ * publishing profile lets its autopilot post are taken (a profile made from a channel covers what the channel's
+ * autopost.kinds says, and by default every Shorts kind that clears the bar: whole games and their parts, and
+ * great moments; 2026-12-09): a kind it does not cover is left for the creator, never sent to be held.
+ *
+ * Before its first post it waits for the publish keeper's account check (publish/keeper.ts): with no check on
+ * record it runs the read-only one itself, and if that fails it posts nothing and says why.
  *
  * These posts are the picker's choice, not the creator's, so they teach the picker nothing.
  */
@@ -61,12 +65,23 @@ export const autoPostsToday = (posts: Post[], channel: string, now = Date.now())
   posts.filter((post) => post.auto && (post.channel ?? 'main') === channel && post.status !== 'failed' && now - new Date(post.autoAt ?? post.updatedAt).getTime() < DAY_MS).length;
 
 /** After a session is cut: post what autopilot may, if the session's channel has it switched on. */
-export async function autopost(sessionId: string, production: Production, log: (line: string) => void = () => undefined): Promise<Post[]> {
+export interface AutopostOptions {
+  /** The gate before any unattended contact with Upload-Post. Default: the keeper's account check. */
+  accountCheck?: () => Promise<{ ok: true } | { ok: false; why: string }>;
+}
+
+export async function autopost(sessionId: string, production: Production, log: (line: string) => void = () => undefined, opts: AutopostOptions = {}): Promise<Post[]> {
   // Only the session's own channel's switch counts: a session whose channel is unknown is never posted under main's.
   const channel = await findChannel(production.channel);
   if (!channel?.autopost?.on || production.status !== 'done') return [];
   // A session an automated test recorded is never posted, whatever the channel's switch says.
   if ((await sessionInfo(path.join(projectsDir, sessionId))).test) return [];
+  // Nothing unattended reaches Upload-Post before an account check has passed (listing the posts already would).
+  const gate = await (opts.accountCheck ?? (() => accountCheckFirst({ log })))();
+  if (!gate.ok) {
+    log(`Autopilot posts nothing for now: ${gate.why}`);
+    return [];
+  }
   const { posts } = await listPosts();
   const posted = new Set(posts.filter((post) => post.sessionId === sessionId && post.status !== 'failed' && post.status !== 'skipped').map((post) => post.editId));
   // The kinds the show's profile lets its autopilot post. (No profile: nothing is filtered, and approve holds

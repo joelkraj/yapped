@@ -4,6 +4,7 @@ import path from 'node:path';
 import { repoRoot } from './config.js';
 import { env } from './env.js';
 import { UserError } from './http-util.js';
+import type { ContentKind } from '@yapped/shared';
 
 /**
  * A channel is one show: its cohost, its accounts, when it posts, and what it has learned about what
@@ -25,8 +26,10 @@ export interface Channel {
   /**
    * Autopilot: post this channel's best Shorts without a tap, up to `perDay` in a day. Off unless the
    * creator switches it on. Shorts the reviewer doubted, and full episodes, always wait for the creator.
+   * `kinds` says which Shorts it may post (the game kept whole and its parts, great moments); left out, it
+   * covers every Shorts kind that clears the bar (AUTOPILOT_KINDS).
    */
-  autopost?: { on: boolean; perDay: number };
+  autopost?: { on: boolean; perDay: number; kinds?: AutopilotKind[] };
   /** The kinds of game this show plays ("who-am-i"). Empty or missing means any. */
   formats?: string[];
   /**
@@ -42,6 +45,32 @@ export interface Channel {
     times: string[];
     tiktokPrivacy?: string;
   };
+}
+
+/** The kinds of Short autopilot can post: a game kept whole (and its parts), and a great moment. Never an episode. */
+export type AutopilotKind = Extract<ContentKind, 'moment' | 'whole-game'>;
+export const AUTOPILOT_KINDS: AutopilotKind[] = ['whole-game', 'moment'];
+
+/** A list of autopilot kinds as sent or stored: undefined when it is not a list, an error when it names anything else. */
+export function autopilotKinds(value: unknown): AutopilotKind[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) throw new UserError('Give the kinds as a list, like ["whole-game", "moment"].');
+  const wrong = value.find((k) => !(AUTOPILOT_KINDS as unknown[]).includes(k));
+  if (wrong !== undefined) throw new UserError(`Autopilot cannot post "${String(wrong)}": only whole games and great moments. Full episodes always wait for you.`);
+  return AUTOPILOT_KINDS.filter((k) => value.includes(k));
+}
+
+/** A channel file's autopost as read: anything missing or wrong is the default, never an error. */
+function autopostIn(raw: unknown): Channel['autopost'] | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const a = raw as { on?: unknown; perDay?: unknown; kinds?: unknown };
+  let kinds: AutopilotKind[] | undefined;
+  try {
+    kinds = autopilotKinds(a.kinds);
+  } catch {
+    kinds = undefined;
+  }
+  return { on: a.on === true, perDay: Math.min(10, Math.max(1, Math.round(Number(a.perDay)) || 3)), ...(kinds ? { kinds } : {}) };
 }
 
 export const channelsDir = process.env.YAPPED_CHANNELS ?? path.join(repoRoot, 'channels');
@@ -80,6 +109,9 @@ export async function listChannels(): Promise<Channel[]> {
     if (!ID.test(id)) continue;
     try {
       const raw = JSON.parse(await fsp.readFile(path.join(channelsDir, file), 'utf8')) as Partial<Channel>;
+      const autopost = autopostIn(raw.autopost);
+      if (autopost) raw.autopost = autopost;
+      else delete raw.autopost;
       // Anything a channel file leaves out falls back to the .env settings.
       if (id === 'main') channels[0] = { ...base, ...raw, id, posting: { ...base.posting, ...raw.posting } };
       // Another channel never borrows main's accounts: with no profile of its own it cannot post.
@@ -99,6 +131,35 @@ const languageSet = (input: Partial<Channel>, existing?: Channel) => {
   const value = 'language' in input ? input.language : existing?.language;
   return value === 'clean' || value === 'soft' ? value : undefined;
 };
+
+/** The autopilot kinds a channel is saved with: what was sent, else what it had; none means the default. */
+const kindsSet = (input: Partial<Channel>, existing?: Channel) => (input.autopost && 'kinds' in input.autopost ? autopilotKinds(input.autopost.kinds) : existing?.autopost?.kinds);
+
+/**
+ * Set only which kinds a channel's autopilot may post, in its file: nothing else in it changes, and
+ * autopilot is never switched on or off by this. Main with no file gets one holding just this, so its
+ * settings still come from .env.
+ */
+export async function setAutopostKinds(id: string, kinds: unknown): Promise<AutopilotKind[]> {
+  if (!ID.test(id)) throw new UserError('That is not a channel.');
+  const list = autopilotKinds(kinds);
+  if (!list) throw new UserError('Give the kinds as a list, like ["whole-game", "moment"].');
+  const file = path.join(channelsDir, `${id}.json`);
+  let raw: Record<string, unknown> = {};
+  try {
+    raw = JSON.parse(await fsp.readFile(file, 'utf8')) as Record<string, unknown>;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new UserError(`The channel file for "${id}" cannot be read, so it is left as it is.`);
+    if (id !== 'main') throw new UserError(`There is no channel called "${id}".`, 404);
+  }
+  const was = raw.autopost && typeof raw.autopost === 'object' ? (raw.autopost as Record<string, unknown>) : {};
+  raw.autopost = { ...was, kinds: list };
+  await fsp.mkdir(channelsDir, { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  await fsp.writeFile(tmp, JSON.stringify(raw, null, 2));
+  await fsp.rename(tmp, file);
+  return list;
+}
 
 /** Create a channel or change one. The id is made from the name the first time and never changes after. */
 export async function saveChannel(input: Partial<Channel> & { posting?: Partial<Channel['posting']> }, personas: string[]): Promise<Channel> {
@@ -123,6 +184,7 @@ export async function saveChannel(input: Partial<Channel> & { posting?: Partial<
     autopost: {
       on: (input.autopost?.on ?? existing?.autopost?.on) === true,
       perDay: Math.min(10, Math.max(1, Math.round(Number(input.autopost?.perDay ?? existing?.autopost?.perDay) || 3))),
+      ...(kindsSet(input, existing) ? { kinds: kindsSet(input, existing)! } : {}),
     },
     formats: (input.formats ?? existing?.formats ?? []).map((f) => clean(f, 40)).filter(Boolean),
     // (Sent empty, it goes back to the persona's own.)
