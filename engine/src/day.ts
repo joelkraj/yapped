@@ -581,7 +581,7 @@ async function prepare(input: PrepareInput & { day: string }, given: PrepareDeps
 export type PrepStatus = (PrepResult & { state: 'prepared'; line: string }) | { state: 'preparing'; day: string; line: string } | { state: 'not-prepared'; day: string; why: string; line: string };
 
 /** What the timer in this engine knows: when it started, and how its last run went. */
-const timerState: { at: string | null; startedAt: number | null; lastError: string | null; timeZone?: string } = { at: null, startedAt: null, lastError: null };
+const timerState: { at: string | null; startedAt: number | null; lastError: { day: string; why: string } | null; timeZone?: string } = { at: null, startedAt: null, lastError: null };
 
 /**
  * A day's prep: the kept file ("Prepared 06:00"), that it is running now, or why it was not prepared:
@@ -602,7 +602,7 @@ export async function prepStatus(day: string, opts: { projects?: string; now?: n
   let why = 'nobody has prepared today yet';
   if (day !== today) why = day < today ? 'that day was never prepared' : 'nobody has prepared that day yet';
   else if (at && localTime(now, timeZone) >= at) {
-    if (timerState.lastError) why = `the morning prep at ${at} did not finish: ${timerState.lastError}`;
+    if (timerState.lastError?.day === day) why = `the morning prep at ${at} did not finish: ${timerState.lastError.why}`;
     else if (timerState.startedAt !== null && timerState.at === at) why = `the morning prep runs in a minute (its time, ${at}, has passed)`;
     else why = `the engine was not running at ${at}`;
   } else if (at) why = `nobody has prepared today yet; the morning prep runs at ${at}`;
@@ -791,9 +791,9 @@ export function startPrepTimer(opts: TimerOptions): () => void {
       await opts.run(day, by);
       timerState.lastError = null;
     } catch (err) {
-      timerState.lastError = reason(err);
+      timerState.lastError = { day, why: reason(err) };
       // (Never on stdout: the engine prints only its start lines there.)
-      console.error(`[day] the morning prep for ${day} did not finish: ${timerState.lastError}`);
+      console.error(`[day] the morning prep for ${day} did not finish: ${timerState.lastError.why}`);
     } finally {
       busy = false;
     }
@@ -806,6 +806,7 @@ export function startPrepTimer(opts: TimerOptions): () => void {
     stopEvery();
     timerState.startedAt = null;
     timerState.at = null;
+    timerState.lastError = null;
   };
 }
 
