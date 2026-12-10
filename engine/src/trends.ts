@@ -91,7 +91,7 @@ export async function findTrends(now = new Date()): Promise<Trend[] | null> {
       signal: AbortSignal.timeout(150_000),
     });
     if (!res.ok) {
-      console.log(`[trends] the search model refused (${res.status})`);
+      console.error(`[trends] the search model refused (${res.status})`);
       return null;
     }
     const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
@@ -100,7 +100,7 @@ export async function findTrends(now = new Date()): Promise<Trend[] | null> {
     const trends = parseTrends(text);
     return trends.length ? trends : null;
   } catch (err) {
-    console.log(`[trends] could not look: ${err instanceof Error ? err.message : err}`);
+    console.error(`[trends] could not look: ${err instanceof Error ? err.message : err}`);
     return null;
   }
 }
@@ -206,14 +206,14 @@ export async function lookUp(theme: string, game: string, notes = '', now = new 
       signal: AbortSignal.timeout(90_000),
     });
     if (!res.ok) {
-      console.log(`[decks] the search model refused the look-up (${res.status})`);
+      console.error(`[decks] the search model refused the look-up (${res.status})`);
       return null;
     }
     const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
     noteGeminiCall(json, 'deck theme look-up');
     return parseLookUp((json.candidates?.[0]?.content?.parts ?? []).filter((part) => !part.thought).map((part) => part.text ?? '').join(''));
   } catch (err) {
-    console.log(`[decks] could not look the theme up: ${err instanceof Error ? err.message : err}`);
+    console.error(`[decks] could not look the theme up: ${err instanceof Error ? err.message : err}`);
     return null;
   }
 }
