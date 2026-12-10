@@ -11,6 +11,7 @@ import { engineObs, OBS_SCENES } from './obs-link.js';
 import { program } from './program.js';
 import { createShows, itemOn, SHOW_ID, type ShowRecord, type Shows } from './shows.js';
 import { spendingHealth } from '../budget/budget.js';
+import { env } from '../env.js';
 
 /**
  * The engine's side of shows: its one store of shows, the tap a live session hands its events to, the
@@ -193,10 +194,44 @@ export function showTap(
 /** Whether a live session belongs to a show, so its chat is held to the show's budget. */
 export const inShow = (params: URLSearchParams) => SHOW_ID.test(params.get('show') ?? '');
 
-/** A chat line, through the desk: what the session may do with it. `gated` is the session's own gate's say. */
+/**
+ * A chat line, through the desk: what the session may do with it. `gated` is the session's own gate's say.
+ *
+ * The Twitch rule (platformRule): while Twitch is one of the destinations switched on in Restream, a line
+ * from any other platform is not offered for the program, and the cohost is not told where it came from.
+ * It may still hear the line as someone in the chat.
+ */
 export function checkChat(line: ChatLine, params: URLSearchParams, gated: () => boolean = () => true): ChatVerdict {
   const show = inShow(params);
-  return chatDesk.heard(line, { budget: show ? SHOW_CHAT_BUDGET : null, gated, show });
+  const other = platformRule().applies && (line.platform ?? '').trim().toLowerCase() !== 'twitch';
+  return chatDesk.heard(line, { budget: show ? SHOW_CHAT_BUDGET : null, gated, show, ...(other ? { programCandidate: false, namePlatform: false } : {}) });
+}
+
+/** How old Restream's list of destinations may be and still decide the Twitch rule. */
+export const RULE_FRESH_MS = 10 * 60_000;
+
+export interface PlatformRule {
+  /** Whether lines from platforms other than Twitch are kept off the program now. */
+  applies: boolean;
+  /** Why or why not: 'off' (YAPPED_CHAT_PLATFORM_RULE=off), 'unknown' (never read, or not signed in), 'stale', 'no-twitch', 'twitch'. */
+  why: 'off' | 'unknown' | 'stale' | 'no-twitch' | 'twitch';
+  /** One plain sentence for the chat health line, or null when there is nothing to say. */
+  said: string | null;
+}
+
+/**
+ * Whether the Twitch rule applies now, from the destinations this module last read (destinations(), at
+ * most once a minute, kept warm by the desk's health polling). Twitch does not allow other platforms'
+ * chat to be shown on a stream that also goes to Twitch. When the list is unknown or older than ten
+ * minutes the rule does not apply, and the health line says so.
+ */
+export function platformRule(now = Date.now()): PlatformRule {
+  if (env('YAPPED_CHAT_PLATFORM_RULE')?.toLowerCase() === 'off') return { applies: false, why: 'off', said: 'The Twitch rule is off (YAPPED_CHAT_PLATFORM_RULE=off): chat from every platform may be offered for the program.' };
+  if (!destinationsRead || !destinationsRead.list) return { applies: false, why: 'unknown', said: "Restream's destinations could not be read, so the Twitch rule is not applied: chat from every platform may be offered for the program." };
+  const age = now - destinationsRead.at;
+  if (age > RULE_FRESH_MS) return { applies: false, why: 'stale', said: `Restream's destinations were last read ${Math.round(age / 60_000)} min ago, so the Twitch rule is not applied: chat from every platform may be offered for the program.` };
+  if (!destinationsRead.list.some((d) => d.enabled && d.platform.trim().toLowerCase() === 'twitch')) return { applies: false, why: 'no-twitch', said: null };
+  return { applies: true, why: 'twitch', said: 'Twitch is a destination, so chat from other platforms is not offered for the program and Gremlin is not told where it came from.' };
 }
 
 // ---------- Health ----------
@@ -228,19 +263,34 @@ async function freeBytes(): Promise<number | null> {
 
 type Fetch = Parameters<typeof readDestinations>[1];
 let destinationsRead: { at: number; list: Destination[] | null } | null = null;
-/** Restream's destinations, read at most once a minute, and only when the creator is signed in. */
-export async function destinations(doFetch: Fetch = (url, init) => fetch(url, init) as unknown as ReturnType<Fetch>, now = Date.now()): Promise<Destination[] | null> {
-  if (destinationsRead && now - destinationsRead.at < 60_000) return destinationsRead.list;
+/**
+ * Restream's destinations, read at most once a minute, and only when the creator is signed in. `read`
+ * replaces the whole reading (tests pass their own list); the answer is kept the same way.
+ */
+export async function destinations(
+  doFetch: Fetch = (url, init) => fetch(url, init) as unknown as ReturnType<Fetch>,
+  now = Date.now(),
+  read?: () => Promise<Destination[] | null>,
+): Promise<Destination[] | null> {
+  if (destinationsRead && now >= destinationsRead.at && now - destinationsRead.at < 60_000) return destinationsRead.list;
   let list: Destination[] | null = null;
   try {
-    const status = await restreamStatus(now);
-    const token = status.connected ? await restreamToken() : null;
-    list = token ? await readDestinations(token, doFetch) : null;
+    if (read) list = await read();
+    else {
+      const status = await restreamStatus(now);
+      const token = status.connected ? await restreamToken() : null;
+      list = token ? await readDestinations(token, doFetch) : null;
+    }
   } catch {
     list = null;
   }
   destinationsRead = { at: now, list };
   return list;
+}
+
+/** For tests: forget the destinations read, so the next one reads again. */
+export function forgetDestinations(): void {
+  destinationsRead = null;
 }
 
 /** Every health line, gathered now. `recording` is the studio's capture session, when it has one. */
@@ -255,9 +305,15 @@ export async function gatherHealth(recording: string | null, options: { destinat
     recordingHealth(sample, now),
     diskHealth(free, now, rate),
     ...liveWatch.health(now),
-    chatHealth(chatDesk.reader(), liveWatch.count(), now),
+    chatLine(chatHealth(chatDesk.reader(), liveWatch.count(), now), now),
     restreamHealth(restream, now),
     ...destinationHealth(list, now),
     spendingHealth(now),
   ];
+}
+
+/** The chat health line with what Joel set (paused, raid) and whether the Twitch rule applies. */
+function chatLine(line: HealthState, now: number): HealthState {
+  const extra = [chatDesk.modeSaid(), platformRule(now).said].filter((said): said is string => !!said);
+  return extra.length ? { ...line, detail: `${line.detail} ${extra.join(' ')}` } : line;
 }
