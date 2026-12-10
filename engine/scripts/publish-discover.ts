@@ -14,6 +14,7 @@
  * throwaway copy of the records in the system's temp folder instead. With --record it opens the real
  * records and stores what it saw, exactly as the route does: that is what makes a destination
  * "connected", and a different account behind a destination holds the work approved for the old one.
+ * A recorded run is also kept as the publish keeper's account check (see src/publish/keeper.ts).
  *
  * The key is read the way the engine reads it (UPLOAD_POST_API_KEY, from the environment or .env). It is
  * never printed. Without one the script refuses to run rather than report every account as missing.
@@ -25,6 +26,7 @@ import { pathToFileURL } from 'node:url';
 import type { DiscoveryReport } from '@yapped/shared';
 import { env } from '../src/env.js';
 import { discover } from '../src/publish/discovery.js';
+import { noteAccountCheck } from '../src/publish/keeper.js';
 import { migrateLegacyPosts } from '../src/publish/legacy.js';
 import { defaultTimezone } from '../src/publish/profiles.js';
 import { bringInChannels, legacyPostsFile, openPublishing, publishing, publishingDir, type Publishing } from '../src/publish/service.js';
@@ -108,6 +110,9 @@ export async function main(argv: string[], deps: DiscoverDeps): Promise<number> 
   else ({ pub, root: copy } = await lookOnlyCopy(deps.tempRoot ?? os.tmpdir()));
 
   const report = await discover({ profiles: pub.profiles, outbox: pub.outbox, apiKey: deps.apiKey, doFetch: deps.doFetch }, { record });
+  // A recorded check is also the publish keeper's say-so (projects/_publishing/keeper.json): a pass lets it
+  // send approved posts by itself, a failure stops it until the next pass.
+  if (record) noteAccountCheck(report, 'account-check', publishingDir());
   if (argv.includes('--json')) {
     deps.log(JSON.stringify(report, null, 2));
     return report.ok ? 0 : 1;
