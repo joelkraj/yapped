@@ -432,7 +432,7 @@ async function prepare(input: PrepareInput & { day: string }, given: PrepareDeps
     const remake = model && (input.by === 'button' || input.by === 'command');
     if (existing && !remake) {
       batch = existing;
-      step('games', 'done', `Kept the ${plural(existing.challenges.length, 'game')} already prepared for ${day} at ${existing.createdAt.slice(11, 16)} UTC${model ? ' (a batch made already is not made again by itself; press Prepare with the model to make a new one)' : ''}.`);
+      step('games', 'done', `Kept the ${plural(existing.challenges.length, 'game')} already prepared for ${day} at ${localTime(Date.parse(existing.createdAt), given.timeZone)}${model ? ' (a batch made already is not made again by itself; press Prepare with the model to make a new one)' : ''}.`);
     } else {
       const spent = model ? spentBudget() : null;
       const writer = model && !spent ? await deps.writer().catch(() => null) : null;
