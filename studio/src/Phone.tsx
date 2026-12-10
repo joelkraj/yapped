@@ -9,6 +9,7 @@ import { Picture } from './Picture';
 import { DenWindow } from './Den';
 import { cohostTalking, onPhone, type Line } from './lines';
 import { PhoneDirector } from './production/PhoneDirector';
+import { PhoneNotes } from './production/PhoneNotes';
 
 /** Whether the studio is on a phone: a narrow screen worked by touch. The full studio can be asked for instead. */
 const PHONE_QUERY = '(max-width: 760px), (pointer: coarse) and (max-width: 1024px)';
@@ -222,6 +223,8 @@ export function PhoneLive(p: PhoneProps) {
             {deck ? deckLabel(deck) : 'No game, just talk'} ▾
           </button>
         )}
+        {/* The producer's notes: the hook and both plays before Start, one line to tap while recording. */}
+        <PhoneNotes deckId={p.deckId} live={busy} />
       </div>
 
       <div className="phone-bottom">

@@ -304,3 +304,20 @@ main { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16
 .phone-director { display: flex; align-items: center; gap: 8px; }
 .phone .phone-cue { flex: 1; min-height: 40px; padding: 6px 12px; border-radius: 12px; background: #000c; color: #e9c46a; font-size: 17px; font-weight: 700; text-align: left; }
 .phone-director-buttons { margin-left: auto; display: flex; gap: 8px; }
+
+/* The producer's notes on the phone (production/PhoneNotes.tsx). */
+.phone-notes { background: #000b; border: 1px solid #ffffff22; border-radius: 14px; padding: 10px 12px; display: grid; gap: 6px; font-size: 14px; line-height: 1.35; max-height: 46vh; overflow-y: auto; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.phone-notes.over { position: relative; z-index: 5; max-height: 60vh; }
+.phone-notes p { margin: 0; color: #fff; }
+.phone-notes-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.phone-notes-head strong { font-size: 14px; }
+.phone-notes-hook { font-style: italic; color: #d9c8f5 !important; }
+.phone-notes .you, .phone-notes .gremlin { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; margin-right: 4px; }
+.phone-notes .you { color: #7dd3fc; }
+.phone-notes .gremlin { color: #c4a3f5; }
+.phone .phone-notes-more { justify-self: start; background: none; border: 0; padding: 2px 0; color: #ffffffaa; font-size: 13px; }
+.phone-notes-all .day-hints { margin: 0; border-left-color: #9b5de5; font-size: 13px; }
+.phone-notes-all .day-hints dl > div { grid-template-columns: 1fr; gap: 0; }
+.phone-notes-all .day-hints dt { color: #ffffff99; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }
+.phone .phone-notes-line { justify-self: stretch; text-align: left; background: #000a; border: 1px solid #ffffff22; border-radius: 12px; padding: 6px 10px; color: #fff; font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.phone-notes-line span { color: #7dd3fc; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; margin-right: 4px; }

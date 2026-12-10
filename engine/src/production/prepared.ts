@@ -498,7 +498,7 @@ export function playsOf(deck: Deck, research: Research): { lines: string[]; joel
   const joel = pick(set.joel);
   const gremlin = pick(set.gremlin);
   const facts = recordOf(research);
-  const subs = facts ? `Close on the score: "${recordLine(facts)}. Subscribe for the rematch."` : 'Close with: "Rematch tomorrow. Subscribe if you think Gremlin\'s wrong."';
+  const subs = facts ? `Close on the score: "${recordLine(facts).replace(/\.+$/, "")}. Subscribe for the rematch."` : 'Close with: "Rematch tomorrow. Subscribe if you think Gremlin\'s wrong."';
   return { lines: [`${PLAY.joel}${joel}`, `${PLAY.gremlin}${gremlin}`, `${PLAY.comments}${set.comments}`, `${PLAY.retention}${set.retention}`, `${PLAY.subs}${subs}`], joel, gremlin, comments: set.comments };
 }
 
