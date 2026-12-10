@@ -36,14 +36,14 @@ export const FRESH_FOR_MS = 36 * 3_600_000;
 /** Older than this and it is not used at all: last week's topic played as this week's looks out of touch. */
 export const STALE_AFTER_MS = 8 * 24 * 3_600_000;
 
-const ASK = (today: string) => `Today is ${today}. Search for what people online are talking about most THIS WEEK, in English-speaking countries, of the kind friends argue about for fun: a game, film, series, album or product that has just come out or is about to; a big match, fight, final, draft or award show; a celebrity or creator story everyone has a side on; a meme, a food or a brand having a moment; a ranking or list that has people angry.
+const ASK = (today: string) => `Today is ${today}. Search the web first: answer only from what your searches find, never from memory. Find what people online are talking about most THIS WEEK (the last seven days, or coming in the next seven), in English-speaking countries, of the kind friends argue about for fun: a game, film, series, album or product that has just come out or is about to; a big match, fight, final, draft or award show; a celebrity or creator story everyone has a side on; a meme, a food or a brand having a moment; a ranking or list that has people angry.
 
 Give the twelve biggest. Leave out anything a party game should not be made of: deaths, disasters, wars, crimes and trials, abuse, illness, elections and party politics.
 
 For each one, the "things" are what a game would be played with: the eight to fourteen best known names inside it or around it (the characters, every entry in the series, the artists, the teams, the rivals it is being compared with). Use the exact names people say. Only what your search results support: no guesses.
 
 Reply with JSON only, no code fence:
-{"trends":[{"topic":"three to six words","what":"one sentence: what happened and when","argued":"one sentence: what people are split on","things":["...", "..."]}]}`;
+{"trends":[{"topic":"three to six words","date":"YYYY-MM-DD: the day it happened or comes out","what":"one sentence: what happened and when","argued":"one sentence: what people are split on","things":["...", "..."]}]}`;
 
 /** Things a game is not made of, whatever the search brought back. */
 const NOT_A_GAME = /\b(dead|dies|died|death|killed|murder|shooting|war|earthquake|hurricane|crash|rape|assault|abuse|trial|convict\w*|sentenc\w*|lawsuit|arrest\w*|cancer|election|suicide)\b/i;
@@ -51,7 +51,22 @@ const NOT_A_GAME = /\b(dead|dies|died|death|killed|murder|shooting|war|earthquak
 const clean = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 
 /** The search model's reply as topics, with anything unfit for a game or too thin to play dropped. */
-export function parseTrends(reply: string): Trend[] {
+/** A topic dated more than this far back, or this far ahead, is not this week's. */
+const OLDEST_MS = 10 * 24 * 3_600_000;
+const FURTHEST_MS = 21 * 24 * 3_600_000;
+
+/**
+ * Whether a topic is this week's by the date the search gave it, or, with no date, by naming no earlier
+ * year than this one: a model that answered from memory gave "Spotify Wrapped 2024" in December 2026.
+ */
+function thisWeeks(entry: Record<string, unknown>, text: string, now: number): boolean {
+  const date = typeof entry.date === 'string' ? Date.parse(entry.date.slice(0, 10)) : NaN;
+  if (Number.isFinite(date)) return date >= now - OLDEST_MS && date <= now + FURTHEST_MS;
+  const year = new Date(now).getUTCFullYear();
+  return !(text.match(/\b(?:19|20)\d{2}\b/g) ?? []).some((said) => Number(said) < year - (new Date(now).getUTCMonth() === 0 ? 1 : 0));
+}
+
+export function parseTrends(reply: string, now: number = Date.now()): Trend[] {
   let raw: { trends?: unknown };
   try {
     raw = JSON.parse(reply.match(/\{[\s\S]*\}/)?.[0] ?? '') as typeof raw;
@@ -68,6 +83,7 @@ export function parseTrends(reply: string): Trend[] {
     const key = topic.toLowerCase();
     if (!topic || !what || seen.has(key) || things.length < 5) continue;
     if (NOT_A_GAME.test(`${topic} ${what}`)) continue;
+    if (!thisWeeks(entry, `${topic} ${what}`, now)) continue;
     seen.add(key);
     out.push({ topic, what, argued, things });
   }
@@ -94,10 +110,15 @@ export async function findTrends(now = new Date()): Promise<Trend[] | null> {
       console.error(`[trends] the search model refused (${res.status})`);
       return null;
     }
-    const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
+    const json = (await res.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; groundingMetadata?: { webSearchQueries?: string[] } }[] };
     noteGeminiCall(json, 'trends search');
+    // A reply that never searched is the model's memory, not this week: keep what is on file instead.
+    if (!json.candidates?.[0]?.groundingMetadata?.webSearchQueries?.length) {
+      console.error('[trends] the search model answered without searching, so its topics were not used');
+      return null;
+    }
     const text = (json.candidates?.[0]?.content?.parts ?? []).filter((part) => !part.thought).map((part) => part.text ?? '').join('');
-    const trends = parseTrends(text);
+    const trends = parseTrends(text, now.getTime());
     return trends.length ? trends : null;
   } catch (err) {
     console.error(`[trends] could not look: ${err instanceof Error ? err.message : err}`);

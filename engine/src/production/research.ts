@@ -370,7 +370,18 @@ export function trendOf(deck: Deck, trends: Trend[]): Trend | null {
   for (const trend of trends) {
     const topicWords = thingMarks(trend.topic).filter((mark) => mark[0]!.length >= 4);
     const named = topicWords.length > 0 && topicWords.filter((mark) => bearsMark(about, [mark])).length >= Math.min(2, topicWords.length);
-    const hits = trend.things.filter((thing) => deck.items.some((item) => plainName(item.name) === plainName(thing)) || mentions(about, thing)).length;
+    // A word several of the topic's names share ('State' in Ohio State, Penn State, Boise State) says
+    // nothing about which one is meant, so it is no hit: the state of Leonida is not a football team.
+    const shared = new Set<string>();
+    const seen = new Set<string>();
+    for (const thing of trend.things) for (const [word] of new Set(thingMarks(thing).map((mark) => mark[0]!)).entries()) (seen.has(word) ? shared : seen).add(word);
+    const named1 = (thing: string) => {
+      const plain = plainName(thing);
+      if (plain.length >= 3 && new RegExp(`(?<![a-z0-9])${plain}(?:s|es)?(?![a-z0-9])`).test(about.toLowerCase())) return true;
+      const own = thingMarks(thing).filter((mark) => !shared.has(mark[0]!));
+      return own.length > 0 && bearsMark(about, own);
+    };
+    const hits = trend.things.filter((thing) => deck.items.some((item) => plainName(item.name) === plainName(thing)) || named1(thing)).length;
     const score = (named ? 3 : 0) + hits;
     if (score >= 3 && (!best || score > best.hits)) best = { trend, hits: score };
   }

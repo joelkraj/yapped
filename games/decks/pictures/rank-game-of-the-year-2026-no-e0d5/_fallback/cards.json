@@ -1,0 +1,77 @@
+{
+  "look": 2,
+  "cards": {
+    "resident-evil-requiem": {
+      "name": "Resident Evil Requiem",
+      "icon": "🎮",
+      "colours": {
+        "background": "#2a1b3d",
+        "ink": "#ff8a1f",
+        "text": "#ffffff"
+      }
+    },
+    "control-resonant": {
+      "name": "Control Resonant",
+      "icon": "🎮",
+      "colours": {
+        "background": "#2a1b3d",
+        "ink": "#ff8a1f",
+        "text": "#ffffff"
+      }
+    },
+    "007-first-light": {
+      "name": "007 First Light",
+      "icon": "🕴",
+      "colours": {
+        "background": "#2a1b3d",
+        "ink": "#ff8a1f",
+        "text": "#ffffff"
+      }
+    },
+    "phantom-blade-zero": {
+      "name": "Phantom Blade Zero",
+      "icon": "🥋",
+      "colours": {
+        "background": "#2a1b3d",
+        "ink": "#ff8a1f",
+        "text": "#ffffff"
+      }
+    },
+    "pragmata": {
+      "name": "Pragmata",
+      "icon": "🎮",
+      "colours": {
+        "background": "#2a1b3d",
+        "ink": "#ff8a1f",
+        "text": "#ffffff"
+      }
+    },
+    "the-legend-of-zelda-ocar": {
+      "name": "The Legend of Zelda: Ocarina of Time",
+      "icon": "🎮",
+      "colours": {
+        "background": "#2a1b3d",
+        "ink": "#ff8a1f",
+        "text": "#ffffff"
+      }
+    },
+    "baldur-s-gate-3": {
+      "name": "Baldur's Gate 3",
+      "icon": "🎮",
+      "colours": {
+        "background": "#2a1b3d",
+        "ink": "#ff8a1f",
+        "text": "#ffffff"
+      }
+    },
+    "cyberpunk-2077": {
+      "name": "Cyberpunk 2077",
+      "icon": "🌍",
+      "colours": {
+        "background": "#2a1b3d",
+        "ink": "#ff8a1f",
+        "text": "#ffffff"
+      }
+    }
+  }
+}

@@ -253,9 +253,14 @@ function talkingPointsOf(deck: Deck, dealt: ItemRead[], research: Research): str
   const trend = trendOf(deck, research.trends);
   if (trend?.argued) out.push(`What people are split on this week: ${trend.argued}`);
   if ('news' in deck && deck.news) out.push(`What is new, for Gremlin's sake as well: ${deck.news}`);
-  for (const r of dealt.filter((x) => x.stake >= 6).slice(0, 3)) {
-    const fact = deck.items.find((i) => i.id === r.id)?.facts?.[0] ?? deck.items.find((i) => i.id === r.id)?.blurb;
-    if (fact) out.push(`${r.name}: ${fact}`);
+  // A real fact about an item gives Joel something to say; its one-line blurb ("Pizza: Cheese, sauce,
+  // dough") does not, and in a guessing game it names a secret answer on his sheet.
+  const guessed = deck.format === 'scale-battle' || deck.format === 'guess-number' || deck.format === 'who-am-i' || deck.format === 'top-ten';
+  if (!guessed) {
+    for (const r of dealt.filter((x) => x.stake >= 6).slice(0, 3)) {
+      const fact = deck.items.find((i) => i.id === r.id)?.facts?.[0];
+      if (fact) out.push(`${r.name}: ${fact}`);
+    }
   }
   if (deck.format === 'blind-auction' && !hidesCategory(deck)) out.push(`Whether the lineup goes together as ${goalAsSaid(deck.goal)}: the question the ending turns on.`);
   if (deck.format === 'blind-ranking') out.push(`Which way number one goes (${deck.topic}): agree it before the first reveal.`);

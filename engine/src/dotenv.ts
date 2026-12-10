@@ -101,6 +101,13 @@ export function applyDotEnv(target: NodeJS.ProcessEnv = process.env, file: strin
   return { file, found: true, problem: null, projects, projectsProblem };
 }
 
-/** The repository's own `.env`, applied once when the engine (or one of its scripts) is loaded. */
-export const dotEnv: DotEnvRead = applyDotEnv();
+/**
+ * The repository's own `.env`, applied once when the engine (or one of its scripts) is loaded. Never
+ * under the test runner: a test in the checkout Joel runs from must not see his real keys (it could make
+ * a paid call) or his switches (tests are written for a computer with none), so it runs as it would on
+ * a computer without a `.env`.
+ */
+export const dotEnv: DotEnvRead = process.env.NODE_TEST_CONTEXT
+  ? { file: path.join(repoRoot, '.env'), found: fs.existsSync(path.join(repoRoot, '.env')), problem: null, projects: null, projectsProblem: null }
+  : applyDotEnv();
 if (dotEnv.problem) console.warn(`[engine] The .env file at ${dotEnv.file} could not be read (${dotEnv.problem}). Carrying on with the system's settings only.`);

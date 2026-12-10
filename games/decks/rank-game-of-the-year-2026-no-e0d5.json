@@ -1,0 +1,76 @@
+{
+  "id": "rank-game-of-the-year-2026-no-e0d5",
+  "title": "Blind ranking: Game of the Year 2026 nominees",
+  "format": "blind-ranking",
+  "topic": "the six Game of the Year 2026 nominees, best to worst",
+  "slots": 5,
+  "items": [
+    {
+      "id": "grand-theft-auto-vi",
+      "name": "Grand Theft Auto VI",
+      "blurb": "Rockstar's huge open-world crime sequel",
+      "aliases": [
+        "GTA 6",
+        "GTA VI",
+        "GTA"
+      ],
+      "picture": "rank-game-of-the-year-2026-no-e0d5/grand-theft-auto-vi.jpg"
+    },
+    {
+      "id": "resident-evil-requiem",
+      "name": "Resident Evil Requiem",
+      "blurb": "The latest Capcom survival horror entry",
+      "aliases": [
+        "Requiem",
+        "RE Requiem",
+        "Resident Evil 9"
+      ],
+      "picture": "rank-game-of-the-year-2026-no-e0d5/resident-evil-requiem.jpg"
+    },
+    {
+      "id": "control-resonant",
+      "name": "Control Resonant",
+      "blurb": "Supernatural action sequel to Control",
+      "aliases": [
+        "Resonant",
+        "Control 2"
+      ],
+      "picture": "rank-game-of-the-year-2026-no-e0d5/control-resonant.jpg"
+    },
+    {
+      "id": "007-first-light",
+      "name": "007 First Light",
+      "blurb": "A stealth action game about young James Bond",
+      "aliases": [
+        "First Light",
+        "Bond game",
+        "James Bond game"
+      ],
+      "picture": "rank-game-of-the-year-2026-no-e0d5/007-first-light.jpg"
+    },
+    {
+      "id": "phantom-blade-zero",
+      "name": "Phantom Blade Zero",
+      "blurb": "Stylish martial arts action game set in a dark China",
+      "aliases": [
+        "Phantom Blade"
+      ],
+      "picture": "rank-game-of-the-year-2026-no-e0d5/phantom-blade-zero.jpg"
+    },
+    {
+      "id": "the-legend-of-zelda-ocarina-of-time",
+      "name": "Ocarina of Time",
+      "blurb": "Nintendo remake of the N64 Zelda classic",
+      "aliases": [
+        "The Legend of Zelda: Ocarina of Time",
+        "Zelda",
+        "Ocarina"
+      ],
+      "picture": "rank-game-of-the-year-2026-no-e0d5/the-legend-of-zelda-ocar.jpg"
+    }
+  ],
+  "must": [
+    "grand-theft-auto-vi"
+  ],
+  "news": "The Game Awards 2026 is on December 10, 2026. The six Game of the Year nominees are Grand Theft Auto VI (eight nominations), 007 First Light, Control Resonant, Phantom Blade Zero, Resident Evil Requiem and The Legend of Zelda: Ocarina of Time, a 2026 remake. Gamers argue whether GTA VI should sweep or the others were overshadowed."
+}

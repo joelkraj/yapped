@@ -5,7 +5,7 @@
   "creator": "Joel",
   "shortsPerSession": 4,
   "autopost": {
-    "on": true,
+    "on": false,
     "perDay": 4,
     "kinds": [
       "whole-game",
