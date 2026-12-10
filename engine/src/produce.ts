@@ -6,6 +6,9 @@ import type { ContentKind, Timeline } from '@yapped/shared';
 import { getChannel, sessionInfo } from './channels.js';
 import { projectsDir, repoRoot } from './config.js';
 import { autopost } from './autopilot.js';
+import { pairFacts, type PairRecord } from './cohost/pair-store.js';
+import { draftCaptions } from './posting.js';
+import { cardStake, factsForSession, pairStakeOn, wordsAtProduce } from './publish/pair-words.js';
 import { checkPackaging, LeftOutError, leftOut, readEditorial, subtract, type Editorial } from './editing/evidence.js';
 import { referencedEdits } from './editing/references.js';
 import { editorialReasons, rejections, type Rejections } from './editing/review.js';
@@ -21,7 +24,7 @@ import { getLlm, spending, type Tally } from './llm/llm.js';
 import { buildEdit, editStyle, type BuiltEdit, type SessionEvent } from './render/autoedit.js';
 import { pickMoments, PICKER_MODEL, sessionUnits, soloVerdict, STRATEGY_SEC, type Moment, type ShortStrategy, type Unit } from './render/moments.js';
 import { renderShort, trueFallback, type Layout } from './render/layout.js';
-import { challengeIn, challengesOf, challengeStrategy, formatOf, hasRuleBuiltShort, playedBy, playedFromLines, tightGameMoment, turnMoments, WHOLE_GAME_RULES, wholeGameMoments, withContext, type Challenge } from './render/whole-game.js';
+import { challengeIn, challengesOf, challengeStrategy, formatOf, hasRuleBuiltShort, playedBy, playedFromLines, tightGameMoment, turnMoments, WHOLE_GAME_RULES, wholeGameMoments, withContext, type Challenge, type PairWords } from './render/whole-game.js';
 import { SESSION } from './shorts.js';
 
 /** The picked moments with the context they are built with (see withContext), as a record. */
@@ -223,7 +226,7 @@ export function strategyOf(moment: Pick<Moment, 'beats' | 'strategy' | 'complete
 export interface ProduceSteps {
   pick: typeof pickMoments;
   /** The whole game as Shorts: one, or its parts in order (see wholeGameMoments). A single Moment is taken as one. */
-  whole: (projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }) => Promise<Moment | Moment[] | null>;
+  whole: (projectDir: string, timeline: Timeline, names: { creator: string; cohost: string }, measure?: Parameters<typeof wholeGameMoments>[3], notes?: string[], pair?: PairWords) => Promise<Moment | Moment[] | null>;
   turns: typeof turnMoments;
   /** The complete challenge beside a whole game that plays past 100 s (see tightGameMoment). */
   tight: typeof tightGameMoment;
@@ -237,6 +240,10 @@ export interface ProduceSteps {
   /** What reads a long recording's windows (see editing/long-select.ts); null with no model. */
   windowChooser: () => { choose: WindowChooser; chooser: string } | null;
   renderSegment: typeof renderSegment;
+  /** The record between the creator and this cohost (cohost/pair-store.ts), or null when it cannot be read. */
+  pair: (persona: string) => Promise<PairRecord | null>;
+  /** Draft and keep a produced Short's words (posting.ts draftCaptions), so its review card has them. */
+  words: (sessionId: string, editId: string) => Promise<unknown>;
 }
 
 const realSteps: ProduceSteps = {
@@ -251,6 +258,12 @@ const realSteps: ProduceSteps = {
   hasModel: () => !!getLlm(),
   windowChooser: realChooser,
   renderSegment,
+  pair: (persona) =>
+    pairFacts(persona).catch((err: unknown) => {
+      console.warn(`[produce] the record between the two could not be read, so no Short carries a line from it: ${errorOf(err)}`);
+      return null;
+    }),
+  words: (sessionId, editId) => draftCaptions(sessionId, editId),
 };
 
 export interface ProduceOptions {
@@ -333,6 +346,11 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
   const persona = info.persona ?? channel.persona;
   const avatarDir = path.join(repoRoot, 'personas', `${persona}-avatar`);
   const names = { creator: options.creator ?? info.creator ?? channel.creator, cohost: persona[0]!.toUpperCase() + persona.slice(1) };
+  // One true line about the two of them for each opening card: the score going into this session's game,
+  // as of this session, so an old edit's card never changes (publish/pair-words.ts cardStake). None for a
+  // test recording, with the switches off, or before two games count.
+  const pairRecord = pairStakeOn() && !info.test ? await steps.pair(persona) : null;
+  const pair = { line: cardStake({ record: pairRecord, sessionId, ...(info.test ? { test: true } : {}) }), facts: factsForSession(pairRecord, sessionId, { ...(info.test ? { test: true } : {}) }) };
 
   // What the last run made, read before this run writes over it: its below-bar Shorts are put aside below.
   const before = await productionOf(sessionId);
@@ -449,10 +467,10 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
         throw err;
       }
     });
-    const whole = await select('select:whole', 'Cutting the whole game', { version: STAGE_VERSIONS.select, model, whole: process.env.YAPPED_WHOLE ?? '', rules: WHOLE_GAME_RULES, ...(fastCut() ? { fastCut: 'on' } : {}) }, async () => {
+    const whole = await select('select:whole', 'Cutting the whole game', { version: STAGE_VERSIONS.select, model, whole: process.env.YAPPED_WHOLE ?? '', rules: WHOLE_GAME_RULES, ...(fastCut() ? { fastCut: 'on' } : {}), ...(pair.line ? { pair: pair.line } : {}) }, async () => {
       const notes: string[] = [];
       // The whole game as one Short, or its parts in order: the session's first Shorts (see the ranking below).
-      const got = await spending.run(production.spend, () => steps.whole(projectDir, timeline, names)).catch((err: unknown) => {
+      const got = await spending.run(production.spend, () => steps.whole(projectDir, timeline, names, undefined, [], pair)).catch((err: unknown) => {
         notes.push(`${NO_WHOLE}${errorOf(err)}`);
         return null;
       });
@@ -460,7 +478,7 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       // The fast cut beside a finished game that plays past 100 s (its moves and its ending inside 100 s) is
       // made only when asked for, YAPPED_FAST_CUT=on (2026-12-07: the game kept whole is the Short).
       const longGame = ones.length > 1 || ones[0]?.strategy === 'extended-challenge';
-      const tight = fastCut() && longGame && ones.every((one) => one.complete) ? await spending.run(production.spend, () => steps.tight(projectDir, timeline, names)).catch((err: unknown) => {
+      const tight = fastCut() && longGame && ones.every((one) => one.complete) ? await spending.run(production.spend, () => steps.tight(projectDir, timeline, names, undefined, pair)).catch((err: unknown) => {
         notes.push(`No complete challenge beside the whole game: ${errorOf(err)}`);
         return null;
       }) : null;
@@ -588,6 +606,13 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       }
     }
     const poses = sha256((fs.existsSync(avatarDir) ? fs.readdirSync(avatarDir) : []).sort().join('|'));
+    // A rendered Short that cleared the bar has its words drafted now, once, so its review card is not
+    // blank and the phone pays for nothing twice (YAPPED_WORDS_AT_PRODUCE=off: only when asked). Words
+    // already kept for the same cut are not drafted again. A failure is one log line, never the Short's.
+    const wordsFor = async (short: ProducedShort) => {
+      if (!wordsAtProduce() || info.test || short.held || short.belowBar || short.error || !short.rendered) return;
+      await spending.run(production.spend, () => steps.words(sessionId, short.id)).catch((err: unknown) => log(`The words for "${short.title}" could not be drafted: ${errorOf(err)}`));
+    };
 
     // 2. Each Short on its own: its edit decision, then its video. A failure stops that Short only.
     for (const [i, { moment, kind }] of ranked.entries()) {
@@ -627,7 +652,8 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
       // (A replaced title is a repair, not a rejection: it is kept in `titleWas` and the edit's `packaging`.)
       const editorialFaults = editorialReasons(moment.review, moment.post ?? (moment.review ? !moment.belowBar : undefined));
       try {
-        const hook = deckTitle ? { text: deckTitle, sub: packaged.stake || undefined } : undefined;
+        // (The record's line is made by rule from the record, so it needs no check against this session's evidence.)
+        const hook = deckTitle ? { text: deckTitle, sub: pair.line || packaged.stake || undefined } : undefined;
         const inputs = { ...(await sessionInputs()), decision: sha256(JSON.stringify({ beats: moment.beats, title: packaged.title, hook, names })), poses };
         const config = { version: STAGE_VERSIONS.edit, style };
         const was = stages.get(editStage);
@@ -697,6 +723,7 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
         if (done && done.editId === edit.id) {
           reused.push(renderStage);
           Object.assign(short, { rendered: true, ...(done.result?.layout ? { layout: done.result.layout as Layout } : {}), ...(await fallbackOf(done.result?.fellBack as string | undefined)) });
+          await wordsFor(short);
           continue;
         }
         const was = stages.get(renderStage);
@@ -714,6 +741,7 @@ export async function produce(sessionId: string, options: ProduceOptions = {}): 
         const made = await steps.render({ projectDir, timeline, edit, persona, soundDir: path.join(projectsDir, '_sounds'), say: log });
         await stages.done(renderStage, [await outputOf(projectDir, made.file)], { result: { layout: made.layout, ...(made.fellBack ? { fellBack: made.fellBack } : {}) } });
         Object.assign(short, { rendered: true, layout: made.layout, ...(await fallbackOf(made.fellBack)) });
+        await wordsFor(short);
       } catch (err) {
         if (stages.get(renderStage)?.status === 'running') await stages.failed(renderStage, err);
         short.error = `Could not render it: ${errorOf(err)}`;

@@ -10,6 +10,7 @@ import { lookEverySecond } from './editing/long-segments.js';
 import { ffmpeg } from './ffmpeg.js';
 import { UserError } from './http-util.js';
 import { getLlm } from './llm/llm.js';
+import { showLineFor } from './publish/pair-words.js';
 import { withCohostLines, type SessionEvent } from './render/autoedit.js';
 import { posesIn, writeAvatarFrames } from './render/avatar.js';
 import { finishLoudness, MIX_AUDIO } from './render/render.js';
@@ -461,10 +462,14 @@ function buildAss(lines: Line[], events: GameEvent[], startSec: number, endSec: 
   return [...head, ...out, ''].join('\n');
 }
 
-const WRITE = `You title a full-length YouTube video: one whole party game between a creator and their smug AI cohost, who argue the entire time.
+/**
+ * The prompt for a full episode's title, description and thumbnail words. `show` says what the show is
+ * (publish/pair-words.ts showLine).
+ */
+export const writePrompt = (show: string) => `You title a full-length YouTube video: one whole party game. The show: ${show} They argue the entire time.
 Write like a person naming their own video. No clickbait words ("insane", "you won't believe"), no all caps, no emojis.
 Reply with JSON only:
-{"title":"under 70 characters: what happened, as a plain statement or question",
+{"title":"under 70 characters: what happened, as a plain statement or question. It may be about the two of them, what one did to the other",
  "description":"two or three sentences on what the game is and what goes wrong in it. No hashtags, no timestamps.",
  "thumbnail":"2 to 4 words for the thumbnail, the sharpest thing said or the stakes"}`;
 
@@ -496,13 +501,13 @@ export function plainPackaging(fallback: string, names: { creator: string; cohos
   };
 }
 
-async function describe(script: string, fallback: string, happened: string[], names: { creator: string; cohost: string }): Promise<{ title: string; description: string; thumbnail: string }> {
+async function describe(script: string, fallback: string, happened: string[], names: { creator: string; cohost: string }, persona: string): Promise<{ title: string; description: string; thumbnail: string }> {
   const plain = plainPackaging(fallback, names);
   const llm = getLlm();
   if (!llm) return plain;
   try {
     const reply = await llm.complete(process.env.YAPPED_CAPTION_MODEL ?? 'anthropic/claude-sonnet-5.5', [
-      { role: 'system', content: WRITE },
+      { role: 'system', content: writePrompt(await showLineFor(persona, names)) },
       { role: 'user', content: `The game: ${fallback}\n\nWhat is said:\n${script}${happened.length ? `\n\nWhat the game observed (the only evidence of what happened; an interpretation is not a fact):\n${happened.join('\n')}` : ''}` },
     ]);
     const got = JSON.parse(reply.text.match(/\{[\s\S]*\}/)?.[0] ?? '') as { title?: string; description?: string; thumbnail?: string };
@@ -690,7 +695,7 @@ export async function makeEpisode(sessionId: string, log: (line: string) => void
     .join('\n');
   const fallback = deckTitle || `${names.creator} vs ${names.cohost}`;
   const observed = editorial.ledger.filter((entry) => entry.atSec >= startSec && entry.atSec <= endSec);
-  const written = checkedPackaging(await describe(script, fallback, ledgerLines(observed, (sec) => clock(onEdit(sec))), names), fallback, { ledger: editorial.ledger, production: editorial.production, names, events: events as never, within: plan.pieces });
+  const written = checkedPackaging(await describe(script, fallback, ledgerLines(observed, (sec) => clock(onEdit(sec))), names, persona), fallback, { ledger: editorial.ledger, production: editorial.production, names, events: events as never, within: plan.pieces });
   for (const check of written.checks) log(`The ${check.field} said what the evidence does not show (${check.unsupported.join('; ')}); the plain one is used`);
   const chapters = chaptersFor(events, startSec, endSec, onEdit);
 
