@@ -3,7 +3,7 @@ import type { ProgramSnapshot } from '@yapped/shared';
 import { Board, Current } from './Board';
 import { connectProgram, type Link, type SocketLike } from './connection';
 import { Puppet } from './Puppet';
-import { programView } from './view';
+import { itemView, pairView, programView } from './view';
 
 /** The program is drawn at 1920x1080, OBS's canvas. In any other window it is scaled to fit. */
 const WIDTH = 1920;
@@ -25,9 +25,10 @@ function useFit(): number {
  * nothing else, and it makes no sound: the cohost's and the reader's voices are played once, by the
  * studio, and reach the stream from there.
  *
- * Where the creator's camera goes (in the challenge, conversation, chat and ending scenes) the page is
- * clear, so OBS can put the camera under it there. With ?transparent=1 the whole background is clear
- * instead, for a layout made in OBS.
+ * Where the creator's camera goes (in the challenge, conversation, chat, react and ending scenes) the page
+ * is clear, so OBS can put the camera under it there. In the react scene a second, large clear place is
+ * left for the studio's watch window, and a lower third names what is on. With ?transparent=1 the whole
+ * background is clear instead, for a layout made in OBS.
  */
 export function Program() {
   const params = new URLSearchParams(window.location.search);
@@ -77,6 +78,8 @@ export function Program() {
   const board = view.snapshot?.board ?? null;
   const cohost = view.snapshot?.cohost ?? null;
   const scene = view.screen === 'program' ? view.scene : 'break';
+  const item = scene === 'react' ? itemView(view.snapshot) : null;
+  const pair = view.screen === 'program' ? pairView(view.snapshot) : null;
 
   return (
     <div className="p-viewport">
@@ -97,6 +100,7 @@ export function Program() {
         ) : (
           <>
             <div className="p-cam" />
+            {scene === 'react' && <div className="p-watch" />}
             {cohost && (
               <div className="p-cohost">
                 <Puppet name={cohost.name} pose={cohost.pose} speaking={view.speaking} art={art} />
@@ -107,6 +111,13 @@ export function Program() {
             {(scene === 'challenge' || scene === 'ending') && board && <Board board={board} media={media} final={scene === 'ending'} />}
             {scene === 'ending' && <h1 className="p-thanks">Thanks for watching</h1>}
             {scene === 'conversation' && view.snapshot?.title && <div className="p-title">{view.snapshot.title}</div>}
+            {item && (
+              <div className="p-item">
+                <span className="p-item-kind">{item.kind}</span>
+                <p className="p-item-title">{item.title}</p>
+                {item.from && <span className="p-item-from">{item.from}</span>}
+              </div>
+            )}
             {view.chat && (
               <div className="p-chat">
                 <strong>{view.chat.who}</strong>
@@ -121,6 +132,7 @@ export function Program() {
             )}
           </>
         )}
+        {pair && <div className="p-pair">{pair}</div>}
         {view.badge && <div className="p-badge">{view.badge}</div>}
       </div>
     </div>

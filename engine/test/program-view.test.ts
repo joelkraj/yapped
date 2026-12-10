@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import type { ProgramSnapshot } from '@yapped/shared';
+import type { ProgramSnapshot, PublicItem } from '@yapped/shared';
 import { connectProgram, readProgramEvent, retryAfterMs, type Link, type SocketLike } from '../../studio/src/program/connection.js';
-import { LOST_HOLD_MS, programView } from '../../studio/src/program/view.js';
+import { itemView, LOST_HOLD_MS, pairView, programView } from '../../studio/src/program/view.js';
 
 /**
  * The program page (OBS's Browser Source): what it draws from a snapshot and the state of its line,
@@ -177,4 +177,50 @@ test('the program page is made only of the program: no studio, no engine token, 
   const page = fs.readFileSync(path.join(studio, 'program.html'), 'utf8');
   assert.deepEqual([...page.matchAll(/src="([^"]+)"/g)].map((match) => match[1]), ['/src/program/main.tsx']);
   assert.match(page, /<meta name="referrer" content="no-referrer"/);
+});
+
+test('the lower third names the item on: a post shows its author and the platform, each name said once', () => {
+  const post: PublicItem = { kind: 'post', title: '@dan on X', source: 'X', author: '@dan', via: 'X', text: 'he is robbing you' };
+  assert.deepEqual(itemView(snapshot({ scene: 'react', item: post })), { kind: 'Post', title: '@dan on X', from: 'X · @dan' });
+  const bluesky: PublicItem = { kind: 'post', title: 'A post on Bluesky', source: 'Pasted by Joel', author: 'dan.bsky.social', via: 'Bluesky' };
+  assert.deepEqual(itemView(snapshot({ scene: 'react', item: bluesky })), { kind: 'Post', title: 'A post on Bluesky', from: 'Pasted by Joel · dan.bsky.social · Bluesky' });
+  assert.deepEqual(itemView(snapshot({ scene: 'react', item: { kind: 'video', title: '  The  new\ntrailer ', source: 'IGN' } })), { kind: 'Clip', title: 'The new trailer', from: 'IGN' });
+  assert.deepEqual(itemView(snapshot({ scene: 'react', item: { kind: 'headline', title: 'Headline from Kotaku', source: 'Kotaku' } })), { kind: 'Headline', title: 'Headline from Kotaku', from: 'Kotaku' });
+  assert.deepEqual(itemView(snapshot({ scene: 'react', item: { kind: 'topic', title: 'GTA 6 delay', source: '' } })), { kind: 'Topic', title: 'GTA 6 delay', from: '' });
+  // Nothing on, or nothing to name it by: no lower third.
+  assert.equal(itemView(snapshot()), null);
+  assert.equal(itemView(snapshot({ item: null })), null);
+  assert.equal(itemView(snapshot({ item: { kind: 'video', title: '   ', source: 'IGN' } })), null);
+  assert.equal(itemView(null), null);
+});
+
+test("the lower third uses only an item's kind, title, source, author and via, whatever else rides along", () => {
+  // A snapshot from an engine that sent more than it should: the private parts never reach the page.
+  const leaky = { kind: 'video', title: 'A clip', source: 'IGN', author: 'Host', via: 'YouTube', text: 'POST WORDS', why: 'JOEL WHY', angle: 'JOEL ANGLE', cohost: 'GREMLIN POSITION', summary: 'FEED SUMMARY', beats: [{ note: 'BEAT' }], url: 'https://example.com/secret', embed: { provider: 'youtube', videoId: 'VIDEOID1234' } } as unknown as PublicItem;
+  const view = itemView(snapshot({ scene: 'react', item: leaky }))!;
+  assert.deepEqual(Object.keys(view).sort(), ['from', 'kind', 'title']);
+  const drawn = JSON.stringify(view);
+  for (const secret of ['POST WORDS', 'JOEL WHY', 'JOEL ANGLE', 'GREMLIN POSITION', 'FEED SUMMARY', 'BEAT', 'example.com', 'VIDEOID1234']) assert.ok(!drawn.includes(secret), `${secret} is not drawn`);
+  assert.deepEqual(view, { kind: 'Clip', title: 'A clip', from: 'IGN · Host · YouTube' });
+});
+
+test("the pair's line is drawn only when there is one", () => {
+  assert.equal(pairView(snapshot({ pairLine: null })), null);
+  assert.equal(pairView(snapshot({ pairLine: '' })), null);
+  assert.equal(pairView(snapshot({ pairLine: '   ' })), null);
+  assert.equal(pairView(snapshot()), null, 'an engine that sends no line: none drawn');
+  assert.equal(pairView(null), null);
+  assert.equal(pairView(snapshot({ pairLine: ' Gremlin leads 4-2 ' })), 'Gremlin leads 4-2');
+});
+
+test('the page draws the lower third, the watch hole and the pair line only from those views, and the watch hole only in the react scene', () => {
+  const page = fs.readFileSync(path.join(studio, 'src', 'program', 'Program.tsx'), 'utf8');
+  assert.match(page, /const item = scene === 'react' \? itemView\(view\.snapshot\) : null;/);
+  assert.match(page, /const pair = view\.screen === 'program' \? pairView\(view\.snapshot\) : null;/);
+  assert.match(page, /\{pair && <div className="p-pair">\{pair\}<\/div>\}/);
+  assert.match(page, /\{scene === 'react' && <div className="p-watch" \/>\}/);
+  assert.equal(page.match(/className="p-pair"/g)?.length, 1);
+  assert.equal(page.match(/className="p-item"/g)?.length, 1);
+  assert.ok(!/snapshot\??\.item\b|snapshot\??\.pairLine/.test(page), 'the page reads neither straight from the snapshot');
+  assert.ok(!/item\.text/.test(page), "a post's words go in the watch window, not the lower third");
 });
