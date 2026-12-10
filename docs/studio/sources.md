@@ -6,9 +6,10 @@ is kept, and how its time lines up with the rest. It ends with the risks (echo, 
 captured twice, private cues on the program) and the device test Joel has to run before any of it is
 relied on.
 
-Status: the arrangement, the OBS scene collection and profile (`config/obs/`), OBS control
-(`engine/src/show/obs.ts`) and the camera window are built and tested against fixtures and a stand-in
-OBS. **None of it has been run with the real OBS, camera or mic yet.** That is the device test below.
+Status: the arrangement, the OBS scene collection and profile (`config/obs/`, now "Yapped 2"), OBS
+control (`engine/src/show/obs.ts`), the camera window and the watch window are built and tested against
+fixtures and a stand-in OBS. **None of it has been run with the real OBS, camera, mic or watch window
+yet.** That is the device test below.
 
 ## The camera arrangement, and why
 
@@ -59,7 +60,8 @@ cost above. It is not built, on purpose: the brief asks for one arrangement, the
 | Cohost voice | Chrome plays it (the studio's audio, on Joel's headphones) | OBS's application capture of Chrome (`Studio sound`): program mix (track 1) and track 3 | `cohost-voice.wav` in the session folder, written by the engine from the same audio it sends | On Yapped's timeline from the engine's own record of when each line played; in OBS, as heard |
 | Item reader | Chrome plays it | Same as the cohost (`Studio sound`, tracks 1 and 3) | The reader's cached takes (`projects/_reader`) and the events of when each played | Events on Yapped's timeline |
 | Effects and media | Chrome plays them | Same as the cohost (`Studio sound`, tracks 1 and 3) | `projects/_sounds`, plus the events of when each played | Events on Yapped's timeline |
-| Program page (board, scores, cohost pose and mouth, captions, approved chat, scene) | Nothing: a web page | OBS's Browser Source (`Yapped program`), from the program's own read-only server on port 4748 with its own key; one page for all five scenes, so a scene change never reloads it | Not recorded as video by Yapped; the events it is drawn from are in `events/session.jsonl` | The page shows the program as it is now; a reload shows the current state and never replays speech |
+| What is being reacted to (a clip, a headline card, a post or a screenshot) | Chrome: the studio's watch window ("Yapped watch"), a page of the studio opened from the stream desk; a clip plays in the official YouTube player there | OBS window-captures it (`Yapped watch window`) under the large hole of the react scene; its sound comes out of Chrome, so it reaches the program through `Studio sound` (tracks 1 and 3) | Not recorded by Yapped (third-party footage is never kept); the item going on and off is in the session's events | As it plays; Gremlin is told the item in words, it does not hear the clip |
+| Program page (board, scores, cohost pose and mouth, captions, approved chat, the item's lower third, the pair's line, scene) | Nothing: a web page | OBS's Browser Source (`Yapped program`), from the program's own read-only server on port 4748 with its own key; one page for all six scenes, so a scene change never reloads it | Not recorded as video by Yapped; the events it is drawn from are in `events/session.jsonl` | The page shows the program as it is now; a reload shows the current state and never replays speech |
 | Chat | Restream's chat feed (where configured) | Only a line Joel approves, as the program's chat highlight | The live log | Events on Yapped's timeline |
 | The OBS program recording | OBS | It is the program | Wherever the Yapped profile records (default `Videos/Yapped`; E: has 1.86 TB free if Joel prefers it), hybrid MP4, NVENC, three audio tracks | OBS's own clock. Mapping it onto Yapped's timeline uses the moment OBS reports its recording started (`RecordStateChanged`), which OBS control receives; writing that moment into the session's events is the next step and is not done yet |
 
@@ -68,18 +70,61 @@ The cohost, reader and effects all come out of the same Chrome, so OBS can only 
 keep them apart for the edit. If they ever need separate OBS tracks, the studio would have to play them
 to different output devices; that is not built.
 
+## The watch window
+
+The watch window is where viewers see what is being reacted to. It is a page of the studio, titled
+exactly "Yapped watch", so Chrome names its window "Yapped watch - Google Chrome" and OBS can find it by
+that title and nothing else.
+
+- **Open it from the stream desk**, then **click it once** ("Click once to arm sound"): a browser plays
+  a clip's sound only after a click in that window.
+- **Keep it and the camera window uncovered and not minimised** while OBS captures them. Chrome may stop
+  painting a window that is covered or minimised, and OBS then shows a frozen or black picture. Put both
+  on a second screen, or beside the studio.
+- **Wear headphones during clips**, so the clip's sound is not picked up by your mic and heard twice.
+- If the watch window is closed, OBS shows a dark hole where it goes (it never shows another window),
+  and the lower third on the program page still names the item.
+
+## Importing the collection in OBS
+
+`pnpm --filter @yapped/engine obs-collection` writes `config/obs/Yapped-2.json` (the scene collection;
+git ignores it because the program key is in it) and `config/obs/Yapped-2-profile/` (the profile), and
+prints the two window titles OBS will look for. The committed `config/obs/Yapped-2.example.json` is the
+same collection with `PROGRAM_KEY` in place of the key. The collection is called "Yapped 2" so it cannot
+be mistaken for the first "Yapped" collection, which had no watch window; that one, the "Just Chatting"
+collection and the "shorts_factory" profile are not touched, and nothing is written into OBS's own
+settings folder.
+
+In OBS:
+
+1. Scene Collection > Import > pick `config/obs/Yapped-2.json`, then Scene Collection > **Yapped 2**.
+2. Profile > Import > pick the `config/obs/Yapped-2-profile` folder, then Profile > **Yapped 2**.
+
+If Chrome names a window differently on this PC (it can add a profile name), remake the files with
+`--camera-title "<the title OBS lists>"` or `--watch-title "<the title OBS lists>"` and import again.
+
+## The six scenes
+
+| Scene | What viewers see |
+| --- | --- |
+| Yapped Challenge | The camera large (top left), Gremlin beside it, the thing on the block, and the board along the bottom |
+| Yapped Conversation | The camera largest, Gremlin tall on the right, the caption under the camera |
+| Yapped Chat | The camera, Gremlin, and the chat line Joel picked large along the bottom |
+| Yapped React | The watch window large (48,48, 1344x756), the camera small top right (1416,48, 456x256), Gremlin under it with the caption over its foot, the lower third naming the item and where it is from (48,828, 1344x204), the chat line bottom right |
+| Yapped Break | No camera: a card with Gremlin and "Be right back" |
+| Yapped Ending | The camera smaller, Gremlin, "Thanks for watching" and the final board |
+
+The show puts the React scene on by itself whenever an item is on, and goes back to the part's own scene
+when none is. In every scene, the program page may also show one small true line about Joel and Gremlin
+in the bottom right corner ("Gremlin leads 4-2"), made only from the pair record and only once a game
+has a winner; `YAPPED_PAIR_ON_SCREEN=off` takes it off.
+
 ## The OBS side: what the collection sets
 
-`pnpm --filter @yapped/engine obs-collection` writes `config/obs/Yapped.json` (the scene collection; git
-ignores it because the program key is in it) and `config/obs/Yapped-profile/` (the profile). The
-committed `config/obs/Yapped.example.json` is the same collection with `PROGRAM_KEY` in place of the
-key. Joel imports them in OBS (Scene Collection, Import; Profile, Import). Nothing is written into OBS's
-own settings folder, and the "Just Chatting" collection and "shorts_factory" profile are not touched.
-
-- Scenes: Yapped Challenge, Yapped Conversation, Yapped Chat, Yapped Break, Yapped Ending. Each is the
-  camera window (except Break) fitted into the hole the program page leaves for it, the program page on
-  top, and the two sound sources. The holes are read from `studio/src/program/program.css` by a test, so
-  the camera and the page cannot drift apart.
+- Scenes: the six above. Each is the camera window (except Break) fitted into the hole the program page
+  leaves for it, in React also the watch window in its own hole, the program page on top, and the two
+  sound sources. The holes are read from `studio/src/program/program.css` by a test, so the windows and
+  the page cannot drift apart.
 - With `YAPPED_OBS=on`, choosing a program scene in the studio also moves OBS to the matching scene.
 - Sound: `Creator mic` on tracks 1 and 2, `Studio sound` on tracks 1 and 3. Nothing is monitored
   (OBS plays nothing back). No desktop capture. The program page makes no sound and OBS takes none from
@@ -103,7 +148,8 @@ own settings folder, and the "Just Chatting" collection and "shorts_factory" pro
   both.
 - **Sound captured twice.** The only way the studio's sound reaches OBS is `Studio sound`. Desktop
   Audio and Mic/Aux in OBS's Settings, Audio must stay Disabled for this collection, the camera window
-  captures no audio, and the program page makes none. If the OBS mixer shows more than the two meters
+  captures no audio, nor does the watch window (a clip's sound already comes through `Studio sound`), and
+  the program page makes none. If the OBS mixer shows more than the two meters
   (`Creator mic`, `Studio sound`), something is captured twice.
 - **Other Chrome sound on the program.** `Studio sound` takes all of Chrome. A video playing in another
   Chrome tab or window goes on the program. Close other tabs that make sound, or run the studio in its
@@ -111,11 +157,12 @@ own settings folder, and the "Just Chatting" collection and "shorts_factory" pro
 - **Private cues on the program.** The program page is built from an allowlist at the server
   (`engine/src/show/program.ts`): no directions, hidden answers, deck order, memories, prompts or keys
   ever reach it, whatever the CSS. The camera window shows only the camera. OBS never captures the
-  studio window or the screen: the camera capture must match its title exactly, so it fails blank rather
-  than falling back to another Chrome window. Never add a display capture or a studio window capture to
-  these scenes.
+  studio window or the screen: the camera and watch captures must match their titles exactly, so they
+  fail blank rather than falling back to another Chrome window. The watch window shows only the item.
+  Never add a display capture or a studio window capture to these scenes.
 - **The program key.** It sits in the Browser Source's address, and only opens the read-only program.
-  It is not in git (`config/obs/Yapped.json` is ignored) and is not printed by the script.
+  It is not in git (`config/obs/Yapped-2.json` and the old `Yapped.json` are ignored) and is not printed
+  by the script.
 
 ## The device test Joel must run
 
@@ -123,8 +170,8 @@ Nothing above has met the real devices. Before a show depends on it, run this on
 streaming (recording only):
 
 1. Make the files: `pnpm --filter @yapped/engine obs-collection` (add `--record-path E:/Yapped/obs` to
-   record on E:). Import the collection and the profile in OBS. Check the "Just Chatting" collection is
-   still there and unchanged.
+   record on E:). Import the collection and the profile in OBS as above, and pick "Yapped 2". Check the
+   "Just Chatting" collection is still there and unchanged.
 2. Set `OBS_WEBSOCKET_PASSWORD` (and `YAPPED_OBS=on`) in `.env`. Start the engine and studio, open the
    studio with `?obs=1`, and check `/api/show/obs` reports `ready`, OBS 33.0.1, nothing missing.
 3. Start a session and press "Camera window for OBS". In OBS, open `Yapped camera window`'s properties
@@ -145,6 +192,10 @@ streaming (recording only):
    `Creator mic`'s sync offset to the difference; record again and check it is within about 40 ms.
 9. Record a minute of each scene (switching from the studio), stop, and check the file: it opens, it
    has three audio tracks (program, mic, studio), and the scenes look right with nothing private on them.
+   For Yapped React, open the watch window from the stream desk, click it once, put a clip on: OBS shows
+   it in the large hole, the camera small top right, the lower third names it, and the clip is heard once
+   (on `Studio sound`). Check `Yapped watch window`'s properties list it under exactly the title printed
+   by the script. Close the watch window: the hole goes dark and the lower third stays.
 10. Interruption: start an OBS recording and end the OBS process from Task Manager. The hybrid MP4 must
     still open and play up to the cut.
 11. Control reconnect: with a recording running, close OBS's WebSocket server (Tools, WebSocket Server
