@@ -181,7 +181,11 @@ export interface PrepResult {
   steps: PrepStep[];
   spent?: { usd?: number | null; unknownCalls?: number };
 }
-export type PrepStatus = PrepResult | { state: string; why: string };
+/**
+ * GET /api/day's status (engine/src/day.ts prepStatus): the kept result when prepared, else
+ * { state: 'preparing', line } or { state: 'not-prepared', why, line }. Every state carries a line.
+ */
+export type PrepStatus = PrepResult | { state: string; why?: string; line?: string };
 
 export const isPrepResult = (x: unknown): x is PrepResult => !!x && typeof x === 'object' && typeof (x as PrepResult).at === 'string' && Array.isArray((x as PrepResult).steps);
 
@@ -209,11 +213,12 @@ export function prepLine(status: PrepStatus | null | undefined): { text: string;
     const by = BY_WORD[status.by] ?? (status.by ? `by ${status.by}` : '');
     return { text: `Prepared ${clock(status.at)}${by ? ` (${by})` : ''}${failed ? `, ${plural(failed, 'step')} failed` : ''}`, tone: failed ? 'warn' : 'pass' };
   }
+  if (status.state === 'preparing') return { text: typeof status.line === 'string' && status.line.trim() ? status.line.trim() : 'Preparing now.', tone: 'warn' };
   const why = typeof status.why === 'string' && status.why.trim() ? status.why.trim() : 'nobody has prepared today yet';
   return { text: `Not prepared: ${why}`, tone: status.state === 'failed' ? 'bad' : 'warn' };
 }
 
-const STEP_WORD: Record<string, string> = { pair: 'Score between you and Gremlin', topics: "This week's topics", games: "Today's games", stream: "Tonight's stream plan", sharpen: 'Sharpen the plan', read: 'Video reads' };
+const STEP_WORD: Record<string, string> = { pair: 'Score between you and Gremlin', topics: "This week's topics", 'paid topics': "This week's topics, looked up", games: "Today's games", stream: "Tonight's stream plan", sharpen: 'Sharpen the plan', read: 'Video reads', 'video reads': 'Video reads' };
 /** What the press did, step by step, as the engine returns it. */
 export function stepLines(result: PrepResult): { text: string; tone: 'pass' | 'warn' | 'bad' }[] {
   return result.steps.map((s) => {
@@ -241,7 +246,9 @@ export interface DayAnswer {
 export function readDay(body: unknown): DayAnswer | null {
   const b = body as { status?: unknown; paid?: unknown; stock?: unknown } | null;
   if (!b || typeof b !== 'object') return null;
-  const status = isPrepResult(b.status) ? b.status : b.status && typeof b.status === 'object' && typeof (b.status as { why?: unknown }).why === 'string' ? (b.status as PrepStatus) : null;
+  const other = b.status && typeof b.status === 'object' ? (b.status as { state?: unknown; why?: unknown; line?: unknown }) : null;
+  // (Not prepared carries why; preparing carries only its line.)
+  const status = isPrepResult(b.status) ? b.status : other && (typeof other.why === 'string' || (typeof other.state === 'string' && typeof other.line === 'string')) ? (other as PrepStatus) : null;
   const paid = Array.isArray(b.paid) ? (b.paid as PaidStep[]).filter((p) => p && typeof p.step === 'string') : [];
   const stock = b.stock && typeof b.stock === 'object' && Array.isArray((b.stock as BatchStock).kinds) ? (b.stock as BatchStock) : null;
   return { status, paid, stock };
