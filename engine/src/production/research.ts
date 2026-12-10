@@ -6,18 +6,23 @@ import { readRejected } from '../assets/resolve.js';
 import { bearsMark, thingMarks } from '../cohost/memory.js';
 import { projectsDir, repoRoot } from '../config.js';
 import { check, hasPicture } from '../game/decks.js';
-import { keptTrends, STALE_AFTER_MS, type Trend } from '../trends.js';
+import type { PairFacts, PairWinner } from '../cohost/pair.js';
+import { pairFacts } from '../cohost/pair-store.js';
+import { freeTrends } from '../stream/candidates.js';
+import { FRESH_FOR_MS, keptTrends, STALE_AFTER_MS, type Trend } from '../trends.js';
 
 /**
  * What the producer knows before it prepares anything, gathered from this computer alone.
  *
- * - This week's topics as the planner last looked them up (trends.ts, projects/_plan/trends.json). Nothing
- *   is looked up here: a fresh search is a paid call, made only when Joel has turned the producer's model
- *   on (showrunner.ts), and otherwise what is on file is used until it is a week old.
+ * - This week's topics as the planner last looked them up (trends.ts, projects/_plan/trends.json) while
+ *   those are fresh, else the ones gathered for free from public feeds for the day (stream/candidates.ts,
+ *   projects/_stream/topics/<day>.json), else the looked-up ones until they are a week old (weekTopics).
+ *   Nothing is looked up here: a fresh search is a paid call, made only with the producer's model on.
  * - The research notes on what is drawing views elsewhere (research/themes.md).
  * - The decks in games/decks, whole: the producer sees every item.
  * - Past games: which deck each session played, how it ended (each side's lineup or board, from the
  *   session's events), and what the producer made of it afterwards (produce.json's Shorts).
+ * - The record between Joel and Gremlin (cohost/pair-store.ts): who won what, what is disputed, the stake.
  * - Gremlin's own standing: his takes and what he always falls for or cannot stand (personas/<id>.json),
  *   how much he wanted each thing he has met (projects/_memory/<id>.character.json), and the running bits
  *   and moments his memory keeps (projects/_memory/<id>.table.jsonl).
@@ -38,6 +43,8 @@ export interface PastGame {
   shorts: { title: string; rank?: number; score?: number }[];
   /** How long it ran, in minutes, when the events say. */
   minutes?: number;
+  /** Who won it, as the pair record has it ('none': nobody, or not settled). Absent when the record has no row for it. */
+  winner?: PairWinner;
 }
 
 export interface ThemeRow {
@@ -58,6 +65,8 @@ export interface Research {
   trends: Trend[];
   /** When the topics on file were looked up, whether or not they were fresh enough to use (none is used after a week). */
   trendsAt: string | null;
+  /** Where this week's topics came from, as a reason's source says it: the looked-up file, or the free feeds' file. */
+  trendsSource?: string;
   themes: ThemeRow[];
   decks: Deck[];
   /** When each deck's file was written (epoch ms), for stale facts. */
@@ -68,6 +77,8 @@ export interface Research {
   /** Running bits and remembered moments, newest first. */
   bits: { kind: string; text: string; at: string }[];
   persona: PersonaStanding | null;
+  /** The record between the two of them (P04's pair record), or null when there is none to read. */
+  pair?: PairFacts | null;
   pictureExists: (rel: string) => boolean;
   /** Picture files a person looked at and turned down (games/decks/pictures/rejected.json): never offered as an item's picture. */
   rejectedPictures?: ReadonlySet<string>;
@@ -76,7 +87,46 @@ export interface Research {
 
 /** Research with nothing in it: the plain rules still prepare a deck from the deck alone. */
 export function emptyResearch(now = Date.now()): Research {
-  return { at: new Date(now).toISOString(), trends: [], trendsAt: null, themes: [], decks: [], deckWrittenAt: {}, past: [], wants: {}, bits: [], persona: null, pictureExists: () => true, sources: [] };
+  return { at: new Date(now).toISOString(), trends: [], trendsAt: null, themes: [], decks: [], deckWrittenAt: {}, past: [], wants: {}, bits: [], persona: null, pair: null, pictureExists: () => true, sources: [] };
+}
+
+/** Where a reason says this week's topics came from. */
+export const KEPT_TOPICS = 'projects/_plan/trends.json';
+export const FREE_TOPICS = 'projects/_stream/topics (free feeds)';
+export const topicsSource = (research: Pick<Research, 'trendsSource'>) => research.trendsSource ?? KEPT_TOPICS;
+
+/** This week's topics, as a topic source hands them over: `from` names where, when it is not the looked-up file. */
+export interface WeekTopics {
+  at: string;
+  trends: Trend[];
+  from?: 'free feeds';
+}
+
+/**
+ * This week's topics for the games, by file reads alone (nothing is looked up, so it costs nothing): the
+ * looked-up topics while they are younger than a day and a half; else the ones gathered from public feeds
+ * for the day (P05's freeTrends: today's file, or yesterday's while it is still fresh); else the looked-up
+ * ones while they are under eight days old. With none of these, the empty list with when the looked-up
+ * ones were found (so the research can say they are stale), or null when there were never any.
+ */
+export async function weekTopics(now: number, opts: { projects?: string; day?: string; timeZone?: string } = {}): Promise<WeekTopics | null> {
+  const projects = opts.projects ?? projectsDir;
+  const kept = JSON.parse(await fsp.readFile(path.join(projects, '_plan', 'trends.json'), 'utf8').catch(() => 'null')) as { at?: unknown; trends?: unknown } | null;
+  const keptAt = typeof kept?.at === 'string' && Number.isFinite(Date.parse(kept.at)) ? kept.at : null;
+  const keptTrends = keptAt && Array.isArray(kept!.trends) ? (kept!.trends as Trend[]) : [];
+  const age = keptAt ? now - Date.parse(keptAt) : Infinity;
+  if (keptTrends.length && age < FRESH_FOR_MS) return { at: keptAt!, trends: keptTrends };
+  const free = await freeTrends(opts.day ?? localDayOf(now, opts.timeZone), { projects, now }).catch(() => null);
+  if (free?.trends.length) return { at: free.at, trends: free.trends, from: 'free feeds' };
+  if (keptTrends.length && age < STALE_AFTER_MS) return { at: keptAt!, trends: keptTrends };
+  return keptAt ? { at: keptAt, trends: [] } : null;
+}
+
+/** The day it is on this computer (YYYY-MM-DD), as the showrunner counts days. */
+function localDayOf(now: number, timeZone?: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(now));
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
 /** A thing's plain name, as the character file keeps it: lower case, no leading article. */
@@ -173,9 +223,14 @@ export interface ResearchOptions {
   repo?: string;
   persona?: string;
   now?: number;
-  /** This week's topics: what is on file by default (no search). The showrunner passes a refresh when Joel has the model on. */
-  trends?: (now: number) => Promise<{ at: string; trends: Trend[] } | null>;
+  /**
+   * This week's topics: what is on file by default (no search). The showrunner passes weekTopics, or a
+   * refresh when the producer's model is on. A source that says `from` is named in the research's line.
+   */
+  trends?: (now: number) => Promise<WeekTopics | { at: string; trends: Trend[]; from?: string } | null>;
   pictureExists?: (rel: string) => boolean;
+  /** Read the pair record (P04). False: none, as for research that must not touch it. A test may hand its own reader. */
+  pair?: false | ((persona: string) => Promise<PairFacts | null>);
 }
 
 /** Gather everything the producer reads, from this computer. Never throws for a missing source: it says so in `sources`. */
@@ -195,14 +250,18 @@ export async function gatherResearch(opts: ResearchOptions = {}): Promise<Resear
     const found = opts.trends ? await opts.trends(now) : { at: '', trends: await keptTrends(now) };
     const onFile = opts.trends ? null : JSON.parse(await fsp.readFile(path.join(projects, '_plan', 'trends.json'), 'utf8').catch(() => 'null')) as { at?: string } | null;
     const at = found?.at || onFile?.at || null;
+    const free = found && 'from' in found && found.from === 'free feeds';
+    // When the free feeds were simply not gathered for the day, that is the free fix; a look-up needs the model.
+    const fix = opts.trends ? 'Press Prepare today to gather them from the free feeds, or turn the producer\'s model on to look them up.' : 'Turn the producer\'s model on to look them up.';
     if (found?.trends.length) {
       out.trends = found.trends;
       out.trendsAt = at;
-      source('This week\'s topics', 'used', `${found.trends.length} topics looked up ${at ? at.slice(0, 10) : 'recently'} (projects/_plan/trends.json).`);
+      if (free) out.trendsSource = FREE_TOPICS;
+      source('This week\'s topics', 'used', free ? `${found.trends.length} topics from free feeds, gathered ${at ? at.slice(0, 10) : 'recently'} (projects/_stream/topics).` : `${found.trends.length} topics looked up ${at ? at.slice(0, 10) : 'recently'} (projects/_plan/trends.json).`);
     } else if (at && now - Date.parse(at) >= STALE_AFTER_MS) {
       out.trendsAt = at;
-      source('This week\'s topics', 'stale', `The topics on file were looked up ${at.slice(0, 10)}, more than a week ago, so none is used. Turn the producer's model on to look again.`);
-    } else source('This week\'s topics', 'unavailable', 'No topics on file. Turn the producer\'s model on to look them up.');
+      source('This week\'s topics', 'stale', `The topics on file were looked up ${at.slice(0, 10)}, more than a week ago, so none is used. ${opts.trends ? fix : 'Turn the producer\'s model on to look again.'}`);
+    } else source('This week\'s topics', 'unavailable', `No topics on file. ${fix}`);
   } catch (err) {
     source('This week\'s topics', 'unavailable', `Could not be read: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -236,6 +295,28 @@ export async function gatherResearch(opts: ResearchOptions = {}): Promise<Resear
     if (game) out.past.push(game);
   }
   out.past.sort((a, b) => b.at.localeCompare(a.at));
+
+  // The record between the two of them: who won each game, what is disputed, the stake (a file read;
+  // rebuilt from the session folders when one is newer than it).
+  if (opts.pair !== false) {
+    try {
+      const facts = opts.pair ? await opts.pair(persona) : await pairFacts(persona, { projects, repo });
+      out.pair = facts && (facts.rows.length || facts.stake) ? facts : null;
+      if (out.pair) {
+        const bySession = new Map(out.pair.rows.map((row) => [row.sessionId, row.winner]));
+        for (const game of out.past) {
+          const winner = bySession.get(game.sessionId);
+          if (winner) game.winner = winner;
+        }
+        const { score } = out.pair;
+        source('The record between them', 'used', `${out.pair.rows.length} recorded game${out.pair.rows.length === 1 ? '' : 's'} on the pair record: ${score.games} with a result, ${score.disputed} disputed${out.pair.stake ? ', and a stake on the line' : ''}.`);
+      }
+      // (With no record nothing is said: the batch is what it was before there was one.)
+    } catch (err) {
+      out.pair = null;
+      source('The record between them', 'unavailable', `Could not be read: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   source('Past games', out.past.length ? 'used' : 'unavailable', out.past.length ? `${out.past.length} recorded games, the latest ${out.past[0]!.at.slice(0, 10)}; ${out.past.filter((p) => p.shorts.length).length} with Shorts cut from them. No post has measured views yet unless the Learning tab says so.` : 'No recorded game found.');
 
   // Gremlin's standing and memory.
