@@ -33,8 +33,10 @@ export interface LiveCohost {
   /**
    * Put something the cohost remembers into its mind, without making it speak. Unlike a note, it must
    * not wait for the producer's next cue: in open conversation there may never be one.
+   * `onAbandoned` is called when it could not be put in at all (the voice was busy for too long, or not
+   * ready yet), never when the connection was closing: the caller can then tell it again later.
    */
-  remember?(text: string): void;
+  remember?(text: string, onAbandoned?: () => void): void;
   /** Show the cohost a still from the creator's camera (a JPEG), on a service whose model can see. */
   see?(jpeg: Buffer): void;
   /** Make the cohost speak right now, over the creator if they are talking. */

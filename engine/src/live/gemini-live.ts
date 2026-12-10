@@ -1149,16 +1149,31 @@ export function openGeminiCohost(persona: Persona, showSetup: string, handlers: 
       creatorStoppedAt = Date.now();
       ask(text);
     },
-    remember(text) {
-      if (!ready || closed) return;
+    remember(text, onAbandoned) {
+      if (closed) return;
+      // (Not ready yet: nothing can be put in, and whoever asked is told so rather than left believing it was.)
+      if (!ready) return void onAbandoned?.();
       // Added to the conversation as context, with the turn left open, so nothing is said in answer
       // to it. While it is mid-reply the service is busy with that; it goes in the moment it is free.
       const add = () => send({ clientContent: { turns: [{ role: 'user', parts: [{ text: `PRODUCER: ${text}` }] }], turnComplete: false } });
       if (!speaking && !responding) return add();
       const waitUntil = Date.now() + 20_000;
+      let settled = false; // (once only, however the timer is run)
       const timer = setInterval(() => {
-        if (closed || Date.now() > waitUntil) return clearInterval(timer);
+        if (settled) return clearInterval(timer);
+        if (closed) {
+          settled = true;
+          return clearInterval(timer);
+        }
+        // Busy the whole time: dropped, and said so (it was dropped silently before, and a stream item
+        // told this way was lost to the cohost with nobody knowing).
+        if (Date.now() > waitUntil) {
+          settled = true;
+          clearInterval(timer);
+          return void onAbandoned?.();
+        }
         if (speaking || responding) return;
+        settled = true;
         clearInterval(timer);
         add();
       }, 250);
